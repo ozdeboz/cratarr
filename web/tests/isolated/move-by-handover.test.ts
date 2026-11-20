@@ -7,16 +7,16 @@ import { readFileSync } from 'node:fs';
 
 const { handoverEnds } = await import('../../src/lib/handoverEnds.ts');
 const players = [
-  { name: 'laptop', online: true },
+  { name: 'Laptop', online: true },
   { name: 'Phone', online: true },
   { name: 'Salon tablet', online: false },
 ];
 
 test('from the player driven or this device, to the one chosen or this device, both connected', () => {
-  assert.deepEqual(handoverEnds('local', 'laptop', false, 'Phone', players), { from: 'laptop', to: 'Phone' }, 'This device on the phone');
-  assert.deepEqual(handoverEnds('player:laptop', null, true, 'Phone', players), { from: 'Phone', to: 'laptop' }, 'from here to a player');
-  assert.equal(handoverEnds('player:Salon tablet', 'laptop', false, 'Phone', players), null, 'one not connected: the page’s way');
-  assert.equal(handoverEnds('local', 'laptop', false, null, players), null, 'this device no player of Cratarr’s');
+  assert.deepEqual(handoverEnds('local', 'Laptop', false, 'Phone', players), { from: 'Laptop', to: 'Phone' }, 'This device on the phone');
+  assert.deepEqual(handoverEnds('player:Laptop', null, true, 'Phone', players), { from: 'Phone', to: 'Laptop' }, 'from here to a player');
+  assert.equal(handoverEnds('player:Salon tablet', 'Laptop', false, 'Phone', players), null, 'one not connected: the page’s way');
+  assert.equal(handoverEnds('local', 'Laptop', false, null, players), null, 'this device no player of Cratarr’s');
   assert.equal(handoverEnds('player:Phone', null, true, 'Phone', players), null, 'to itself');
   assert.equal(handoverEnds('local', null, false, 'Phone', players), null, 'nothing plays anywhere it drives');
 });

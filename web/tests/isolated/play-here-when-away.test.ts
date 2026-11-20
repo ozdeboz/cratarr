@@ -11,14 +11,14 @@ const { reach } = await import('../../src/lib/reach.svelte.ts');
 const { outputNow } = await import('../../src/lib/outputNow.svelte.ts');
 
 test('away, a player chosen plays here for the moment; back, the choice is used as before and was never changed', () => {
-  prefs.output = 'player:laptop';
+  prefs.output = 'player:Laptop';
   reach.away = false;
-  assert.equal(outputNow(), 'player:laptop');
+  assert.equal(outputNow(), 'player:Laptop');
   reach.away = true;
   assert.equal(outputNow(), 'local', 'Cratarr out of reach: here');
-  assert.equal(prefs.output, 'player:laptop', 'the choice stays');
+  assert.equal(prefs.output, 'player:Laptop', 'the choice stays');
   reach.away = false;
-  assert.equal(outputNow(), 'player:laptop', 'back: as chosen');
+  assert.equal(outputNow(), 'player:Laptop', 'back: as chosen');
   prefs.output = 'local';
   reach.away = true;
   assert.equal(outputNow(), 'local');
