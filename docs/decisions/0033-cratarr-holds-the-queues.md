@@ -302,7 +302,7 @@ order before back (decision 0059 holds the rule). For the queues Cratarr holds (
 ## Amendment (2026-10-23): one screen, one place
 
 A device with Cratarr open is a Play On target under its name, whatever its screen drives. Before, a page that drove
-another player hid from the list (its build PC page drove the Salon tablet, so build PC never showed up), while the
+another player hid from the list (its PC's page drove the Salon tablet, so the PC never showed up), while the
 app stayed listed and could start playing behind a screen that showed and controlled another player. The owner, asked
 whether that is how it should be: "Duh."
 
@@ -314,7 +314,7 @@ whether that is how it should be: "Duh."
   nothing (`lib/playOnTarget`). **The app** turns its screen here as its own player starts playing, from Cratarr's
   reports of it (`lib/playOn` `hereAgain`).
 - **Tabs keep their names apart without renaming the browser.** A second tab finds the browser's name held by the first
-  and takes the next free one ("build PC 2") for itself only (the tab's session storage), numbered after the
+  and takes the next free one ("PC 2") for itself only (the tab's session storage), numbered after the
   browser's name, never after its own. Before, it saved the new name for the whole browser, so the first tab then
   moved too, and each round added a number: 41 players, "Edge on Windows 3 2 2 2 …".
 
