@@ -84,7 +84,7 @@ function ownName(n: string): string {
   return me.name && !n.endsWith(` (${me.name})`) ? `${n} (${me.name})` : freeName(n, [{ name: n }]);
 }
 
-/** This tab's own name while another tab of this browser holds the browser's ("build PC 2"), for as long as the tab
+/** This tab's own name while another tab of this browser holds the browser's ("PC 2"), for as long as the tab
  *  is open and the browser's name stays what it was (`base`); kept in the tab only, so tabs never number each other's
  *  names. */
 type TabName = { base: string; name: string };
