@@ -15,6 +15,20 @@ const PAGE = `<!doctype html><title>hidden</title><script>
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** Whether `win` says `event` within `ms`. */
+const said = (win, event, ms) =>
+  new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(late);
+      resolve(true);
+    };
+    const late = setTimeout(() => {
+      win.off(event, done);
+      resolve(false);
+    }, ms);
+    win.once(event, done);
+  });
+
 /** The page's state over `ms`: its visibility at the end, and the frames drawn meanwhile. */
 async function over(win, ms) {
   const before = await win.webContents.executeJavaScript('window.frames_');
@@ -34,9 +48,14 @@ app.whenReady().then(async () => {
   const hidden = await over(win, 700);
   win.showInactive();
   await wait(300);
+  // Minimized when the window says so, never after a fixed wait: on X11 the window manager minimizes it some 300-500 ms after
+  // it is asked (more when busy), and the window draws until then (the Studio's measure, 2026-12-21: from 'minimize' on, 0
+  // frames). Then a moment for a frame already begun.
+  const minimizing = said(win, 'minimize', 5000);
   win.minimize();
-  await wait(300);
-  const minimized = await over(win, 700);
+  const done = await minimizing;
+  await wait(200);
+  const minimized = { ...(await over(win, 700)), done };
   process.stdout.write(`${JSON.stringify({ shown, hidden, minimized })}\n`);
   app.exit(0);
 });

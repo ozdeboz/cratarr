@@ -45,6 +45,8 @@ test('hidden to the tray or minimized, the page is hidden and draws nothing; sho
   assert.ok(shown.frames > 0, `shown, it draws (${shown.frames} frames)`);
   assert.equal(hidden.state, 'hidden', 'hidden to the tray');
   assert.equal(hidden.frames, 0, 'hidden, no frame drawn');
+  // Minimized at all: on Linux a window manager does it, which a bare virtual display has none of (run one on it).
+  assert.ok(minimized.done, 'the window was minimized within 5 s (no window manager minimized it: run under one)');
   if (MINIMIZED_HIDES) assert.equal(minimized.state, 'hidden', 'minimized');
   if (minimized.state === 'hidden') assert.equal(minimized.frames, 0, 'minimized, no frame drawn');
 });
