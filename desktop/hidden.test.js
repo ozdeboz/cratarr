@@ -43,13 +43,15 @@ test('hidden to the tray or minimized, the page is hidden and draws nothing; sho
   const { shown, hidden, minimized } = read();
   // What the page read, kept in the test's output: on a machine where this fails, the frames and the waits say why.
   t.diagnostic(JSON.stringify({ shown, hidden, minimized }));
-  assert.equal(shown.state, 'visible');
-  assert.notEqual(shown.after, null, 'shown, it began drawing within 5 s');
-  assert.ok(shown.frames > 0, `shown, it draws (${shown.frames} frames)`);
-  assert.equal(hidden.state, 'hidden', 'hidden to the tray');
-  assert.equal(hidden.frames, 0, 'hidden, no frame drawn');
+  // The same in each failure's message: the gate shows a failed step's last lines, which the diagnostic may miss.
+  const said = (what) => `${what}: ${JSON.stringify({ shown, hidden, minimized })}`;
+  assert.equal(shown.state, 'visible', said('shown, visible'));
+  assert.notEqual(shown.after, null, said('shown, it began drawing within 5 s'));
+  assert.ok(shown.frames > 0, said('shown, it draws'));
+  assert.equal(hidden.state, 'hidden', said('hidden to the tray'));
+  assert.equal(hidden.frames, 0, said('hidden, no frame drawn'));
   // Minimized at all: on Linux a window manager does it, which a bare virtual display has none of (run one on it).
-  assert.ok(minimized.done, 'the window was minimized within 5 s (no window manager minimized it: run under one)');
-  if (MINIMIZED_HIDES) assert.equal(minimized.state, 'hidden', 'minimized');
-  if (minimized.state === 'hidden') assert.equal(minimized.frames, 0, 'minimized, no frame drawn');
+  assert.ok(minimized.done, said('the window was minimized within 5 s (no window manager minimized it: run under one)'));
+  if (MINIMIZED_HIDES) assert.equal(minimized.state, 'hidden', said('minimized'));
+  if (minimized.state === 'hidden') assert.equal(minimized.frames, 0, said('minimized, no frame drawn'));
 });

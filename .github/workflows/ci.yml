@@ -53,12 +53,16 @@ jobs:
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # A virtual display with a window manager for the desktop tests: Xvfb alone minimizes nothing, and the check of a
       # minimized window must see it minimized (desktop/hidden.test.js).
+      # The image lists outside package sources that can refuse (2026-12-21: Microsoft's answered 403, and the install was
+      # skipped without a word); the others' lists are read all the same. The step ends only with a window manager running.
       - run: |
-          sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends openbox
+          sudo apt-get update -q || echo "::warning::a package source refused its list; installing from the others"
+          sudo apt-get install -yq --no-install-recommends openbox x11-utils
           Xvfb :99 -screen 0 1280x800x24 &
-          sleep 2
-          DISPLAY=:99 openbox &
-          sleep 1
+          for i in $(seq 50); do xdpyinfo -display :99 >/dev/null 2>&1 && break; sleep 0.2; done
+          DISPLAY=:99 openbox --sm-disable &
+          for i in $(seq 50); do DISPLAY=:99 xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id' && break; sleep 0.2; done
+          DISPLAY=:99 xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id' || { echo "::error::no window manager on :99"; exit 1; }
       - run: git config user.name gate && git config user.email gate@localhost
       - run: sh scripts/gate.sh fast
         env:
