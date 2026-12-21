@@ -29,6 +29,18 @@ const said = (win, event, ms) =>
     win.once(event, done);
   });
 
+/** How long `win`'s page took to draw its next frame, in ms, or null when none came within `ms` (a slow machine maps and
+ *  paints a window shown some while after it is asked: a CI runner, 2026-12-21, drew none in its first 800 ms). */
+async function drawing(win, ms) {
+  const start = Date.now();
+  const first = await win.webContents.executeJavaScript('window.frames_');
+  while (Date.now() - start < ms) {
+    await wait(50);
+    if ((await win.webContents.executeJavaScript('window.frames_')) > first) return Date.now() - start;
+  }
+  return null;
+}
+
 /** The page's state over `ms`: its visibility at the end, and the frames drawn meanwhile. */
 async function over(win, ms) {
   const before = await win.webContents.executeJavaScript('window.frames_');
@@ -40,22 +52,25 @@ async function over(win, ms) {
 app.whenReady().then(async () => {
   const win = new BrowserWindow({ width: 240, height: 160, show: false, webPreferences: { ...WEB_PREFERENCES } });
   await win.loadURL(`data:text/html,${encodeURIComponent(PAGE)}`);
+  // Shown when it draws, never after a fixed wait: then measured.
   win.showInactive();
-  await wait(300);
-  const shown = await over(win, 500);
+  const drew = await drawing(win, 5000);
+  const shown = { ...(await over(win, 500)), after: drew };
   win.hide();
   await wait(300);
   const hidden = await over(win, 700);
   win.showInactive();
-  await wait(300);
+  await drawing(win, 5000);
   // Minimized when the window says so, never after a fixed wait: on X11 the window manager minimizes it some 300-500 ms after
   // it is asked (more when busy), and the window draws until then (the Studio's measure, 2026-12-21: from 'minimize' on, 0
   // frames). Then a moment for a frame already begun.
   const minimizing = said(win, 'minimize', 5000);
+  const asked = Date.now();
   win.minimize();
   const done = await minimizing;
+  const after = done ? Date.now() - asked : null;
   await wait(200);
-  const minimized = { ...(await over(win, 700)), done };
+  const minimized = { ...(await over(win, 700)), done, after };
   process.stdout.write(`${JSON.stringify({ shown, hidden, minimized })}\n`);
   app.exit(0);
 });

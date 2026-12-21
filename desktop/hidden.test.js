@@ -39,9 +39,12 @@ const MINIMIZED_HIDES = process.platform !== 'win32';
 // 0.19.2 (the owner, 2026-12-10; seen 2026-12-07): hidden to the tray, the page still read "visible" and kept drawing,
 // ~16 % CPU with music playing. Hidden, or minimized where the platform hides it, a page is hidden, its frames stopped,
 // as in a browser.
-test('hidden to the tray or minimized, the page is hidden and draws nothing; shown, it is visible and draws', () => {
+test('hidden to the tray or minimized, the page is hidden and draws nothing; shown, it is visible and draws', (t) => {
   const { shown, hidden, minimized } = read();
+  // What the page read, kept in the test's output: on a machine where this fails, the frames and the waits say why.
+  t.diagnostic(JSON.stringify({ shown, hidden, minimized }));
   assert.equal(shown.state, 'visible');
+  assert.notEqual(shown.after, null, 'shown, it began drawing within 5 s');
   assert.ok(shown.frames > 0, `shown, it draws (${shown.frames} frames)`);
   assert.equal(hidden.state, 'hidden', 'hidden to the tray');
   assert.equal(hidden.frames, 0, 'hidden, no frame drawn');
