@@ -107,7 +107,7 @@ build() {
   shift
   set -- --progress=plain --target "$target" "$@"
   if [ "${GATE_CACHE:-}" = gha ]; then
-    set -- "$@" --cache-from "type=gha,scope=gate-$target" --cache-to "type=gha,mode=max,scope=gate-$target"
+    set -- "$@" --cache-from "type=gha,scope=gate-$target" --cache-to "type=gha,mode=max,scope=gate-$target,ignore-error=true"
   fi
   docker build "$@" -f "$(native "$TREE")/Dockerfile" "$(native "${RED_FROM:-$TREE}")"
 }
