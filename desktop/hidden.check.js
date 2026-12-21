@@ -49,8 +49,14 @@ async function over(win, ms) {
   return { state, frames: after - before };
 }
 
+// Any of Chromium's own processes that ended meanwhile (the GPU's, a renderer): a window shown that never draws may be one
+// (GitHub's runner, 2026-12-21: a first show drew nothing in 5 s, intermittently, where no other machine ever did).
+const gone = [];
+app.on('child-process-gone', (_event, d) => gone.push(`${d.type} ${d.reason} ${d.exitCode}`));
+
 app.whenReady().then(async () => {
   const win = new BrowserWindow({ width: 240, height: 160, show: false, webPreferences: { ...WEB_PREFERENCES } });
+  win.webContents.on('render-process-gone', (_event, d) => gone.push(`renderer ${d.reason} ${d.exitCode}`));
   await win.loadURL(`data:text/html,${encodeURIComponent(PAGE)}`);
   // Shown when it draws, never after a fixed wait: then measured.
   win.showInactive();
@@ -71,6 +77,7 @@ app.whenReady().then(async () => {
   const after = done ? Date.now() - asked : null;
   await wait(200);
   const minimized = { ...(await over(win, 700)), done, after };
-  process.stdout.write(`${JSON.stringify({ shown, hidden, minimized })}\n`);
+  const gpu = app.getGPUFeatureStatus().gpu_compositing;
+  process.stdout.write(`${JSON.stringify({ shown, hidden, minimized, gpu, gone })}\n`);
   app.exit(0);
 });

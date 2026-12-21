@@ -4,7 +4,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { execFileSync, spawnSync } = require('node:child_process');
+const { spawnSync } = require('node:child_process');
 const path = require('node:path');
 const test = require('node:test');
 
@@ -19,14 +19,18 @@ function runner(electron) {
   return ['xvfb-run', ['-a', electron]];
 }
 
-/** What hidden.check.js's page read: `{ shown, hidden, minimized }`, each `{ state, frames }`. */
+/** What hidden.check.js's page read: `{ shown, hidden, minimized }`, each `{ state, frames }`; Chromium's compositing
+ *  (`gpu`), its processes that ended (`gone`), and the last of Electron's own error lines (`log`), which say why a window
+ *  drew nothing where the readings cannot. */
 function read() {
   const [command, first] = runner(require('electron'));
   // As an app, never as Node (a test runner's own environment may say so).
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
-  const out = execFileSync(command, [...first, path.join(__dirname, 'hidden.check.js')], { encoding: 'utf8', timeout: 60_000, env });
-  return JSON.parse(out.trim().split('\n').at(-1));
+  const run = spawnSync(command, [...first, path.join(__dirname, 'hidden.check.js')], { encoding: 'utf8', timeout: 60_000, env });
+  if (run.status !== 0) throw new Error(`hidden.check.js ended ${run.status ?? run.signal}: ${run.stderr}`);
+  const log = run.stderr.split('\n').filter((line) => /error|gpu|gl|x11|xlib/i.test(line)).slice(-8);
+  return { ...JSON.parse(run.stdout.trim().split('\n').at(-1)), log };
 }
 
 // Whether a minimized window's page is hidden: so on Linux (this check's first green) and, by Electron's docs, on macOS.
@@ -40,11 +44,12 @@ const MINIMIZED_HIDES = process.platform !== 'win32';
 // ~16 % CPU with music playing. Hidden, or minimized where the platform hides it, a page is hidden, its frames stopped,
 // as in a browser.
 test('hidden to the tray or minimized, the page is hidden and draws nothing; shown, it is visible and draws', (t) => {
-  const { shown, hidden, minimized } = read();
+  const read_ = read();
+  const { shown, hidden, minimized } = read_;
   // What the page read, kept in the test's output: on a machine where this fails, the frames and the waits say why.
-  t.diagnostic(JSON.stringify({ shown, hidden, minimized }));
+  t.diagnostic(JSON.stringify(read_));
   // The same in each failure's message: the gate shows a failed step's last lines, which the diagnostic may miss.
-  const said = (what) => `${what}: ${JSON.stringify({ shown, hidden, minimized })}`;
+  const said = (what) => `${what}: ${JSON.stringify(read_)}`;
   assert.equal(shown.state, 'visible', said('shown, visible'));
   assert.notEqual(shown.after, null, said('shown, it began drawing within 5 s'));
   assert.ok(shown.frames > 0, said('shown, it draws'));
