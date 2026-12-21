@@ -44,9 +44,17 @@ jobs:
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
       - uses: docker/setup-buildx-action@v3
+        id: buildx
       # GitHub's cache for the gate's docker builds (GATE_CACHE=gha): the runtime's token, which buildx's gha cache reads.
       - uses: crazy-max/ghaction-github-runtime@v3
+      # Ubuntu 24.04 keeps unprivileged user namespaces from programs AppArmor has no profile for, Electron's among them; Electron
+      # then wants its SUID helper, which an npm install never sets up, and stops. Allowed on this throwaway machine, the desktop
+      # tests run Electron with its own sandbox, as a user's machine does.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: git config user.name gate && git config user.email gate@localhost
       - run: sh scripts/gate.sh fast
         env:
           GATE_CACHE: gha
+          # The gate's `docker build` uses the builder named here, the one setup-buildx made, which can write GitHub's cache;
+          # the default builder (the docker driver) cannot export a cache at all.
+          BUILDX_BUILDER: ${{ steps.buildx.outputs.name }}
