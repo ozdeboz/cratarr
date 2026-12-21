@@ -51,10 +51,19 @@ jobs:
       # then wants its SUID helper, which an npm install never sets up, and stops. Allowed on this throwaway machine, the desktop
       # tests run Electron with its own sandbox, as a user's machine does.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # A virtual display with a window manager for the desktop tests: Xvfb alone minimizes nothing, and the check of a
+      # minimized window must see it minimized (desktop/hidden.test.js).
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends openbox
+          Xvfb :99 -screen 0 1280x800x24 &
+          sleep 2
+          DISPLAY=:99 openbox &
+          sleep 1
       - run: git config user.name gate && git config user.email gate@localhost
       - run: sh scripts/gate.sh fast
         env:
           GATE_CACHE: gha
+          DISPLAY: ":99"
           # The gate's `docker build` uses the builder named here, the one setup-buildx made, which can write GitHub's cache;
           # the default builder (the docker driver) cannot export a cache at all.
           BUILDX_BUILDER: ${{ steps.buildx.outputs.name }}
