@@ -58,9 +58,12 @@ app.whenReady().then(async () => {
   const win = new BrowserWindow({ width: 240, height: 160, show: false, webPreferences: { ...WEB_PREFERENCES } });
   win.webContents.on('render-process-gone', (_event, d) => gone.push(`renderer ${d.reason} ${d.exitCode}`));
   await win.loadURL(`data:text/html,${encodeURIComponent(PAGE)}`);
-  // Shown when it draws, never after a fixed wait: then measured.
+  // Shown when it draws, never after a fixed wait: then measured. The first show waits up to 30 s: the first frame of a
+  // first launch waits on Chromium's GPU process, which starts cold on a fresh machine and under Xvfb fails its first start
+  // and is started again in software (GitHub's runner, 2026-12-21: no frame within 5 s, now and then; others measured up
+  // to 4.4 s, and over 10 s). Later shows find it running.
   win.showInactive();
-  const drew = await drawing(win, 5000);
+  const drew = await drawing(win, 30_000);
   const shown = { ...(await over(win, 500)), after: drew };
   win.hide();
   await wait(300);

@@ -51,7 +51,7 @@ test('hidden to the tray or minimized, the page is hidden and draws nothing; sho
   // The same in each failure's message: the gate shows a failed step's last lines, which the diagnostic may miss.
   const said = (what) => `${what}: ${JSON.stringify(read_)}`;
   assert.equal(shown.state, 'visible', said('shown, visible'));
-  assert.notEqual(shown.after, null, said('shown, it began drawing within 5 s'));
+  assert.notEqual(shown.after, null, said('shown, it began drawing within 30 s (a cold start: hidden.check.js)'));
   assert.ok(shown.frames > 0, said('shown, it draws'));
   assert.equal(hidden.state, 'hidden', said('hidden to the tray'));
   assert.equal(hidden.frames, 0, said('hidden, no frame drawn'));
