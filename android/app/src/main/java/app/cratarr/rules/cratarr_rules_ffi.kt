@@ -815,10 +815,6 @@ fun uniffi_cratarr_rules_ffi_checksum_func_credit_text(
 ): Short
 fun uniffi_cratarr_rules_ffi_checksum_func_device_open(
 ): Short
-fun uniffi_cratarr_rules_ffi_checksum_func_fresh_at(
-): Short
-fun uniffi_cratarr_rules_ffi_checksum_func_fresh_step(
-): Short
 fun uniffi_cratarr_rules_ffi_checksum_func_jump_place(
 ): Short
 fun uniffi_cratarr_rules_ffi_checksum_func_level(
@@ -834,6 +830,10 @@ fun uniffi_cratarr_rules_ffi_checksum_func_next_round(
 fun uniffi_cratarr_rules_ffi_checksum_func_own_folder(
 ): Short
 fun uniffi_cratarr_rules_ffi_checksum_func_picks_from_kept(
+): Short
+fun uniffi_cratarr_rules_ffi_checksum_func_play_counts(
+): Short
+fun uniffi_cratarr_rules_ffi_checksum_func_play_heard_ms(
 ): Short
 fun uniffi_cratarr_rules_ffi_checksum_func_play_queued(
 ): Short
@@ -940,10 +940,6 @@ fun uniffi_cratarr_rules_ffi_fn_func_credit_text(`entries`: RustBuffer.ByValue,u
 ): RustBuffer.ByValue
 fun uniffi_cratarr_rules_ffi_fn_func_device_open(`index`: RustBuffer.ByValue,`sounds`: RustBuffer.ByValue,`own`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
-fun uniffi_cratarr_rules_ffi_fn_func_fresh_at(uniffi_out_err: UniffiRustCallStatus, 
-): Int
-fun uniffi_cratarr_rules_ffi_fn_func_fresh_step(`facts`: RustBuffer.ByValue,`version`: Int,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
 fun uniffi_cratarr_rules_ffi_fn_func_jump_place(`current`: Int,`target`: Int,`len`: Int,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_cratarr_rules_ffi_fn_func_level(`trackDown`: RustBuffer.ByValue,`albumDown`: RustBuffer.ByValue,`albumWise`: Byte,`typical`: Byte,uniffi_out_err: UniffiRustCallStatus, 
@@ -960,6 +956,10 @@ fun uniffi_cratarr_rules_ffi_fn_func_own_folder(`key`: RustBuffer.ByValue,uniffi
 ): RustBuffer.ByValue
 fun uniffi_cratarr_rules_ffi_fn_func_picks_from_kept(`kept`: RustBuffer.ByValue,`queued`: RustBuffer.ByValue,`artists`: RustBuffer.ByValue,`any`: Byte,`count`: Int,`draw`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_cratarr_rules_ffi_fn_func_play_counts(`listenedMs`: Double,`lengthMs`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Byte
+fun uniffi_cratarr_rules_ffi_fn_func_play_heard_ms(`fromMs`: Double,`toMs`: Double,`wallMs`: Double,uniffi_out_err: UniffiRustCallStatus, 
+): Double
 fun uniffi_cratarr_rules_ffi_fn_func_play_queued(`lanes`: RustBuffer.ByValue,`current`: Int,`matches`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_cratarr_rules_ffi_fn_func_play_replace(`lanes`: RustBuffer.ByValue,`current`: Int,`added`: Int,`start`: Int,`keep`: Byte,uniffi_out_err: UniffiRustCallStatus, 
@@ -1142,12 +1142,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cratarr_rules_ffi_checksum_func_device_open() != 61812.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cratarr_rules_ffi_checksum_func_fresh_at() != 62157.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_cratarr_rules_ffi_checksum_func_fresh_step() != 42507.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
     if (lib.uniffi_cratarr_rules_ffi_checksum_func_jump_place() != 53936.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1170,6 +1164,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cratarr_rules_ffi_checksum_func_picks_from_kept() != 11457.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cratarr_rules_ffi_checksum_func_play_counts() != 48219.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cratarr_rules_ffi_checksum_func_play_heard_ms() != 17920.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cratarr_rules_ffi_checksum_func_play_queued() != 46432.toShort()) {
@@ -1889,61 +1889,6 @@ public object FfiConverterTypeCreditEntry: FfiConverterRustBuffer<CreditEntry> {
 
 
 /**
- * What the device knows as it looks (`fresh::Facts`).
- */
-data class FreshFacts (
-    var `marked`: kotlin.UInt?, 
-    var `collected`: kotlin.Boolean, 
-    var `cleared`: kotlin.Boolean, 
-    var `keptReadable`: kotlin.Boolean, 
-    var `waitingHere`: kotlin.Boolean, 
-    var `reached`: kotlin.Boolean, 
-    var `mayDownload`: kotlin.Boolean
-) {
-    
-    companion object
-}
-
-/**
- * @suppress
- */
-public object FfiConverterTypeFreshFacts: FfiConverterRustBuffer<FreshFacts> {
-    override fun read(buf: ByteBuffer): FreshFacts {
-        return FreshFacts(
-            FfiConverterOptionalUInt.read(buf),
-            FfiConverterBoolean.read(buf),
-            FfiConverterBoolean.read(buf),
-            FfiConverterBoolean.read(buf),
-            FfiConverterBoolean.read(buf),
-            FfiConverterBoolean.read(buf),
-            FfiConverterBoolean.read(buf),
-        )
-    }
-
-    override fun allocationSize(value: FreshFacts) = (
-            FfiConverterOptionalUInt.allocationSize(value.`marked`) +
-            FfiConverterBoolean.allocationSize(value.`collected`) +
-            FfiConverterBoolean.allocationSize(value.`cleared`) +
-            FfiConverterBoolean.allocationSize(value.`keptReadable`) +
-            FfiConverterBoolean.allocationSize(value.`waitingHere`) +
-            FfiConverterBoolean.allocationSize(value.`reached`) +
-            FfiConverterBoolean.allocationSize(value.`mayDownload`)
-    )
-
-    override fun write(value: FreshFacts, buf: ByteBuffer) {
-            FfiConverterOptionalUInt.write(value.`marked`, buf)
-            FfiConverterBoolean.write(value.`collected`, buf)
-            FfiConverterBoolean.write(value.`cleared`, buf)
-            FfiConverterBoolean.write(value.`keptReadable`, buf)
-            FfiConverterBoolean.write(value.`waitingHere`, buf)
-            FfiConverterBoolean.write(value.`reached`, buf)
-            FfiConverterBoolean.write(value.`mayDownload`, buf)
-    }
-}
-
-
-
-/**
  * A track kept on the device.
  */
 data class KeptPick (
@@ -2217,42 +2162,6 @@ public object FfiConverterTypeSyncTaken: FfiConverterRustBuffer<SyncTaken> {
             FfiConverterOptionalByteArray.write(value.`bytes`, buf)
     }
 }
-
-
-
-/**
- * What to do now (`fresh::Step`).
- */
-
-enum class FreshStep {
-    
-    NOTHING,
-    COLLECT,
-    CLEAR,
-    MARK,
-    FETCH;
-    companion object
-}
-
-
-/**
- * @suppress
- */
-public object FfiConverterTypeFreshStep: FfiConverterRustBuffer<FreshStep> {
-    override fun read(buf: ByteBuffer) = try {
-        FreshStep.values()[buf.getInt() - 1]
-    } catch (e: IndexOutOfBoundsException) {
-        throw RuntimeException("invalid enum value, something is very wrong!!", e)
-    }
-
-    override fun allocationSize(value: FreshStep) = 4UL
-
-    override fun write(value: FreshStep, buf: ByteBuffer) {
-        buf.putInt(value.ordinal + 1)
-    }
-}
-
-
 
 
 
@@ -3129,30 +3038,6 @@ public object FfiConverterSequenceTypeQueueLane: FfiConverterRustBuffer<List<Que
     
 
         /**
-         * The app's version that brings it.
-         */ fun `freshAt`(): kotlin.UInt {
-            return FfiConverterUInt.lift(
-    uniffiRustCall() { _status ->
-    UniffiLib.INSTANCE.uniffi_cratarr_rules_ffi_fn_func_fresh_at(
-        _status)
-}
-    )
-    }
-    
-
-        /**
-         * What to do now, by an app of `version` (its `versionCode`).
-         */ fun `freshStep`(`facts`: FreshFacts, `version`: kotlin.UInt): FreshStep {
-            return FfiConverterTypeFreshStep.lift(
-    uniffiRustCall() { _status ->
-    UniffiLib.INSTANCE.uniffi_cratarr_rules_ffi_fn_func_fresh_step(
-        FfiConverterTypeFreshFacts.lower(`facts`),FfiConverterUInt.lower(`version`),_status)
-}
-    )
-    }
-    
-
-        /**
          * Where a track tapped in the queue plays (`rules::jump_place`): `current` the playing track's place, below 0 when none,
          * the queue's length when it ended. None for a played one, or any in a queue that ended: it plays again as a new entry,
          * as [`play_queued`] arranges it (the queue's past only grows, SCENARIOS-PB PB.14).
@@ -3248,6 +3133,31 @@ public object FfiConverterSequenceTypeQueueLane: FfiConverterRustBuffer<List<Que
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_cratarr_rules_ffi_fn_func_picks_from_kept(
         FfiConverterSequenceTypeKeptPick.lower(`kept`),FfiConverterSequenceString.lower(`queued`),FfiConverterSequenceString.lower(`artists`),FfiConverterBoolean.lower(`any`),FfiConverterUInt.lower(`count`),FfiConverterULong.lower(`draw`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Whether `listened_ms` counts a play of a track `length_ms` long (None: not known): half of it or four minutes.
+         */ fun `playCounts`(`listenedMs`: kotlin.Double, `lengthMs`: kotlin.Double?): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_cratarr_rules_ffi_fn_func_play_counts(
+        FfiConverterDouble.lower(`listenedMs`),FfiConverterOptionalDouble.lower(`lengthMs`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * What one stretch of playing adds to what was listened (ms): the position moved from `from_ms` to `to_ms` while `wall_ms`
+         * passed; a seek or a pause adds nothing of its own (decision 0022, amended).
+         */ fun `playHeardMs`(`fromMs`: kotlin.Double, `toMs`: kotlin.Double, `wallMs`: kotlin.Double): kotlin.Double {
+            return FfiConverterDouble.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_cratarr_rules_ffi_fn_func_play_heard_ms(
+        FfiConverterDouble.lower(`fromMs`),FfiConverterDouble.lower(`toMs`),FfiConverterDouble.lower(`wallMs`),_status)
 }
     )
     }

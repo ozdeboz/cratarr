@@ -5,23 +5,24 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { apiSource } from './api-source.ts';
 
 const SRC = new URL('../src/', import.meta.url);
 const read = (f: string) => readFileSync(new URL(f, SRC), 'utf8').replace(/\r\n/g, '\n');
 
 test('no fallback for older servers', () => {
-  const api = read('lib/api.ts');
+  const api = apiSource();
   assert.ok(!/export const hasBatches\b/.test(api), 'api.ts still probes for batches (hasBatches)');
   assert.ok(!api.includes('Left out by a server from before several users'), "api.ts's Playlist still says a server may leave its facts out");
-  assert.ok(!read('lib/PlaylistMenu.svelte').includes('missingCall'), 'the playlist sheet still falls back on missingCall');
-  const several = read('lib/tracksToPlaylist.svelte.ts');
+  assert.ok(!read('lib/playlists/PlaylistMenu.svelte').includes('missingCall'), 'the playlist sheet still falls back on missingCall');
+  const several = read('lib/records/tracksToPlaylist.svelte.ts') + read('lib/playlists/addToPlaylist.ts');
   assert.ok(!several.includes('hasBatches'), 'the several sheet still asks hasBatches');
   assert.ok(!several.includes('setTrackMember'), 'the several sheet still adds one by one behind the probe');
-  assert.ok(!read('lib/capabilities.svelte.ts').includes('tellBatches'), 'the capabilities still tell the probe');
+  assert.ok(!read('lib/core/capabilities.svelte.ts').includes('tellBatches'), 'the capabilities still tell the probe');
 });
 
 test('no dead list path: the Library tracks list it probed goes', () => {
-  const api = read('lib/api.ts');
+  const api = apiSource();
   assert.ok(!/export const libraryTracks\b/.test(api), 'api.ts still asks /api/library/tracks (libraryTracks)');
   assert.ok(!api.includes('`/api/library/tracks?'), 'api.ts still names the route');
 });

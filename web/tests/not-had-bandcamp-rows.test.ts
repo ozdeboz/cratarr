@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { rowTracks } = await import('../src/lib/rowTracks.ts');
+const { rowTracks } = await import('../src/lib/playlists/rowTracks.ts');
 
 const row = (over: Record<string, unknown>) => ({ entry: 'e', file: 'f', name: 'Slow Water', artist: 'Rowan Fell', album: 'Quiet Lanes', duration_secs: 200, ...over });
 
@@ -24,7 +24,7 @@ test("a row's own source plays it, Bandcamp's never addable; the others play thr
 });
 
 test("the view plays its rows through rowTracks, a record not had from the rows it shows, a tap by the row's own source", () => {
-  const view = readFileSync(new URL('../src/lib/PlaylistView.svelte', import.meta.url), 'utf8');
+  const view = readFileSync(new URL('../src/lib/playlists/PlaylistView.svelte', import.meta.url), 'utf8');
   assert.match(view, /const tracksOf = \(list: PlaylistRow\[\], src = source\): LocalTrack\[\] => rowTracks\(list, src, album\?\.id \?\? null\);/);
   assert.match(view, /if \(offServer \|\| notHad\) return await playPlaylistFrom\(name, src, tracksOf\(ok, src\), ok\.indexOf\(r\)\);/);
   assert.match(view, /const t = tracksOf\(\[r\], src\)\[0\];\n\s*try \{\n\s*await port\(\)\.playTracks\(\[t\], 'now', name, t\.source\);/);

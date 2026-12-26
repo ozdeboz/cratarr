@@ -1,10 +1,10 @@
-// The page's matcher (lib/matcher, matcher.wasm) held to the cases the server's is held to
+// The page's matcher (lib/core/matcher, matcher.wasm) held to the cases the server's is held to
 // (server/rules/tests/vectors/matcher.json): each query against one name, and lists in their order.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { instantiateMatcher, TextMatcher, fold } = await import('../src/lib/matcher.ts');
+const { instantiateMatcher, TextMatcher, fold } = await import('../src/lib/core/matcher.ts');
 const matcher = await instantiateMatcher(readFileSync(new URL('../src/lib/wasm/matcher.wasm', import.meta.url)));
 type Name = { text: string; aliases?: string[] };
 const vectors = JSON.parse(readFileSync(new URL('../../server/rules/tests/vectors/matcher.json', import.meta.url), 'utf8')) as {

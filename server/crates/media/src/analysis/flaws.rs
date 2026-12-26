@@ -133,7 +133,7 @@ pub struct Findings {
 }
 
 /// The gate's words for what it hears, in one place (SK5, the owner 2026-11-19): what [`Findings::fault`] and
-/// [`Findings::notes`] say, and what [`only_notes`] reads back.
+/// [`Findings::notes`] say.
 const NOT_LOSSLESS: &str = "Not lossless: it stops at ";
 const REENCODED: &str = "Re-encoded from a lower bitrate: it stops at ";
 const A_CLICK: &str = "a click at ";
@@ -185,28 +185,6 @@ impl Findings {
         let mut chars = text.chars();
         chars.next().map(|c| c.to_uppercase().chain(chars).collect())
     }
-}
-
-/// Whether a file's why is made of the gate's notes alone ([`Findings::notes`]' words, as a set-aside keeps them): each of its
-/// parts (joined by "; ") a click or clicks with their times, a pop at the very end, or clipping with when. For the set-asides
-/// 0.16.3 kept, read at the upgrade (SK5.6).
-pub fn only_notes(why: &str) -> bool {
-    let mut chars = why.chars();
-    let Some(first) = chars.next() else { return false };
-    let why: String = first.to_lowercase().chain(chars).collect();
-    why.split("; ").all(|part| {
-        part == A_POP
-            || part.strip_prefix(A_CLICK).is_some_and(is_clock)
-            || part.strip_prefix(CLIPPED).is_some_and(is_clock)
-            || part.split_once(CLICKS).is_some_and(|(n, times)| {
-                n.parse::<usize>().is_ok_and(|n| n > 1) && times.strip_suffix(MORE).unwrap_or(times).split(", ").all(is_clock)
-            })
-    })
-}
-
-/// Whether `s` is a time as [`clock`] writes it (m:ss).
-fn is_clock(s: &str) -> bool {
-    s.split_once(':').is_some_and(|(m, ss)| !m.is_empty() && m.bytes().all(|b| b.is_ascii_digit()) && ss.len() == 2 && ss.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// kHz to the nearest half: "16 kHz", "17.5 kHz".
@@ -534,34 +512,4 @@ mod tests {
         assert_eq!((few.fault(), few.notes()), (None, None), "a few clips are nothing");
     }
 
-    /// A why made of the notes' own words alone is known as one (the set-asides 0.16.3 kept, read at the upgrade: SK5.6); a fault's,
-    /// or any other words beside them, are not.
-    #[test]
-    fn a_why_of_notes_alone_is_known_by_the_gates_own_words() {
-        let told = [
-            Findings { clicks: vec![83.2], ..Default::default() },
-            Findings { clicks: vec![83.2, 185.9], ..Default::default() },
-            Findings { clicks: vec![83.2, 185.9, 200.0, 250.0], pop_at_end: true, clips: 4, first_clip: Some(161.5), ..Default::default() },
-            Findings { pop_at_end: true, ..Default::default() },
-            Findings { clips: 5, first_clip: Some(3_725.0), ..Default::default() },
-        ];
-        for f in &told {
-            let why = f.notes().expect("notes told");
-            assert!(only_notes(&why), "{why}");
-        }
-        for why in [
-            "Not lossless: it stops at 16 kHz",
-            "Re-encoded from a lower bitrate: it stops at 16 kHz",
-            "AcoustID does not know this file as that recording",
-            "It is 30 s longer than the recording",
-            "2 frames would not decode",
-            "It is not in Soulseek's folder",
-            "Clipped at 1:46; 2 frames would not decode",
-            "1 clicks at 1:23",
-            "Clipped at",
-            "",
-        ] {
-            assert!(!only_notes(why), "{why}");
-        }
-    }
 }

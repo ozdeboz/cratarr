@@ -6,9 +6,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const src = (f: string) => readFileSync(new URL(`../src/lib/${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-const view = src('PlaylistView.svelte');
-const menu = src('TrackMenu.svelte');
-const spotify = src('SpotifyLibrary.svelte');
+const view = src('playlists/PlaylistView.svelte');
+const menu = src('records/TrackMenu.svelte');
+const spotify = src('discover/SpotifyLibrary.svelte');
 
 test('HP11: a row tap in a list plays its track alone, never the list from it', () => {
   const taps = [...view.matchAll(/onclick=\{\(\) => \(selecting[^}]*\}/g)].map((m) => m[0]).filter((t) => /play/i.test(t));

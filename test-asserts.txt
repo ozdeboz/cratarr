@@ -1,0 +1,37 @@
+# The helpers a test asserts through (0.20's gate, the owner 2026-12-13; scripts/gate/asserts.mjs): the file defining it, its
+# name, a tab, why it asserts. Each must be defined there with an assertion of its own, and counts only where that file's
+# helper is the one called. Each line is a decision, never the check's: a test asserts through the language's own or these.
+server/crates/test-utils/src/generated.rs	current	a generated type as ts-rs writes it afresh is the one kept, byte for byte
+server/crates/test-utils/src/generated.rs	pinned	each generated type's declaration holds its pins
+server/crates/test-utils/src/shared.rs	written	a table or an answer as written is the one kept in shared/
+server/crates/app/src/app/every_copy.rs	written_and_undone	written, read back from each file, and put back
+server/crates/app/src/app/radio_proof.rs	alone	runs one test in a process of its own and asserts it passed there
+server/crates/domain/src/credited/tests.rs	check	every row of a scenario checked whole, the failures listed together
+server/crates/incoming/src/app/incoming/queue.rs	queued_as_cratarrs_own_for_its_queuer	a queued copy is its queuer's and every player's track is held
+server/crates/requests/src/app/soulseek.rs	four_stages_leave	each of the four requests' records stops as it leaves
+server/crates/app/src/app/app_catalogue/tests.rs	restart_mid_pause	after a restart mid-pause nothing is asked before its time
+server/crates/app/src/app/app_library_tests.rs	stays_with_music	Music holds what it held: its id, its tracks and all that names them
+server/src/crates_dc1b.rs	agree	every reader of a crate's rows says the same
+server/src/lookups_scan.rs	scan	each route of a list file asked and its answer checked, in a process of its own
+server/src/pool_s3b.rs	on_pool_only	every run at the site was on the blocking pool, and there was one
+server/src/pool_s3c.rs	on_pool_only	every run at the site was on the blocking pool, and there was one
+server/src/pool_s3d.rs	on_pool_only	every run at the site was on the blocking pool, and there was one
+server/src/pool_s3e.rs	on_pool_only	every run at the site was on the blocking pool, and there was one
+server/src/pool_s3f.rs	on_pool_only	every run at the site was on the blocking pool, and there was one
+server/tests/e2e.rs	replace_from_a_copy_changed_since_the_sheet	the tap refused, nothing touched, a fresh preview true
+server/tests/e2e.rs	the_second_asker	the second asker gets a copy when the first adds it
+server/crates/records/src/app/busy_reads.rs	waits_only_the_gates_refusals	a background read under a busy MusicBrainz is told the pause, after the gate's five refusals and no wait of its own (O6c)
+server/crates/file-changes/src/track_undo.rs	back	the old track, put in the trash by a test, read back where it was
+web/e2e/front-touch.e2e.mjs	frontTakes	the front element takes the touch, else it fails naming what does
+web/e2e/index.e2e.mjs	until	asks until the answer is right, failing after its time
+web/e2e/offline.e2e.mjs	until	asks until the answer is right, failing after its time
+web/e2e/library-type-panel.e2e.mjs	closed	the panel is closed
+web/tests/compressor.test.ts	near	two numbers within their tolerance
+web/tests/normal.test.ts	near	two numbers within their tolerance
+web/tests/tape-head.test.ts	near	two numbers within their tolerance
+web/tests/transform.test.ts	near	two vectors within their tolerance
+web/tests/isolated/device-sync.test.ts	same	two byte arrays the same
+web/tests/isolated/player-stream.test.ts	endsThere	the stream ends where it should
+web/tests/wave-centre.test.ts	assertCentredByWall	a run stays centred by its wall
+web/tests/harness/chipsBack.ts	readBack	nothing left unread and every chip as expected (kind, value, not)
+web/tests/harness/queueView.ts	undoneToQueueLeft	the New queue toast with its Undo, and the Undo puts the queue back as it stood

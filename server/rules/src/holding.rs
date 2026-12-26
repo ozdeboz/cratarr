@@ -203,19 +203,6 @@ pub fn house_has_of(copies: &[CopyFacts], kept: Kept) -> bool {
     }
 }
 
-/// A state line: its words, and the time the page writes with its one `when()` (SB13).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Line {
-    pub words: String,
-    pub at: Option<i64>,
-}
-
-/// What a retired record says (HD9, OQ-DC1-2 (a)): the library its last copy left, by its name, and the day that copy went,
-/// never the pass's day. The other holdings' lines are the wording table's (RS2).
-pub fn was_in(library: &str, since: i64) -> Line {
-    Line { words: format!("Was in {library} until"), at: Some(since) }
-}
-
 /// How long a record's placing in Incoming is expected (C50): the catalogue lets its `expected` row go after this.
 pub const EXPECTED_SECS: i64 = 7 * 86_400;
 
@@ -412,9 +399,6 @@ mod tests {
         let retired = of_ten(&[gone(MORE, T)], "alice");
         assert_eq!(retired, Holding::Retired { since: T, from: MORE });
         assert_ne!(retired, Holding::Retired { since: T + 25 * 3_600, from: MORE }, "never the pass's moment as the day");
-        let line = was_in("MORE", T);
-        assert_eq!(line, Line { words: "Was in MORE until".to_string(), at: Some(T) });
-        assert!(!line.words.contains("Music"), "never Music for another library");
         // The latest copy to go names the library; a copy still present anywhere is no retirement.
         assert_eq!(of_ten(&[gone(MUSIC, T - 100), gone(MORE, T)], "alice"), Holding::Retired { since: T, from: MORE });
         assert_eq!(holding(&[gone(MORE, T), main_copy(MUSIC, 10)], Some(10), "alice", &On::without(&[MUSIC])), Holding::NotHad);

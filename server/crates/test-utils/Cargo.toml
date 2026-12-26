@@ -8,6 +8,13 @@ publish.workspace = true
 repository.workspace = true
 
 # Only tests use it: every package names this crate in its dev-dependencies alone, so no release build reaches it. It depends
-# on nothing.
+# on nothing but ts-rs, under its `ts` feature: the page's generated types' check (`generated`), for the packages whose tests
+# write them.
 [lints]
 workspace = true
+
+[features]
+ts = ["dep:ts-rs"]
+
+[dependencies]
+ts-rs = { workspace = true, optional = true }

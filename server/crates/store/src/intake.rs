@@ -13,12 +13,13 @@
 //!   progress stays in memory (R7).
 //! - **`intake_marks`**: a queue's next id, and the 0.18 step's parts' marks.
 //!
-//! A write is one transaction (`Journal::write`): a step that journals commits its row and its entry's last write together
-//! (R2), or neither.
+//! A write is one transaction (`Journal::write_blocking`): a step that journals commits its row and its entry's last write together
+//! (R2), or neither. Every write here takes the journal's transaction from its caller (S11), as every other write on the file.
 
 use cratarr_domain::ids::AccountId;
 use anyhow::{Context, Result};
-use rusqlite::{OptionalExtension, params};
+use cratarr_core::db::file::JournalTx;
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::journal::Journal;
 
@@ -106,11 +107,13 @@ pub struct JobRow {
     pub result: Option<String>,
 }
 
-/// The journal's file inside one transaction (`Journal::write`).
-pub struct Tx<'a>(&'a rusqlite::Transaction<'a>);
+/// This module's tables read on one connection: a reader's snapshot (`Journal::read`), or a write's own transaction, so a read
+/// inside a write sees what that write wrote before it (S11).
+struct Rows<'a>(&'a Connection);
 
-/// What a step writes in another's transaction, given that one's token (a file run's Undo): R2's "one write with its entry".
-pub type Also = Box<dyn FnOnce(&Tx<'_>, &str) -> Result<()> + Send>;
+/// What a step writes in another's transaction, given the journal, that transaction and its token (a file run's Undo): R2's "one
+/// write with its entry".
+pub type Also = Box<dyn FnOnce(&Journal, &JournalTx<'_>, &str) -> Result<()> + Send>;
 
 #[cfg(any(test, feature = "test-utils"))]
 thread_local! {
@@ -124,91 +127,57 @@ pub fn cut_next_write() {
     CUT.set(true);
 }
 
-impl Journal {
-    /// `f`'s writes, as one transaction on the journal's file: all kept, or none (R2).
-    pub fn write<T>(&self, f: impl FnOnce(&Tx) -> Result<T>) -> Result<T> {
-        // SE1 by type: the journal's one write path; a cut is an error before the commit, so nothing of it is kept.
-        self.write_blocking(|tx| {
-            let out = f(&Tx(tx))?;
-            #[cfg(any(test, feature = "test-utils"))]
-            if CUT.replace(false) {
-                anyhow::bail!("cut off before its commit");
-            }
-            Ok(out)
-        })
-    }
+/// Whether a test cut this thread's next write (`cut_next_write`), the cut taken: `Journal::write_blocking` then stops before its commit.
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) fn cut_taken() -> bool {
+    CUT.replace(false)
+}
 
+impl Journal {
     /// `f`'s reads, in one transaction that writes nothing (and that a test's cut never meets: it is no write).
-    fn read<T>(&self, f: impl FnOnce(&Tx) -> Result<T>) -> Result<T> {
+    fn read<T>(&self, f: impl FnOnce(&Rows) -> Result<T>) -> Result<T> {
         // SE1 by type: on a reader, beside the writer; its transaction a snapshot, never committed.
         let mut db = self.reader()?;
         let tx = db.transaction()?;
-        f(&Tx(&tx))
+        f(&Rows(&tx))
     }
 
     /// A queue's items, in its order, each with its steps; and its next id.
     pub fn intake(&self, kind: &str) -> Result<(u64, Vec<(ItemRow, Vec<StepRow>)>)> {
-        self.read(|tx| tx.intake(kind))
+        self.read(|rows| rows.intake(kind))
     }
 
     /// One item and its steps.
     pub fn intake_item(&self, id: &str) -> Result<Option<(ItemRow, Vec<StepRow>)>> {
-        self.read(|tx| tx.intake_item(id))
+        self.read(|rows| rows.intake_item(id))
+    }
+
+    /// One item and its steps as the write `tx` holds them: a read inside that write goes through it (S11).
+    pub fn intake_item_in(&self, tx: &JournalTx, id: &str) -> Result<Option<(ItemRow, Vec<StepRow>)>> {
+        Rows(tx).intake_item(id)
     }
 
     /// A source's kept hold.
     pub fn pause(&self, source: &str) -> Result<Option<Pause>> {
-        self.read(|tx| tx.pause(source))
+        self.read(|rows| rows.pause(source))
     }
 
     pub fn pauses(&self) -> Result<Vec<Pause>> {
-        self.read(|tx| tx.pauses())
-    }
-
-    /// A hold kept where it ends later than the one kept (a hold only grows): whether it was.
-    pub fn keep_pause(&self, p: &Pause) -> Result<bool> {
-        self.write(|tx| tx.keep_pause(p))
-    }
-
-    /// A hold kept as given (one cut to its cap as it is taken up).
-    pub fn set_pause(&self, p: &Pause) -> Result<()> {
-        self.write(|tx| tx.set_pause(p))
-    }
-
-    /// A source's hold lifted.
-    pub fn lift_pause(&self, source: &str) -> Result<()> {
-        self.write(|tx| tx.lift_pause(source))
-    }
-
-    /// A job begun, kept: its id.
-    pub fn begin_job(&self, row: &JobRow) -> Result<i64> {
-        self.write(|tx| tx.begin_job(row))
-    }
-
-    /// A job ended, kept.
-    pub fn end_job(&self, row: &JobRow) -> Result<()> {
-        self.write(|tx| tx.end_job(row))
+        self.read(|rows| rows.pauses())
     }
 
     pub fn jobs(&self) -> Result<Vec<JobRow>> {
-        self.read(|tx| tx.jobs())
-    }
-
-    /// The jobs that ended before `before` (epoch s) forgotten; those running never. How many.
-    pub fn prune_jobs(&self, before: i64) -> Result<usize> {
-        // SE2: the runner's jobs written here, made as the runner.
-        let _runner = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Runner>();
-        self.write(|tx| Ok(tx.0.execute("DELETE FROM jobs WHERE finished IS NOT NULL AND finished < ?1", [before])?))
+        self.read(|rows| rows.jobs())
     }
 
     /// A mark (a queue's next id, a step part's report).
     pub fn mark(&self, name: &str) -> Result<Option<String>> {
-        self.read(|tx| tx.mark(name))
+        self.read(|rows| rows.mark(name))
     }
 
     /// A check's count from its rows (DQ1): its files checked, of its files.
     pub fn check_count(&self, item: &str) -> Result<(u32, u32)> {
-        self.read(|tx| tx.check_count(item))
+        self.read(|rows| rows.check_count(item))
     }
 
     /// Tests: every row its connection has changed so far (DS4: a percent writes nothing).
@@ -216,15 +185,13 @@ impl Journal {
     pub fn total_changes(&self) -> u64 {
         self.db().total_changes()
     }
-}
 
-impl Tx<'_> {
     /// Items kept with their steps (each item's steps as given, those it no longer has gone), and `gone` forgotten with theirs; a
-    /// queue's next id with them where given.
-    pub fn keep_items(&self, kind: &str, next: Option<u64>, items: &[(ItemRow, Vec<StepRow>)], gone: &[String]) -> Result<()> {
+    /// queue's next id with them where given. In its caller's transaction (S11).
+    pub fn keep_items(&self, tx: &JournalTx, kind: &str, next: Option<u64>, items: &[(ItemRow, Vec<StepRow>)], gone: &[String]) -> Result<()> {
         // SE2: the requests' tables written here, made as the requests.
         let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
-        let c = self.0;
+        let c: &Connection = tx;
         for id in gone {
             c.execute("DELETE FROM intake_steps WHERE item = ?1", [id])?;
             c.execute("DELETE FROM intake_items WHERE id = ?1", [id])?;
@@ -253,11 +220,81 @@ impl Tx<'_> {
             }
         }
         if let Some(next) = next {
-            self.set_mark(&format!("next:{kind}"), &next.to_string())?;
+            self.set_mark(tx, &format!("next:{kind}"), &next.to_string())?;
         }
         Ok(())
     }
 
+    /// A hold kept where it ends later than the one kept (a hold only grows), the one kept read in its caller's transaction
+    /// (S11): whether it was.
+    pub fn keep_pause(&self, tx: &JournalTx, p: &Pause) -> Result<bool> {
+        if Rows(tx).pause(&p.source)?.is_some_and(|was| was.until >= p.until) {
+            return Ok(false);
+        }
+        self.set_pause(tx, p)?;
+        Ok(true)
+    }
+
+    /// A hold kept as given (one cut to its cap as it is taken up).
+    pub fn set_pause(&self, tx: &JournalTx, p: &Pause) -> Result<()> {
+        // SE2: the requests' tables written here, made as the requests.
+        let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
+        tx.execute(
+            "INSERT INTO source_pauses (source, until, why, own) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(source) DO UPDATE SET until = ?2, why = ?3, own = ?4",
+            params![p.source, p.until, p.why, i64::from(p.own)],
+        )?;
+        Ok(())
+    }
+
+    /// A source's hold lifted.
+    pub fn lift_pause(&self, tx: &JournalTx, source: &str) -> Result<()> {
+        // SE2: the requests' tables written here, made as the requests.
+        let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
+        tx.execute("DELETE FROM source_pauses WHERE source = ?1", [source])?;
+        Ok(())
+    }
+
+    /// A job kept under the runner's id for it (its ids continue past those kept: `Runner::attach`), or a new one where it is 0:
+    /// its id.
+    pub fn begin_job(&self, tx: &JournalTx, row: &JobRow) -> Result<i64> {
+        // SE2: the runner's jobs written here, made as the runner.
+        let _runner = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Runner>();
+        tx.execute(
+            "INSERT INTO jobs (id, kind, key, account, preview, state, started, finished, error, result) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![(row.id > 0).then_some(row.id), row.kind, row.key, row.account.as_ref().map(AccountId::as_str), i64::from(row.preview), row.state, row.started, row.finished, row.error, row.result]
+        )?;
+        Ok(tx.last_insert_rowid())
+    }
+
+    /// A job ended, kept.
+    pub fn end_job(&self, tx: &JournalTx, row: &JobRow) -> Result<()> {
+        // SE2: the runner's jobs written here, made as the runner.
+        let _runner = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Runner>();
+        tx.execute(
+            "UPDATE jobs SET state = ?2, finished = ?3, error = ?4, result = ?5 WHERE id = ?1",
+            params![row.id, row.state, row.finished, row.error, row.result],
+        )?;
+        Ok(())
+    }
+
+    /// The jobs that ended before `before` (epoch s) forgotten; those running never. How many.
+    pub fn prune_jobs(&self, tx: &JournalTx, before: i64) -> Result<usize> {
+        // SE2: the runner's jobs written here, made as the runner.
+        let _runner = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Runner>();
+        Ok(tx.execute("DELETE FROM jobs WHERE finished IS NOT NULL AND finished < ?1", [before])?)
+    }
+
+    /// A mark kept (a queue's next id, a step part's report).
+    pub fn set_mark(&self, tx: &JournalTx, name: &str, value: &str) -> Result<()> {
+        // SE2: the requests' tables written here, made as the requests.
+        let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
+        tx.execute("INSERT INTO intake_marks (name, value) VALUES (?1, ?2) ON CONFLICT(name) DO UPDATE SET value = ?2", params![name, value])?;
+        Ok(())
+    }
+}
+
+impl Rows<'_> {
     /// A queue's items, in its order, each with its steps; and its next id (one past the highest kept where none was).
     pub fn intake(&self, kind: &str) -> Result<(u64, Vec<(ItemRow, Vec<StepRow>)>)> {
         // SE2: the requests' tables read here, made as the requests.
@@ -331,54 +368,6 @@ impl Tx<'_> {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// A hold kept where it ends later than the one kept (a hold only grows): whether it was.
-    pub fn keep_pause(&self, p: &Pause) -> Result<bool> {
-        if self.pause(&p.source)?.is_some_and(|was| was.until >= p.until) {
-            return Ok(false);
-        }
-        self.set_pause(p)?;
-        Ok(true)
-    }
-
-    pub fn set_pause(&self, p: &Pause) -> Result<()> {
-        // SE2: the requests' tables written here, made as the requests.
-        let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
-        self.0.execute(
-            "INSERT INTO source_pauses (source, until, why, own) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(source) DO UPDATE SET until = ?2, why = ?3, own = ?4",
-            params![p.source, p.until, p.why, i64::from(p.own)],
-        )?;
-        Ok(())
-    }
-
-    pub fn lift_pause(&self, source: &str) -> Result<()> {
-        // SE2: the requests' tables written here, made as the requests.
-        let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
-        self.0.execute("DELETE FROM source_pauses WHERE source = ?1", [source])?;
-        Ok(())
-    }
-
-    /// A job kept under the runner's id for it (its ids continue past those kept: `Runner::attach`), or a new one where it is 0.
-    pub fn begin_job(&self, row: &JobRow) -> Result<i64> {
-        // SE2: the runner's jobs written here, made as the runner.
-        let _runner = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Runner>();
-        self.0.execute(
-            "INSERT INTO jobs (id, kind, key, account, preview, state, started, finished, error, result) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![(row.id > 0).then_some(row.id), row.kind, row.key, row.account.as_ref().map(AccountId::as_str), i64::from(row.preview), row.state, row.started, row.finished, row.error, row.result],
-        )?;
-        Ok(self.0.last_insert_rowid())
-    }
-
-    pub fn end_job(&self, row: &JobRow) -> Result<()> {
-        // SE2: the runner's jobs written here, made as the runner.
-        let _runner = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Runner>();
-        self.0.execute(
-            "UPDATE jobs SET state = ?2, finished = ?3, error = ?4, result = ?5 WHERE id = ?1",
-            params![row.id, row.state, row.finished, row.error, row.result],
-        )?;
-        Ok(())
-    }
-
     pub fn jobs(&self) -> Result<Vec<JobRow>> {
         // SE2: the runner's jobs read here, made as the runner.
         let _runner = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Runner>();
@@ -406,13 +395,6 @@ impl Tx<'_> {
         Ok(self.0.query_row("SELECT value FROM intake_marks WHERE name = ?1", [name], |r| r.get(0)).optional()?)
     }
 
-    pub fn set_mark(&self, name: &str, value: &str) -> Result<()> {
-        // SE2: the requests' tables written here, made as the requests.
-        let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
-        self.0.execute("INSERT INTO intake_marks (name, value) VALUES (?1, ?2) ON CONFLICT(name) DO UPDATE SET value = ?2", params![name, value])?;
-        Ok(())
-    }
-
     /// A check's count from its rows: its files checked (done), of its files.
     pub fn check_count(&self, item: &str) -> Result<(u32, u32)> {
         // SE2: the requests' tables read here, made as the requests.
@@ -423,31 +405,26 @@ impl Tx<'_> {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?)
     }
-
-    /// A file run kept inside this transaction (decision 0092; R2: with the rows of the step that made it): its id.
-    pub fn record_run(&self, at: i64, run: &crate::journal::FileRun, account: Option<&AccountId>, keep: i64) -> Result<crate::journal::EventId> {
-        Journal::keep_run(self.0, at, run, account, keep)
-    }
-
-    /// A file run kept before it wrote, kept again inside this transaction as it is closed (R2: with the rows of the step that made
-    /// it).
-    pub fn update_run(&self, id: crate::journal::EventId, run: &crate::journal::FileRun) -> Result<()> {
-        Journal::keep_run_again(self.0, id, run)
-    }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const T0: i64 = 1_800_000_000;
-
-    fn folder(name: &str) -> std::path::PathBuf {
+/// Test support, for the tests here and the crates' above (SPLIT-PLAN 5.4).
+#[cfg(any(test, feature = "test-utils"))]
+pub mod testing {
+    pub fn folder(name: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("cratarr-intake-{name}-{}", std::process::id()));
         std::fs::remove_dir_all(&d).ok();
         std::fs::create_dir_all(&d).unwrap();
         d
     }
+
+    pub const T0: i64 = 1_800_000_000;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::testing::folder;
+    use super::testing::T0;
 
     /// A 0.17 journal as 0.17's schema made it: 40 events (5 not applied), 12 handled, 30 changes, 8 file runs (one still planned).
     fn journal_017(file: &std::path::Path) {
@@ -561,7 +538,7 @@ mod tests {
         let given = ti_1();
         {
             let j = Journal::open(Some(&file)).unwrap();
-            j.write(|tx| tx.keep_items("bulk", Some(1), std::slice::from_ref(&given), &[])).unwrap();
+            j.write_blocking(|tx| j.keep_items(tx, "bulk", Some(1), std::slice::from_ref(&given), &[])).unwrap();
         }
         let j = Journal::open(Some(&file)).unwrap();
         let (next, items) = j.intake("bulk").unwrap();
@@ -571,7 +548,7 @@ mod tests {
         let (second, mut steps) = ti_1();
         let second = ItemRow { id: "ti-2".into(), seq: 2, ..second };
         steps.truncate(1);
-        j.write(|tx| tx.keep_items("bulk", Some(2), &[(second, steps)], &["ti-1".to_string()])).unwrap();
+        j.write_blocking(|tx| j.keep_items(tx, "bulk", Some(2), &[(second, steps)], &["ti-1".to_string()])).unwrap();
         let (next, items) = j.intake("bulk").unwrap();
         assert_eq!((next, items.len(), items[0].0.id.as_str()), (2, 1, "ti-2"), "the next id continues past one gone");
         let orphans: i64 = j.db().query_row("SELECT count(*) FROM intake_steps WHERE item NOT IN (SELECT id FROM intake_items)", [], |r| r.get(0)).unwrap();
@@ -590,11 +567,11 @@ mod tests {
         let p = |source: &str, until: i64, own: bool| Pause { source: source.into(), until, why: Some(format!("{source} asked Cratarr to wait")), own };
         {
             let j = Journal::open(Some(&file)).unwrap();
-            assert!(j.keep_pause(&p("acoustid", T0 + 600, false)).unwrap());
-            assert!(!j.keep_pause(&p("acoustid", T0 + 100, false)).unwrap(), "a shorter one later leaves the longer");
-            assert!(j.keep_pause(&p("bandcamp", T0 + 86_400, true)).unwrap());
-            j.lift_pause("bandcamp").unwrap();
-            assert!(j.keep_pause(&p("musicbrainz", T0 + 30, false)).unwrap());
+            assert!(j.write_blocking(|tx| j.keep_pause(tx, &p("acoustid", T0 + 600, false))).unwrap());
+            assert!(!j.write_blocking(|tx| j.keep_pause(tx, &p("acoustid", T0 + 100, false))).unwrap(), "a shorter one later leaves the longer");
+            assert!(j.write_blocking(|tx| j.keep_pause(tx, &p("bandcamp", T0 + 86_400, true))).unwrap());
+            j.write_blocking(|tx| j.lift_pause(tx, "bandcamp")).unwrap();
+            assert!(j.write_blocking(|tx| j.keep_pause(tx, &p("musicbrainz", T0 + 30, false))).unwrap());
         }
         let j = Journal::open(Some(&file)).unwrap();
         assert_eq!(j.pauses().unwrap(), vec![p("acoustid", T0 + 600, false), p("musicbrainz", T0 + 30, false)]);
@@ -621,7 +598,7 @@ mod tests {
         let steps: Vec<StepRow> = (1..=9).map(|n| step(n, if n <= 4 { "done" } else if n == 5 { "running" } else { "to_do" })).collect();
         {
             let j = Journal::open(Some(&file)).unwrap();
-            j.write(|tx| tx.keep_items("soulseek", None, &[(item.clone(), steps.clone())], &[])).unwrap();
+            j.write_blocking(|tx| j.keep_items(tx, "soulseek", None, &[(item.clone(), steps.clone())], &[])).unwrap();
         }
         let j = Journal::open(Some(&file)).unwrap();
         let (_, back) = j.intake_item("ss-11").unwrap().unwrap();

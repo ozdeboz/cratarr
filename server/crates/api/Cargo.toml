@@ -21,7 +21,6 @@ cratarr-domain.workspace = true
 cratarr-rules.workspace = true
 anyhow.workspace = true
 axum.workspace = true
-getrandom.workspace = true
 reqwest.workspace = true
 rmcp.workspace = true
 serde.workspace = true
@@ -48,21 +47,36 @@ cratarr-search.workspace = true
 cratarr-served.workspace = true
 cratarr-store.workspace = true
 cratarr-catalogue.workspace = true
-cratarr-library.workspace = true
+cratarr-index.workspace = true
+# Signed links' heads come off outside the router (`serve::access::signed_links`), and a guest's request made as from a phone.
+tower.workspace = true
+cratarr-discography.workspace = true
+cratarr-file-changes.workspace = true
+cratarr-analyses.workspace = true
+cratarr-libraries.workspace = true
+cratarr-record-writes.workspace = true
+cratarr-accounts.workspace = true
+cratarr-discover.workspace = true
 
 [dev-dependencies]
-cratarr-test-utils.workspace = true
+cratarr-test-utils = { workspace = true, features = ["ts"] }
 cratarr-app = { workspace = true, features = ["test-utils"] }
-# The App's fake outside (G4): `Fake`, `Outside::faked`, `Serve::attach_outside`.
+# The App's fake outside (G4): `Fake`, `Outside::faked`, handed in `served::serve::Made`.
 cratarr-outside = { workspace = true, features = ["test-utils"] }
 cratarr-served = { workspace = true, features = ["test-utils"] }
-cratarr-domain = { workspace = true, features = ["ts"] }
+cratarr-domain = { workspace = true, features = ["ts", "test-utils"] }
 # The crate definition's types, the rules crate's (SCENARIOS-S3 T2).
 cratarr-rules = { workspace = true, features = ["ts"] }
 ts-rs.workspace = true
 tower.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber.workspace = true
+cratarr-catalogue = { workspace = true, features = ["test-utils"] }
+cratarr-discography = { workspace = true, features = ["test-utils"] }
+cratarr-index = { workspace = true, features = ["test-utils"] }
+cratarr-listening = { workspace = true, features = ["test-utils"] }
+cratarr-playlists = { workspace = true, features = ["test-utils"] }
+cratarr-discover = { workspace = true, features = ["test-utils"] }
 
 [lints]
 workspace = true

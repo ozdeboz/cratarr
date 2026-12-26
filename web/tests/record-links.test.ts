@@ -40,14 +40,14 @@ test('the page keeps no map from a release group or a name to an outside page', 
 });
 
 test("an artist's Not in your library row plays its own page alone", () => {
-  const body = readFileSync(new URL('../src/lib/ArtistBody.svelte', import.meta.url), 'utf8');
+  const body = readFileSync(new URL('../src/lib/records/ArtistBody.svelte', import.meta.url), 'utf8');
   const line = body.split('\n').find((l) => /@const page = m\.bandcamp/.test(l));
   assert.ok(line, "the row's page is read from the row");
   assert.match(line!, /@const page = m\.bandcamp\s*\}/, `the row's page and nothing beside it: ${line!.trim()}`);
 });
 
 test("a card opened takes its page along, so its record holds what it showed", async () => {
-  const { howToOpen } = await import('../src/lib/openRecord.ts');
+  const { howToOpen } = await import('../src/lib/library/openRecord.ts');
   const PAGE = 'https://artist.bandcamp.com/album/when-can';
   const how = howToOpen({ release_group: '00000000-0000-4000-8000-000000000561', title: 'When Can', artist: 'Kite Theory', year: 2012, bandcamp: PAGE } as never);
   assert.ok(how && 'open' in how, 'opened as a record, by its group');

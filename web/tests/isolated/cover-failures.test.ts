@@ -7,7 +7,7 @@ import { test, mock, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
 
-const { failures, channel, foldAnswers, GRACE_MS, NO_COVER, AGAIN_AFTER } = await import('../../src/lib/coverFailures.svelte.ts');
+const { failures, channel, foldAnswers, GRACE_MS, NO_COVER, AGAIN_AFTER } = await import('../../src/lib/ui/coverFailures.svelte.ts');
 
 afterEach(() => mock.timers.reset());
 
@@ -102,10 +102,10 @@ test("the browser's resource timing says what a failed address answered: the las
 test('the cover and the player keep their failures here, so both are asked again; the cover notes what its address answered', async () => {
   const { readFileSync } = await import('node:fs');
   const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
-  const cover = read('../../src/lib/Cover.svelte');
+  const cover = read('../../src/lib/ui/Cover.svelte');
   assert.match(cover, /const misses = failures\(\);[\s\S]*misses\.note\(src, why\)/);
   assert.match(cover, /const why = answered\(at\);\s*if \(src\) coverBroke\(src, why\);\s*coverBroke\(at, why\);/);
-  assert.match(read('../../src/lib/remote.svelte.ts'), /const misses = failures\(\);[\s\S]*coverFailed = \(src: string\) => misses\.note\(src\)/);
+  assert.match(read('../../src/lib/playing/remote.svelte.ts'), /const misses = failures\(\);[\s\S]*coverFailed = \(src: string\) => misses\.note\(src\)/);
 });
 
 // PIC.5 (SCENARIOS-DC3): an artist's picture is never in the "no cover" memory. Its address is versioned, so a changed picture is a

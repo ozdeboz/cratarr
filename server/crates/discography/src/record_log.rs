@@ -37,7 +37,7 @@ fn owed(select: &str) -> String {
 /// These records owed to the change log, in the caller's transaction: each one's earlier row gone, a new `n`.
 pub fn owe(tx: &Connection, records: &[i64]) -> Result<()> {
     // SE2: the records' tables written here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     for record in records {
         tx.execute("DELETE FROM record_owed WHERE record = ?1", [record])?;
         tx.execute("INSERT INTO record_owed (record) VALUES (?1)", [record])?;
@@ -45,17 +45,12 @@ pub fn owe(tx: &Connection, records: &[i64]) -> Result<()> {
     Ok(())
 }
 
-/// Whether any of these columns differ: what an update of them has to say.
-fn differ(columns: &[&str]) -> String {
-    columns.iter().map(|c| format!("OLD.{c} IS NOT NEW.{c}")).collect::<Vec<_>>().join(" OR ")
-}
-
 fn trigger(name: &str, on: &str, table: &str, body: &str) -> String {
     format!("DROP TRIGGER IF EXISTS owed_{name}; CREATE TRIGGER owed_{name} AFTER {on} ON {table} BEGIN {body} END;")
 }
 
 fn on_change(name: &str, table: &str, columns: &[&str], body: &str) -> String {
-    format!("DROP TRIGGER IF EXISTS owed_{name}; CREATE TRIGGER owed_{name} AFTER UPDATE ON {table} WHEN {} BEGIN {body} END;", differ(columns))
+    format!("DROP TRIGGER IF EXISTS owed_{name}; CREATE TRIGGER owed_{name} AFTER UPDATE ON {table} WHEN {} BEGIN {body} END;", cratarr_store::triggers::differ(columns))
 }
 
 /// The tables a record view reads, and of each the columns it reads (LV1).
@@ -156,7 +151,7 @@ pub struct Owed {
 /// The records owed to the change log, oldest first, at most `most`, each as it is now; `only` these, where given.
 pub fn rows(db: &Connection, most: usize, only: Option<&[i64]>) -> Result<Vec<Owed>> {
     // SE2: the records' tables read here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     let only = only.map_or(String::new(), |ids| format!("WHERE o.record IN ({})", ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",")));
     let rows: Vec<(i64, i64, bool, Option<i64>)> = db
         .prepare(&format!("SELECT o.n, o.record, r.id IS NULL, r.merged_into FROM record_owed o LEFT JOIN records r ON r.id = o.record {only} ORDER BY o.n LIMIT ?1"))?
@@ -180,10 +175,12 @@ pub fn rows(db: &Connection, most: usize, only: Option<&[i64]>) -> Result<Vec<Ow
 /// These owed rows are in the change log, in the caller's transaction: each goes, unless it was owed again since it was read.
 pub fn moved(tx: &Connection, moved: &[Owed]) -> Result<()> {
     // SE2: the records' tables written here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     let mut st = tx.prepare_cached("DELETE FROM record_owed WHERE n = ?1 AND record = ?2")?;
     for o in moved {
         st.execute(params![o.n, o.record])?;
     }
     Ok(())
 }
+/// The records' owing's start, as the catalogue file's open steps list it.
+pub const OPEN: cratarr_core::db::step::Step = cratarr_core::db::step::Step { name: "starting what the records owe the change log", run: start };

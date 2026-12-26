@@ -10,11 +10,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 
 use anyhow::{Context, Result, bail};
-use md5::{Digest, Md5};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use cratarr_store::{
+use cratarr_core::app::library::epoch_now;
+use cratarr_core::{
     source::Choice, source::Field, source::FieldKind, source::Fut, source::Kind, source::Library, source::Playing,
     source::PlaylistEvent, source::Source, source::Status, source::text, source::Track, source::Values,
 };
@@ -29,7 +29,7 @@ const PAGE: usize = 500;
 
 fn fields() -> Vec<Field> {
     vec![
-        Field { key: "url", label: "Server address", kind: FieldKind::Url, required: true, help: None, bound_to: &[] },
+        super::address_field(),
         Field { key: "username", label: "User", kind: FieldKind::Text, required: true, help: None, bound_to: &[] },
         Field {
             key: "password",
@@ -43,10 +43,7 @@ fn fields() -> Vec<Field> {
 }
 
 fn connect(values: &Values, partial: bool) -> Result<Box<dyn Source>> {
-    let url = text(values, "url").context("the server address is required")?.trim_end_matches('/');
-    if !url.starts_with("http://") && !url.starts_with("https://") {
-        bail!("the server address must start with http:// or https://");
-    }
+    let url = super::address_of(values)?;
     let user = text(values, "username").context("the user is required")?;
     let password = text(values, "password").context("the password is required")?;
     let _ = partial; // nothing here waits on a choice
@@ -80,14 +77,10 @@ fn salt() -> String {
     format!("{:016x}", h.finish())
 }
 
-fn token(password: &str, salt: &str) -> String {
-    Md5::digest(format!("{password}{salt}").as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
-}
-
 impl Subsonic {
     fn new(base: &str, user: &str, password: &str) -> Result<Self> {
         // Never a redirect (O1): its sign-in stays on the host given.
-        let http = cratarr_store::app::reach::lan_client().timeout(std::time::Duration::from_secs(20)).build()?;
+        let http = cratarr_core::app::reach::lan_client().timeout(std::time::Duration::from_secs(20)).build()?;
         Ok(Self { http, base: base.trim_end_matches('/').to_string(), user: user.to_string(), password: password.to_string() })
     }
 
@@ -95,7 +88,7 @@ impl Subsonic {
         let s = salt();
         let auth = [
             ("u", self.user.clone()),
-            ("t", token(&self.password, &s)),
+            ("t", cratarr_domain::serve::users::subsonic_token(&self.password, &s)),
             ("s", s),
             ("v", API_VERSION.to_string()),
             ("c", CLIENT.to_string()),
@@ -347,18 +340,18 @@ fn album_folder<'a>(paths: impl IntoIterator<Item = &'a str>) -> Option<String> 
 }
 
 /// An album's track count, format (one for all, upper case), lowest bitrate and length.
-fn summarize(songs: &[&Song]) -> cratarr_store::source::AlbumDetails {
+fn summarize(songs: &[&Song]) -> cratarr_core::source::AlbumDetails {
     let formats: std::collections::BTreeSet<String> = songs.iter().filter_map(|s| s.suffix.as_deref()).map(str::to_uppercase).collect();
-    cratarr_store::source::AlbumDetails {
+    cratarr_core::source::AlbumDetails {
         tracks: songs.len() as u32,
         format: (formats.len() == 1).then(|| formats.into_iter().next().unwrap_or_default()),
         bitrate_kbps: songs.iter().filter_map(|s| s.bit_rate).filter(|b| *b > 0).min(),
-        duration_secs: cratarr_store::source::total_secs(songs.iter().map(|s| s.duration)),
+        duration_secs: cratarr_core::source::total_secs(songs.iter().map(|s| s.duration)),
     }
 }
 
-fn album_track(s: Song) -> cratarr_store::source::AlbumTrack {
-    cratarr_store::source::AlbumTrack {
+fn album_track(s: Song) -> cratarr_core::source::AlbumTrack {
+    cratarr_core::source::AlbumTrack {
         id: s.id,
         title: s.title,
         artist: s.artist,
@@ -371,10 +364,6 @@ fn album_track(s: Song) -> cratarr_store::source::AlbumTrack {
         disc: None,
         number: None,
     }
-}
-
-fn epoch_now() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
 struct SubsonicSource {
@@ -466,7 +455,7 @@ impl SubsonicSource {
 }
 
 /// A song's plays, star and rating as an import reads them; `None` when it has none of them.
-fn song_data(s: Song) -> Option<cratarr_store::source::TrackData> {
+fn song_data(s: Song) -> Option<cratarr_core::source::TrackData> {
     let plays = s.play_count.unwrap_or(0);
     let rating = s.user_rating.unwrap_or(0).min(5);
     if plays == 0 && s.starred.is_none() && rating == 0 {
@@ -474,14 +463,14 @@ fn song_data(s: Song) -> Option<cratarr_store::source::TrackData> {
     }
     let epoch = |d: Option<&str>| d.and_then(cratarr_domain::timestamp::parse_iso_epoch).filter(|t| *t > 0);
     // Its names, for an import that finds it by them (decision 0067).
-    let meta = cratarr_store::source::TrackMeta {
+    let meta = cratarr_core::source::TrackMeta {
         artist: s.artist.clone().or_else(|| s.display_album_artist.clone()).unwrap_or_default(),
         title: s.title.clone(),
         album: s.album.clone(),
         length_secs: s.duration.filter(|d| *d > 0.0),
         recording: s.music_brainz_id.clone().filter(|m| !m.is_empty()),
     };
-    Some(cratarr_store::source::TrackData {
+    Some(cratarr_core::source::TrackData {
         last_played: epoch(s.played.as_deref()),
         favorite: s.starred.is_some(),
         favorite_at: epoch(s.starred.as_deref()),
@@ -529,7 +518,7 @@ impl Source for SubsonicSource {
         Box::pin(async move { Ok(self.api.songs(library_id, 0, n).await?.into_iter().filter_map(|s| s.path).collect()) })
     }
 
-    fn now_playing<'a>(&'a self, _acting: &'a cratarr_core::serve::who::Acting) -> Fut<'a, Option<Playing>> {
+    fn now_playing<'a>(&'a self, _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, Option<Playing>> {
         Box::pin(async move {
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase")]
@@ -586,11 +575,11 @@ impl Source for SubsonicSource {
         Box::pin(async move { if changes.is_empty() { Ok(()) } else { self.rescan().await } })
     }
 
-    fn library_scan(&self) -> Fut<'_, cratarr_store::source::LibraryScan> {
+    fn library_scan(&self) -> Fut<'_, cratarr_core::source::LibraryScan> {
         Box::pin(async move {
             let s = self.api.scan_status().await?;
             let last = s.last_scan.as_deref().and_then(cratarr_domain::timestamp::parse_iso_epoch);
-            Ok(cratarr_store::source::LibraryScan { running: s.scanning.then_some(0.0), last_end: if s.scanning { None } else { last } })
+            Ok(cratarr_core::source::LibraryScan { running: s.scanning.then_some(0.0), last_end: if s.scanning { None } else { last } })
         })
     }
 
@@ -599,20 +588,20 @@ impl Source for SubsonicSource {
     }
 
     /// The API cannot list what changed since a moment: everything again after a scan since then, else nothing.
-    fn track_paths<'a>(&'a self, library_id: &'a str, since: Option<i64>, start: usize, limit: usize) -> Fut<'a, cratarr_store::source::TrackPage> {
+    fn track_paths<'a>(&'a self, library_id: &'a str, since: Option<i64>, start: usize, limit: usize) -> Fut<'a, cratarr_core::source::TrackPage> {
         Box::pin(async move {
             if let Some(t) = since {
                 let s = self.api.scan_status().await?;
                 let last = s.last_scan.as_deref().and_then(cratarr_domain::timestamp::parse_iso_epoch);
                 if !s.scanning && last.is_some_and(|l| l < t) {
-                    return Ok(cratarr_store::source::TrackPage::default());
+                    return Ok(cratarr_core::source::TrackPage::default());
                 }
             }
             let songs = self.api.songs(library_id, start, limit).await?;
             let n = songs.len();
             // The total is not told: a full page means there may be more.
             let total = if n < limit { start + n } else { usize::MAX };
-            Ok(cratarr_store::source::TrackPage { items: songs.into_iter().filter_map(|s| s.path.map(|p| (s.id, p))).collect(), total })
+            Ok(cratarr_core::source::TrackPage { items: songs.into_iter().filter_map(|s| s.path.map(|p| (s.id, p))).collect(), total })
         })
     }
 
@@ -622,7 +611,7 @@ impl Source for SubsonicSource {
 
     /// Albums newest first. The album list gives no folders, so the folder's songs are listed too (5,400 songs in
     /// eleven requests), which also gives each album's track count, format and bitrate.
-    fn albums<'a>(&'a self, library_id: &'a str, limit: usize) -> Fut<'a, Vec<cratarr_store::source::Listed>> {
+    fn albums<'a>(&'a self, library_id: &'a str, limit: usize) -> Fut<'a, Vec<cratarr_core::source::Listed>> {
         Box::pin(async move {
             #[derive(Deserialize, Default)]
             struct List {
@@ -661,8 +650,8 @@ impl Source for SubsonicSource {
                     // Changes when a track is added, removed or re-read.
                     let stamp = format!("{} {} {}", d.tracks, a.created.as_deref().unwrap_or(""), path.as_deref().unwrap_or(""));
                     // Its artist by the server's own id, where it gives one; never one of Cratarr's guessed (MORE.1).
-                    let artists = a.artist.iter().map(|name| cratarr_store::source::AlbumArtist { id: a.artist_id.clone(), name: name.clone() }).collect();
-                    let album = cratarr_store::source::Album {
+                    let artists = a.artist.iter().map(|name| cratarr_core::source::AlbumArtist { id: a.artist_id.clone(), name: name.clone() }).collect();
+                    let album = cratarr_core::source::Album {
                         added: a.created.as_deref().and_then(cratarr_domain::timestamp::parse_iso_epoch),
                         title: a.name,
                         artist: a.artist,
@@ -680,20 +669,20 @@ impl Source for SubsonicSource {
                         bitrate_kbps: d.bitrate_kbps,
                         duration_secs: d.duration_secs,
                     };
-                    cratarr_store::source::Listed { album, stamp: Some(stamp) }
+                    cratarr_core::source::Listed { album, stamp: Some(stamp) }
                 })
                 .collect())
         })
     }
 
-    fn album_summary<'a>(&'a self, album: &'a str) -> Fut<'a, Option<cratarr_store::source::AlbumDetails>> {
+    fn album_summary<'a>(&'a self, album: &'a str) -> Fut<'a, Option<cratarr_core::source::AlbumDetails>> {
         Box::pin(async move {
             let a = self.api.album(album).await?;
             Ok(Some(summarize(&a.song.iter().collect::<Vec<_>>())))
         })
     }
 
-    fn tracks_of_album<'a>(&'a self, album_id: &'a str) -> Fut<'a, Vec<cratarr_store::source::AlbumTrack>> {
+    fn tracks_of_album<'a>(&'a self, album_id: &'a str) -> Fut<'a, Vec<cratarr_core::source::AlbumTrack>> {
         Box::pin(async move { Ok(self.api.album(album_id).await?.song.into_iter().map(album_track).collect()) })
     }
 
@@ -705,13 +694,13 @@ impl Source for SubsonicSource {
         Box::pin(async move { Ok(self.api.user.clone()) })
     }
 
-    fn own_playlists<'a>(&'a self, _user: &'a str) -> Fut<'a, Vec<cratarr_store::source::OwnPlaylist>> {
+    fn own_playlists<'a>(&'a self, _user: &'a str) -> Fut<'a, Vec<cratarr_core::source::OwnPlaylist>> {
         Box::pin(async move {
             Ok(self
                 .own()
                 .await?
                 .into_iter()
-                .map(|p| cratarr_store::source::OwnPlaylist { stamp: Some(format!("{} {}", p.changed.unwrap_or_default(), p.song_count.unwrap_or(0))), id: p.id, name: p.name })
+                .map(|p| cratarr_core::source::OwnPlaylist { stamp: Some(format!("{} {}", p.changed.unwrap_or_default(), p.song_count.unwrap_or(0))), id: p.id, name: p.name })
                 .collect())
         })
     }
@@ -757,10 +746,10 @@ impl Source for SubsonicSource {
         Box::pin(async move { self.api.ok("deletePlaylist", &[("id", playlist.to_string())]).await })
     }
 
-    fn track_info<'a>(&'a self, track: &'a str, _acting: &'a cratarr_core::serve::who::Acting) -> Fut<'a, Option<cratarr_store::source::TrackInfo>> {
+    fn track_info<'a>(&'a self, track: &'a str, _acting: &'a cratarr_domain::serve::who::Acting, _off: &'a [i64]) -> Fut<'a, Option<cratarr_core::source::TrackInfo>> {
         Box::pin(async move {
             let s = self.api.song(track).await?;
-            Ok(Some(cratarr_store::source::TrackInfo {
+            Ok(Some(cratarr_core::source::TrackInfo {
                 play_count: s.play_count,
                 codec: s.suffix.map(|c| c.to_uppercase()),
                 bitrate_kbps: s.bit_rate.filter(|b| *b > 0),
@@ -776,11 +765,11 @@ impl Source for SubsonicSource {
         })
     }
 
-    fn count_play<'a>(&'a self, track: &'a str, _acting: &'a cratarr_core::serve::who::Acting) -> Fut<'a, ()> {
+    fn count_play<'a>(&'a self, track: &'a str, _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, ()> {
         Box::pin(async move { self.api.ok("scrobble", &[("id", track.to_string()), ("submission", "true".into())]).await })
     }
 
-    fn favorites<'a>(&'a self, tracks: &'a [String], _acting: &'a cratarr_core::serve::who::Acting) -> Fut<'a, BTreeMap<String, bool>> {
+    fn favorites<'a>(&'a self, tracks: &'a [String], _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, BTreeMap<String, bool>> {
         Box::pin(async move {
             if tracks.is_empty() {
                 return Ok(BTreeMap::new());
@@ -790,30 +779,30 @@ impl Source for SubsonicSource {
         })
     }
 
-    fn favorite_tracks<'a>(&'a self, _acting: &'a cratarr_core::serve::who::Acting) -> Fut<'a, Vec<String>> {
+    fn favorite_tracks<'a>(&'a self, _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, Vec<String>> {
         Box::pin(async move { Ok(self.api.starred_songs().await?.into_iter().map(|s| s.id).collect()) })
     }
 
-    fn favorite<'a>(&'a self, track: &'a str, _acting: &'a cratarr_core::serve::who::Acting) -> Fut<'a, Option<bool>> {
+    fn favorite<'a>(&'a self, track: &'a str, _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, Option<bool>> {
         Box::pin(async move { Ok(Some(self.api.song(track).await?.starred.is_some())) })
     }
 
-    fn set_favorite<'a>(&'a self, track: &'a str, on: bool, _acting: &'a cratarr_core::serve::who::Acting) -> Fut<'a, bool> {
+    fn set_favorite<'a>(&'a self, track: &'a str, on: bool, _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, bool> {
         Box::pin(async move {
             self.api.ok(if on { "star" } else { "unstar" }, &[("id", track.to_string())]).await?;
             Ok(on)
         })
     }
 
-    fn favorite_albums<'a>(&'a self, _acting: &'a cratarr_core::serve::who::Acting) -> Fut<'a, Vec<String>> {
+    fn favorite_albums<'a>(&'a self, _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, Vec<String>> {
         Box::pin(self.api.starred_albums())
     }
 
-    fn favorite_artists<'a>(&'a self, _acting: &'a cratarr_core::serve::who::Acting) -> Fut<'a, Vec<String>> {
+    fn favorite_artists<'a>(&'a self, _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, Vec<String>> {
         Box::pin(self.api.starred_artists())
     }
 
-    fn set_album_favorite<'a>(&'a self, album: &'a str, on: bool, _acting: &'a cratarr_core::serve::who::Acting) -> Fut<'a, bool> {
+    fn set_album_favorite<'a>(&'a self, album: &'a str, on: bool, _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, bool> {
         Box::pin(async move {
             self.api.ok(if on { "star" } else { "unstar" }, &[("albumId", album.to_string())]).await?;
             Ok(on)
@@ -830,7 +819,7 @@ impl Source for SubsonicSource {
 
     /// Every song of every folder (an empty search), keeping the ones played, starred or rated: the API cannot list
     /// only those.
-    fn track_data<'a>(&'a self, user: &'a str, cursor: Option<&'a str>) -> Fut<'a, cratarr_store::source::TrackDataPage> {
+    fn track_data<'a>(&'a self, user: &'a str, cursor: Option<&'a str>) -> Fut<'a, cratarr_core::source::TrackDataPage> {
         Box::pin(async move {
             self.own_login(user)?;
             let start: usize = match cursor {
@@ -840,13 +829,13 @@ impl Source for SubsonicSource {
             let songs = self.api.songs_in(None, start, PAGE).await?;
             let n = songs.len();
             let items = songs.into_iter().filter_map(song_data).collect();
-            Ok(cratarr_store::source::TrackDataPage { items, next: (n == PAGE).then(|| (start + n).to_string()), total: None })
+            Ok(cratarr_core::source::TrackDataPage { items, next: (n == PAGE).then(|| (start + n).to_string()), total: None })
         })
     }
 
     /// The starred albums name no song or folder, so each album is asked for its own (one request each); one that
     /// cannot be read is passed on without, and the import counts it as not found.
-    fn favorite_groups<'a>(&'a self, user: &'a str) -> Fut<'a, cratarr_store::source::FavoriteGroups> {
+    fn favorite_groups<'a>(&'a self, user: &'a str) -> Fut<'a, cratarr_core::source::FavoriteGroups> {
         Box::pin(async move {
             self.own_login(user)?;
             #[derive(Deserialize)]
@@ -865,16 +854,16 @@ impl Source for SubsonicSource {
             }
             let all = self.api.call::<Option<All>>("getStarred2", &[], "starred2").await?.unwrap_or_default();
             let at = |d: Option<&str>| d.and_then(cratarr_domain::timestamp::parse_iso_epoch).filter(|t| *t > 0);
-            let mut groups = cratarr_store::source::FavoriteGroups::default();
+            let mut groups = cratarr_core::source::FavoriteGroups::default();
             for a in all.album {
                 let songs = self.api.album(&a.id).await.map(|x| x.song).unwrap_or_default();
                 let path = album_folder(songs.iter().filter_map(|s| s.path.as_deref()));
                 let track = songs.into_iter().next().map(|s| s.id);
-                groups.albums.push((cratarr_store::source::AlbumRef { id: a.id, track, path, name: a.name, artist: a.artist }, at(a.starred.as_deref())));
+                groups.albums.push((cratarr_core::source::AlbumRef { id: a.id, track, path, name: a.name, artist: a.artist }, at(a.starred.as_deref())));
             }
             for a in all.artist {
                 if let Some(name) = a.name.filter(|n| !n.trim().is_empty()) {
-                    groups.artists.push((cratarr_store::source::ArtistRef { id: a.id, name }, at(a.starred.as_deref())));
+                    groups.artists.push((cratarr_core::source::ArtistRef { id: a.id, name }, at(a.starred.as_deref())));
                 }
             }
             Ok(groups)
@@ -883,7 +872,7 @@ impl Source for SubsonicSource {
 
     /// Every album at once, in one page: the album list names no song or folder, so every song is listed as well (a
     /// request per 500) to find each album's first song and folder.
-    fn albums_added<'a>(&'a self, _cursor: Option<&'a str>) -> Fut<'a, cratarr_store::source::AddedPage> {
+    fn albums_added<'a>(&'a self, _cursor: Option<&'a str>) -> Fut<'a, cratarr_core::source::AddedPage> {
         Box::pin(async move {
             #[derive(Deserialize, Default)]
             struct List {
@@ -915,10 +904,10 @@ impl Source for SubsonicSource {
                     let own = by_album.get(a.id.as_str()).map(Vec::as_slice).unwrap_or_default();
                     let path = album_folder(own.iter().filter_map(|s| s.path.as_deref()));
                     let track = own.first().map(|s| s.id.clone());
-                    Some((cratarr_store::source::AlbumRef { id: a.id, track, path, name: Some(a.name).filter(|n| !n.is_empty()), artist: a.artist }, at))
+                    Some((cratarr_core::source::AlbumRef { id: a.id, track, path, name: Some(a.name).filter(|n| !n.is_empty()), artist: a.artist }, at))
                 })
                 .collect();
-            Ok(cratarr_store::source::AddedPage { items, next: None, total: Some(total) })
+            Ok(cratarr_core::source::AddedPage { items, next: None, total: Some(total) })
         })
     }
 }
@@ -926,12 +915,6 @@ impl Source for SubsonicSource {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_token_is_the_md5_of_password_and_salt() {
-        // The Subsonic API documentation's own example.
-        assert_eq!(token("sesame", "c19b2d"), "26719a1196d2a940705a59634eb18eab");
-    }
 
     #[test]
     fn an_albums_folder_is_the_one_its_files_share() {

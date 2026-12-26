@@ -1,0 +1,3 @@
+# The calls a guard counts, by file: FILE | CALL | COUNT | WHY.
+crates/a/src/zed.rs | y( | 1 | the other
+crates/b/src/kinds.rs | x( | 1 | the kinds' own

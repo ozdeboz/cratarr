@@ -5,10 +5,10 @@
 // switches her library off and keeps it so, which on ann, whom every other file signs in as, hid the fixture library from
 // them all (search-words.e2e).
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
-import { device, inModule, signIn, signOut, storage } from './browser.mjs';
+import { test } from 'node:test';
+import { fileDevice, inModule, signIn, signOut, storage } from './browser.mjs';
 
-const PREFS = '/src/lib/prefs.svelte.ts';
+const PREFS = '/src/lib/core/prefs.svelte.ts';
 const set = (page, values) =>
   inModule(
     page,
@@ -21,7 +21,7 @@ const set = (page, values) =>
   );
 const get = (page, keys) => inModule(page, PREFS, (m, k) => Object.fromEntries(k.map((x) => [x, JSON.parse(JSON.stringify(m.prefs[x]))])), keys);
 const json = (s, k) => JSON.parse(s[k] ?? '{}');
-/** A library this server has, as the filter's switches key it (`source/library`, lib/sources): the server refuses a switch on one
+/** A library this server has, as the filter's switches key it (`source/library`, lib/settings/sources): the server refuses a switch on one
  *  it has not, and the page then takes the account's value (LI10 (3)). */
 const aLibrary = (page) =>
   page.evaluate(async () => {
@@ -31,12 +31,7 @@ const aLibrary = (page) =>
   });
 let off;
 
-let d;
-before(async () => (d = await device()));
-after(async () => {
-  assert.deepEqual(d.errors, [], 'the page threw nothing');
-  await d.browser.close();
-});
+const d = fileDevice();
 
 test('the device’s settings and the person’s own are kept apart', async () => {
   await signIn(d.page, 'cy');

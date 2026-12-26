@@ -8,6 +8,7 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::lists_dc1b::{Late, send, world};
+use cratarr_index::index_data::IndexData;
 
 /// Glass Harbour's tracks: Night Ferry's track 3 (MUSIC and IN) and Signal's (IN only).
 fn glass_harbour() -> Value {
@@ -75,7 +76,7 @@ async fn a_crate_draws_from_its_rows_then_the_switch() {
     agree(&readers(&l, &dub, &[], "Dub now").await, 2, "Dub, IN on: its count and its rows agree, Signal's Incoming line drawn");
     agree(&readers(&l, &night, &[], "Night now").await, 1, "Night, IN on: its own rows leave IN out");
     // The snapshot holds what the crate showed.
-    let lines = l.w.app.playlists.lib().store_for(Some("alice")).unwrap().entries("Night now").await.unwrap();
+    let lines = l.w.app.playlists.stores().store_for(Some("alice")).unwrap().entries("Night now").await.unwrap();
     assert_eq!(lines, [l.night.clone()], "Night's copy: Night Ferry's track alone");
 }
 
@@ -160,62 +161,6 @@ async fn a_crates_download_and_sync_agree() {
         assert_eq!(status, StatusCode::OK, "Export as files: {preview}");
         assert_eq!(preview["tracks"].as_u64(), Some(synced.len() as u64), "Export as files takes what Sync takes, {off:?}");
     }
-}
-
-/// The picture at `file` in the data folder's `crate-images`.
-fn picture(l: &Late, file: &str) -> std::path::PathBuf {
-    l.w.data_dir().unwrap().join("crate-images").join(file)
-}
-
-/// UG4 (T-DC1b-31). Given a 0.17 `crate-images` folder: alice's own crate's picture (bob has no crate of its id), the first
-/// administrator's picture of `unlisted` and of `genre:Electronic`, and one whose id alice's and bob's own crates both hold; When 0.18's
-/// step runs; Then alice's moves to her pictures; a fixed crate's is copied to every account's; the ambiguous one to both, listed in the
-/// step's report; the shared folder holds no picture after. Never a picture lost; one account's picture of an own crate given to an
-/// account whose crate has another id; a picture that shows differently on any account the day after the step. Red first: no part
-/// moves them (each account reads its own folder since CT4, so 0.17's show to nobody).
-#[tokio::test]
-async fn crate_pictures_move_to_their_accounts_at_the_step() {
-    let l = world("ug4").await;
-    let data = l.w.data_dir().unwrap().to_path_buf();
-    // 0.17's own crates, by their ids.
-    for (account, crates) in [("alice", json!([["c19a0000001", "Dub"], ["c19f0000009", "Both"]])), ("bob", json!([["c19f0000009", "Both"]]))] {
-        let list: Vec<Value> = crates.as_array().unwrap().iter().map(|c| json!({ "id": c[0], "name": c[1], "conditions": [] })).collect();
-        let dir = data.join("users").join(account);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("crates.json"), json!({ "version": 1, "crates": list }).to_string()).unwrap();
-    }
-    let images = data.join("crate-images");
-    std::fs::create_dir_all(&images).unwrap();
-    let files = [
-        (cratarr_store::crates::image_file("c19a0000001"), b"alice's dub".to_vec()),
-        (cratarr_store::crates::image_file("unlisted"), b"root's unlisted".to_vec()),
-        (cratarr_store::crates::image_file("genre:Electronic"), b"root's electronic".to_vec()),
-        (cratarr_store::crates::image_file("c19f0000009"), b"one of two".to_vec()),
-    ];
-    for (file, bytes) in &files {
-        std::fs::write(images.join(file), bytes).unwrap();
-    }
-    let report = crate::artists_upg::stores(&l.w).await.expect("the step ran");
-    let accounts = l.w.served.users.names();
-    assert!(accounts.len() >= 3, "me, alice, bob: {accounts:?}");
-    let folder = |account: &str| cratarr_store::crates::image_file(account).trim_end_matches(".jpg").to_string();
-    let read = |account: &str, id: &str| std::fs::read(picture(&l, &format!("{}/{}", folder(account), cratarr_store::crates::image_file(id)))).ok();
-    assert_eq!(read("alice", "c19a0000001").as_deref(), Some(&b"alice's dub"[..]), "alice's own moves to her pictures");
-    assert_eq!(read("bob", "c19a0000001"), None, "never given to bob, whose crate has another id");
-    for account in &accounts {
-        assert_eq!(read(account, "unlisted").as_deref(), Some(&b"root's unlisted"[..]), "{account} sees Unlisted's as in 0.17");
-        assert_eq!(read(account, "genre:Electronic").as_deref(), Some(&b"root's electronic"[..]), "{account}: a word crate's too");
-    }
-    for account in ["alice", "bob"] {
-        assert_eq!(read(account, "c19f0000009").as_deref(), Some(&b"one of two"[..]), "the ambiguous one copied to {account}");
-    }
-    let said = report["pictures"].to_string();
-    assert!(said.contains("c19f0000009") && said.contains("alice") && said.contains("bob"), "the ambiguous one listed: {report}");
-    let left: Vec<String> = std::fs::read_dir(&images).unwrap().flatten().filter(|e| e.path().is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-    assert!(left.is_empty(), "the shared folder holds no picture after: {left:?}");
-    // Run again: nothing moves, nothing lost.
-    assert!(crate::artists_upg::stores(&l.w).await.is_none(), "done once");
-    assert_eq!(read("alice", "c19a0000001").as_deref(), Some(&b"alice's dub"[..]));
 }
 
 /// The crate editor's axes as disjunctive facets (the owner, 2026-12-08, from 0.19.0's staging hour). Given Night Ferry's genre tag

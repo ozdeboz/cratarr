@@ -8,6 +8,8 @@
 use cratarr_domain::label::*;
 use serde_json::{Value, json};
 
+mod common;
+
 /// RLB.1-.3's rows: (case, what the store finds, the tie).
 fn tie_rows() -> Vec<(&'static str, ReadNamed, Tie)> {
     let named = |name: &str| ReadNamed { name: name.to_string(), ..ReadNamed::default() };
@@ -332,21 +334,14 @@ fn vectors() -> Value {
     })
 }
 
-const VECTORS: &str = include_str!("vectors/label-rules.json");
-
 /// The shared cases are the rules' answers: a rule changed without its vectors written again fails here.
 #[test]
 fn the_vectors_are_the_rules_answers() {
-    let kept: Value = serde_json::from_str(VECTORS).expect("tests/vectors/label-rules.json reads");
-    assert_eq!(kept, vectors(), "tests/vectors/label-rules.json is not what the rules answer: write it again, on purpose");
+    assert_eq!(common::kept("label-rules.json"), vectors(), "tests/vectors/label-rules.json is not what the rules answer: write it again, on purpose");
 }
 
 #[test]
-#[ignore = "writes the vectors: only when a rule changes on purpose"]
+#[ignore = "not a test: writes the vectors: only when a rule changes on purpose"]
 fn write() {
-    if std::env::var("CRATARR_RULES_WRITE").as_deref() != Ok("1") {
-        return;
-    }
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors/label-rules.json");
-    std::fs::write(path, serde_json::to_string_pretty(&vectors()).unwrap() + "\n").unwrap();
+    common::write("label-rules.json", &vectors());
 }

@@ -1,3 +1,4 @@
+// e2e: both (the real server's run and the stand-in's)
 // A crate's record row whose artist line runs long fits its pane (0.19.8, the owner's "Music For" crate: "Music For 陰陽師", its
 // artists one long line, widened the results past the pane, which shifted left and clipped). The line ends in an ellipsis.
 // The stand-in has no records: the crate's preview is the test's (page.route; service workers blocked).

@@ -1,9 +1,9 @@
 // Scrobbling from the device (decision 0091): ListenBrainz's and Last.fm's calls as the device makes them (their
-// bodies, Last.fm's signature), and what the queue sends to each (lib/scrobbleDevice).
+// bodies, Last.fm's signature), and what the queue sends to each (lib/listening/scrobbleDevice).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const d = await import('../src/lib/scrobbleDevice.ts');
+const d = await import('../src/lib/listening/scrobbleDevice.ts');
 
 const play = (id: string, at: number, extra: Record<string, unknown> = {}) => ({ id, at, artist: 'M. Rivers', title: 'Harbour Lights', album: 'Late Set', duration_secs: 241.6, ...extra });
 const answering = (status: number, body: unknown) => {

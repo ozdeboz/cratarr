@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc};
 
@@ -24,14 +24,17 @@ use cratarr_rules::{How, QUEUE_MOST};
 use cratarr_base::{app::queue_base::PlayedOn, app::queue_base::Repeat};
 use super::queue::Queue;
 use super::{radio::Autoplay, radio::from_old};
-use cratarr_base::{app::radio_base::AutoplayMode, app::radio_base::Within};
+use cratarr_domain::{app::radio_base::AutoplayMode, app::radio_base::Within};
 use cratarr_rules::{radio::Mode as RadioMode, radio::RadioBy};
 use cratarr_playlists::app::playlists::PlaylistService;
-use cratarr_store::app::error::ToggleError;
+use cratarr_core::app::error::ToggleError;
 
 mod along;
 use cratarr_base::{app::along_base::FollowTarget, app::playon_base::AnnounceState, app::playon_base::Announcing, app::playon_base::AutoplayView, app::playon_base::Command, app::playon_base::Landing, app::playon_base::LinkView, app::playon_base::MovedTo, app::playon_base::Notice, app::playon_base::Output, app::playon_base::PlayerView, app::playon_base::PlayFrom, app::playon_base::QueueItem, app::playon_base::QueueTrack, app::playon_base::ReportedLink, app::playon_base::Sleep, app::playon_base::TrackIds};
 use cratarr_base::app::playon_base::present;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_index::index_data::IndexData;
+use crate::app::playing_catalogue::PlayingCatalogue;
 
 /// A player not heard from (a report, the 30 s heartbeat) for this long is offline, even if its connection still looks
 /// open: a device that lost power or the network leaves the connection open until a write fails, minutes later.
@@ -41,7 +44,7 @@ pub const WATCH_KIND: &str = "players";
 pub const WATCH_EVERY: Duration = Duration::from_secs(15);
 /// A player not heard from for this long (longer than its 30 s heartbeat) gives way to another page of the same
 /// account taking up its name.
-const QUIET: Duration = Duration::from_secs(35);
+pub const QUIET: Duration = Duration::from_secs(35);
 /// A wind is counted on from its report at its speed this long at most (0.11.1: a driven player's wind shown as it is,
 /// 2026-10-30): a winding player reports every quarter to third of a second (a page every 250 ms, the app every 300);
 /// one silent longer has stopped or is late, and at tens of times its music's speed a guess carries it far.
@@ -218,7 +221,7 @@ pub struct DeviceTrack {
 const DEVICE_MODE: &str = "device";
 
 /// Why Cratarr refuses to change a device's queue in local mode (decision 0052).
-const OWN_MUSIC: &str = "That device plays its own music.";
+pub const OWN_MUSIC: &str = "That device plays its own music.";
 
 fn full_volume() -> u8 {
     100
@@ -252,7 +255,7 @@ pub struct RadioState {
 const LIBRARY_PICK: usize = 100;
 
 /// How long a player shows where its music went, unless it plays again first.
-const MOVED_SHOWN: Duration = Duration::from_secs(5 * 60);
+pub const MOVED_SHOWN: Duration = Duration::from_secs(5 * 60);
 
 /// How many moves on Play On follows from a player to where its music is now (`PlayOn::moved_on`).
 const MOVES_FOLLOWED: usize = 4;
@@ -310,25 +313,25 @@ pub struct KodiView {
 /// The most a speaker delay can be (ms): well inside the group's buffer, which snapclient shortens by it.
 pub const MAX_DELAY_MS: u16 = 500;
 
-struct Entry {
+pub struct Entry {
     /// The open connection, as (its number, where its commands go).
-    connection: Option<(u64, mpsc::Sender<String>)>,
+    pub connection: Option<(u64, mpsc::Sender<String>)>,
     /// The id the player gave its connection (`X-Cratarr-Connection`; a page's own id), for the log (decision 0045).
     conn: Option<String>,
     /// Offline since, and how its last connection ended, and when (decision 0045).
-    offline_since: Option<SystemTime>,
+    pub offline_since: Option<SystemTime>,
     ended: Option<(&'static str, SystemTime)>,
     seen: SystemTime,
     /// When its last report came (a connection is not one): whether it plays on when it comes back ([`PLAY_ON_WITHIN`]).
-    reported: SystemTime,
+    pub reported: SystemTime,
     /// When it was last heard from, for the lease.
-    heard: Instant,
+    pub heard: Instant,
     /// Cratarr's ids of the track that plays, looked up when it changes, with that track (`source`, `id`): shown only
     /// while it is still the one that plays, as a queue changed here first moves on before the player reports.
     ids: (Option<(String, String)>, TrackIds),
     /// Album ids from the tracks' own sources, for tracks queued without one (`source\nid` → album id).
     album_ids: HashMap<String, String>,
-    report: Report,
+    pub report: Report,
     /// Its queue, held here (decision 0033).
     queue: Queue,
     /// When `report` came.
@@ -346,14 +349,14 @@ struct Entry {
     leader: Option<String>,
     /// When it joined its group, counted: the longest-joined leads when the leader leaves.
     joined: u64,
-    kind: PlayerKind,
+    pub kind: PlayerKind,
     /// A page's own id (one per browser tab), while a page is this player: another page may not take its name.
-    page: Option<String>,
+    pub page: Option<String>,
     /// The account it is a device of (decision 0051): only they play on it. None: from before accounts, the owner's.
-    owner: Option<String>,
+    pub owner: Option<String>,
     /// Shared with everyone on this Cratarr (0.9.8, the owner): others see it and Play On to it as its owner does; its
     /// settings, log and removal stay its owner's (and administrators').
-    shared: bool,
+    pub shared: bool,
     /// What it shows the sync server it is (decision 0051), told it with its group; new with each start of Cratarr.
     secret: String,
     /// Its queues left behind, newest first (decision 0033, amended: queue history); a browser's too (0.12, the owner:
@@ -366,9 +369,9 @@ struct Entry {
     /// The player it follows (decision 0079), and whether its own listener paused it meanwhile (its pause and resume
     /// stay its own, the owner 2026-10-30).
     following: Option<FollowTarget>,
-    held: bool,
+    pub held: bool,
     /// When it was last put in line (a play or a seek sent): its reports just after are not judged.
-    lined: Option<Instant>,
+    pub lined: Option<Instant>,
     /// When it followed (epoch seconds: from, and until once it stopped), the latest last: a play it tells later is
     /// known as heard while following.
     follow_spans: Vec<(i64, Option<i64>)>,
@@ -376,13 +379,13 @@ struct Entry {
     /// judged as then.
     follow_away: bool,
     /// Where a handover moved its music, and since when (`PlayerView::moved_to`).
-    moved_to: Option<(MovedTo, Instant)>,
+    pub moved_to: Option<(MovedTo, Instant)>,
 }
 
 /// What a player is: the app; a Kodi (driven by Cratarr, app::kodi); a page in a browser, a player while it is open
 /// (decision 0033; 0031 amended): it plays on its own, never in a group (no sync play there).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum PlayerKind {
+pub enum PlayerKind {
     #[default]
     App,
     Kodi,
@@ -406,7 +409,7 @@ impl PlayerKind {
 }
 
 impl Entry {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             connection: None,
             conn: None,
@@ -669,21 +672,20 @@ impl Entry {
 
 impl PlayOn {
     /// Whose players the running request reaches (decision 0051): its account's own. `None`: every one, for Cratarr's own
-    /// work (a task of its own, a signed link), and for the owner while signing in is off (one user, whose they all are). Read in
-    /// its library's server (G2.2: handed, never looked up).
-    pub fn whose(&self, acting: &cratarr_core::serve::who::Acting) -> Option<AccountId> {
-        let served = self.lib.served()?;
+    /// work (a task of its own, a signed link), and for the owner while signing in is off (one user, whose they all are).
+    pub fn whose(&self, acting: &cratarr_domain::serve::who::Acting) -> Option<AccountId> {
+        let accounts = self.accounts.as_ref()?;
         let acting_now = acting;
         let user = acting_now.account()?.to_string();
-        if !served.sign_in_required() && served.users.owner().as_deref() == Some(user.as_str()) {
+        if !accounts.sign_in_required() && accounts.users.owner().as_deref() == Some(user.as_str()) {
             return None;
         }
         Some(AccountId::from_raw(user))
     }
 
-    /// The first administrator: a player from before accounts is theirs. Read in its library's server.
+    /// The first administrator: a player from before accounts is theirs.
     fn first_owner(&self) -> Option<String> {
-        self.lib.served().and_then(|s| s.users.owner())
+        self.accounts.as_ref().and_then(|a| a.users.owner())
     }
 }
 
@@ -696,7 +698,7 @@ impl PlayOn {
 
 /// Whether an account's settings arm Autoplay for a new queue, and with which mode and albums (0.9.5): `autoplay`'s
 /// `arm` (absent: armed), its `mode` and `albums` as defaults; an old `autoplay: null` was Autoplay off: not armed.
-fn armed(settings: &serde_json::Value) -> Option<(cratarr_base::app::radio_base::AutoMode, bool)> {
+fn armed(settings: &serde_json::Value) -> Option<(cratarr_domain::app::radio_base::AutoMode, bool)> {
     let a = match settings.get("autoplay") {
         Some(serde_json::Value::Null) => return None,
         Some(a) => a.clone(),
@@ -735,25 +737,25 @@ fn named_in(list: &[(String, String, bool)], asked: &str) -> Option<String> {
 }
 
 /// Whether the running request may announce (O2): an administrator, signed in or by a key that controls (Home Assistant's); Cratarr's
-/// own work as `access::administering` has it, on `served` (its library's server).
-fn may_announce(served: Option<&cratarr_served::serve::Serve>, acting: &cratarr_core::serve::who::Acting) -> bool {
-    cratarr_served::serve::access::administering(served, acting) || matches!(*acting, cratarr_core::serve::who::Acting::Account { admin: true, scope: cratarr_core::serve::who::Scope::Control, .. })
+/// own work as `access::administering` has it, of `accounts`.
+fn may_announce(accounts: Option<&cratarr_accounts::serve::accounts::Accounts>, acting: &cratarr_domain::serve::who::Acting) -> bool {
+    cratarr_accounts::serve::access::administering(accounts, acting) || matches!(*acting, cratarr_domain::serve::who::Acting::Account { admin: true, scope: cratarr_domain::serve::who::Scope::Control, .. })
 }
 
 /// Whether `e` is `user`'s (`first`: the first administrator's name).
-fn belongs_to(e: &Entry, user: &str, first: Option<&str>) -> bool {
+pub fn belongs_to(e: &Entry, user: &str, first: Option<&str>) -> bool {
     e.owner.as_deref().or(first) == Some(user)
 }
 
 /// Whether the running request comes from away from home (`Who::home`): another user's shared device is theirs to
 /// use from home only (the owner, 2026-10-29); its owner uses it from anywhere. Cratarr's own work is at home.
-fn away(acting: &cratarr_core::serve::who::Acting) -> bool {
-    matches!(*acting, cratarr_core::serve::who::Acting::Account { home: false, .. })
+fn away(acting: &cratarr_domain::serve::who::Acting) -> bool {
+    matches!(*acting, cratarr_domain::serve::who::Acting::Account { home: false, .. })
 }
 
 /// Whether `user` sees player `e` and plays on it, from where the request came from: theirs from anywhere, one shared
 /// with everyone (0.9.8) from home only (`Err(Fenced)`), any other not at all (as if there were none).
-fn reach(e: &Entry, user: &str, first: Option<&str>, away: bool) -> Result<(), ToggleError> {
+pub fn reach(e: &Entry, user: &str, first: Option<&str>, away: bool) -> Result<(), ToggleError> {
     if belongs_to(e, user, first) {
         return Ok(());
     }
@@ -766,7 +768,7 @@ fn reach(e: &Entry, user: &str, first: Option<&str>, away: bool) -> Result<(), T
 
 /// The player `name` for whose it is to be: made theirs when new; another account's is refused (a name is one
 /// player's, and one plays on one's own devices only).
-fn claim<'a>(entries: &'a mut HashMap<String, Entry>, name: &str, whose: Option<&str>, first: Option<String>) -> Result<&'a mut Entry, ToggleError> {
+pub fn claim<'a>(entries: &'a mut HashMap<String, Entry>, name: &str, whose: Option<&str>, first: Option<String>) -> Result<&'a mut Entry, ToggleError> {
     if let (Some(user), Some(e)) = (whose, entries.get(name))
         && !belongs_to(e, user, first.as_deref())
     {
@@ -785,7 +787,7 @@ const GENERIC_IDLE: Duration = Duration::from_secs(3600);
 /// Whether a name is one a browser gives itself (lib/playOnTarget's `defaultBrowserName`, "Chrome on Android", with
 /// `freeName`'s number when taken: "Chrome on Android 2", and `ownName`'s account when another account holds it: "Chrome on
 /// Android (anna)"): no one chose it.
-fn generic_name(name: &str) -> bool {
+pub fn generic_name(name: &str) -> bool {
     // The account `ownName` adds off first (2026-12-01: one such player stayed listed for weeks, never forgotten).
     let mut base = name.strip_suffix(')').and_then(|n| n.rsplit_once(" (")).map_or(name, |(b, _)| b);
     // Its numbers off, however many a free name was given ("Edge on Windows 3 2 2").
@@ -843,10 +845,14 @@ static INSTANCE: std::sync::OnceLock<Arc<PlayOn>> = std::sync::OnceLock::new();
 pub struct PlayOn {
     entries: Mutex<HashMap<String, Entry>>,
     changed: broadcast::Sender<()>,
+    /// The queues and owners told to the work below (`queues`).
+    queues: tokio::sync::watch::Sender<cratarr_base::app::playon_base::Queues>,
     connections: AtomicU64,
     /// Numbers the webhook POSTs: a receiver drops one older than the last it took.
     seq: AtomicU64,
-    lib: Arc<cratarr_base::app::library::Library>,
+    pub lib: Arc<cratarr_base::app::library::Library>,
+    /// Who signs in, who administers and whose players are whose; none without a server (a test).
+    pub accounts: Option<Arc<cratarr_accounts::serve::accounts::Accounts>>,
     settings: Mutex<PlayOnSettings>,
     file: Option<PathBuf>,
     /// The queues, saved after every change (`queues.json`), so a player that comes back without one gets it back.
@@ -977,7 +983,7 @@ struct Kept {
 }
 
 /// Queues per player, with the one that plays (decision 0033, amended).
-const QUEUES: usize = 20;
+pub const QUEUES: usize = 20;
 /// A queue's name, at most this many characters.
 const QUEUE_NAME_MAX: usize = 100;
 /// How many tracks a radio started here plays first (as the page's Autoplay asks at a time).
@@ -1030,54 +1036,7 @@ fn saved_of(n: &str, e: &Entry) -> Saved {
     Saved { queue, entry: v.current_entry_id, position_ms: v.position_ms, playing: v.playing, heard_at, owner, shared: e.shared, kept, following, follow_spans }
 }
 
-/// Autoplay's within of Cratarr's own artist kept by a name alone (0.17's), and the song its queue plays where it does: what 0.18's
-/// step resolves (UPG.7).
-fn within_017<'q>(queue: &'q mut Queue, entry: Option<&str>) -> Option<(&'q mut Option<String>, String, Option<String>)> {
-    let playing = entry.and_then(|x| queue.at(x)).and_then(|i| queue.tracks.get(i)).map(|t| t.id.clone());
-    match queue.autoplay.as_mut()?.within.as_mut()? {
-        Within::Artist { source, name, id, .. } if id.is_none() && source == cratarr_base::source::cratarr::KIND.id => Some((id, name.clone(), playing)),
-        _ => None,
-    }
-}
-
 impl PlayOn {
-    /// 0.18's step, the queues' part (UPG.7, T-DC3-22): each queue's Autoplay within Cratarr's own artist kept by a name alone, a
-    /// player's and those it left behind, given the artist `resolve` names for that name and the song its queue plays (none: left by
-    /// name); `queues.json` written whole at once, the old kept once beside it as `queues.json.017`, then `after` heard. Each one
-    /// resolved: (player, name, artist). What else a queue holds stays as it was.
-    pub fn step_018_within(&self, resolve: &dyn Fn(&str, Option<&str>) -> Option<String>, after: &dyn Fn() -> Result<()>) -> Result<Vec<(String, String, String)>> {
-        let mut resolved = Vec::new();
-        let body = {
-            let mut entries = self.entries();
-            for (player, e) in entries.iter_mut() {
-                let entry = e.report.entry.clone();
-                let mut queues: Vec<(&mut Queue, Option<String>)> = vec![(&mut e.queue, entry)];
-                queues.extend(e.kept.iter_mut().map(|k| (&mut k.queue, k.entry.clone())));
-                for (queue, entry) in queues {
-                    let Some((id, name, playing)) = within_017(queue, entry.as_deref()) else { continue };
-                    if let Some(artist) = resolve(&name, playing.as_deref()) {
-                        *id = Some(artist.clone());
-                        resolved.push((player.clone(), name, artist));
-                    }
-                }
-            }
-            let saved: std::collections::BTreeMap<String, Saved> = entries.iter().map(|(n, e)| (n.clone(), saved_of(n, e))).collect();
-            serde_json::to_string(&saved)?
-        };
-        if let Some(file) = &self.queues_file {
-            let old = file.with_extension("json.017");
-            if file.exists() && !old.exists() {
-                std::fs::copy(file, &old).with_context(|| format!("keeping {}", old.display()))?;
-            }
-            write_private(file, &body)?;
-        }
-        after()?;
-        if !resolved.is_empty() {
-            self.changed();
-        }
-        Ok(resolved)
-    }
-
     /// Tests elsewhere: a player's queue as `queues.json` kept it (its JSON as given), known as a restart knows it, and in the file
     /// where there is a data folder (as a copy of an older Cratarr's data holds it).
     #[cfg(any(test, feature = "test-utils"))]
@@ -1086,10 +1045,12 @@ impl PlayOn {
         let mut entries = self.entries();
         entries.insert(player.to_string(), entry_of(s));
         // Written where its folder still is: the process's first Play On (`instance`, what Cratarr's own source reads) may be a test's
-        // gone with its folder.
+        // gone with its folder, before the look or between the look and the write (that test's world ended meanwhile).
         if let Some(file) = self.queues_file.as_ref().filter(|f| f.parent().is_some_and(std::path::Path::exists)) {
             let saved: std::collections::BTreeMap<String, Saved> = entries.iter().map(|(n, e)| (n.clone(), saved_of(n, e))).collect();
-            write_private(file, &serde_json::to_string(&saved).unwrap()).unwrap();
+            if let Err(e) = cratarr_core::fs::write_private(file, &serde_json::to_string(&saved).unwrap()) {
+                assert!(!file.parent().is_some_and(std::path::Path::exists), "{e:#}");
+            }
         }
     }
 
@@ -1100,7 +1061,7 @@ impl PlayOn {
         entries.get(player).map(|e| serde_json::to_value(saved_of(player, e)).unwrap()).unwrap_or(serde_json::Value::Null)
     }
 
-    pub fn new(lib: Arc<cratarr_base::app::library::Library>, playlists: Arc<PlaylistService>, data_dir: Option<&str>) -> Arc<Self> {
+    pub fn new(lib: Arc<cratarr_base::app::library::Library>, playlists: Arc<PlaylistService>, accounts: Option<Arc<cratarr_accounts::serve::accounts::Accounts>>, data_dir: Option<&str>) -> Arc<Self> {
         let file = data_dir.map(|d| PathBuf::from(d).join("players.json"));
         let settings = file.as_deref().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let queues_file = data_dir.map(|d| PathBuf::from(d).join("queues.json"));
@@ -1110,9 +1071,11 @@ impl PlayOn {
         let me = Arc::new(Self {
             entries: Mutex::new(entries),
             changed: broadcast::channel(16).0,
+            queues: tokio::sync::watch::channel(Default::default()).0,
             connections: AtomicU64::new(0),
             seq: AtomicU64::new(0),
             lib,
+            accounts,
             settings: Mutex::new(settings),
             file,
             queues_file,
@@ -1131,9 +1094,13 @@ impl PlayOn {
         // Cratarr's own work, begun with the players (no request's): its loop lists every account's players.
         me.clone().tell_webhooks();
         me.clone().keep_queues();
+        me.clone().tell_queues();
         me.start_kodis();
-        let _ = INSTANCE.set(me.clone());
-        cratarr_base::app::playon_base::set_players(me.clone());
+        // The process's first is both `instance` and the players Cratarr's own source reads: one choice, so two made at once (tests'
+        // worlds) never leave each a different one.
+        if INSTANCE.set(me.clone()).is_ok() {
+            cratarr_base::app::playon_base::set_players(me.clone());
+        }
         me
     }
 
@@ -1168,7 +1135,7 @@ impl PlayOn {
     }
 
     /// A Kodi's driver joins as a player (`app::kodi`), a device of the administrator who added it.
-    pub(super) fn connect_kodi(self: &Arc<Self>, name: &str, owner: Option<&str>, acting: &cratarr_core::serve::who::Acting) -> Result<Commands, ToggleError> {
+    pub(super) fn connect_kodi(self: &Arc<Self>, name: &str, owner: Option<&str>, acting: &cratarr_domain::serve::who::Acting) -> Result<Commands, ToggleError> {
         let commands = self.connect_as(name, PlayerKind::Kodi, None, None, acting)?;
         if let Some(e) = self.entries().get_mut(name) {
             e.owner = owner.map(str::to_string);
@@ -1180,7 +1147,7 @@ impl PlayOn {
     /// `page`: the page's own id (one per tab). A name held now by another page, or by the app or a Kodi, is refused:
     /// two players under one name pushed each other off every few seconds (2026-10-16, two tabs both "Chrome on
     /// Android"). The same page coming back (a reload, a new connection) takes its name back.
-    pub fn connect_browser(self: &Arc<Self>, name: &str, page: Option<&str>, acting: &cratarr_core::serve::who::Acting) -> Result<Commands, ToggleError> {
+    pub fn connect_browser(self: &Arc<Self>, name: &str, page: Option<&str>, acting: &cratarr_domain::serve::who::Acting) -> Result<Commands, ToggleError> {
         // Another page of the account's under this name, quiet longer than a heartbeat, is gone (a computer that
         // slept, a page closed without a word): this one takes its place at once (the owner, 2026-10-30: a fast
         // reconnect after waking). One still heard from keeps its name.
@@ -1195,7 +1162,7 @@ impl PlayOn {
 
     /// The app joins as a player (a name a page used before is the app's again); `conn`: the id it gave this
     /// connection (decision 0045).
-    pub fn connect_app(self: &Arc<Self>, name: &str, conn: Option<&str>, acting: &cratarr_core::serve::who::Acting) -> Result<Commands, ToggleError> {
+    pub fn connect_app(self: &Arc<Self>, name: &str, conn: Option<&str>, acting: &cratarr_domain::serve::who::Acting) -> Result<Commands, ToggleError> {
         self.connect_as(name, PlayerKind::App, None, conn, acting)
     }
 
@@ -1215,7 +1182,7 @@ impl PlayOn {
 
     /// Sync play, step 1 (decision 0037): every online player that sync plays (`PlayerKind::syncs`) asked what it plays this
     /// moment, and the answers compared at one moment of Cratarr's time.
-    pub async fn measure(&self, acting: &cratarr_core::serve::who::Acting) -> super::together::Measure {
+    pub async fn measure(&self, acting: &cratarr_domain::serve::who::Acting) -> super::together::Measure {
         let id = self.samples.open();
         let syncing = |name: &str| self.entries().get(name).is_some_and(|e| e.kind.syncs());
         let online: Vec<String> = self.list(acting).into_iter().filter(|v| v.online && syncing(&v.name)).map(|v| v.name).collect();
@@ -1224,15 +1191,15 @@ impl PlayOn {
     }
 
     /// A player's answer to a measurement.
-    pub fn sample(&self, name: &str, s: super::together::Sample, acting: &cratarr_core::serve::who::Acting) -> Result<(), ToggleError> {
+    pub fn sample(&self, name: &str, s: super::together::Sample, acting: &cratarr_domain::serve::who::Acting) -> Result<(), ToggleError> {
         valid_name(name)?;
         self.reached(name, acting)?;
         self.samples.answer(name, s);
         Ok(())
     }
 
-    /// The PlayOn of this Cratarr, once it is open. The app holds it (`App::play_on`) and the server is handed it
-    /// (`Serve::set_play_on`); this stays for the built-in Cratarr source, which plugins' rules leave without a handle,
+    /// The PlayOn of this Cratarr, once it is open. The app holds it (`App::play_on`) and the top hands it to the
+    /// routes; this stays for the built-in Cratarr source, which plugins' rules leave without a handle,
     /// and Playing, which is made before it.
     pub fn instance() -> Option<Arc<Self>> {
         INSTANCE.get().cloned()
@@ -1240,7 +1207,7 @@ impl PlayOn {
 
     /// The player Cratarr itself follows (its own source, 0032): of those online with something loaded, the one
     /// playing, else the one heard from last; else any online one. With its queue. `None` when none is online.
-    pub fn followed(&self, acting: &cratarr_core::serve::who::Acting) -> Option<PlayerView> {
+    pub fn followed(&self, acting: &cratarr_domain::serve::who::Acting) -> Option<PlayerView> {
         let (whose, first) = (self.whose(acting), self.first_owner());
         let entries = self.entries();
         let online = entries.iter().filter(|(_, e)| e.online() && whose.as_ref().map(AccountId::as_str).is_none_or(|u| belongs_to(e, u, first.as_deref())));
@@ -1253,13 +1220,13 @@ impl PlayOn {
         drop(entries);
         // Described by Cratarr, not as reported (0.9.6).
         if let Some(v) = v.as_mut() {
-            cratarr_base::app::describe::fill_view(self.lib.served().as_deref(), v);
+            crate::app::describe::fill_view(&self.lib, v);
         }
         v
     }
 
     /// A short summary of what the players do (track, playing, queue), compared to notice a change cheaply.
-    pub fn summary(&self, acting: &cratarr_core::serve::who::Acting) -> String {
+    pub fn summary(&self, acting: &cratarr_domain::serve::who::Acting) -> String {
         self.list(acting)
             .iter()
             .map(|p| format!("{}|{}|{}|{}|{}", p.name, p.online, p.index, p.playing, p.queue_version))
@@ -1269,8 +1236,8 @@ impl PlayOn {
 
     /// Cratarr's ids of a player's track, from its own library (0030); `None` parts when that does not know it.
     fn ids_of(&self, t: Option<&QueueTrack>) -> TrackIds {
-        let (Some(t), Some(served)) = (t, self.playlists.served()) else { return TrackIds::default() };
-        let library = &served.library;
+        let (Some(t), Some(library)) = (t, self.playlists.library()) else { return TrackIds::default() };
+        let library = &library;
         let Some(track) = self.lib.catalogue().track_of_source(&t.source, &t.id) else { return TrackIds::default() };
         match library.song_ids(track) {
             Ok(Some(ids)) => TrackIds { track_id: Some(ids.song_id), album_id: Some(ids.album_id), album_artist: Some(ids.album_artist) },
@@ -1370,14 +1337,14 @@ impl PlayOn {
         for n in gone {
             tracing::info!(target: "playon", player = n.as_str(), reason = "gone quiet", "out of its group");
             // The watch's own round: Cratarr's own work.
-            let _ = self.leave(&n, &cratarr_core::serve::who::Acting::Cratarr).await;
+            let _ = self.leave(&n, &cratarr_domain::serve::who::Acting::Cratarr).await;
         }
         // Following ends once the player followed, or the follower, has been gone a while (decision 0079).
         self.drop_lost_follows();
         self.requests.prune();
     }
 
-    fn entries(&self) -> std::sync::MutexGuard<'_, HashMap<String, Entry>> {
+    pub fn entries(&self) -> std::sync::MutexGuard<'_, HashMap<String, Entry>> {
         self.entries.lock().unwrap_or_else(|p| p.into_inner())
     }
 
@@ -1387,6 +1354,42 @@ impl PlayOn {
     }
 
     /// Saves the queues after changes (those close together as one), in the background.
+    /// Tells the queues and owners (`queues`) now and on every change, the players read as Cratarr's own work reads them, every
+    /// account's; the watch woken only where they differ from the last told.
+    fn tell_queues(self: Arc<Self>) {
+        let mut changes = self.changed.subscribe();
+        let me = Arc::downgrade(&self);
+        self.tell_queues_now();
+        drop(self);
+        cratarr_core::run::spawn(async move {
+            while !matches!(changes.recv().await, Err(broadcast::error::RecvError::Closed)) {
+                let Some(me) = me.upgrade() else { return };
+                me.tell_queues_now();
+            }
+        });
+    }
+
+    fn tell_queues_now(&self) {
+        use cratarr_base::app::playon_base::{QueueAhead, Queues};
+        let acting = cratarr_domain::serve::who::Acting::Cratarr;
+        let owners = self.entries().iter().filter_map(|(n, e)| Some((n.clone(), e.owner.clone()?))).collect();
+        let playing = self
+            .list(&acting)
+            .into_iter()
+            .filter(|p| p.playing || p.state == "paused")
+            .filter_map(|p| Some((self.owner_of(&p.name), self.get(&p.name, &acting)?)))
+            .map(|(owner, v)| QueueAhead { owner, index: v.index, tracks: v.queue.unwrap_or_default().into_iter().map(|t| (t.source, t.id)).collect() })
+            .collect();
+        let now = Queues { owners, first_owner: self.first_owner(), playing };
+        self.queues.send_if_modified(|q| {
+            if *q == now {
+                return false;
+            }
+            *q = now;
+            true
+        });
+    }
+
     fn keep_queues(self: Arc<Self>) {
         let Some(file) = self.queues_file.clone() else { return };
         let me = Arc::downgrade(&self);
@@ -1406,7 +1409,7 @@ impl PlayOn {
                     continue;
                 }
                 let (f, b) = (file.clone(), body.clone());
-                match cratarr_core::run::spawn_blocking(move || write_private(&f, &b)).await {
+                match cratarr_core::run::spawn_blocking(move || cratarr_core::fs::write_private(&f, &b)).await {
                     Ok(Ok(())) => last = body,
                     Ok(Err(e)) => {
                         let error = format!("{e:#}");
@@ -1426,13 +1429,19 @@ impl PlayOn {
         self.changed.subscribe()
     }
 
+    /// The queues of the players playing or paused and each player's owner, told on every change (OWN-1 base tier, a notice): what
+    /// the look ahead and carry-on read, handed them at the top.
+    pub fn queues(&self) -> tokio::sync::watch::Receiver<cratarr_base::app::playon_base::Queues> {
+        self.queues.subscribe()
+    }
+
     /// Every player of the running request's account (`whose`) Cratarr has heard of since it started, by name.
-    pub fn list(&self, acting: &cratarr_core::serve::who::Acting) -> Vec<PlayerView> {
+    pub fn list(&self, acting: &cratarr_domain::serve::who::Acting) -> Vec<PlayerView> {
         self.list_for(self.whose(acting).as_ref().map(AccountId::as_str), acting)
     }
 
     /// `user`'s players and those shared with everyone (`None`: every one).
-    pub fn list_for(&self, user: Option<&str>, acting: &cratarr_core::serve::who::Acting) -> Vec<PlayerView> {
+    pub fn list_for(&self, user: Option<&str>, acting: &cratarr_domain::serve::who::Acting) -> Vec<PlayerView> {
         self.expire_generic();
         let first = self.first_owner();
         let entries = self.entries();
@@ -1451,7 +1460,7 @@ impl PlayOn {
             if v.mine {
                 v.queue_requests = self.requests.pending_for(&v.name);
             }
-            cratarr_base::app::describe::fill_view(self.lib.served().as_deref(), v);
+            crate::app::describe::fill_view(&self.lib, v);
         }
         out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
         out
@@ -1459,7 +1468,7 @@ impl PlayOn {
 
     /// Whether the running request reaches player `name` (`whose`): its own, or one shared with everyone (0.9.8) from
     /// the home network; else it is as if there were none. What Play On does on it, it may do.
-    pub fn reached(&self, name: &str, acting: &cratarr_core::serve::who::Acting) -> Result<(), ToggleError> {
+    pub fn reached(&self, name: &str, acting: &cratarr_domain::serve::who::Acting) -> Result<(), ToggleError> {
         let Some(user) = self.whose(acting) else { return Ok(()) };
         let first = self.first_owner();
         match self.entries().get(name).map(|e| reach(e, user.as_str(), first.as_deref(), away(acting))) {
@@ -1473,26 +1482,21 @@ impl PlayOn {
     /// "Sync play admits only its own players"): `name` plays in that group, and the request reaches it. What a player's
     /// secret is on the sync port, here over HTTP. A signed link reaches every player (`whose`), so a Kodi's goes by its
     /// group alone.
-    pub fn hears(&self, leader: &str, name: &str, acting: &cratarr_core::serve::who::Acting) -> bool {
+    pub fn hears(&self, leader: &str, name: &str, acting: &cratarr_domain::serve::who::Acting) -> bool {
         self.heard_by(self.whose(acting).as_ref().map(AccountId::as_str), away(acting), leader, name)
     }
 
-    fn heard_by(&self, user: Option<&str>, away: bool, leader: &str, name: &str) -> bool {
+    pub fn heard_by(&self, user: Option<&str>, away: bool, leader: &str, name: &str) -> bool {
         let first = self.first_owner();
         self.entries().get(name).is_some_and(|e| e.leader.as_deref() == Some(leader) && user.is_none_or(|u| reach(e, u, first.as_deref(), away).is_ok()))
-    }
-
-    /// Cratarr's server, its library's (none where a test's Play On has none): what signs the addresses a Kodi is handed.
-    pub(crate) fn served(&self) -> Option<std::sync::Arc<cratarr_served::serve::Serve>> {
-        self.lib.served()
     }
 
     /// Whether player `name` is the running request's own, or the request an administrator's: its settings, its log
     /// and its sharing are theirs only. A shared one of another's is refused as one not theirs (it is seen, so it says
     /// so); one not seen at all, as if there were none.
-    pub fn owned(&self, name: &str, acting: &cratarr_core::serve::who::Acting) -> Result<(), ToggleError> {
+    pub fn owned(&self, name: &str, acting: &cratarr_domain::serve::who::Acting) -> Result<(), ToggleError> {
         let Some(user) = self.whose(acting) else { return Ok(()) };
-        if cratarr_served::serve::access::administering(self.lib.served().as_deref(), acting) {
+        if cratarr_accounts::serve::access::administering(self.accounts.as_deref(), acting) {
             return Ok(());
         }
         let first = self.first_owner();
@@ -1505,7 +1509,7 @@ impl PlayOn {
     }
 
     /// Shares player `name` with everyone on this Cratarr, or stops (0.9.8): its owner's, or an administrator's, to do.
-    pub fn set_shared(&self, name: &str, shared: bool, acting: &cratarr_core::serve::who::Acting) -> Result<bool, ToggleError> {
+    pub fn set_shared(&self, name: &str, shared: bool, acting: &cratarr_domain::serve::who::Acting) -> Result<bool, ToggleError> {
         valid_name(name)?;
         self.owned(name, acting)?;
         {
@@ -1553,7 +1557,7 @@ impl PlayOn {
     /// One player, with its queue.
     /// `name`'s queues left behind, newest first, each with its tracks (source, id): Home's Jump back in, which shows
     /// one that is an album's tracks as that album (the owner, 2026-10-24).
-    pub fn left_queues(&self, name: &str, acting: &cratarr_core::serve::who::Acting) -> Vec<(QueueItem, Vec<(String, String)>)> {
+    pub fn left_queues(&self, name: &str, acting: &cratarr_domain::serve::who::Acting) -> Vec<(QueueItem, Vec<(String, String)>)> {
         if self.reached(name, acting).is_err() {
             return Vec::new();
         }
@@ -1570,12 +1574,12 @@ impl PlayOn {
             .collect()
     }
 
-    pub fn get(&self, name: &str, acting: &cratarr_core::serve::who::Acting) -> Option<PlayerView> {
+    pub fn get(&self, name: &str, acting: &cratarr_domain::serve::who::Acting) -> Option<PlayerView> {
         self.reached(name, acting).ok()?;
         let entries = self.entries();
         let mut v = whose_view(view_in(&entries, name, true, self.first_owner())?, &entries, entries.get(name)?, self.whose(acting).as_ref().map(AccountId::as_str), self.first_owner().as_deref(), away(acting));
         drop(entries);
-        cratarr_base::app::describe::fill_view(self.lib.served().as_deref(), &mut v);
+        crate::app::describe::fill_view(&self.lib, &mut v);
         if v.mine {
             v.queue_requests = self.requests.pending_for(name);
         }
@@ -1584,14 +1588,8 @@ impl PlayOn {
 
     /// An app's player, without a connection id (the tests').
     #[cfg(any(test, feature = "test-utils"))]
-    pub fn connect(self: &Arc<Self>, name: &str, acting: &cratarr_core::serve::who::Acting) -> Result<Commands, ToggleError> {
+    pub fn connect(self: &Arc<Self>, name: &str, acting: &cratarr_domain::serve::who::Acting) -> Result<Commands, ToggleError> {
         self.connect_as(name, PlayerKind::App, None, None, acting)
-    }
-
-    /// Play On over an empty library, with no files kept (other modules' tests).
-    #[cfg(any(test, feature = "test-utils"))]
-    pub async fn for_tests() -> Arc<Self> {
-        testing::play_on().await
     }
 
     /// Player `name` made `owner`'s device (the tests').
@@ -1610,7 +1608,7 @@ impl PlayOn {
 
     /// A player connects: the commands for it come out of the returned stream, which closes the connection when it
     /// is dropped (the player went away). A second connection under the same name replaces the first.
-    fn connect_as(self: &Arc<Self>, name: &str, kind: PlayerKind, page: Option<&str>, conn: Option<&str>, acting: &cratarr_core::serve::who::Acting) -> Result<Commands, ToggleError> {
+    fn connect_as(self: &Arc<Self>, name: &str, kind: PlayerKind, page: Option<&str>, conn: Option<&str>, acting: &cratarr_domain::serve::who::Acting) -> Result<Commands, ToggleError> {
         valid_name(name)?;
         let (tx, rx) = mpsc::channel(16);
         let id = self.connections.fetch_add(1, Ordering::Relaxed);
@@ -1683,7 +1681,7 @@ impl PlayOn {
     /// 2026-10-30): a new track's ids (the catalogue's and the library's SQLite) and its listening start (the accounts'
     /// data) wait on locks a slow disk can hold for seconds, and on one of the server's few async threads that held up
     /// every answer. Whole, so its steps and its holds of the players' lock stay as they are.
-    pub async fn report_off(self: &Arc<Self>, name: String, report: Report, acting: &cratarr_core::serve::who::Acting) -> Result<(), ToggleError> {
+    pub async fn report_off(self: &Arc<Self>, name: String, report: Report, acting: &cratarr_domain::serve::who::Acting) -> Result<(), ToggleError> {
         let (me, span, acting) = (Arc::clone(self), tracing::Span::current(), acting.clone());
         cratarr_core::run::spawn_blocking(move || span.in_scope(|| me.report(&name, report, &acting)))
             .await
@@ -1691,7 +1689,7 @@ impl PlayOn {
     }
 
     /// What a player says it plays. Blocking (its SQLite): from a request, [`PlayOn::report_off`].
-    pub fn report(self: &Arc<Self>, name: &str, report: Report, acting: &cratarr_core::serve::who::Acting) -> Result<(), ToggleError> {
+    pub fn report(self: &Arc<Self>, name: &str, report: Report, acting: &cratarr_domain::serve::who::Acting) -> Result<(), ToggleError> {
         valid_name(name)?;
         let mut entries = self.entries();
         let e = claim(&mut entries, name, self.whose(acting).as_ref().map(AccountId::as_str), self.first_owner())?;
@@ -1876,9 +1874,9 @@ impl PlayOn {
         // A track begun (decision 0068): told once per change of song on this player, Cratarr's own songs only.
         if after.playing
             && let (Some(user), Some(t)) = (self.whose(acting), after.track.as_ref())
-            && t.source == cratarr_base::source::cratarr::KIND.id
+            && t.source == cratarr_core::source::cratarr::KIND.id
         {
-            cratarr_listening::app::listening::started(self.lib.served().as_deref(), user.as_str(), name, &t.id);
+            cratarr_listening::app::listening::started(Some(self.lib.playlists_db()), user.as_str(), name, &t.id);
         }
         // A position that moves on as counted is no news; a jump (a seek) is, and so is each step of Tape rewind's way
         // back (0.9.10), which is not counted on.
@@ -1901,16 +1899,16 @@ impl PlayOn {
     }
 
     /// Asks player `name` to do something.
-    pub async fn command(&self, name: &str, command: Command, acting: &cratarr_core::serve::who::Acting) -> Result<(), ToggleError> {
+    pub async fn command(&self, name: &str, command: Command, acting: &cratarr_domain::serve::who::Acting) -> Result<(), ToggleError> {
         self.answer(name, command, acting).await.map(drop)
     }
 
     /// As [`PlayOn::command`], answered with the command that undoes it: a `restore` for a shuffle or a clear that changed
     /// what was to come (the order before, by entry), else none.
-    pub async fn answer(&self, name: &str, command: Command, acting: &cratarr_core::serve::who::Acting) -> Result<Option<Command>, ToggleError> {
+    pub async fn answer(&self, name: &str, command: Command, acting: &cratarr_domain::serve::who::Acting) -> Result<Option<Command>, ToggleError> {
         // A player's command is a person's, answered while they wait: a Bandcamp album played or named asks as a listed page
         // (OS2, tests/outside_gate.rs).
-        let by = cratarr_outside::app::outside::By::listed_page(&self.playlists.served().map_or_else(cratarr_outside::app::outside::Outside::new, |s| s.outside()));
+        let by = cratarr_outside::app::outside::By::listed_page(&self.playlists.outside().map_or_else(cratarr_outside::app::outside::Outside::new, |outside| outside.clone()));
         // A player that follows another (decision 0079): its queue is the leader's, its pause and resume its own.
         let Some(command) = self.along(name, command, acting)? else { return Ok(None) };
         // A new queue (not one taken up again, not a radio): Autoplay armed as its account says (0.9.5).
@@ -1925,15 +1923,15 @@ impl PlayOn {
     /// Autoplay armed for a new queue (0.9.5, the owner): off, and the account's `settings.autoplay` arming it (`arm`
     /// absent: armed; an old `autoplay: null`: not), it is turned on with the account's default mode and albums. Never
     /// turned off; a queue moved or taken up again keeps its own.
-    async fn arm(&self, name: &str, acting: &cratarr_core::serve::who::Acting) {
+    async fn arm(&self, name: &str, acting: &cratarr_domain::serve::who::Acting) {
         let leader = self.leader_of(name).unwrap_or_else(|| name.to_string());
         if !self.entries().get(&leader).is_some_and(|e| e.queue.autoplay.is_none()) {
             return;
         }
         let Some(user) = self.account_of(&leader) else { return };
-        let Some(served) = self.playlists.served() else { return };
+        let Some(user_data) = self.playlists.userdata() else { return };
         // ST1.5: the account's settings read off the async workers.
-        let (userdata, of) = (served.userdata.clone(), AccountId::from_raw(user.clone()) /* I2: playing next */);
+        let (userdata, of) = (user_data.clone(), AccountId::from_raw(user.clone()) /* I2: playing next */);
         let Ok(Ok((_, settings))) = cratarr_core::run::spawn_blocking(move || userdata.settings_of(&of)).await else { return };
         let Some((mode, albums)) = armed(&settings) else { return };
         let auto = Command::Autoplay { mode: AutoplayMode::of(Some(mode)), albums: Some(albums), restart: None, seed: None, within: None };
@@ -1942,7 +1940,7 @@ impl PlayOn {
         }
     }
 
-    async fn answer_now(&self, name: &str, command: Command, acting: &cratarr_core::serve::who::Acting, by: cratarr_outside::app::outside::By) -> Result<Option<Command>, ToggleError> {
+    async fn answer_now(&self, name: &str, command: Command, acting: &cratarr_domain::serve::who::Acting, by: cratarr_outside::app::outside::By) -> Result<Option<Command>, ToggleError> {
         // One's own players only, and only with one's own (decision 0051).
         self.reached(name, acting)?;
         if let Command::Join { to } | Command::Handover { to } = &command {
@@ -2085,7 +2083,7 @@ impl PlayOn {
             Command::Announce { url, id } => {
                 // Administrators and Home Assistant's key only (O2): any other account at home could have a shared player say
                 // anything aloud, or open any address the player reaches.
-                if !may_announce(self.lib.served().as_deref(), acting) {
+                if !may_announce(self.accounts.as_deref(), acting) {
                     return Err(ToggleError::Forbidden("Announcing is for administrators and Home Assistant.".into()));
                 }
                 if !reqwest::Url::parse(url.trim()).is_ok_and(|u| matches!(u.scheme(), "http" | "https")) {
@@ -2211,7 +2209,7 @@ impl PlayOn {
     /// `also`, a group's that played it too), the queue requests waiting on it, its shared visuals, and whom `from`
     /// followed itself. Its stop names `to`, and so does its view a while (`moved_to`): every screen showing it
     /// switches there.
-    async fn handover(&self, from: &str, to: &str, also: &[String], acting: &cratarr_core::serve::who::Acting) -> Result<(), ToggleError> {
+    async fn handover(&self, from: &str, to: &str, also: &[String], acting: &cratarr_domain::serve::who::Acting) -> Result<(), ToggleError> {
         tracing::info!(target: "playon", player = from, to, "handover");
         if self.entries().get(from).is_some_and(|e| e.device.is_some()) {
             return Err(ToggleError::Refused(OWN_MUSIC.into()));
@@ -2303,7 +2301,7 @@ impl PlayOn {
     /// amended), Radio with its choice and count, favourites in or out, and Autoplay with its seed and bound (decision
     /// 0036, amended). Autoplay last (on turns repeat all off, and both came so). Its queue keeps what it was started
     /// from, and a name the owner gave it.
-    async fn settle(&self, to: &str, queue: &Queue, acting: &cratarr_core::serve::who::Acting) {
+    async fn settle(&self, to: &str, queue: &Queue, acting: &cratarr_domain::serve::who::Acting) {
         let _ = Box::pin(self.command(to, Command::Repeat { mode: queue.repeat }, acting)).await;
         let radio = Command::Radio {
             on: queue.radio,
@@ -2337,10 +2335,10 @@ impl PlayOn {
     /// The tracks a play or an add names, and the one that plays first: a playlist's, the favourites or the library,
     /// chosen as every play is (app::play: at most 500, or the limit asked; the library's always drawn at random, 100
     /// unless told), or an album's, whole in its order. None when it names none (it brings its tracks).
-    async fn picked(&self, name: &str, from: &PlayFrom, how: How, start: Option<super::play::Start>, acting: &cratarr_core::serve::who::Acting, by: cratarr_outside::app::outside::By) -> Result<Option<(Vec<QueueTrack>, usize)>, ToggleError> {
+    async fn picked(&self, name: &str, from: &PlayFrom, how: How, start: Option<super::play::Start>, acting: &cratarr_domain::serve::who::Acting, by: cratarr_outside::app::outside::By) -> Result<Option<(Vec<QueueTrack>, usize)>, ToggleError> {
         use super::play::Collection;
         let (what, how, most) = match () {
-            _ if from.album.is_some() => return Ok(own_album(self.playlists.served(), from, by).await?.map(|t| picked_from(t, how, start, from.limit.unwrap_or(QUEUE_MOST)))),
+            _ if from.album.is_some() => return Ok(own_album(self.playlists.library(), self.playlists.catalogue(), from, by).await?.map(|t| picked_from(t, how, start, from.limit.unwrap_or(QUEUE_MOST)))),
             _ if from.playlist.is_some() => (Collection::Playlist { id: self.playlist_named(from.playlist.as_deref().unwrap_or_default(), acting).await? }, how, from.limit),
             _ if from.favourites => (Collection::Favourites, how, from.limit),
             _ if from.library => (Collection::Library, How::Shuffle, Some(from.limit.unwrap_or(LIBRARY_PICK))),
@@ -2360,12 +2358,12 @@ impl PlayOn {
     /// Start radio (decision 0036, amended), as the page's "Start radio" does it: Autoplay on, seeded from what the play
     /// names (a playlist, an album, the favourites, tracks) or else from the track that plays, in the player's own
     /// Autoplay mode (Similar at first); its first tracks play as a queue named "Radio: …".
-    async fn start_radio(&self, name: &str, from: PlayFrom, tracks: Option<Vec<QueueTrack>>, acting: &cratarr_core::serve::who::Acting, by: cratarr_outside::app::outside::By) -> Result<(), ToggleError> {
+    async fn start_radio(&self, name: &str, from: PlayFrom, tracks: Option<Vec<QueueTrack>>, acting: &cratarr_domain::serve::who::Acting, by: cratarr_outside::app::outside::By) -> Result<(), ToggleError> {
         let seeds = match self.picked(name, &from, How::Play, None, acting, by.clone()).await?.map(|(t, _)| t).or(tracks) {
             Some(t) => t,
             None => self.get(name, acting).and_then(|v| v.track).into_iter().collect(),
         };
-        let own = cratarr_base::source::cratarr::KIND.id;
+        let own = cratarr_core::source::cratarr::KIND.id;
         let seed: Vec<String> = seeds.iter().filter(|t| t.source == own).map(|t| t.id.clone()).collect();
         if seed.is_empty() {
             return Err(ToggleError::Refused("Nothing to start a radio from: play something of the library, or name a playlist or an album.".into()));
@@ -2387,7 +2385,7 @@ impl PlayOn {
                 by: RadioBy::default(),
                 skip_favourites,
                 // Its account's "Similar by": a start from Home Assistant or another of Cratarr's own has no listener.
-                similar_by: self.lib.served().and_then(|s| self.account_of(name).and_then(|u| cratarr_crates::app::crates_from_radio::similar_by_of(&s, &u))),
+                similar_by: self.account_of(name).and_then(|u| cratarr_base::app::crates_from_radio::similar_by_of(self.lib.playlists_db(), &u)),
                 folders: None,
             },
             within: None,
@@ -2423,7 +2421,7 @@ impl PlayOn {
 
     /// Queue history (decision 0033, amended): the player takes up its queue `id` where it was left, playing if it
     /// played, else paused there; the one it leaves is kept as it stood.
-    async fn switch(&self, name: &str, id: &str, acting: &cratarr_core::serve::who::Acting) -> Result<(), ToggleError> {
+    async fn switch(&self, name: &str, id: &str, acting: &cratarr_domain::serve::who::Acting) -> Result<(), ToggleError> {
         let kept = {
             let entries = self.entries();
             let Some(e) = entries.get(name) else { return Err(ToggleError::Refused(format!("No player is called {name}."))) };
@@ -2454,7 +2452,7 @@ impl PlayOn {
     /// Queue history by where it was heard (decision 0033, amended 2026-10-19): the newest queue heard on an output or
     /// player `text` names, from this player's list, else from the same account's other players' lists (newest left
     /// first). Played here from where it stood.
-    async fn switch_to_played_on(&self, name: &str, text: &str, acting: &cratarr_core::serve::who::Acting) -> Result<(), ToggleError> {
+    async fn switch_to_played_on(&self, name: &str, text: &str, acting: &cratarr_domain::serve::who::Acting) -> Result<(), ToggleError> {
         let text = text.trim();
         if text.is_empty() {
             return Err(ToggleError::Refused("Played on what?".into()));
@@ -2589,7 +2587,7 @@ impl PlayOn {
 
     /// `name` plays with `to`'s group, which `to` leads when it plays in none (decision 0037). Out of any group it
     /// played in first.
-    async fn join(&self, name: &str, to: &str, acting: &cratarr_core::serve::who::Acting) -> Result<(), ToggleError> {
+    async fn join(&self, name: &str, to: &str, acting: &cratarr_domain::serve::who::Acting) -> Result<(), ToggleError> {
         if self.sync_play().is_none() {
             return Err(ToggleError::Refused("Sync play is not served here.".into()));
         }
@@ -2640,7 +2638,7 @@ impl PlayOn {
 
     /// `name` plays alone again. A leader's music goes on with the others, the longest-joined leading (a handover, as
     /// decision 0033's); the last one left plays alone.
-    async fn leave(&self, name: &str, acting: &cratarr_core::serve::who::Acting) -> Result<(), ToggleError> {
+    async fn leave(&self, name: &str, acting: &cratarr_domain::serve::who::Acting) -> Result<(), ToggleError> {
         let Some(leader) = self.leader_of(name) else { return Ok(()) };
         if let Some(e) = self.entries().get_mut(name) {
             e.leader = None;
@@ -2703,14 +2701,14 @@ impl PlayOn {
     /// artist and album from the catalogue, so the player, the pages and Home Assistant all show them; a Bandcamp
     /// preview from its album's page (decision 0071).
     async fn named(&self, mut tracks: Vec<QueueTrack>, by: cratarr_outside::app::outside::By) -> Vec<QueueTrack> {
-        let bc = cratarr_store::bandcamp_ids::SOURCE;
+        let bc = cratarr_outside::bandcamp_ids::SOURCE;
         if tracks.iter().all(|t| !t.name.is_empty()) {
             return tracks;
         }
         for t in tracks.iter_mut().filter(|t| t.source == bc && t.name.is_empty()) {
-            if let Some(d) = cratarr_base::app::describe::bandcamp(self.lib.served(), &t.id, by.clone()).await {
-                (t.name, t.artist, t.album, t.album_id) = (d.name, d.artist, d.album, d.album_id);
-                t.duration_secs = t.duration_secs.or(d.duration_secs);
+            if let Some(d) = crate::app::describe::bandcamp(self.playlists.catalogue(), self.playlists.userdata(), &t.id, by.clone()).await {
+                (t.name, t.artist, t.album, t.album_id) = (d.track.name, d.track.artist, d.track.album, d.track.album_id);
+                t.duration_secs = t.duration_secs.or(d.track.duration_secs);
             }
         }
         if tracks.iter().all(|t| !t.name.is_empty() || t.source == bc) {
@@ -2742,7 +2740,7 @@ impl PlayOn {
     /// The playlist a name means, as its id, which Play On then asks for (X6: ids are `pl-<hex>` since 0.16, and Home Assistant
     /// plays playlists by their spoken names): among the asking account's own playlists and those others share (`reach`'s), as
     /// `named_in` finds it ("Restaurant de Lift" for "Restaurant De Lift").
-    pub async fn playlist_named(&self, playlist: &str, acting: &cratarr_core::serve::who::Acting) -> Result<String, ToggleError> {
+    pub async fn playlist_named(&self, playlist: &str, acting: &cratarr_domain::serve::who::Acting) -> Result<String, ToggleError> {
         let list: Vec<(String, String, bool)> = self.playlists.view(None, acting).await?.into_iter().map(|p| (p.id, p.name, p.mine)).collect();
         named_in(&list, playlist).ok_or(ToggleError::UnknownPlaylist)
     }
@@ -2751,7 +2749,7 @@ impl PlayOn {
         self.settings.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
-    pub async fn save_settings(self: &Arc<Self>, draft: PlayOnSettings, acting: &cratarr_core::serve::who::Acting) -> Result<PlayOnSettingsView, ToggleError> {
+    pub async fn save_settings(self: &Arc<Self>, draft: PlayOnSettings, acting: &cratarr_domain::serve::who::Acting) -> Result<PlayOnSettingsView, ToggleError> {
         let Some(file) = self.file.clone() else { return Err(ToggleError::SettingsReadOnly) };
         let mut webhooks = Vec::new();
         for w in draft.webhooks.iter().map(|w| w.trim()).filter(|w| !w.is_empty()) {
@@ -2784,7 +2782,7 @@ impl PlayOn {
         }
         let saved = PlayOnSettings { webhooks, delays: before.delays, grouped: before.grouped, kodi };
         let body = serde_json::to_string_pretty(&saved).map_err(anyhow::Error::from)?;
-        cratarr_core::run::spawn_blocking(move || write_private(&file, &body)).await.map_err(|e| anyhow::anyhow!("{e}"))??;
+        cratarr_core::run::spawn_blocking(move || cratarr_core::fs::write_private(&file, &body)).await.map_err(|e| anyhow::anyhow!("{e}"))??;
         *self.settings.lock().unwrap_or_else(|p| p.into_inner()) = saved;
         self.start_kodis();
         self.changed();
@@ -2844,7 +2842,7 @@ impl PlayOn {
         };
         let (Some(saved), Some(file)) = (saved, self.file.clone()) else { return };
         let Ok(body) = serde_json::to_string_pretty(&saved) else { return };
-        if let Err(e) = cratarr_core::run::spawn_blocking(move || write_private(&file, &body)).await.map_err(anyhow::Error::from).and_then(|r| r) {
+        if let Err(e) = cratarr_core::run::spawn_blocking(move || cratarr_core::fs::write_private(&file, &body)).await.map_err(anyhow::Error::from).and_then(|r| r) {
             tracing::warn!(target: "playon", "the grouped players were not kept: {e:#}");
         }
     }
@@ -2856,7 +2854,7 @@ impl PlayOn {
 
     /// Sets a player's speaker delay (0 to [`MAX_DELAY_MS`]); heard at once in a group. Saved in `players.json` when
     /// there is one.
-    pub async fn set_delay(&self, name: &str, ms: u16, acting: &cratarr_core::serve::who::Acting) -> Result<u16, ToggleError> {
+    pub async fn set_delay(&self, name: &str, ms: u16, acting: &cratarr_domain::serve::who::Acting) -> Result<u16, ToggleError> {
         valid_name(name)?;
         self.owned(name, acting)?;
         // A Kodi's delay is its own buffering too: up to the group's whole buffer.
@@ -2873,7 +2871,7 @@ impl PlayOn {
         };
         if let Some(file) = self.file.clone() {
             let body = serde_json::to_string_pretty(&saved).map_err(anyhow::Error::from)?;
-            cratarr_core::run::spawn_blocking(move || write_private(&file, &body)).await.map_err(|e| anyhow::anyhow!("{e}"))??;
+            cratarr_core::run::spawn_blocking(move || cratarr_core::fs::write_private(&file, &body)).await.map_err(|e| anyhow::anyhow!("{e}"))??;
         }
         self.changed();
         Ok(ms)
@@ -2886,7 +2884,7 @@ impl PlayOn {
         drop(self);
         cratarr_core::run::spawn(async move {
             // Never a redirect (O1).
-            let http = cratarr_store::app::reach::lan_client().timeout(WEBHOOK_TIMEOUT).build().expect("a plain client builds");
+            let http = cratarr_core::app::reach::lan_client().timeout(WEBHOOK_TIMEOUT).build().expect("a plain client builds");
             // Each webhook's failures in a row, so the log shows when a bad spell began, why, and when it ended.
             let mut failing: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
             loop {
@@ -2899,8 +2897,8 @@ impl PlayOn {
                 let Some(me) = me.upgrade() else { return };
                 // Home Assistant's: its key acts for the first administrator, whose players these are (decision 0051);
                 // every one while signing in is off.
-                let reach = me.playlists.served().filter(|s| s.sign_in_required()).and_then(|s| s.users.owner());
-                let (hooks, players) = (me.settings().webhooks, me.list_for(reach.as_deref(), &cratarr_core::serve::who::Acting::Cratarr));
+                let reach = me.playlists.accounts().filter(|accounts| accounts.sign_in_required()).and_then(|accounts| accounts.users.owner());
+                let (hooks, players) = (me.settings().webhooks, me.list_for(reach.as_deref(), &cratarr_domain::serve::who::Acting::Cratarr));
                 let seq = me.seq.fetch_add(1, Ordering::Relaxed) + 1;
                 drop(me);
                 if hooks.is_empty() {
@@ -2970,9 +2968,7 @@ impl crate::snapcast::Groups for PlayOn {
 
 /// A player's sync play secret: 16 random bytes, as hex.
 fn new_secret() -> String {
-    let mut b = [0u8; 16];
-    getrandom::fill(&mut b).expect("the operating system's random source");
-    b.iter().map(|x| format!("{x:02x}")).collect()
+    cratarr_core::random::random_hex(16)
 }
 
 /// Equal, in a time that does not tell how much of it is.
@@ -2985,7 +2981,7 @@ const DUCKED: f32 = 0.25;
 
 /// The commands for one connected player; dropping it (the connection closed) marks the player offline.
 pub struct Commands {
-    rx: mpsc::Receiver<String>,
+    pub rx: mpsc::Receiver<String>,
     play_on: Arc<PlayOn>,
     name: String,
     id: u64,
@@ -3057,7 +3053,7 @@ impl QueueTracks for cratarr_outside::bandcamp::Album {
             .iter()
             .filter(|t| t.plays())
             .map(|t| QueueTrack {
-                source: cratarr_store::bandcamp_ids::SOURCE.into(),
+                source: cratarr_outside::bandcamp_ids::SOURCE.into(),
                 id: cratarr_outside::bandcamp::track_id(&self.url, t.n),
                 name: t.title.clone(),
                 artist: Some(t.artist.clone().unwrap_or_else(|| self.artist.clone())),
@@ -3073,68 +3069,27 @@ impl QueueTracks for cratarr_outside::bandcamp::Album {
 
 /// An album of Cratarr's own library (decision 0032) for `play` and `add`, in its order, or a Bandcamp album by its id
 /// (`track_id(page, 0)`, decision 0071) as its previews. `None` when none is asked for.
-async fn own_album(served: Option<Arc<cratarr_served::serve::Serve>>, from: &PlayFrom, by: cratarr_outside::app::outside::By) -> Result<Option<Vec<QueueTrack>>, ToggleError> {
+async fn own_album(library: Option<Arc<cratarr_index::serve::library::Library>>, catalogue: Option<Arc<cratarr_store::catalogue::Catalogue>>, from: &PlayFrom, by: cratarr_outside::app::outside::By) -> Result<Option<Vec<QueueTrack>>, ToggleError> {
     let Some(album) = from.album.clone() else { return Ok(None) };
-    if cratarr_store::bandcamp_ids::is_preview(&album) {
-        let (page, _) = cratarr_store::bandcamp_ids::read_id(&album).ok_or_else(|| ToggleError::Refused("That is not an album on Bandcamp.".into()))?;
+    if cratarr_outside::bandcamp_ids::is_preview(&album) {
+        let (page, _) = cratarr_outside::bandcamp_ids::read_id(&album).ok_or_else(|| ToggleError::Refused("That is not an album on Bandcamp.".into()))?;
         let a = cratarr_outside::bandcamp::Bandcamp::get().album(&page, by).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
         return Ok(Some(a.queue_tracks()));
     }
-    let Some(served) = served else { return Err(ToggleError::Refused("Cratarr's own library is not open.".into())) };
-    let reading = served.clone();
-    let songs = cratarr_core::run::spawn_blocking(move || -> Result<Vec<cratarr_store::serve::api::Song>> {
-        Ok(reading.library.album(&album)?.and_then(|a| a.song).unwrap_or_default())
+    let Some((library, catalogue)) = library.zip(catalogue) else { return Err(ToggleError::Refused("Cratarr's own library is not open.".into())) };
+    let library2 = library.clone();
+    let songs = cratarr_core::run::spawn_blocking(move || -> Result<Vec<cratarr_index::serve::api::Song>> {
+        Ok(library2.album(&album)?.and_then(|a| a.song).unwrap_or_default())
     })
     .await
     .map_err(|e| anyhow::anyhow!("{e}"))??;
-    Ok(Some(songs.into_iter().map(|s| super::play::own_track(Some(&served), s)).collect()))
-}
-
-/// Written whole (a temporary file, then renamed), readable by the owner only: webhook addresses can carry secrets.
-fn write_private(path: &std::path::Path, body: &str) -> Result<()> {
-    use std::io::Write;
-    let tmp = path.with_extension("json.tmp");
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let mut f = opts.open(&tmp).with_context(|| format!("cannot write {}", tmp.display()))?;
-    f.write_all(body.as_bytes())?;
-    f.sync_all()?;
-    drop(f);
-    std::fs::rename(&tmp, path).with_context(|| format!("cannot replace {}", path.display()))
-}
-
-/// Test helpers, for this module's tests and those of the crates above (`PlayOn::for_tests`, SPLIT-PLAN 3.2).
-#[cfg(any(test, feature = "test-utils"))]
-pub mod testing {
-    use super::*;
-
-    /// Play On over an empty library, with no files kept.
-    pub async fn play_on() -> Arc<PlayOn> {
-        static N: AtomicU64 = AtomicU64::new(0);
-        let d = std::env::temp_dir().join(format!("cratarr-playon-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
-        std::fs::create_dir_all(d.join(cratarr_store::playlists::PLAYLIST_DIR)).unwrap();
-        // Cratarr's own server, as `App::new` and `main` wire it (G3: who administers and whose players are its word): no account, so
-        // signing in is off; its user data the library's, the library's catalogue attached to it both ways.
-        let served = cratarr_served::serve::Serve::open(None, cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
-        let lib = cratarr_base::app::library::Library::new(None, Some(d.to_string_lossy().into_owned()), Vec::new(), Default::default(), None, served.userdata.clone(), None, Some(&served)).await.unwrap();
-        served.attach_catalogue(lib.catalogue());
-        let journal = Arc::new(cratarr_store::journal::Journal::open(None).unwrap());
-        let state = cratarr_store::sync_state::SyncState::open(None).unwrap();
-        let sync = Arc::new(cratarr_base::app::sync::SyncService::new(lib.clone(), state, journal.clone()));
-        PlayOn::new(lib.clone(), Arc::new(PlaylistService::for_tests(lib, sync, journal, Some(served))), None)
-    }
+    Ok(Some(songs.into_iter().map(|s| super::play::own_track(Some(&library), Some(&catalogue), s)).collect()))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::testing::*;
     use super::*;
-            use cratarr_base::{app::along_base::FollowTarget, app::playon_base::AnnounceState, app::playon_base::Announcing, app::playon_base::Command, app::playon_base::Landing, app::playon_base::LinkView, app::playon_base::MovedTo, app::playon_base::Output, app::playon_base::PlayFrom, app::playon_base::QueueTrack, app::playon_base::ReportedLink, app::playon_base::Sleep, app::playon_base::TrackIds};
+            use cratarr_base::{app::playon_base::AnnounceState, app::playon_base::Announcing, app::playon_base::Command, app::playon_base::Landing, app::playon_base::MovedTo, app::playon_base::PlayFrom, app::playon_base::QueueTrack, app::playon_base::Sleep, app::playon_base::TrackIds};
 
     /// The audit of 0.18.8 (L1): a failing Play On webhook was logged with its whole address, webhook id and all, and kept in
     /// diagnostics. A log line names the host only, and reqwest's error goes without its address.
@@ -3189,60 +3144,6 @@ mod tests {
         assert_eq!(saved.keys().map(String::as_str).collect::<Vec<_>>(), ["player-b"], "the other player's queue comes back");
         assert_eq!(unread.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(), ["player-a"], "the one left out is named");
         assert!(saved_queues("[1, 2]").is_err(), "no map of players");
-    }
-
-    /// The fixture's store is what 0.15 left, or a move proved on it proves nothing: a player reads it.
-    #[test]
-    fn the_queues_of_0_15_are_read_as_a_player_reads_them() {
-        let saved: HashMap<String, Saved> = serde_json::from_str(include_str!("../../../../tests/fixtures/0.15/queues.json")).unwrap();
-        let player = &saved["a player"];
-        assert_eq!((player.queue.tracks.len(), player.kept.len(), player.position_ms), (2, 1, 1500));
-        assert_eq!(player.kept[0].queue.autoplay.as_ref().and_then(|a| a.within.clone()), Some(Within::Crate { id: "like:al-4Jx9dQszNKgnbo4mZtic7y@50".into(), without: Vec::new() }));
-    }
-
-    /// A queue is what plays on: each track by its id, its album for its cover, what its Autoplay stays close to and inside,
-    /// and the queues it left behind. The store goes through the mover as JSON and comes back as a server reads it.
-    #[test]
-    fn a_queue_keeps_playing_after_the_move() {
-        const OLD: &str = "al-5vcUvYmuWJAgyxLXEUmaPz";
-        let d = std::env::temp_dir().join(format!("cratarr-queue-moved-{}", std::process::id()));
-        std::fs::remove_dir_all(&d).ok();
-        std::fs::create_dir_all(&d).unwrap();
-        let track = |id: &str, entry: &str| QueueTrack { source: "cratarr".into(), id: id.into(), album_id: Some(OLD.into()), entry: entry.into(), ..QueueTrack::default() };
-        let queue = |within| Queue {
-            tracks: vec![track("tr-9", "e1"), track("tr-2", "e2")],
-            autoplay: Some(Autoplay { seed: vec!["tr-9".into()], within: Some(within), ..Autoplay::default() }),
-            ..Queue::default()
-        };
-        let source = "cratarr".to_string();
-        let saved = Saved {
-            queue: queue(Within::Album { source: source.clone(), id: OLD.into() }),
-            entry: Some("e1".into()),
-            position_ms: 5000,
-            playing: true,
-            kept: vec![
-                Kept { queue: queue(Within::Crate { id: format!("like:{OLD}@50"), without: Vec::new() }), ..Kept::default() },
-                Kept { queue: queue(Within::Tracks { source: source.clone(), ids: vec!["tr-9".into(), "tr-2".into()] }), ..Kept::default() },
-            ],
-            ..Saved::default()
-        };
-        std::fs::write(d.join("queues.json"), serde_json::to_vec(&HashMap::from([("Kitchen".to_string(), saved)])).unwrap()).unwrap();
-        let moved = cratarr_store::moved::Moved { ids: [(OLD, "al-7"), ("tr-9", "tr-4")].map(|(a, b)| (a.to_string(), b.to_string())).into(), ..Default::default() };
-        let report = moved.stores(&d).unwrap();
-        let back: HashMap<String, Saved> = serde_json::from_slice(&std::fs::read(d.join("queues.json")).unwrap()).unwrap();
-        let kitchen = &back["Kitchen"];
-        let ids = |q: &Queue| q.tracks.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
-        assert_eq!(ids(&kitchen.queue), ["tr-4", "tr-2"]);
-        assert!(kitchen.queue.tracks.iter().all(|t| t.album_id.as_deref() == Some("al-7")), "a cover found by its album");
-        assert_eq!((kitchen.entry.as_deref(), kitchen.position_ms, kitchen.playing), (Some("e1"), 5000, true), "where it stood, by its entry");
-        let autoplay = |q: &Queue| q.autoplay.clone().unwrap();
-        assert_eq!(autoplay(&kitchen.queue).seed, ["tr-4"]);
-        assert_eq!(autoplay(&kitchen.queue).within, Some(Within::Album { source: source.clone(), id: "al-7".into() }));
-        assert_eq!(ids(&kitchen.kept[0].queue), ["tr-4", "tr-2"], "a queue left behind too");
-        assert_eq!(autoplay(&kitchen.kept[0].queue).within, Some(Within::Crate { id: "like:al-7@50".into(), without: Vec::new() }));
-        assert_eq!(autoplay(&kitchen.kept[1].queue).within, Some(Within::Tracks { source, ids: vec!["tr-4".into(), "tr-2".into()] }));
-        assert_eq!(report.table_named("queues.json").unwrap().before, 1);
-        std::fs::remove_dir_all(&d).ok();
     }
 
     #[test]
@@ -3477,649 +3378,6 @@ mod tests {
         assert_eq!(named_in(&[pl("pl-1", "Chill", false), pl("pl-2", "CHILL", false)], "Chill").as_deref(), Some("pl-1"), "one alone of that very name");
     }
 
-    #[tokio::test]
-    async fn a_page_quiet_past_a_heartbeat_gives_its_name_to_the_next() {
-        let p = play_on().await;
-        let _page = p.connect_browser("Laptop", Some("tab-1"), &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        assert!(matches!(p.connect_browser("Laptop", Some("tab-2"), &cratarr_core::serve::who::Acting::Cratarr), Err(ToggleError::Refused(_))), "still heard from");
-        // The computer slept: the page before is quiet longer than its heartbeat.
-        p.entries().get_mut("Laptop").unwrap().heard = Instant::now().checked_sub(QUIET + Duration::from_secs(1)).unwrap();
-        let _woken = p.connect_browser("Laptop", Some("tab-2"), &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        assert_eq!(p.entries()["Laptop"].page.as_deref(), Some("tab-2"));
-    }
-
-    /// The commands a player was told since last asked.
-    fn told(c: &mut Commands) -> Vec<serde_json::Value> {
-        std::iter::from_fn(|| c.rx.try_recv().ok()).map(|m| serde_json::from_str(&m).unwrap()).collect()
-    }
-
-    fn said(c: &mut Commands) -> Vec<String> {
-        told(c).iter().map(|m| m["command"].as_str().unwrap().to_string()).collect()
-    }
-
-    fn group_of(c: &mut Commands) -> Vec<Option<String>> {
-        told(c).iter().filter(|m| m["command"] == "group").map(|m| m["leader"].as_str().map(str::to_string)).collect()
-    }
-
-    /// The commands a player got up to now, waiting a little for the first (a command sent from a task running beside the test).
-    async fn told_soon(c: &mut Commands) -> Vec<serde_json::Value> {
-        for _ in 0..50 {
-            let got = told(c);
-            if !got.is_empty() {
-                return got;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        Vec::new()
-    }
-
-    /// TYPED-CONTRACT-CLIENTS B-M7 (red first): a measure asks only the players that sync play (the app); a page in a browser,
-    /// which never plays in a group (decision 0033), is not asked, so the measure answers as soon as the app has, not after the wait.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_measure_asks_only_the_players_that_sync_play() {
-        let cratarr = cratarr_core::serve::who::Acting::Cratarr;
-        let p = play_on().await;
-        let (mut tablet, mut page) = (p.connect("tablet", &cratarr).unwrap(), p.connect_browser("Laptop", Some("tab-1"), &cratarr).unwrap());
-        let _ = (told(&mut tablet), told(&mut page));
-        let started = std::time::Instant::now();
-        let measuring = {
-            let p = p.clone();
-            tokio::spawn(async move { p.measure(&cratarr_core::serve::who::Acting::Cratarr).await })
-        };
-        let asked = told_soon(&mut tablet).await;
-        let sample = asked.iter().find(|m| m["command"] == "sample").expect("the app is asked");
-        let id = sample["id"].as_u64().unwrap();
-        let heard = super::super::together::Sample { id, track: Some("cratarr/tr-1".into()), playing: true, position_ms: 1000.0, at_ms: 5000.0, ..Default::default() };
-        p.sample("tablet", heard, &cratarr).unwrap();
-        let measure = measuring.await.unwrap();
-        assert!(started.elapsed() < std::time::Duration::from_millis(1200), "answered once the app had, not after the wait: {:?}", started.elapsed());
-        assert!(!said(&mut page).iter().any(|c| c == "sample"), "the page is not asked");
-        assert_eq!(measure.players.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["tablet"]);
-        assert!(measure.silent.is_empty(), "none asked in vain: {:?}", measure.silent);
-    }
-
-    #[tokio::test]
-    async fn anothers_shared_device_is_used_from_home_only() {
-        use cratarr_core::{serve::who::Scope, serve::who::Who};
-        let mut tablet = Entry::new();
-        (tablet.owner, tablet.shared) = (Some("ann".into()), true);
-        let mut phone = Entry::new();
-        phone.owner = Some("ann".into());
-        assert!(reach(&tablet, "bob", None, false).is_ok(), "another user at home");
-        assert!(matches!(reach(&tablet, "bob", None, true), Err(ToggleError::Fenced)), "another user away");
-        assert!(reach(&tablet, "ann", None, true).is_ok(), "its owner from anywhere");
-        assert!(matches!(reach(&phone, "bob", None, false), Err(ToggleError::Refused(_))), "not shared: none of theirs");
-
-        let p = play_on().await;
-        let _t = p.connect("Tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let _p = p.connect("Phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        p.entries().get_mut("Tablet").unwrap().owner = Some("ann".into());
-        p.entries().get_mut("Tablet").unwrap().shared = true;
-        p.entries().get_mut("Phone").unwrap().owner = Some("bob".into());
-        let listed = |user: &str, home: bool| {
-            let who = Who { user: user.into(), admin: false, scope: Scope::Full, home };
-            let p = p.clone();
-            let user = user.to_string();
-            async move { async move { p.list_for(Some(&user), &cratarr_core::serve::who::Acting::of(&who)).into_iter().map(|v| v.name).collect::<Vec<_>>() }.await }
-        };
-        assert_eq!(listed("bob", true).await, ["Phone", "Tablet"]);
-        assert_eq!(listed("bob", false).await, ["Phone"], "away, another's shared device is left out");
-        assert_eq!(listed("ann", false).await, ["Tablet"], "one's own from anywhere");
-    }
-
-    /// O2: announcing is for administrators and Home Assistant's key (an administrator's that controls), and of an http(s) clip
-    /// only: any other account may not, not even on its own player, and no one sends a file's address.
-    #[tokio::test]
-    async fn a_user_may_not_announce() {
-        use cratarr_core::{serve::who::Scope, serve::who::Who};
-        let p = play_on().await;
-        let mut tablet = p.connect("Tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let _phone = p.connect("Phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        p.entries().get_mut("Tablet").unwrap().owner = Some("me".into());
-        p.entries().get_mut("Phone").unwrap().owner = Some("bob".into());
-        said(&mut tablet);
-        let clip = |url: &str| Command::Announce { url: url.into(), id: "ha-1".into() };
-        let who = |user: &str, admin: bool, scope: Scope| Who { user: user.into(), admin, scope, home: true };
-        for scope in [Scope::Full, Scope::Control] {
-            let r = p.command("Phone", clip("http://ha/tts.mp3"), &cratarr_core::serve::who::Acting::of(&who("bob", false, scope))).await;
-            assert!(matches!(r, Err(ToggleError::Forbidden(_))), "{scope:?}: {r:?}");
-        }
-        p.command("Tablet", clip("http://ha/tts.mp3"), &cratarr_core::serve::who::Acting::of(&who("me", true, Scope::Control))).await.unwrap();
-        assert_eq!(said(&mut tablet), vec!["announce"], "Home Assistant's key");
-        let r = p.command("Tablet", clip("file:///sdcard/Music/a.mp3"), &cratarr_core::serve::who::Acting::of(&who("me", true, Scope::Full))).await;
-        assert!(matches!(r, Err(ToggleError::Refused(_))), "{r:?}");
-        let r = p.command("Tablet", clip("http://ha/tts.mp3"), &cratarr_core::serve::who::Acting::of(&who("me", true, Scope::Read))).await;
-        assert!(r.is_err(), "a key that only reads");
-    }
-
-    #[tokio::test]
-    async fn a_player_is_its_accounts_and_one_from_before_the_first_administrators() {
-        // A name is one account's player (decision 0051).
-        let mut entries = HashMap::new();
-        claim(&mut entries, "Phone", Some("ann"), None).unwrap();
-        assert_eq!(entries["Phone"].owner.as_deref(), Some("ann"));
-        assert!(claim(&mut entries, "Phone", Some("bob"), None).is_err(), "a name is one player's");
-        claim(&mut entries, "Phone", None, None).unwrap();
-        assert_eq!(entries["Phone"].owner.as_deref(), Some("ann"), "Cratarr's own work makes no one its owner");
-        let old = Entry::new();
-        assert!(belongs_to(&old, "me", Some("me")) && !belongs_to(&old, "bob", Some("me")), "from before accounts: the first administrator's");
-
-        let p = play_on().await;
-        let _phone = p.connect("Phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let tablet = p.connect("Tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        p.entries().get_mut("Phone").unwrap().owner = Some("ann".into());
-        p.entries().get_mut("Tablet").unwrap().owner = Some("bob".into());
-        let names = |user: Option<&str>| p.list_for(user, &cratarr_core::serve::who::Acting::Cratarr).into_iter().map(|v| v.name).collect::<Vec<_>>();
-        assert_eq!(names(Some("ann")), ["Phone"]);
-        assert_eq!(names(Some("bob")), ["Tablet"]);
-        assert_eq!(names(None), ["Phone", "Tablet"]);
-        // One's own devices, removed: not while connected, nor another's.
-        assert!(p.forget("Tablet", "bob").is_err(), "connected");
-        drop(tablet);
-        assert!(!p.forget("Tablet", "ann").unwrap(), "not hers");
-        assert!(p.forget("Tablet", "bob").unwrap());
-        assert_eq!(names(None), ["Phone"]);
-
-        // Shared with everyone (0.9.8): bob sees ann's Phone, marked hers; he still cannot remove it.
-        p.entries().get_mut("Phone").unwrap().shared = true;
-        let seen = p.list_for(Some("bob"), &cratarr_core::serve::who::Acting::Cratarr);
-        assert_eq!(seen.iter().map(|v| (v.name.as_str(), v.mine, v.shared, v.owner.as_deref())).collect::<Vec<_>>(), [("Phone", false, true, Some("ann"))]);
-        assert!(p.list_for(Some("ann"), &cratarr_core::serve::who::Acting::Cratarr)[0].mine);
-        assert!(!p.forget("Phone", "bob").unwrap(), "removing stays hers");
-    }
-
-    #[tokio::test]
-    async fn a_group_is_heard_through_one_s_own_player_in_it_and_no_other_way() {
-        let p = play_on().await;
-        p.serve_sync_play(1704, 1000, None);
-        let (_tablet, _page, _his) = (p.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap(), p.connect_browser("page", Some("tab-1"), &cratarr_core::serve::who::Acting::Cratarr).unwrap(), p.connect("his", &cratarr_core::serve::who::Acting::Cratarr).unwrap());
-        p.own("tablet", "ann");
-        p.own("page", "ann");
-        p.own("his", "bob");
-        p.command("page", Command::Join { to: "tablet".into() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let hears = |user: &str, leader: &str, player: &str| p.heard_by(Some(user), false, leader, player);
-        assert!(hears("ann", "tablet", "page"));
-        assert!(hears("ann", "tablet", "tablet"), "the leader is in its own group");
-        assert!(!hears("bob", "tablet", "page"), "another account's player in the group");
-        assert!(!hears("bob", "tablet", "his"), "his own player, not in the group");
-        assert!(!hears("ann", "tablet", "made up"), "no such player");
-        assert!(!hears("ann", "made up", "page"), "no such group");
-        assert!(!hears("ann", "page", "page"), "a follower leads nothing");
-        // A Kodi's signed link is no one's: it goes by the group alone.
-        assert!(p.heard_by(None, false, "tablet", "page"));
-        assert!(!p.heard_by(None, false, "tablet", "his"));
-        // Shared with everyone, a player is theirs to use at home, and so is what it hears.
-        p.entries().get_mut("page").unwrap().shared = true;
-        assert!(hears("bob", "tablet", "page"));
-        assert!(!p.heard_by(Some("bob"), true, "tablet", "page"), "away from home");
-    }
-
-    #[tokio::test]
-    async fn a_browser_is_a_player_while_open_and_follows_a_group_but_never_leads_one() {
-        let p = play_on().await;
-        let t = |id: &str| QueueTrack { source: "cratarr".into(), id: id.into(), name: id.into(), ..QueueTrack::default() };
-        p.serve_sync_play(1704, 1000, None);
-        let mut page = p.connect_browser("Chrome on Android", Some("tab-1"), &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let _tablet = p.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        assert_eq!(p.get("Chrome on Android", &cratarr_core::serve::who::Acting::Cratarr).unwrap().kind, "browser");
-        // Commands reach it as they reach the app.
-        p.command("Chrome on Android", Command::play(vec![t("tr-1"), t("tr-2")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert!(said(&mut page).contains(&"play".to_string()));
-        p.report("Chrome on Android", Report { index: 1, playing: true, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        // A page follows a group as a Kodi does (its sound as one stream), and none follows it.
-        said(&mut page);
-        p.command("Chrome on Android", Command::Join { to: "tablet".into() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(group_of(&mut page), vec![Some("tablet".to_string())]);
-        p.command("Chrome on Android", Command::Leave, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(group_of(&mut page), vec![None]);
-        assert!(matches!(p.command("tablet", Command::Join { to: "Chrome on Android".into() }, &cratarr_core::serve::who::Acting::Cratarr).await, Err(ToggleError::Refused(_))));
-        // The page reloaded: it comes back without a queue and gets Cratarr's back.
-        drop(page);
-        let mut again = p.connect_browser("Chrome on Android", Some("tab-1"), &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        // Another tab may not take that name while this one holds it, nor a name the app holds.
-        assert!(matches!(p.connect_browser("Chrome on Android", Some("tab-2"), &cratarr_core::serve::who::Acting::Cratarr), Err(ToggleError::Refused(_))));
-        assert!(matches!(p.connect_browser("tablet", Some("tab-2"), &cratarr_core::serve::who::Acting::Cratarr), Err(ToggleError::Refused(_))));
-        said(&mut again);
-        p.report("Chrome on Android", Report { index: -1, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let back = told(&mut again);
-        let play = back.iter().find(|m| m["command"] == "play").expect("its queue given back");
-        assert_eq!((play["tracks"].as_array().unwrap().len(), play["index"].as_u64()), (2, Some(1)));
-    }
-
-    #[tokio::test]
-    async fn a_player_gone_long_gets_its_queue_back_paused_and_one_just_gone_plays_on() {
-        let p = play_on().await;
-        let t = |id: &str| QueueTrack { source: "cratarr".into(), id: id.into(), name: id.into(), ..QueueTrack::default() };
-        let page = p.connect_browser("tablet", Some("tab-1"), &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        p.command("tablet", Command::play(vec![t("tr-1"), t("tr-2")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        p.report("tablet", Report { index: 0, playing: true, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        // Killed while it played (no pause reported), and back at once: it plays on (an update, a crash and restart).
-        drop(page);
-        let mut again = p.connect_browser("tablet", Some("tab-1"), &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        said(&mut again);
-        p.report("tablet", Report { index: -1, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let play = told(&mut again).into_iter().find(|m| m["command"] == "play").expect("its queue given back");
-        assert_eq!(play["paused"].as_bool(), None, "just gone: playing on");
-        p.report("tablet", Report { index: 0, playing: true, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        // Killed while it played, and back only an hour later (the salon at night, 2026-11-04): paused, where it was.
-        drop(again);
-        p.entries().get_mut("tablet").unwrap().reported = SystemTime::now() - Duration::from_secs(3_600);
-        let mut later = p.connect_browser("tablet", Some("tab-1"), &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        said(&mut later);
-        p.report("tablet", Report { index: -1, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let play = told(&mut later).into_iter().find(|m| m["command"] == "play").expect("its queue given back");
-        assert_eq!(play["paused"].as_bool(), Some(true), "gone long: paused");
-    }
-
-    #[tokio::test]
-    async fn a_pause_while_away_gives_the_queue_back_paused() {
-        let p = play_on().await;
-        let t = |id: &str| QueueTrack { source: "cratarr".into(), id: id.into(), name: id.into(), ..QueueTrack::default() };
-        let page = p.connect_browser("Laptop", Some("tab-1"), &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        p.command("Laptop", Command::play(vec![t("tr-1"), t("tr-2")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        p.report("Laptop", Report { index: 0, playing: true, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        // The computer went away playing; Home Assistant paused it meanwhile.
-        drop(page);
-        assert!(matches!(p.command("Laptop", Command::Pause, &cratarr_core::serve::who::Acting::Cratarr).await, Err(ToggleError::Refused(_))));
-        let mut again = p.connect_browser("Laptop", Some("tab-1"), &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        said(&mut again);
-        p.report("Laptop", Report { index: -1, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let back = told(&mut again);
-        let play = back.iter().find(|m| m["command"] == "play").expect("its queue given back");
-        assert_eq!(play["paused"].as_bool(), Some(true), "paused, as it was told while away");
-    }
-
-    #[tokio::test]
-    async fn a_seek_by_moves_on_or_back_from_where_it_is() {
-        let p = play_on().await;
-        let t = |id: &str| QueueTrack { source: "cratarr".into(), id: id.into(), name: id.into(), ..QueueTrack::default() };
-        let mut tablet = p.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        p.command("tablet", Command::play(vec![t("tr-1")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        said(&mut tablet);
-        p.report("tablet", Report { index: 0, position_ms: 60_000, duration_ms: Some(200_000), playing: false, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let sought = |c: &mut Commands| told(c).iter().filter(|m| m["command"] == "seek").filter_map(|m| m["position_ms"].as_u64()).last();
-        let by = |ms: i64| Command::Seek { position_ms: None, percent: None, by_ms: Some(ms), wind: false };
-        p.command("tablet", by(10_000), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(sought(&mut tablet), Some(70_000), "on from where it is");
-        p.command("tablet", by(-90_000), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(sought(&mut tablet), Some(0), "never before the start");
-        p.command("tablet", by(500_000), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(sought(&mut tablet), Some(199_000), "short of the end by a second");
-        // As the page sends it; the player is told a position only.
-        let c: Command = serde_json::from_str(r#"{"command":"seek","by_ms":-30000}"#).unwrap();
-        assert_eq!(c, by(-30_000));
-    }
-
-    /// Play from: a queue's tracks name the copy they are heard from, and that lasts as long as the queue. A player is told it,
-    /// reports it with the rest and is given it back: a field `QueueTrack` lacks is lost at any of the three.
-    #[tokio::test]
-    async fn a_queue_keeps_the_copy_its_tracks_are_heard_from_through_a_report_and_back() {
-        let p = play_on().await;
-        let t = |id: &str| QueueTrack { source: "cratarr".into(), id: id.into(), name: id.into(), ..QueueTrack::default() };
-        let mut tablet = p.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        said(&mut tablet);
-        p.command("tablet", Command::play(vec![QueueTrack { from: Some("/media/incoming".into()), ..t("tr-1") }, t("tr-2")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let first = told(&mut tablet);
-        let play = first.iter().find(|m| m["command"] == "play").expect("told to play");
-        assert_eq!(play["tracks"][0]["from"], "/media/incoming");
-        assert_eq!(play["tracks"][1].get("from"), None, "a track that names none");
-
-        // As a player reports its queue, by what it was told.
-        let queue: Vec<QueueTrack> = serde_json::from_value(play["tracks"].clone()).unwrap();
-        let version = p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_version;
-        p.report("tablet", Report { index: 0, version: Some(version), queue: Some(queue), ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-
-        // Its app is updated: back without a queue, it is given Cratarr's.
-        drop(tablet);
-        let mut tablet = p.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        said(&mut tablet);
-        p.report("tablet", Report { index: -1, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let back = told(&mut tablet);
-        let play = back.iter().find(|m| m["command"] == "play").expect("its queue given back");
-        assert_eq!(play["tracks"][0]["from"], "/media/incoming", "whole");
-        assert_eq!(play["tracks"][1].get("from"), None);
-    }
-
-    #[tokio::test]
-    async fn a_player_given_its_queue_back_is_not_emptied_by_what_it_said_before_it_had_it() {
-        let p = play_on().await;
-        let t = |id: &str| QueueTrack { source: "cratarr".into(), id: id.into(), name: id.into(), ..QueueTrack::default() };
-        let tablet = p.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        p.command("tablet", Command::play(vec![t("tr-1"), t("tr-2"), t("tr-3")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let version = p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_version;
-        p.report("tablet", Report { index: 1, version: Some(version), ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-
-        // Its app is updated: back without a queue, it is given Cratarr's, and reports once more before that reaches it.
-        drop(tablet);
-        let mut tablet = p.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        said(&mut tablet);
-        p.report("tablet", Report { index: -1, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let back = told(&mut tablet);
-        let play = back.iter().find(|m| m["command"] == "play").expect("its queue given back");
-        p.report("tablet", Report { index: -1, queue: Some(Vec::new()), ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let v = p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        assert_eq!((v.queue_length, v.index), (3, 1), "not emptied, and still where it was");
-        // Nor with the version its group came with as it connected (the tablet at 00:36, 2026-10-18): the queue given
-        // back has a version of its own.
-        assert!(play["version"].as_u64() > Some(version));
-        p.report("tablet", Report { index: -1, queue: Some(Vec::new()), version: Some(version), ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let v = p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        assert_eq!((v.queue_length, v.index), (3, 1), "not emptied by a report with the group's version");
-
-        // Once it has it, its reports count again: the queue as it holds it, emptied too.
-        p.report("tablet", Report { index: -1, queue: Some(Vec::new()), version: play["version"].as_u64(), ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        assert_eq!(p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_length, 0);
-    }
-
-    #[tokio::test]
-    async fn a_stopped_queue_is_kept_and_a_switch_takes_it_up_where_it_was() {
-        let p = play_on().await;
-        let t = |id: &str| QueueTrack { source: "cratarr".into(), id: id.into(), name: id.into(), album: Some("Transit".into()), ..QueueTrack::default() };
-        let mut tablet = p.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        p.command("tablet", Command::play(vec![t("tr-1"), t("tr-2"), t("tr-3")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let first = p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queues.unwrap();
-        assert_eq!((first.len(), first[0].name.as_str(), first[0].playing, first[0].from.as_deref()), (1, "Transit", true, Some("tracks")));
-        let version = p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_version;
-        let reported = std::time::Instant::now();
-        p.report("tablet", Report { index: 1, version: Some(version), position_ms: 40_000, playing: true, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-
-        // Stopped, then something new, by name: the one before is kept whole, where it stood. (A Play while it plays goes into
-        // it: decision 0033, amended.)
-        p.command("tablet", Command::Stop { moved_to: None, kept: false }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let mut chill = Command::play(vec![t("tr-7")], 0, 0);
-        if let Command::Play { from, .. } = &mut chill {
-            from.name = Some("Chill".into());
-        }
-        p.command("tablet", chill, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let list = p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queues.unwrap();
-        assert_eq!(list.iter().map(|q| (q.name.as_str(), q.playing, q.tracks)).collect::<Vec<_>>(), vec![("Chill", true, 1), ("Transit", false, 3)]);
-        let told_play = told(&mut tablet).into_iter().rfind(|m| m["command"] == "play").unwrap();
-        assert_eq!(told_play["queue_name"], "Chill", "the player is told the queue's name and id");
-        assert_eq!(told_play["queue_id"].as_str(), Some(list[0].id.as_str()));
-
-        // Taken up again: from its track and position, playing as it played; Chill kept in its place.
-        let transit = list[1].id.clone();
-        p.command("tablet", Command::Queue { id: transit.clone(), played_on: None }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let play = told(&mut tablet).into_iter().find(|m| m["command"] == "play").unwrap();
-        // A playing queue's position moves with time until it is left (`position_now`): from where it was told, no further than the
-        // time since (real time, which the runtime's pause does not hold; G2.4 gives Play On its runtime's clock).
-        assert_eq!((play["index"].as_u64(), play["paused"].as_bool()), (Some(1), None));
-        let position = play["position_ms"].as_u64().unwrap();
-        assert!((40_000..=40_000 + reported.elapsed().as_millis() as u64).contains(&position), "{position}");
-        assert_eq!(play["tracks"].as_array().map(Vec::len), Some(3), "whole, nothing of Chill's brought along");
-        let list = p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queues.unwrap();
-        assert_eq!(list.iter().map(|q| (q.name.as_str(), q.playing)).collect::<Vec<_>>(), vec![("Transit", true), ("Chill", false)]);
-        assert_eq!(list[0].id, transit);
-
-        // Renamed (the playing one too) and deleted (not the playing one).
-        p.command("tablet", Command::QueueRename { id: list[1].id.clone(), name: "  Evening  ".into() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert!(matches!(p.command("tablet", Command::QueueDelete { id: transit }, &cratarr_core::serve::who::Acting::Cratarr).await, Err(ToggleError::Refused(_))));
-        let evening = p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queues.unwrap()[1].clone();
-        assert_eq!(evening.name, "Evening");
-        p.command("tablet", Command::QueueDelete { id: evening.id }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queues.unwrap().len(), 1);
-        // A stop keeps it too.
-        p.command("tablet", Command::Stop { moved_to: None, kept: false }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let list = p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queues.unwrap();
-        assert_eq!(list.iter().map(|q| (q.name.as_str(), q.playing)).collect::<Vec<_>>(), vec![("Transit", false)]);
-    }
-
-    /// A tablet playing album A (a1 to a4) from a1, with p added by Play next and q by Add to queue; its connection cleared
-    /// of what it was told, and the queues it lists.
-    async fn album_with_added(p: &Arc<PlayOn>) -> (Commands, Vec<QueueItem>) {
-        let t = |id: &str, album: &str| QueueTrack { source: "cratarr".into(), id: id.into(), name: id.into(), album: Some(album.into()), ..QueueTrack::default() };
-        let mut tablet = p.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let a: Vec<QueueTrack> = ["a1", "a2", "a3", "a4"].into_iter().map(|id| t(id, "A")).collect();
-        p.command("tablet", Command::play(a, 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        playing_at(p, 0);
-        let add = |id: &str, how: &str| Command::Add { from: PlayFrom::default(), tracks: vec![t(id, "X")], at: None, after: None, how: Some(how.into()), now: false };
-        p.command("tablet", add("p", "next"), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        p.command("tablet", add("q", "last"), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let before = p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queues.unwrap();
-        said(&mut tablet);
-        (tablet, before)
-    }
-
-    /// Album B's three tracks, played: as a Play button asks.
-    fn album_b(clear: bool) -> Command {
-        let b = ["b1", "b2", "b3"].into_iter().map(|id| QueueTrack { source: "cratarr".into(), id: id.into(), name: id.into(), album: Some("B".into()), ..QueueTrack::default() });
-        let mut play = Command::play(b.collect(), 0, 0);
-        if let Command::Play { from, .. } = &mut play {
-            from.clear = clear;
-        }
-        play
-    }
-
-    #[tokio::test]
-    async fn an_album_played_replaces_the_queue_and_keeps_what_was_added_by_hand() {
-        // A Play replaces the queue (decision 0033, amended 2026-12-14; SCENARIOS-PB PB.1): B is the queue, b1 starting, a
-        // new queue named after B; A is left behind as it stood. Asked where no sheet can show, the tracks added by hand
-        // still to come are kept, each in its place (PB.8's Keep, PB.10): p right after b1, q after B.
-        let p = play_on().await;
-        let (mut tablet, before) = album_with_added(&p).await;
-        p.command("tablet", album_b(false), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let play = told(&mut tablet).into_iter().rfind(|m| m["command"] == "play").expect("the player told the queue");
-        let ids: Vec<&str> = play["tracks"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
-        assert_eq!(ids, ["b1", "p", "b2", "b3", "q"]);
-        assert_eq!(play["index"].as_u64(), Some(0), "B starts");
-        let lanes: Vec<Option<&str>> = play["tracks"].as_array().unwrap().iter().map(|t| t["lane"].as_str()).collect();
-        assert_eq!(lanes, [None, Some("next"), None, None, Some("last")], "p and q still added by hand, each in its lane");
-        let after = p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queues.unwrap();
-        assert_eq!(after.len(), before.len() + 1, "A left behind");
-        assert_ne!(after[0].id, before[0].id, "a new queue");
-        assert_eq!(after[0].name, "B");
-        assert_eq!(after[1].id, before[0].id, "A, as it stood");
-    }
-
-    #[tokio::test]
-    async fn an_album_played_with_clear_leaves_what_was_added_by_hand_out() {
-        // The sheet's Clear (SCENARIOS-PB PB.8): B's tracks alone.
-        let p = play_on().await;
-        let (mut tablet, _) = album_with_added(&p).await;
-        p.command("tablet", album_b(true), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let play = told(&mut tablet).into_iter().rfind(|m| m["command"] == "play").expect("the player told the queue");
-        let ids: Vec<&str> = play["tracks"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
-        assert_eq!(ids, ["b1", "b2", "b3"]);
-    }
-
-    /// A tablet playing `ids` from the first (its report in), and its connection, cleared of what it was told.
-    async fn playing_on_the_tablet(p: &Arc<PlayOn>, ids: &[&str]) -> Commands {
-        let t = |id: &str| QueueTrack { source: "cratarr".into(), id: id.into(), name: id.into(), ..QueueTrack::default() };
-        let mut tablet = p.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        p.command("tablet", Command::play(ids.iter().map(|id| t(id)).collect(), 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        playing_at(p, 0);
-        said(&mut tablet);
-        tablet
-    }
-
-    /// The tablet's report: it plays the track at `index`.
-    fn playing_at(p: &Arc<PlayOn>, index: i64) {
-        let version = p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_version;
-        p.report("tablet", Report { index, version: Some(version), playing: true, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-    }
-
-    fn queued(p: &Arc<PlayOn>) -> Vec<String> {
-        p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue.unwrap_or_default().into_iter().map(|t| t.id).collect()
-    }
-
-    fn entries(p: &Arc<PlayOn>) -> Vec<String> {
-        p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue.unwrap_or_default().into_iter().map(|t| t.entry).collect()
-    }
-
-    #[tokio::test]
-    async fn a_play_from_a_later_track_leaves_the_tracks_before_it_out() {
-        // The history holds only what played (decision 0033, amended; SCENARIOS-HP HP1): an album played from its fourth
-        // track goes in from there on, nothing queued or something playing alike.
-        let t = |id: &str| QueueTrack { source: "cratarr".into(), id: id.into(), name: id.into(), ..QueueTrack::default() };
-        let album = || ["t1", "t2", "t3", "t4", "t5", "t6"].into_iter().map(t).collect::<Vec<_>>();
-        let p = play_on().await;
-        let mut tablet = p.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        p.command("tablet", Command::play(album(), 3, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let play = told(&mut tablet).into_iter().rfind(|m| m["command"] == "play").unwrap();
-        assert_eq!(play["index"].as_u64(), Some(0), "nothing queued: it plays first");
-        assert_eq!(queued(&p), ["t4", "t5", "t6"]);
-        // Over a queue that plays: it replaces it (SCENARIOS-PB PB.7), from t4 on.
-        let p = play_on().await;
-        let mut tablet = playing_on_the_tablet(&p, &["p", "q"]).await;
-        p.command("tablet", Command::play(album(), 3, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let play = told(&mut tablet).into_iter().rfind(|m| m["command"] == "play").unwrap();
-        assert_eq!(play["index"].as_u64(), Some(0));
-        assert_eq!(queued(&p), ["t4", "t5", "t6"]);
-    }
-
-    #[tokio::test]
-    async fn a_tap_on_a_later_track_plays_it_now_and_keeps_the_ones_passed() {
-        // SCENARIOS-HP HP2: w4 tapped while w1 plays is moved right after it and played; w2 and w3 stay to come, in order.
-        // The player is told the move and the jump, each by entry, as it applies them now.
-        let p = play_on().await;
-        let mut tablet = playing_on_the_tablet(&p, &["w1", "w2", "w3", "w4", "w5"]).await;
-        let w4 = entries(&p)[3].clone();
-        p.command("tablet", Command::Jump { index: None, entry: Some(w4.clone()) }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(queued(&p), ["w1", "w4", "w2", "w3", "w5"]);
-        let heard = told(&mut tablet);
-        let names: Vec<&str> = heard.iter().filter_map(|m| m["command"].as_str()).collect();
-        assert_eq!(names, ["move", "jump"]);
-        assert_eq!((heard[0]["entry"].as_str(), heard[1]["entry"].as_str(), heard[1]["index"].as_u64()), (Some(w4.as_str()), Some(w4.as_str()), Some(1)));
-        // The next one: where it is, nothing moved.
-        playing_at(&p, 1);
-        let w2 = entries(&p)[2].clone();
-        p.command("tablet", Command::Jump { index: None, entry: Some(w2) }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(queued(&p), ["w1", "w4", "w2", "w3", "w5"]);
-        let names: Vec<String> = told(&mut tablet).iter().filter_map(|m| m["command"].as_str().map(str::to_string)).collect();
-        assert_eq!(names, ["jump"]);
-    }
-
-    #[tokio::test]
-    async fn a_tap_on_a_played_track_plays_it_again_as_a_new_entry_and_the_past_stays() {
-        // SCENARIOS-PB PB.14 (the owner, 2026-12-18: the past only grows): w1 tapped in the queue while w3 plays goes in again
-        // right after w3, a new entry, and plays now; w1 and w2 stay as they played. Back is Previous, not a jump.
-        let p = play_on().await;
-        let mut tablet = playing_on_the_tablet(&p, &["w1", "w2", "w3", "w4"]).await;
-        playing_at(&p, 2);
-        let (w1, w3) = (entries(&p)[0].clone(), entries(&p)[2].clone());
-        p.command("tablet", Command::Jump { index: None, entry: Some(w1.clone()) }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(queued(&p), ["w1", "w2", "w3", "w1", "w4"]);
-        let now = entries(&p);
-        assert_eq!(now[0], w1, "the played one stays where it played");
-        assert_ne!(now[3], w1, "a new entry");
-        let heard = told(&mut tablet);
-        let add = heard.iter().find(|m| m["command"] == "add").expect("told as an add");
-        assert_eq!((add["after"].as_str(), add["now"].as_bool()), (Some(w3.as_str()), Some(true)));
-        assert!(heard.iter().all(|m| m["command"] != "jump"), "no jump into the past");
-        // A queue that ended keeps its past: the tapped one goes in after its last.
-        playing_at(&p, 5);
-        let w4 = entries(&p)[4].clone();
-        p.command("tablet", Command::Jump { index: Some(1), entry: None }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(queued(&p), ["w1", "w2", "w3", "w1", "w4", "w2"]);
-        let add = told(&mut tablet).into_iter().find(|m| m["command"] == "add").expect("told as an add");
-        assert_eq!(add["after"].as_str(), Some(w4.as_str()));
-    }
-
-    #[tokio::test]
-    async fn a_move_into_the_history_goes_next_and_a_played_track_does_not_move() {
-        // SCENARIOS-HP HP4: what is to come moved into the history (Home Assistant's or the queue sheet's "to the top")
-        // goes to the first place to come; a played track is refused, as the page's own move does.
-        let p = play_on().await;
-        let _tablet = playing_on_the_tablet(&p, &["w1", "w2", "w3", "w4"]).await;
-        playing_at(&p, 1);
-        let e = entries(&p);
-        let moved = |entry: &str, after: &str| Command::Move { from: None, to: None, entry: Some(entry.into()), after: Some(after.into()) };
-        p.command("tablet", moved(&e[3], &e[0]), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(queued(&p), ["w1", "w2", "w4", "w3"], "after a played one: next");
-        p.command("tablet", moved(&e[2], ""), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(queued(&p), ["w1", "w2", "w3", "w4"], "to the front: next");
-        let refused = p.command("tablet", moved(&e[0], &e[3]), &cratarr_core::serve::who::Acting::Cratarr).await;
-        assert!(matches!(refused, Err(ToggleError::Refused(_))), "a played one");
-        assert_eq!(queued(&p), ["w1", "w2", "w3", "w4"]);
-    }
-
-    #[tokio::test]
-    async fn an_add_before_the_playing_track_goes_right_after_it() {
-        // SCENARIOS-HP HP5: an add placed in the history (a page that read the queue before these played) goes at the first
-        // place to come.
-        let p = play_on().await;
-        let _tablet = playing_on_the_tablet(&p, &["w1", "w2", "w3"]).await;
-        playing_at(&p, 2);
-        let w1 = entries(&p)[0].clone();
-        let x = |id: &str| QueueTrack { source: "cratarr".into(), id: id.into(), ..QueueTrack::default() };
-        let add = |id: &str, at: Option<usize>, after: Option<String>| Command::Add { from: PlayFrom::default(), tracks: vec![x(id)], at, after, how: None, now: false };
-        p.command("tablet", add("x", None, Some(w1)), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        p.command("tablet", add("y", Some(0), None), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(queued(&p), ["w1", "w2", "w3", "y", "x"]);
-    }
-
-    #[tokio::test]
-    async fn twenty_queues_a_player_the_oldest_not_renamed_going_first() {
-        let p = play_on().await;
-        let t = |id: &str| QueueTrack { source: "cratarr".into(), id: id.into(), name: id.into(), ..QueueTrack::default() };
-        let mut tablet = p.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        // A Play while one plays goes into it (decision 0033, amended): each is left by a stop.
-        let stop = || Command::Stop { moved_to: None, kept: false };
-        p.command("tablet", Command::play(vec![t("first")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        p.command("tablet", stop(), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        p.command("tablet", Command::play(vec![t("second")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let first = p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queues.unwrap()[1].id.clone();
-        p.command("tablet", Command::QueueRename { id: first, name: "Keep".into() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        for i in 0..30 {
-            p.command("tablet", stop(), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-            p.command("tablet", Command::play(vec![t(&format!("tr-{i}"))], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-            said(&mut tablet);
-        }
-        let list = p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queues.unwrap();
-        assert_eq!(list.len(), QUEUES);
-        assert_eq!(list[0].name, "tr-29");
-        assert!(list.iter().any(|q| q.name == "Keep"), "a renamed one stays");
-        assert!(!list.iter().any(|q| q.name == "second"), "the oldest not renamed went");
-    }
-
-    #[tokio::test]
-    async fn a_queue_the_player_starts_itself_or_empties_keeps_the_one_before() {
-        let p = play_on().await;
-        let t = |id: &str| QueueTrack { source: "cratarr".into(), id: id.into(), name: id.into(), artist: Some("Skalpel".into()), ..QueueTrack::default() };
-        let _tablet = p.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        p.command("tablet", Command::play(vec![t("tr-1"), t("tr-2")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let version = p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_version;
-        p.report("tablet", Report { index: 0, version: Some(version), ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-
-        // Its own, named: the page in the app played an album there.
-        let own = vec![QueueTrack { entry: "e-9".into(), ..t("tr-9") }];
-        let named = Report { index: 0, version: Some(version), queue: Some(own), queue_id: Some("q-own".into()), queue_name: Some("Sleep".into()), ..Report::default() };
-        p.report("tablet", named, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let list = p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queues.unwrap();
-        assert_eq!(list.iter().map(|q| (q.id.as_str(), q.name.as_str(), q.playing)).collect::<Vec<_>>()[0], ("q-own", "Sleep", true));
-        assert_eq!((list[1].name.as_str(), list[1].tracks), ("Skalpel", 2), "the one before, named after its artist");
-        // Emptied there (an app from before names none): kept too, and nothing plays.
-        p.report("tablet", Report { index: -1, version: Some(version), queue: Some(Vec::new()), ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let list = p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queues.unwrap();
-        assert_eq!(list.iter().map(|q| (q.name.as_str(), q.playing)).collect::<Vec<_>>(), vec![("Sleep", false), ("Skalpel", false)]);
-    }
-
-    #[tokio::test]
-    async fn a_handover_moves_the_queue_as_itself_and_the_player_it_left_keeps_it() {
-        let p = play_on().await;
-        let t = |id: &str| QueueTrack { source: "cratarr".into(), id: id.into(), name: id.into(), ..QueueTrack::default() };
-        let (_phone, mut tablet) = (p.connect("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap(), p.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap());
-        let mut car = Command::play(vec![t("tr-1"), t("tr-2")], 0, 0);
-        if let Command::Play { from, .. } = &mut car {
-            from.name = Some("Car".into());
-        }
-        p.command("phone", car, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let id = p.get("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queues.unwrap()[0].id.clone();
-        p.command("phone", Command::Handover { to: "tablet".into() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let play = told(&mut tablet).into_iter().find(|m| m["command"] == "play").unwrap();
-        assert_eq!((play["queue_id"].as_str(), play["queue_name"].as_str()), (Some(id.as_str()), Some("Car")));
-        let phone = p.get("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queues.unwrap();
-        assert_eq!(phone.iter().map(|q| (q.id.as_str(), q.playing)).collect::<Vec<_>>(), vec![(id.as_str(), false)]);
-        // A browser's are kept here too (0.12), so a device driving it can switch back.
-        let _page = p.connect_browser("Chrome on Android", Some("tab-1"), &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        p.command("Chrome on Android", Command::play(vec![t("tr-1")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        // Left by a stop: a Play while one plays goes into it (decision 0033, amended).
-        p.command("Chrome on Android", Command::Stop { moved_to: None, kept: false }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        p.command("Chrome on Android", Command::play(vec![t("tr-2")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let page = p.get("Chrome on Android", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queues.unwrap();
-        assert_eq!(page.iter().map(|q| q.playing).collect::<Vec<_>>(), vec![true, false], "the playing one and the one left");
-    }
-
     #[test]
     fn tracks_given_are_picked_as_any_play() {
         let t = |i: usize| QueueTrack { source: "cratarr".into(), id: format!("tr-{i}"), ..QueueTrack::default() };
@@ -4138,202 +3396,6 @@ mod tests {
         assert_eq!((tracks.len(), index), (1, 0));
     }
 
-    #[tokio::test]
-    async fn a_shuffle_and_a_clear_are_once_and_answer_with_their_undo() {
-        let p = play_on().await;
-        let t = |i: usize| QueueTrack { source: "cratarr".into(), id: format!("tr-{i}"), name: format!("t{i}"), ..QueueTrack::default() };
-        let mut tablet = p.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        // 600 given, Home Assistant's play with shuffle: 500 drawn, shuffled once, told with no shuffle state.
-        let play = Command::Play {
-            from: PlayFrom::default(),
-            tracks: Some((0..600).map(t).collect()),
-            index: 0,
-            position_ms: 0,
-            shuffle: true,
-            paused: false,
-            queue_id: None,
-            queue_name: None,
-        };
-        p.command("tablet", play, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let sent = told(&mut tablet).pop().unwrap();
-        assert_eq!((sent["command"].as_str(), sent["tracks"].as_array().map(Vec::len), sent.get("shuffle")), (Some("play"), Some(500), None));
-        let v = p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        p.report("tablet", Report { index: 0, version: Some(v.queue_version), playing: true, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let order = |p: &PlayOn| p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue.unwrap().iter().map(|t| t.entry.clone()).collect::<Vec<_>>();
-        let before = order(&p);
-
-        // Home Assistant's shuffle switch on: shuffled once; the view says off; the player is told the order, not a state.
-        let undo = p.answer("tablet", serde_json::from_str(r#"{"command":"shuffle","on":true}"#).unwrap(), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let Some(Command::Restore { tracks }) = undo.clone() else { panic!("{undo:?}") };
-        assert_eq!(tracks.iter().map(|t| t.entry.clone()).collect::<Vec<_>>(), before[1..], "the order before, by entry");
-        assert_ne!(order(&p), before);
-        assert_eq!(order(&p)[0], before[0], "the playing track stays");
-        assert!(!p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().shuffled, "no shuffle state");
-        let sent = told(&mut tablet).pop().unwrap();
-        assert_eq!((sent["command"].as_str(), sent["shuffled"].as_bool()), (Some("upcoming"), Some(false)));
-        // Its Undo, sent back as it came: the order before.
-        assert_eq!(p.answer("tablet", undo.unwrap(), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap(), None);
-        assert_eq!(order(&p), before);
-
-        // Clear: the playing track plays on; Undo puts the rest back.
-        let undo = p.answer("tablet", Command::Clear, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap().unwrap();
-        assert_eq!(order(&p), before[..1]);
-        p.answer("tablet", undo, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(order(&p), before);
-        // Nothing to clear: nothing to undo. (A queue of one, after a stop: a Play while one plays goes into it.)
-        p.command("tablet", Command::Stop { moved_to: None, kept: false }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        p.command("tablet", Command::play(vec![t(1)], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(p.answer("tablet", Command::Clear, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap(), None);
-    }
-
-    #[tokio::test]
-    async fn bandcamp_previews_are_played_and_added_as_any_track_with_their_own_names() {
-        let p = play_on().await;
-        let mut tablet = p.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        // A Bandcamp album as its page was read a moment ago: nothing is asked of Bandcamp here.
-        let page = "https://playon.bandcamp.com/album/fake";
-        let track = |n: u32, title: &str| cratarr_outside::bandcamp::Track {
-            n,
-            title: title.into(),
-            artist: None,
-            duration_secs: Some(60.0),
-            stream: Some(format!("http://127.0.0.1:9/{n}")),
-            page: None,
-        };
-        cratarr_outside::bandcamp::Bandcamp::get().keep(cratarr_outside::bandcamp::Album {
-            url: page.into(),
-            title: "Fake".into(),
-            artist: "Faker".into(),
-            cover: None,
-            tracks: vec![track(1, "One"), track(2, "Two"), track(3, "Three")],
-            released: None,
-            label: None,
-            account: None,
-            about: None,
-            credits: None,
-            tags: Vec::new(),
-        });
-        let id = |n: u32| cratarr_outside::bandcamp::track_id(page, n);
-        let one = QueueTrack { source: "bandcamp".into(), id: id(1), name: "One".into(), artist: Some("Faker".into()), album: Some("Fake".into()), ..QueueTrack::default() };
-        let own = QueueTrack { source: "cratarr".into(), id: "tr-1".into(), name: "Own".into(), ..QueueTrack::default() };
-        p.command("tablet", Command::play(vec![one, own], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        // Play next with a preview as a page sends it; Add to queue with one by its id alone (Home Assistant's): named
-        // from its album's page.
-        let next: Command = serde_json::from_value(serde_json::json!({ "command": "add", "how": "next", "tracks": [{ "source": "bandcamp", "id": id(2), "name": "Two" }] })).unwrap();
-        p.command("tablet", next, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let last: Command = serde_json::from_value(serde_json::json!({ "command": "add", "how": "last", "tracks": [{ "source": "bandcamp", "id": id(3) }] })).unwrap();
-        p.command("tablet", last, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        // A whole Bandcamp album by its id, as an album of the library's is added.
-        let album: Command = serde_json::from_value(serde_json::json!({ "command": "add", "how": "last", "album": id(0) })).unwrap();
-        p.command("tablet", album, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-
-        let queue = p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue.unwrap();
-        assert_eq!(queue.len(), 7);
-        let mut names: Vec<&str> = queue.iter().filter(|t| t.source == "bandcamp").map(|t| t.name.as_str()).collect();
-        names.sort_unstable();
-        assert_eq!(names, ["One", "One", "Three", "Three", "Two", "Two"]);
-        let three = queue.iter().find(|t| t.id == id(3)).unwrap();
-        assert_eq!((three.artist.as_deref(), three.album.as_deref(), three.album_id.clone()), (Some("Faker"), Some("Fake"), Some(id(0))));
-        // The player is told them as they are, and streams them from Cratarr (`/api/stream/bandcamp/…`).
-        let sent = told(&mut tablet).iter().map(|m| m.to_string()).collect::<Vec<_>>().join(" ");
-        assert!(sent.contains(&id(2)) && sent.contains(&id(3)), "{sent}");
-    }
-
-    #[tokio::test]
-    async fn home_assistant_adds_by_name_starts_a_radio_and_has_the_queues_pushed() {
-        // Add by name, as play takes them; told to the player as tracks only.
-        let c: Command = serde_json::from_str(r#"{"command":"add","playlist":"Chill","how":"next"}"#).unwrap();
-        assert!(matches!(&c, Command::Add { from: PlayFrom { playlist: Some(p), .. }, tracks, .. } if p == "Chill" && tracks.is_empty()));
-        let c: Command = serde_json::from_str(r#"{"command":"play","radio":true,"album":"al-x"}"#).unwrap();
-        assert!(matches!(&c, Command::Play { from: PlayFrom { radio: true, album: Some(a), .. }, .. } if a == "al-x"));
-
-        let p = play_on().await;
-        let t = |id: &str| QueueTrack { source: "cratarr".into(), id: id.into(), name: id.into(), ..QueueTrack::default() };
-        let _tablet = p.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let nothing: Command = serde_json::from_str(r#"{"command":"add","how":"last"}"#).unwrap();
-        assert!(matches!(p.command("tablet", nothing, &cratarr_core::serve::who::Acting::Cratarr).await, Err(ToggleError::Refused(_))), "nothing named, nothing given");
-        // A radio from what plays: nothing plays.
-        let radio: Command = serde_json::from_str(r#"{"command":"play","radio":true}"#).unwrap();
-        assert!(matches!(p.command("tablet", radio, &cratarr_core::serve::who::Acting::Cratarr).await, Err(ToggleError::Refused(m)) if m.starts_with("Nothing to start a radio from")));
-
-        // The list goes out with every player, as the stream and the webhook send them.
-        p.command("tablet", Command::play(vec![t("tr-1")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        // Left by a stop: a Play while one plays goes into it (decision 0033, amended).
-        p.command("tablet", Command::Stop { moved_to: None, kept: false }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        p.command("tablet", Command::play(vec![t("tr-2")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let all = p.list_for(None, &cratarr_core::serve::who::Acting::Cratarr);
-        let tablet = all.iter().find(|v| v.name == "tablet").unwrap();
-        assert_eq!(tablet.queues.as_ref().map(Vec::len), Some(2));
-        assert!(tablet.queue.is_none(), "the tracks themselves only by name");
-    }
-
-    #[tokio::test]
-    async fn a_queue_remembers_where_it_was_heard_and_is_found_by_it() {
-        let p = play_on().await;
-        let t = |id: &str| QueueTrack { source: "cratarr".into(), id: id.into(), name: id.into(), ..QueueTrack::default() };
-        let (_phone, mut tablet) = (p.connect("Phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap(), p.connect("Salon tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap());
-        let car = Output { kind: "bluetooth".into(), name: Some("JVC KW-M560BT".into()) };
-        // The phone in the car: its output said, and a play of no playlist or album named after the car's device.
-        p.report("Phone", Report { index: -1, output: Some(car.clone()), ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        assert_eq!(p.get("Phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().output, Some(car.clone()));
-        p.command("Phone", Command::play(vec![t("tr-1"), t("tr-2")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let version = p.get("Phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_version;
-        p.report("Phone", Report { index: 0, version: Some(version), playing: true, output: Some(car.clone()), ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let q = p.get("Phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queues.unwrap().remove(0);
-        assert_eq!(q.name, "JVC KW-M560BT");
-        assert_eq!(q.played_on, vec![PlayedOn { player: "Phone".into(), kind: Some("bluetooth".into()), name: Some("JVC KW-M560BT".into()) }]);
-
-        // Home: the phone's queue goes to the salon and is heard there too; the phone keeps it as it stood.
-        p.command("Phone", Command::Handover { to: "Salon tablet".into() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let version = p.get("Salon tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_version;
-        p.report("Salon tablet", Report { index: 0, version: Some(version), playing: true, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let heard: Vec<String> = p.get("Salon tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queues.unwrap()[0].played_on.iter().map(|o| o.player.clone()).collect();
-        assert_eq!(heard, ["Phone", "Salon tablet"], "where it was heard moves with it");
-        // Stopped, and something else in the salon; later "the car queue again": found by the car's device, played from where it
-        // was. (A Play while it played would go into it: decision 0033, amended.)
-        p.command("Salon tablet", Command::Stop { moved_to: None, kept: false }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        p.command("Salon tablet", Command::play(vec![t("tr-9")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        said(&mut tablet);
-        let again = Command::Queue { id: String::new(), played_on: Some("jvc".into()) };
-        p.command("Salon tablet", again, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let play = told(&mut tablet).into_iter().find(|m| m["command"] == "play").unwrap();
-        assert_eq!((play["queue_name"].as_str(), play["paused"].as_bool()), (Some("JVC KW-M560BT"), None), "played");
-        let nowhere = Command::Queue { id: String::new(), played_on: Some("kitchen".into()) };
-        assert!(matches!(p.command("Salon tablet", nowhere, &cratarr_core::serve::who::Acting::Cratarr).await, Err(ToggleError::Refused(m)) if m == "No queue played on kitchen."));
-    }
-
-    #[tokio::test]
-    async fn a_device_in_local_mode_is_seen_and_steered_but_its_queue_is_not_cratarrs_to_change() {
-        let p = play_on().await;
-        let t = |id: &str| QueueTrack { source: "cratarr".into(), id: id.into(), name: id.into(), ..QueueTrack::default() };
-        let mut phone = p.connect("Phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        p.command("Phone", Command::play(vec![t("tr-1"), t("tr-2")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let version = p.get("Phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_version;
-        p.report("Phone", Report { index: 1, version: Some(version), playing: true, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        said(&mut phone);
-
-        // Local mode (decision 0052): its own music shows; Cratarr's queue waits as it was.
-        let own = DeviceTrack { name: "Demo take".into(), artist: Some("Me".into()), album: None };
-        let local = Report { mode: Some("device".into()), device_track: Some(own), playing: true, position_ms: 5_000, index: -1, ..Report::default() };
-        p.report("Phone", local, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let v = p.get("Phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        assert_eq!((v.mode, v.title.as_deref(), v.artist.as_deref(), v.state, v.queue_length, v.index), ("device", Some("Demo take"), Some("Me"), "playing", 0, -1));
-        assert!(v.track.is_none());
-        // Steered: a pause reaches it; a stop is a pause there; an edit or a handover from it is refused.
-        p.command("Phone", Command::Pause, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        p.command("Phone", Command::Stop { moved_to: None, kept: false }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(said(&mut phone), ["pause", "pause"]);
-        let add = Command::Add { from: Default::default(), tracks: vec![t("tr-9")], at: None, after: None, how: None, now: false };
-        assert!(matches!(p.command("Phone", add, &cratarr_core::serve::who::Acting::Cratarr).await, Err(ToggleError::Refused(m)) if m == OWN_MUSIC));
-        let _tablet = p.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        assert!(matches!(p.command("Phone", Command::Handover { to: "tablet".into() }, &cratarr_core::serve::who::Acting::Cratarr).await, Err(ToggleError::Refused(m)) if m == OWN_MUSIC));
-
-        // Back to Cratarr's music: its queue as it was.
-        p.report("Phone", Report { index: 1, version: Some(version), playing: true, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let v = p.get("Phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        assert_eq!((v.mode, v.queue_length, v.index), ("cratarr", 2, 1));
-    }
-
     #[test]
     fn kept_queues_are_saved_with_the_queue() {
         let s: Saved = serde_json::from_str(
@@ -4343,213 +3405,6 @@ mod tests {
         assert_eq!((s.kept[0].queue.name.as_str(), s.kept[0].queue.renamed, s.kept[0].position_ms), ("Morning", true, 5));
         let again: Saved = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(again.kept, s.kept);
-    }
-
-    #[tokio::test]
-    async fn a_player_back_without_its_queue_before_it_connects_still_gets_it_back() {
-        let p = play_on().await;
-        let t = |id: &str| QueueTrack { source: "cratarr".into(), id: id.into(), name: id.into(), ..QueueTrack::default() };
-        let tablet = p.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        p.command("tablet", Command::play(vec![t("tr-1"), t("tr-2"), t("tr-3")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let version = p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_version;
-        p.report("tablet", Report { index: 2, version: Some(version), playing: true, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-
-        // Its app is updated and starts again by itself: it reports nothing queued before its connection is open (the
-        // tablet at 13:23, 2026-10-19), and that is not taken.
-        drop(tablet);
-        p.report("tablet", Report { index: -1, queue: Some(Vec::new()), ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        assert_eq!(p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_length, 3, "not emptied before it is connected");
-        let mut tablet = p.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        said(&mut tablet);
-        p.report("tablet", Report { index: -1, queue: Some(Vec::new()), ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let back = told(&mut tablet);
-        let play = back.iter().find(|m| m["command"] == "play").expect("its queue given back once connected");
-        assert_eq!((play["index"].as_u64(), play["tracks"].as_array().map(Vec::len)), (Some(2), Some(3)));
-    }
-
-    #[tokio::test]
-    async fn a_generically_named_player_is_forgotten_an_hour_after_it_went_offline() {
-        assert!(generic_name("Chrome on Android") && generic_name("Edge on Windows 2") && generic_name("Safari"));
-        assert!(generic_name("Edge on Windows 3 2 2 2"), "renumbered again and again");
-        assert!(generic_name("Chrome on Android (anna)") && generic_name("Edge on Windows 2 (bo)"), "with ownName's account (2026-12-01)");
-        assert!(!generic_name("Salon tablet (anna)") && !generic_name("Chrome on Android (") && !generic_name("(anna)"), "a chosen name keeps its account");
-        assert!(!generic_name("Salon tablet") && !generic_name("Chrome on the shelf") && !generic_name("Chromecast"));
-        let p = play_on().await;
-        let (_a, _b) = (p.connect("Chrome on Android", &cratarr_core::serve::who::Acting::Cratarr).unwrap(), p.connect("Salon tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap());
-        for (name, ago) in [("Chrome on Android", 3601), ("Salon tablet", 7200)] {
-            let mut entries = p.entries();
-            let e = entries.get_mut(name).unwrap();
-            e.connection = None;
-            e.offline_since = SystemTime::now().checked_sub(Duration::from_secs(ago));
-        }
-        let names: Vec<String> = p.list_for(None, &cratarr_core::serve::who::Acting::Cratarr).into_iter().map(|v| v.name).collect();
-        assert_eq!(names, ["Salon tablet"], "the default name went, the chosen one stays");
-    }
-
-    #[tokio::test]
-    async fn a_group_plays_as_one_and_goes_on_without_its_leader() {
-        let p = play_on().await;
-        let t = |id: &str| QueueTrack { source: "cratarr".into(), id: id.into(), name: id.into(), ..QueueTrack::default() };
-        let (mut tablet, mut phone, mut kitchen) = (p.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap(), p.connect("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap(), p.connect("kitchen", &cratarr_core::serve::who::Acting::Cratarr).unwrap());
-        // Each is told its group as it connects: none.
-        for c in [&mut tablet, &mut phone, &mut kitchen] {
-            assert_eq!(group_of(c), vec![None]);
-        }
-        assert!(matches!(p.command("phone", Command::Join { to: "tablet".into() }, &cratarr_core::serve::who::Acting::Cratarr).await, Err(ToggleError::Refused(_))), "not served");
-        p.serve_sync_play(1704, 1000, Some("192.168.1.5".into()));
-        p.command("tablet", Command::play(vec![t("tr-1"), t("tr-2")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        p.report("tablet", Report { index: 0, playing: true, volume: 80, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        told(&mut tablet);
-
-        p.command("phone", Command::Join { to: "tablet".into() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let grouped = p.settings().grouped;
-        assert!(grouped.contains("phone") && grouped.contains("tablet") && !grouped.contains("kitchen"), "ever in a group: {grouped:?}");
-        let to_tablet = told(&mut tablet);
-        assert_eq!((to_tablet[0]["leader"].as_str(), to_tablet[0]["host"].as_str()), (Some("tablet"), Some("192.168.1.5")));
-        assert_eq!(group_of(&mut phone), vec![Some("tablet".to_string())]);
-        // The phone shows the group's music, with its own name and volume.
-        p.report("phone", Report { index: -1, volume: 30, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let v = p.get("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        assert_eq!((v.name.as_str(), v.title.as_deref(), v.volume, v.group.as_deref()), ("phone", Some("tr-1"), 30, Some("tablet")));
-        // A command to the phone is the group's; its volume its own.
-        p.command("phone", Command::Next, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        p.command("phone", Command::Volume { level: 40 }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(said(&mut tablet), vec!["next"]);
-        assert_eq!(said(&mut phone), vec!["volume"]);
-        // An announcement to the phone is the group's too: the tablet, its leader, mixes it into the group's sound (the
-        // 0.9 announce channel), with the caller's id or one of Cratarr's; one without a clip is refused.
-        p.command("phone", Command::Announce { url: "http://ha/tts.mp3".into(), id: "ha-1".into() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let to_tablet = told(&mut tablet);
-        assert_eq!((to_tablet[0]["command"].as_str(), to_tablet[0]["url"].as_str(), to_tablet[0]["id"].as_str()), (Some("announce"), Some("http://ha/tts.mp3"), Some("ha-1")));
-        assert!(said(&mut phone).is_empty());
-        p.command("tablet", Command::Announce { url: "http://ha/tts.mp3".into(), id: String::new() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert!(!told(&mut tablet)[0]["id"].as_str().unwrap().is_empty(), "Cratarr's own id");
-        assert!(matches!(p.command("tablet", Command::Announce { url: " ".into(), id: String::new() }, &cratarr_core::serve::who::Acting::Cratarr).await, Err(ToggleError::Refused(_))));
-        // A group whose leader plays nothing: each of its players plays the clip itself, with the same id.
-        p.report("tablet", Report { index: 0, playing: false, volume: 80, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        p.command("phone", Command::Announce { url: "http://ha/tts.mp3".into(), id: "ha-2".into() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let announced = |c: &mut Commands| told(c).into_iter().filter(|m| m["command"] == "announce").map(|m| m["id"].as_str().map(str::to_string)).collect::<Vec<_>>();
-        assert_eq!(announced(&mut tablet), vec![Some("ha-2".to_string())]);
-        assert_eq!(announced(&mut phone), vec![Some("ha-2".to_string())]);
-        assert!(told(&mut kitchen).iter().all(|c| c["command"] != "announce"), "only the group's players");
-        p.report("tablet", Report { index: 0, playing: true, volume: 80, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        // The group shows the leader's announcement, as it shows the leader's music.
-        let playing = Announcing { id: "ha-1".into(), state: AnnounceState::Playing, error: None, timeline: None };
-        p.report("tablet", Report { index: 0, playing: true, volume: 80, announce: Some(playing.clone()), ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        assert_eq!(p.get("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().announce, Some(playing));
-
-        // Joining the phone is joining the tablet's group; the tablet already leads it.
-        p.command("kitchen", Command::Join { to: "phone".into() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(group_of(&mut kitchen), vec![Some("tablet".to_string())]);
-        assert!(told(&mut tablet).is_empty());
-        // A Kodi in a group shows as one, not as its leader's kind.
-        p.entries().get_mut("kitchen").unwrap().kind = PlayerKind::Kodi;
-        assert_eq!(p.get("kitchen", &cratarr_core::serve::who::Acting::Cratarr).unwrap().kind, "kodi");
-        p.entries().get_mut("kitchen").unwrap().kind = PlayerKind::App;
-
-        // The tablet leaves: the phone, joined longest, leads with the tablet's music; the tablet stops.
-        p.command("tablet", Command::Leave, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let to_tablet = said(&mut tablet);
-        assert_eq!((to_tablet.first().map(String::as_str), to_tablet.last().map(String::as_str)), (Some("group"), Some("stop")));
-        let to_phone = told(&mut phone);
-        assert_eq!(to_phone[0]["leader"], "phone");
-        assert_eq!(to_phone[1]["command"], "play");
-        assert_eq!(to_phone[1]["tracks"].as_array().unwrap().len(), 2);
-        assert_eq!(group_of(&mut kitchen), vec![Some("phone".to_string())]);
-
-        // A speaker delay: kept, shown, at most 500 ms.
-        assert_eq!(p.set_delay("kitchen", 120, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap(), 120);
-        assert_eq!(p.get("kitchen", &cratarr_core::serve::who::Acting::Cratarr).unwrap().delay_ms, 120);
-        assert_eq!(p.set_delay("phone", 900, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap(), MAX_DELAY_MS);
-        assert_eq!(crate::snapcast::Groups::latency_of(p.as_ref(), "phone"), 500);
-        p.set_delay("phone", 0, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert!(p.settings().delays.get("phone").is_none());
-
-        // The kitchen leaves: the phone, alone, plays on its own.
-        p.command("kitchen", Command::Leave, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(group_of(&mut kitchen), vec![None]);
-        assert_eq!(group_of(&mut phone), vec![None]);
-        assert_eq!(p.get("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().group, None);
-
-        // Played on one player, a group ends: the music goes there and the others play alone.
-        p.command("kitchen", Command::Join { to: "phone".into() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        p.command("tablet", Command::Join { to: "phone".into() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        told(&mut kitchen);
-        told(&mut tablet);
-        told(&mut phone);
-        p.command("tablet", Command::Handover { to: "kitchen".into() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert!(p.list(&cratarr_core::serve::who::Acting::Cratarr).iter().all(|v| v.group.is_none()));
-        assert_eq!(said(&mut kitchen).iter().filter(|c| *c == "play").count(), 1);
-        assert_eq!(said(&mut phone).last().map(String::as_str), Some("stop"));
-    }
-
-    #[tokio::test]
-    async fn a_player_handed_away_from_while_offline_does_not_play_that_music_again() {
-        let p = play_on().await;
-        let t = |id: &str| QueueTrack { source: "cratarr".into(), id: id.into(), name: id.into(), ..QueueTrack::default() };
-        let mut tablet = p.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let phone = p.connect("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        p.command("phone", Command::play(vec![t("tr-1"), t("tr-2")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let entries: Vec<String> = p.get("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue.unwrap().iter().map(|t| t.entry.clone()).collect();
-        let version = p.get("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_version;
-        let playing = |entry: &str| Report { index: 0, entry: Some(entry.into()), version: Some(version), playing: true, ..Report::default() };
-        p.report("phone", playing(&entries[0]), &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-
-        // The phone drops off; the music is handed over from it all the same (Cratarr holds its queue).
-        drop(phone);
-        p.command("phone", Command::Handover { to: "tablet".into() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(said(&mut tablet).iter().filter(|c| *c == "play").count(), 1);
-        let v = p.get("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        assert_eq!((v.state, v.playing, v.queue_length), ("stopped", false, 0), "stopped here, as the stop would have");
-
-        // Back without a queue: nothing is given back.
-        let mut phone = p.connect("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        p.report("phone", Report { index: -1, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        assert!(!said(&mut phone).iter().any(|c| c == "play" || c == "stop"));
-
-        // Back still playing what moved: it is stopped.
-        p.command("phone", Command::play(vec![t("tr-3")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let moved = p.get("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue.unwrap()[0].entry.clone();
-        drop(phone);
-        p.command("phone", Command::Handover { to: "tablet".into() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let mut phone = p.connect("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        said(&mut phone);
-        p.report("phone", playing(&moved), &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        assert_eq!(said(&mut phone), vec!["stop"]);
-
-        // Back playing something started on it since: that plays on.
-        p.command("phone", Command::play(vec![t("tr-4")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        drop(phone);
-        p.command("phone", Command::Handover { to: "tablet".into() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let mut phone = p.connect("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        said(&mut phone);
-        p.report("phone", playing("chosen-on-the-phone"), &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        assert!(said(&mut phone).is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_players_link_shows_how_its_connection_ended() {
-        let p = play_on().await;
-        let first = p.connect_app("phone", Some("c-1"), &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        assert_eq!(p.get("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().link, LinkView::default());
-        let second = p.connect_app("phone", Some("c-2"), &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        assert_eq!(p.get("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().link.ended, Some("replaced"));
-        // The replaced connection closing changes nothing.
-        drop(first);
-        assert!(p.get("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().online);
-        drop(second);
-        let v = p.get("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        assert_eq!((v.online, v.link.ended), (false, Some("closed")));
-        assert!(v.link.offline_since.is_some() && v.link.ended_at.is_some());
-        // Its own view, while its reports get through.
-        let own = ReportedLink { failed: 3, last_error: Some("HTTP 401".into()), wait_why: Some("refused".into()), ..ReportedLink::default() };
-        p.report("phone", Report { index: -1, link: Some(own.clone()), ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        assert_eq!(p.get("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().link.own, Some(own));
-        // Cratarr stopping: that is why the connections end.
-        let _third = p.connect_app("phone", None, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        assert_eq!(p.get("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().link.offline_since, None);
-        p.stopping();
-        assert_eq!(p.get("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().link.ended, Some("server stopping"));
     }
 
     #[test]
@@ -4562,126 +3417,12 @@ mod tests {
 
     #[test]
     fn a_new_queue_arms_autoplay_as_the_account_says() {
-        use cratarr_base::app::radio_base::AutoMode;
+        use cratarr_domain::app::radio_base::AutoMode;
         assert_eq!(armed(&serde_json::json!({})), Some((AutoMode::Similar, false)), "nothing said: armed, the default mode");
         assert_eq!(armed(&serde_json::json!({ "autoplay": { "mode": "era", "albums": true } })), Some((AutoMode::Era, true)));
         assert_eq!(armed(&serde_json::json!({ "autoplay": { "mode": "artist", "arm": false } })), None);
         assert_eq!(armed(&serde_json::json!({ "autoplay": null })), None, "an old Autoplay off");
         assert_eq!(armed(&serde_json::json!({ "autoplay": { "mode": "nonsense" } })), Some((AutoMode::Similar, false)));
-    }
-
-    /// Players of accounts, connected: (name, account).
-    fn owned(p: &Arc<PlayOn>, players: &[(&str, &str)]) -> Vec<Commands> {
-        players
-            .iter()
-            .map(|(name, user)| {
-                let c = p.connect(name, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-                p.entries().get_mut(*name).unwrap().owner = Some(user.to_string());
-                c
-            })
-            .collect()
-    }
-
-    fn track(id: &str) -> QueueTrack {
-        QueueTrack { source: "cratarr".into(), id: id.into(), name: id.into(), ..QueueTrack::default() }
-    }
-
-    /// The leader plays `ids` from the first, `position_ms` into it; its queue's version.
-    async fn leading(p: &Arc<PlayOn>, name: &str, ids: &[&str], position_ms: u64) -> u64 {
-        p.command(name, Command::play(ids.iter().map(|i| track(i)).collect(), 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let version = p.get(name, &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_version;
-        p.report(name, Report { index: 0, version: Some(version), position_ms, duration_ms: Some(200_000), playing: true, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        version
-    }
-
-    fn last_play(c: &mut Commands) -> Option<serde_json::Value> {
-        told(c).into_iter().rfind(|m| m["command"] == "play")
-    }
-
-    #[tokio::test]
-    async fn one_opened_to_followers_is_listed_with_the_players_one_may_reach() {
-        let p = play_on().await;
-        let _players = owned(&p, &[("Ann phone", "ann"), ("Salon", "ann"), ("Bob phone", "bob")]);
-        p.entries().get_mut("Salon").unwrap().shared = true;
-        leading(&p, "Ann phone", &["tr-1"], 5_000).await;
-        let open = |u: &str| u == "ann";
-        let listed = |asker: &str, away: bool, open: &dyn Fn(&str) -> bool| {
-            p.leaders(asker, away, open).into_iter().map(|l| (l.user, l.players.into_iter().map(|x| x.name).collect::<Vec<_>>())).collect::<Vec<_>>()
-        };
-        assert_eq!(listed("bob", false, &open), [("ann".to_string(), vec!["Ann phone".to_string(), "Salon".to_string()])]);
-        assert_eq!(listed("bob", true, &open), [("ann".to_string(), vec!["Ann phone".to_string()])], "another's shared player, away: left out");
-        assert!(listed("bob", false, &|_: &str| false).is_empty(), "not open to followers: absent");
-        assert!(listed("ann", false, &|_: &str| true).iter().all(|(u, _)| u != "ann"), "never the asker");
-        let ann = p.leaders("bob", false, &open).remove(0);
-        assert_eq!(ann.players[0].track.as_ref().map(|t| t.id.as_str()), Some("tr-1"));
-    }
-
-    #[tokio::test]
-    async fn a_follower_plays_the_leaders_track_where_the_leader_is_and_asks_instead_of_editing() {
-        let p = play_on().await;
-        let mut players = owned(&p, &[("Ann phone", "ann"), ("Bob phone", "bob")]);
-        let bob = &mut players[1];
-        let version = leading(&p, "Ann phone", &["tr-1", "tr-2"], 30_000).await;
-        said(bob);
-        let to = FollowTarget { user: "ann".into(), player: "Ann phone".into() };
-        assert!(p.follow("bob", "Bob phone", to.clone(), false, false).is_err(), "not open to followers");
-        assert!(p.follow("ann", "Bob phone", to.clone(), false, true).is_err(), "only one's own player follows");
-        p.follow("bob", "Bob phone", to.clone(), false, true).unwrap();
-        let play = last_play(bob).expect("put in line at once");
-        assert_eq!(play["tracks"].as_array().map(Vec::len), Some(1), "the leader's one track");
-        assert_eq!(play["tracks"][0]["id"], "tr-1");
-        let at = play["position_ms"].as_u64().unwrap();
-        assert!((30_000..31_000).contains(&at), "where the leader is now: {at}");
-        assert!(play.get("paused").is_none(), "playing, as the leader is");
-        assert_eq!(p.get("Bob phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().following, Some(to.clone()));
-        assert_eq!(p.get("Ann phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().followers, ["bob"]);
-
-        // Only the leader edits the queue: Next, Previous and the queue's edits are refused.
-        for c in [
-            Command::Next,
-            Command::Previous,
-            Command::Add { from: PlayFrom::default(), tracks: vec![track("tr-9")], at: None, after: None, how: Some("next".into()), now: false },
-            Command::Remove { index: Some(0), entry: None },
-            Command::Upcoming { tracks: Vec::new(), shuffled: None },
-        ] {
-            let refused = p.answer("Bob phone", c, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap_err();
-            assert!(matches!(refused, ToggleError::Refused(_)));
-            assert_eq!(refused.to_string(), "Following ann: ask for a track instead.");
-        }
-
-        // The leader seeks and pauses: the follower too.
-        p.report("Ann phone", Report { index: 0, version: Some(version), position_ms: 90_000, duration_ms: Some(200_000), playing: false, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let play = last_play(bob).expect("the leader's change");
-        assert_eq!((play["position_ms"].as_u64(), play["paused"].as_bool()), (Some(90_000), Some(true)));
-        // Its next track, playing.
-        p.report("Ann phone", Report { index: 1, version: Some(version), position_ms: 0, duration_ms: Some(200_000), playing: true, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let play = last_play(bob).expect("the leader's next track");
-        assert_eq!((play["tracks"][0]["id"].as_str(), play.get("paused")), (Some("tr-2"), None));
-
-        // More than two seconds off: sought back to the leader.
-        p.entries().get_mut("Bob phone").unwrap().lined = None;
-        let mine = p.get("Bob phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_version;
-        p.report("Bob phone", Report { index: 0, version: Some(mine), position_ms: 9_000, duration_ms: Some(200_000), playing: true, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let seek = told(bob).into_iter().rfind(|m| m["command"] == "seek").expect("sought back");
-        assert!(seek["position_ms"].as_u64().unwrap() < 2_000);
-
-        // Its pause is its own; its resume catches up with the leader.
-        p.command("Bob phone", Command::Pause, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert!(said(bob).contains(&"pause".to_string()));
-        assert!(p.entries()["Bob phone"].held);
-        p.command("Bob phone", Command::Resume, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let play = last_play(bob).expect("caught up");
-        assert_eq!((play["tracks"][0]["id"].as_str(), play.get("paused")), (Some("tr-2"), None));
-
-        // Stopped: its own again, and its plays since are its own.
-        assert!(p.unfollow("bob", "Bob phone").unwrap());
-        assert_eq!(p.get("Bob phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().following, None);
-        assert!(p.get("Ann phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().followers.is_empty());
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
-        assert!(p.was_following("Bob phone", now - 3), "a play told later is known as heard while following");
-        assert!(!p.was_following("Bob phone", now + 10));
-        let add = Command::Add { from: PlayFrom::default(), tracks: vec![track("tr-9")], at: None, after: None, how: Some("next".into()), now: false };
-        assert!(p.answer("Bob phone", add, &cratarr_core::serve::who::Acting::Cratarr).await.is_ok());
     }
 
     /// TYPED-CONTRACT-T1 rank 1 (D1): the report's generated type says what serde takes, a null too, where the page sends
@@ -4699,194 +3440,6 @@ mod tests {
         assert!(autoplay.contains("within?: Within | null,"), "{autoplay}");
     }
 
-    /// SCENARIOS-PLAIN P1: a page's toggle while it switches devices says `plain`, and the player it reaches is told so,
-    /// wherever the server sends it: to the player, to its group's leader, to a device in local mode, and from a
-    /// follower's pause. Every other toggle says none.
-    #[tokio::test]
-    async fn a_plain_toggle_reaches_the_player_plain_wherever_it_goes() {
-        let cratarr = &cratarr_core::serve::who::Acting::Cratarr;
-        let plain = || Command::Toggle { plain: true };
-        // The wire: read and written as the page sends it; without it, as before.
-        assert_eq!(serde_json::from_str::<Command>(r#"{"command":"toggle","plain":true}"#).unwrap(), plain());
-        assert_eq!(serde_json::to_string(&plain()).unwrap(), r#"{"command":"toggle","plain":true}"#);
-        assert_eq!(serde_json::from_str::<Command>(r#"{"command":"toggle"}"#).unwrap(), Command::Toggle { plain: false });
-        assert_eq!(serde_json::to_string(&Command::Toggle { plain: false }).unwrap(), r#"{"command":"toggle"}"#);
-        // A command goes out with its version beside it (`tell`); the version is not what this test reads.
-        let bare = |told: Vec<serde_json::Value>| {
-            told.into_iter()
-                .map(|mut m| {
-                    m.as_object_mut().map(|o| o.remove("version"));
-                    m
-                })
-                .collect::<Vec<_>>()
-        };
-        let toggles = |c: &mut Commands| bare(told(c)).into_iter().filter(|m| m["command"] == "toggle").collect::<Vec<_>>();
-
-        // To the player itself, and to a group's leader through one of its players.
-        let p = play_on().await;
-        let (mut tablet, mut phone) = (p.connect("tablet", cratarr).unwrap(), p.connect("phone", cratarr).unwrap());
-        p.serve_sync_play(1704, 1000, None);
-        leading(&p, "tablet", &["tr-1", "tr-2"], 0).await;
-        told(&mut tablet);
-        p.command("tablet", plain(), cratarr).await.unwrap();
-        p.command("tablet", Command::Toggle { plain: false }, cratarr).await.unwrap();
-        assert_eq!(toggles(&mut tablet), [serde_json::json!({ "command": "toggle", "plain": true }), serde_json::json!({ "command": "toggle" })], "the player");
-        p.command("phone", Command::Join { to: "tablet".into() }, cratarr).await.unwrap();
-        told(&mut tablet);
-        told(&mut phone);
-        p.command("phone", plain(), cratarr).await.unwrap();
-        assert_eq!(toggles(&mut tablet), [serde_json::json!({ "command": "toggle", "plain": true })], "the group's leader");
-        assert!(toggles(&mut phone).is_empty(), "the group's command is its leader's");
-
-        // To a device in local mode (decision 0052): passed on as it came.
-        let p = play_on().await;
-        let mut own = p.connect("Phone", cratarr).unwrap();
-        let local = Report { mode: Some("device".into()), playing: true, index: -1, ..Report::default() };
-        p.report("Phone", local, cratarr).unwrap();
-        told(&mut own);
-        p.command("Phone", plain(), cratarr).await.unwrap();
-        assert_eq!(toggles(&mut own), [serde_json::json!({ "command": "toggle", "plain": true })], "local mode");
-
-        // From a follower that plays (decision 0079): its pause is its own, and at once where it was plain.
-        let p = play_on().await;
-        let mut players = owned(&p, &[("Ann phone", "ann"), ("Bob phone", "bob")]);
-        leading(&p, "Ann phone", &["tr-1"], 0).await;
-        p.follow("bob", "Bob phone", FollowTarget { user: "ann".into(), player: "Ann phone".into() }, false, true).unwrap();
-        let bob = &mut players[1];
-        p.entries().get_mut("Bob phone").unwrap().report.playing = true;
-        told(bob);
-        p.command("Bob phone", plain(), cratarr).await.unwrap();
-        assert_eq!(bare(told(bob)), [serde_json::json!({ "command": "toggle", "plain": true })], "a follower's plain pause");
-        assert!(p.entries()["Bob phone"].held, "held, as its pause");
-        p.entries().get_mut("Bob phone").unwrap().held = false;
-        p.command("Bob phone", Command::Toggle { plain: false }, cratarr).await.unwrap();
-        assert_eq!(said(bob), ["pause"], "an ordinary toggle pauses as it did");
-    }
-
-    #[tokio::test]
-    async fn a_play_of_something_else_ends_the_following_and_a_closed_leader_ends_it_too() {
-        let p = play_on().await;
-        let _players = owned(&p, &[("Ann phone", "ann"), ("Bob phone", "bob"), ("Bob tablet", "bob")]);
-        leading(&p, "Ann phone", &["tr-1"], 0).await;
-        let to = FollowTarget { user: "ann".into(), player: "Ann phone".into() };
-        p.follow("bob", "Bob phone", to.clone(), false, true).unwrap();
-        let back = FollowTarget { user: "bob".into(), player: "Bob phone".into() };
-        assert!(p.follow("ann", "Ann phone", back, false, true).is_err(), "no chains");
-        p.command("Bob phone", Command::play(vec![track("tr-7")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(p.following_of("Bob phone"), None, "its owner played something else: it follows no one");
-        p.follow("bob", "Bob phone", to.clone(), false, true).unwrap();
-        p.follow("bob", "Bob tablet", to, false, true).unwrap();
-        p.end_following_of("ann");
-        assert_eq!((p.following_of("Bob phone"), p.following_of("Bob tablet")), (None, None), "Others may follow me turned off");
-    }
-
-    #[tokio::test]
-    async fn a_queue_request_waits_for_its_leader_and_goes_where_it_says() {
-        use super::super::queue_requests::{Asker, KEEP_SECS, State as Asked};
-        let p = play_on().await;
-        let mut players = owned(&p, &[("Ann phone", "ann"), ("Bob phone", "bob")]);
-        leading(&p, "Ann phone", &["tr-1", "tr-2"], 0).await;
-        let bob = Asker::User("bob".into());
-        let r = p.ask_for(bob.clone(), "Ann phone", "ann", track("tr-9"), "next", None, false, cratarr_outside::app::outside::By::for_tests()).await.unwrap();
-        assert_eq!(r.state, Asked::Pending);
-        assert_eq!(p.requests.waiting_for("ann", Some("Ann phone")).len(), 1);
-        assert_eq!(p.get("Ann phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_requests, 1, "the leader's player carries the count");
-        // Only the leader answers (or an administrator).
-        assert!(matches!(p.accept(&r.id, "carl", false).await, Err(ToggleError::Forbidden(_))));
-        said(&mut players[1]);
-        assert_eq!(p.accept(&r.id, "ann", false).await.unwrap().state, Asked::Accepted);
-        let queue = p.get("Ann phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue.unwrap();
-        assert_eq!((queue[1].id.as_str(), queue[1].lane), ("tr-9", Some(cratarr_rules::QueueLane::Next)), "played next");
-        let notice = |c: &mut Commands| told(c).into_iter().filter(|m| m["command"] == "notice").map(|m| m["text"].as_str().unwrap().to_string()).collect::<Vec<_>>();
-        assert_eq!(notice(&mut players[1]), ["ann added your request: tr-9"], "the asker's app is told");
-        assert_eq!(p.get("Ann phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_requests, 0);
-
-        let r = p.ask_for(bob.clone(), "Ann phone", "ann", track("tr-8"), "last", None, false, cratarr_outside::app::outside::By::for_tests()).await.unwrap();
-        assert_eq!(p.decline(&r.id, "ann", false).unwrap().state, Asked::Declined);
-        assert!(p.requests.waiting_for("ann", None).is_empty(), "out of the leader's list at once");
-        assert_eq!(p.requests.of_user("bob").iter().find(|q| q.id == r.id).unwrap().state, Asked::Declined, "the asker sees it declined");
-        assert_eq!(notice(&mut players[1]), ["ann declined: tr-8"]);
-        let r = p.ask_for(bob.clone(), "Ann phone", "ann", track("tr-8"), "last", None, false, cratarr_outside::app::outside::By::for_tests()).await.unwrap();
-        assert!(p.decline(&r.id, "carl", true).is_ok(), "an administrator answers too");
-
-        // Marked by the leader: straight in, at the end as asked.
-        let r = p.ask_for(bob.clone(), "Ann phone", "ann", track("tr-6"), "last", None, true, cratarr_outside::app::outside::By::for_tests()).await.unwrap();
-        assert_eq!(r.state, Asked::Accepted);
-        assert_eq!(p.get("Ann phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue.unwrap().iter().filter(|t| t.id == "tr-6").count(), 1);
-
-        // Two hours on, a request has expired.
-        let r = p.ask_for(bob, "Ann phone", "ann", track("tr-5"), "next", None, false, cratarr_outside::app::outside::By::for_tests()).await.unwrap();
-        p.requests.age(&r.id, KEEP_SECS);
-        assert!(p.accept(&r.id, "ann", false).await.is_err());
-        assert_eq!(p.get("Ann phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_requests, 0);
-    }
-
-    #[tokio::test]
-    async fn an_accepted_request_says_who_asked_wherever_its_entry_goes() {
-        use super::super::queue_requests::Asker;
-        let p = play_on().await;
-        let mut players = owned(&p, &[("Ann phone", "ann"), ("Bob phone", "bob")]);
-        leading(&p, "Ann phone", &["tr-1", "tr-2"], 0).await;
-        let queue = |p: &Arc<PlayOn>| p.get("Ann phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue.unwrap();
-        let who = |q: &[QueueTrack], id: &str| q.iter().find(|t| t.id == id).and_then(|t| t.asked_by.clone());
-
-        // Who asked is the server's to say: what the asker sends is not taken.
-        let sent = QueueTrack { asked_by: Some("carl".into()), ..track("tr-9") };
-        let r = p.ask_for(Asker::User("bob".into()), "Ann phone", "ann", sent, "next", None, false, cratarr_outside::app::outside::By::for_tests()).await.unwrap();
-        assert_eq!(r.track.asked_by, None);
-        p.accept(&r.id, "ann", false).await.unwrap();
-        let add = told(&mut players[0]).into_iter().rfind(|m| m["command"] == "add").expect("the leader's player told");
-        assert_eq!(add["tracks"][0]["asked_by"], "bob");
-        // A guest's, accepted at once; an ordinary add says nothing.
-        p.ask_for(Asker::Guest("Sam".into()), "Ann phone", "ann", track("tr-8"), "last", Some("tok".into()), true, cratarr_outside::app::outside::By::for_tests()).await.unwrap();
-        let plain = Command::Add { from: PlayFrom::default(), tracks: vec![track("tr-7")], at: None, after: None, how: Some("last".into()), now: false };
-        p.command("Ann phone", plain, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let q = queue(&p);
-        assert_eq!((who(&q, "tr-9").as_deref(), who(&q, "tr-8").as_deref()), (Some("bob"), Some("Guest Sam")));
-        assert_eq!((who(&q, "tr-7"), who(&q, "tr-1")), (None, None));
-        assert!(serde_json::to_value(&q[0]).unwrap().get("asked_by").is_none(), "left out where none asked");
-
-        // Moved to the end.
-        let entry = q.iter().find(|t| t.id == "tr-9").unwrap().entry.clone();
-        p.command("Ann phone", Command::Move { from: None, to: Some(q.len() - 1), entry: Some(entry.clone()), after: None }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let q = queue(&p);
-        assert_eq!((q.last().map(|t| t.entry.as_str()), who(&q, "tr-9").as_deref()), (Some(entry.as_str()), Some("bob")));
-
-        // The player sends its queue back, reordered, with it; and an app from before it, without it.
-        let mut reported = q.clone();
-        reported[1..].reverse();
-        let version = p.get("Ann phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_version;
-        p.report("Ann phone", Report { index: 0, version: Some(version), playing: true, queue: Some(reported.clone()), ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let q = queue(&p);
-        assert_eq!(q.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), reported.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), "taken");
-        assert_eq!((who(&q, "tr-9").as_deref(), who(&q, "tr-8").as_deref()), (Some("bob"), Some("Guest Sam")));
-        let mut old: Vec<QueueTrack> = reported.iter().map(|t| QueueTrack { asked_by: None, ..t.clone() }).collect();
-        old[1..].reverse();
-        let version = p.get("Ann phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_version;
-        p.report("Ann phone", Report { index: 0, version: Some(version), playing: true, queue: Some(old), ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let q = queue(&p);
-        assert_eq!((who(&q, "tr-9").as_deref(), who(&q, "tr-8").as_deref()), (Some("bob"), Some("Guest Sam")), "the entry keeps it");
-
-        // Left behind by a stop for something new, then taken up again from the queue history. (A Play while it plays would
-        // go into it: decision 0033, amended.)
-        let id = p.get("Ann phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queues.unwrap()[0].id.clone();
-        p.command("Ann phone", Command::Stop { moved_to: None, kept: false }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        p.command("Ann phone", Command::play(vec![track("tr-5")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(queue(&p)[0].id, "tr-5");
-        p.command("Ann phone", Command::Queue { id, played_on: None }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(who(&queue(&p), "tr-9").as_deref(), Some("bob"));
-
-        // Back without a queue (its app updated): given back with it.
-        drop(players.remove(0));
-        let mut ann = p.connect("Ann phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        said(&mut ann);
-        p.report("Ann phone", Report { index: -1, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let play = told(&mut ann).into_iter().find(|m| m["command"] == "play").expect("its queue given back");
-        let asked: Vec<&str> = play["tracks"].as_array().unwrap().iter().filter_map(|t| t["asked_by"].as_str()).collect();
-        assert_eq!(asked.len(), 2);
-        assert!(asked.contains(&"bob") && asked.contains(&"Guest Sam"));
-    }
-
     #[test]
     fn a_stop_names_where_the_music_went_only_at_a_handover() {
         // From before (pages, Home Assistant, the app): a plain stop still reads, and is sent as it was.
@@ -4896,56 +3449,6 @@ mod tests {
         let moved = Command::Stop { moved_to: Some("tablet".into()), kept: false };
         assert_eq!(serde_json::to_string(&moved).unwrap(), r#"{"command":"stop","moved_to":"tablet"}"#);
         assert_eq!(serde_json::from_str::<Command>(r#"{"command":"stop","moved_to":"tablet"}"#).unwrap(), moved);
-    }
-
-    #[tokio::test]
-    async fn a_handover_tells_the_player_it_left_where_the_music_went_until_it_plays_again() {
-        let p = play_on().await;
-        let (mut phone, mut tablet) = (p.connect("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap(), p.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap());
-        p.command("phone", Command::play(vec![track("tr-1"), track("tr-2")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        said(&mut phone);
-        p.command("phone", Command::Handover { to: "tablet".into() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let stop = told(&mut phone).into_iter().find(|m| m["command"] == "stop").expect("stopped");
-        assert_eq!(stop["moved_to"], "tablet");
-        let moved = p.get("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().moved_to.expect("its view says where the music went");
-        assert_eq!(moved.player, "tablet");
-        assert!(moved.at > 0);
-        assert_eq!(p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().moved_to, None);
-        assert_eq!(p.moved_on("phone"), "tablet");
-
-        // An announcement to it goes where the music is.
-        said(&mut tablet);
-        p.command("phone", Command::Announce { url: "http://ha/tts.mp3".into(), id: "ha-1".into() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(said(&mut tablet), vec!["announce"]);
-        assert!(!said(&mut phone).contains(&"announce".to_string()));
-
-        // Played again (here, the music handed back): no longer.
-        p.command("tablet", Command::Handover { to: "phone".into() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(p.get("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().moved_to, None, "a play to it clears it");
-        assert_eq!(p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().moved_to.map(|m| m.player).as_deref(), Some("phone"));
-        // A report that it plays clears it too.
-        let version = p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_version;
-        p.report("tablet", Report { index: -1, version: Some(version), playing: false, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        assert!(p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().moved_to.is_some(), "stopped: still shown");
-        p.command("tablet", Command::play(vec![track("tr-9")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        p.entries().get_mut("tablet").unwrap().moved_to = Some((MovedTo { player: "phone".into(), at: 1 }, Instant::now()));
-        let version = p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_version;
-        p.report("tablet", Report { index: 0, version: Some(version), playing: true, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        assert_eq!(p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().moved_to, None, "playing again");
-
-        // Five minutes on, it is no longer shown.
-        p.command("phone", Command::Handover { to: "tablet".into() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert!(p.get("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().moved_to.is_some());
-        p.entries().get_mut("phone").unwrap().moved_to.as_mut().unwrap().1 = Instant::now().checked_sub(MOVED_SHOWN + Duration::from_secs(1)).unwrap();
-        assert_eq!(p.get("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().moved_to, None);
-        assert_eq!(p.moved_on("phone"), "phone");
-
-        // Any other stop names nothing.
-        told(&mut tablet);
-        p.command("tablet", Command::Stop { moved_to: None, kept: false }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let stop = told(&mut tablet).into_iter().find(|m| m["command"] == "stop").unwrap();
-        assert!(stop.get("moved_to").is_none());
-        assert_eq!(p.get("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap().moved_to, None);
     }
 
     #[test]
@@ -4969,136 +3472,5 @@ mod tests {
         moved(&mut entries, "Salon");
         assert_eq!(shown(&entries, "bob", false).as_deref(), Some("Salon"), "another's shared device, at home");
         assert_eq!(shown(&entries, "bob", true), None, "away");
-    }
-
-    #[tokio::test]
-    async fn a_player_asleep_at_the_handover_is_told_where_the_music_went_as_it_wakes() {
-        let p = play_on().await;
-        let mut tablet = p.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let phone = p.connect("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        p.command("phone", Command::play(vec![track("tr-1"), track("tr-2")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let entry = p.get("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue.unwrap()[0].entry.clone();
-        let version = p.get("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_version;
-        p.report("phone", Report { index: 0, entry: Some(entry.clone()), version: Some(version), playing: true, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        drop(phone);
-        p.command("phone", Command::Handover { to: "tablet".into() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(said(&mut tablet).iter().filter(|c| *c == "play").count(), 1);
-        // Back: its view says so at once, and its stop names where the music went.
-        let mut phone = p.connect("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        said(&mut phone);
-        assert_eq!(p.get("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().moved_to.map(|m| m.player).as_deref(), Some("tablet"));
-        p.report("phone", Report { index: 0, entry: Some(entry), version: Some(version), playing: true, ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        let stop = told(&mut phone).into_iter().find(|m| m["command"] == "stop").expect("stopped on its return");
-        assert_eq!(stop["moved_to"], "tablet");
-        assert_eq!(stop["kept"], true, "its queue kept to go on with later");
-        assert_eq!(p.get("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().moved_to.map(|m| m.player).as_deref(), Some("tablet"), "still shown");
-    }
-
-    #[tokio::test]
-    async fn a_sleep_timer_goes_with_the_music() {
-        let p = play_on().await;
-        let (mut phone, mut tablet) = (p.connect("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap(), p.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap());
-        p.command("phone", Command::play(vec![track("tr-1")], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let version = p.get("phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_version;
-        let sleep = Sleep { at_ms: Some(1_900_000_000_000), end_of_track: false };
-        p.report("phone", Report { index: 0, version: Some(version), playing: true, sleep: Some(sleep), ..Report::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-        told(&mut phone);
-        p.command("phone", Command::Handover { to: "tablet".into() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let there = told(&mut tablet).into_iter().find(|m| m["command"] == "sleep").expect("the timer told there");
-        assert_eq!(there["at_ms"].as_u64(), Some(1_900_000_000_000));
-        let here: Vec<serde_json::Value> = told(&mut phone);
-        let cleared = here.iter().position(|m| m["command"] == "sleep").expect("cleared here");
-        assert!(here[cleared]["at_ms"].is_null() && here[cleared].get("end_of_track").is_none());
-        assert!(here.iter().position(|m| m["command"] == "stop").is_some_and(|s| s > cleared), "before its stop");
-    }
-
-    #[tokio::test]
-    async fn followers_and_requests_go_with_the_music() {
-        use super::super::queue_requests::Asker;
-        let p = play_on().await;
-        let mut players = owned(&p, &[("Ann phone", "ann"), ("Salon", "ann"), ("Bob phone", "bob"), ("Carl phone", "carl")]);
-        p.entries().get_mut("Salon").unwrap().shared = true;
-        leading(&p, "Ann phone", &["tr-1", "tr-2"], 30_000).await;
-        let ann = FollowTarget { user: "ann".into(), player: "Ann phone".into() };
-        p.follow("bob", "Bob phone", ann.clone(), false, true).unwrap();
-        // Carl follows from away: Ann's phone is no shared device, so that may be.
-        p.follow("carl", "Carl phone", ann.clone(), true, true).unwrap();
-        let r = p.ask_for(Asker::User("bob".into()), "Ann phone", "ann", track("tr-9"), "next", None, false, cratarr_outside::app::outside::By::for_tests()).await.unwrap();
-        for c in players.iter_mut() {
-            told(c);
-        }
-
-        p.command("Ann phone", Command::Handover { to: "Salon".into() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        // Bob follows the Salon now, put in line at once where the music is.
-        assert_eq!(p.following_of("Bob phone"), Some(FollowTarget { user: "ann".into(), player: "Salon".into() }));
-        let play = last_play(&mut players[2]).expect("put in line with the Salon");
-        assert_eq!(play["tracks"][0]["id"], "tr-1");
-        let at = play["position_ms"].as_u64().unwrap();
-        assert!((30_000..31_000).contains(&at), "where the music is: {at}");
-        assert_eq!(p.get("Salon", &cratarr_core::serve::who::Acting::Cratarr).unwrap().followers, ["bob"]);
-        // Carl, away, may not follow a shared device: no longer following, and told.
-        assert_eq!(p.following_of("Carl phone"), None);
-        let notices: Vec<String> = told(&mut players[3]).into_iter().filter(|m| m["command"] == "notice").map(|m| m["text"].as_str().unwrap().to_string()).collect();
-        assert_eq!(notices, ["ann's music moved to Salon"]);
-        // The request waits on the Salon, for Ann.
-        assert_eq!(p.requests.get(&r.id).map(|q| q.player).as_deref(), Some("Salon"));
-        assert_eq!(p.requests.waiting_for("ann", Some("Salon")).len(), 1);
-        assert_eq!(p.get("Salon", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_requests, 1);
-    }
-
-    #[tokio::test]
-    async fn a_follower_handing_its_music_over_follows_on_there() {
-        let p = play_on().await;
-        let mut players = owned(&p, &[("Ann phone", "ann"), ("Bob phone", "bob"), ("Bob tablet", "bob")]);
-        leading(&p, "Ann phone", &["tr-1"], 10_000).await;
-        let ann = FollowTarget { user: "ann".into(), player: "Ann phone".into() };
-        p.follow("bob", "Bob phone", ann.clone(), false, true).unwrap();
-        told(&mut players[2]);
-        p.command("Bob phone", Command::Handover { to: "Bob tablet".into() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(p.following_of("Bob tablet"), Some(ann));
-        assert_eq!(p.following_of("Bob phone"), None);
-        let play = last_play(&mut players[2]).expect("in line with Ann");
-        assert_eq!(play["tracks"][0]["id"], "tr-1");
-        assert!(play["position_ms"].as_u64().unwrap() >= 10_000);
-        assert_eq!(p.get("Ann phone", &cratarr_core::serve::who::Acting::Cratarr).unwrap().followers, ["bob"]);
-    }
-
-    /// Signing in on, with ann and bob, ann's Kitchen and bob's Den connected (A3 (a), A4.1).
-    async fn two_accounts_players() -> (Arc<PlayOn>, Vec<Commands>) {
-        let p = play_on().await;
-        let served = p.lib.served().expect("its server");
-        served.users.create("ann", "a-test-password", true).unwrap();
-        served.users.create("bob", "a-test-password", false).unwrap();
-        served.sessions.set_required(true).unwrap();
-        assert!(served.sign_in_required());
-        let held = vec![p.connect("Kitchen", &cratarr_core::serve::who::Acting::Cratarr).unwrap(), p.connect("Den", &cratarr_core::serve::who::Acting::Cratarr).unwrap()];
-        p.own("Kitchen", "ann");
-        p.own("Den", "bob");
-        (p, held)
-    }
-
-    fn names(listed: Vec<PlayerView>) -> Vec<String> {
-        listed.into_iter().map(|v| v.name).collect()
-    }
-
-    /// A3 (a), 0.19's changes: a pass of Cratarr's own reads the players as Cratarr, and lists every account's, never none (an
-    /// account's "none" read as nobody's). Passed when written; a guard against falling back.
-    #[tokio::test]
-    async fn cratarrs_own_sweep_lists_every_accounts_players() {
-        let (p, _held) = two_accounts_players().await;
-        assert_eq!(names(p.list(&cratarr_core::serve::who::Acting::Cratarr)), ["Den", "Kitchen"]);
-    }
-
-    /// A4.1, 0.19's changes: bob's request spawns a task that lists the players; it lists, and may claim, bob's alone, never
-    /// ann's. Passed when written; a guard against falling back.
-    #[tokio::test]
-    async fn a_spawned_listing_for_bob_lists_bobs_players_alone() {
-        let (p, _held) = two_accounts_players().await;
-        let bob = cratarr_core::serve::who::Acting::Account { account: AccountId::from_raw("bob"), admin: false, scope: cratarr_core::serve::who::Scope::Full, home: true };
-        let (on, asks) = (p.clone(), bob.clone());
-        let listed = cratarr_core::run::spawn(async move { on.list(&asks) }).await.unwrap();
-        assert_eq!(names(listed), ["Den"]);
-        assert!(matches!(p.report("Kitchen", Report::default(), &bob), Err(ToggleError::NameTaken(_))), "ann's player is not his to claim");
-        assert!(p.report("Den", Report::default(), &bob).is_ok(), "his own is");
     }
 }

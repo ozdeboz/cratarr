@@ -1,9 +1,9 @@
-// Which file the tape head reads (lib/tape/file.ts, decision 0102): a track's, and under Play from the copy it names, as the
+// Which file the tape head reads (lib/playing/tape/file.ts, decision 0102): a track's, and under Play from the copy it names, as the
 // app's HeadKeyTest says of Tracks.kt. Known by the track alone, the head would play the copy it holds.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { headFile, headKey } = await import('../src/lib/tape/file.ts');
+const { headFile, headKey } = await import('../src/lib/playing/tape/file.ts');
 
 const best = { source: 'cratarr', id: 'tr-1' };
 const music = { ...best, from: 'cratarr//media/Music' };

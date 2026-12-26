@@ -13,6 +13,8 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use cratarr_core::memwatch;
 use tower::ServiceExt;
+use cratarr_app::app::app_catalogue::AppCatalogue;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
 
 /// The requests that read the whole library (`domain::pace::WHOLE_READS`, and the heavy ones beside them), with a body where posted.
 const REQUESTS: [(&str, &str, Option<&str>); 17] = [
@@ -102,22 +104,22 @@ fn export_resolved(facts: &[cratarr_rules::crates::Facts], out: &str) -> Result<
     Ok(rows)
 }
 
-pub async fn run(served: Arc<cratarr_served::serve::Serve>, routes: axum::Router, key_file: &str, resolved: Option<&str>) -> Result<()> {
+pub async fn run(served: Arc<cratarr_served::serve::Serve>, notices: Arc<dyn cratarr_core::serve::notices::Notices>, routes: axum::Router, key_file: &str, resolved: Option<&str>) -> Result<()> {
     let key = std::fs::read_to_string(key_file).with_context(|| format!("cannot read the key file {key_file}"))?.trim().to_string();
-    let owner = served.users.owner().context("no account to sign in as")?;
-    let sessions = served.sessions.clone();
-    let (session, _) = cratarr_core::run::spawn_blocking(move || sessions.create(&owner, "sizes", cratarr_served::serve::now())).await.context("the owner's session")??;
+    let owner = served.accounts.users.owner().context("no account to sign in as")?;
+    let sessions = served.accounts.sessions.clone();
+    let (session, _) = cratarr_core::run::spawn_blocking(move || sessions.create(&owner, "sizes", cratarr_core::serve::now())).await.context("the owner's session")??;
     let took = Instant::now();
     say("open", "", took, &closed(memwatch::Steps::begin()));
 
-    let (took, steps, s) = (Instant::now(), memwatch::Steps::begin(), served.clone());
-    let built = cratarr_core::run::spawn_blocking(move || s.refresh(cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::of_the_runner()))).await.context("the library build")??;
+    let (took, steps) = (Instant::now(), memwatch::Steps::begin());
+    let built = cratarr_core::run::spawn_blocking(move || notices.library_changed(cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::of_the_runner()))).await.context("the library build")??;
     say("library build", if built { "built" } else { "nothing changed" }, took, &closed(steps));
 
-    let (took, steps, cat) = (Instant::now(), memwatch::Steps::begin(), served.catalogue().clone());
+    let (took, steps, cat, server) = (Instant::now(), memwatch::Steps::begin(), served.catalogue().clone(), cratarr_app::app::app_served::FactsView::of(&served) as Arc<dyn cratarr_index::serve::view::ServeView>);
     // The sizing tool builds as a job would (H2): it is no request.
     let job = cratarr_core::run::job::Job::of_the_runner();
-    let facts = cratarr_core::run::spawn_blocking(move || cat.build_crate_facts(&job, cratarr_domain::facts_due::Why::ByHand)).await.context("the crate facts")??;
+    let facts = cratarr_core::run::spawn_blocking(move || cat.build_crate_facts(&Arc::downgrade(&server), &job, cratarr_domain::facts_due::Why::ByHand)).await.context("the crate facts")??;
     say("crate facts build", &format!("{} files", facts.len()), took, &closed(steps));
     if let Some(out) = resolved {
         let (took, out) = (Instant::now(), out.to_string());
@@ -135,9 +137,11 @@ pub async fn run(served: Arc<cratarr_served::serve::Serve>, routes: axum::Router
     let (marked, (whole, dirs), from_marks) = cratarr_core::run::spawn_blocking(move || -> Result<(usize, (bool, usize), bool)> {
         // Marked both ways: as built from something else (what comparing every row finds) and in the catalogue's marks (S4.14).
         let picked = s.library.mark_first_folders_changed(PICKED)?;
-        let marked = s.catalogue().mark_changed_in(&picked)?;
+        let marked = { let cat = s.catalogue(); cat.file().write_blocking(|cat_tx| cat.mark_changed_in(cat_tx, &picked)) }?;
         let before = s.library.marked_builds();
-        let built = s.library.build_again(cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::of_the_runner()), s.catalogue(), &s.rules())?;
+        // Built again where it changed, as from what it was last built from (S4.19).
+        let print = s.library.built_from().unwrap_or_default();
+        let built = cratarr_app::app::app_catalogue::record_glue::settle_and_build(&s.library, cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::of_the_runner()), s.catalogue(), &s.catalogue().folder_rules(), &print)?;
         Ok((marked, built, s.library.marked_builds() > before))
     })
     .await
@@ -148,7 +152,7 @@ pub async fn run(served: Arc<cratarr_served::serve::Serve>, routes: axum::Router
     for round in ["built", "kept"] {
         for (method, path, body) in REQUESTS {
             let (name, value) = if ADMINS.contains(&path) {
-                ("cookie", format!("{}={session}", cratarr_served::serve::signin::COOKIE))
+                ("cookie", format!("{}={session}", cratarr_accounts::serve::signin::COOKIE))
             } else {
                 ("authorization", format!("Bearer {key}"))
             };
@@ -172,9 +176,9 @@ pub async fn run(served: Arc<cratarr_served::serve::Serve>, routes: axum::Router
     // Every account in its turn (speed-9's gate, 2026-11-30: six accounts walking raised the floor 410 -> 617 MB, which one key never
     // shows): each signed in, asking each request once, its own kept results what it leaves; the round's whole growth said last.
     let (round_took, round) = (Instant::now(), memwatch::Steps::begin());
-    for user in served.users.all().into_iter().filter(|u| u.active) {
-        let (sessions, name) = (served.sessions.clone(), user.name.clone());
-        let (session, _) = cratarr_core::run::spawn_blocking(move || sessions.create(&name, "sizes", cratarr_served::serve::now())).await.context("an account's session")??;
+    for user in served.accounts.users.all().into_iter().filter(|u| u.active) {
+        let (sessions, name) = (served.accounts.sessions.clone(), user.name.clone());
+        let (session, _) = cratarr_core::run::spawn_blocking(move || sessions.create(&name, "sizes", cratarr_core::serve::now())).await.context("an account's session")??;
         let (took, steps) = (Instant::now(), memwatch::Steps::begin());
         for (method, path, body) in REQUESTS {
             if ADMINS.contains(&path) && !user.admin {
@@ -183,7 +187,7 @@ pub async fn run(served: Arc<cratarr_served::serve::Serve>, routes: axum::Router
             let request = axum::http::Request::builder()
                 .method(method)
                 .uri(path)
-                .header("cookie", format!("{}={session}", cratarr_served::serve::signin::COOKIE))
+                .header("cookie", format!("{}={session}", cratarr_accounts::serve::signin::COOKIE))
                 .header("accept-encoding", "gzip")
                 .header("content-type", "application/json")
                 .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 0))))

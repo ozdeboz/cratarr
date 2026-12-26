@@ -5,11 +5,11 @@
   // cable handle is the node's, under it. A polyphonic knob (a band's six, `knob.channels`) is one dial at their mean
   // with a tick at each channel's value.
   //
-  // Held (a long press; a mouse's right click, lib/longpress) it is fine-adjusted, as the player's waveform lens is
+  // Held (a long press; a mouse's right click, lib/ui/longpress) it is fine-adjusted, as the player's waveform lens is
   // scrubbed: sideways sets it, slower the further the finger has gone up (patchgraph.ts fineSpeed, fineStep); the
   // graph shows the lens (`onfine`); let go and it closes. The value goes out through `onturn` as it moves (the store
   // keeps a knob's turns as one step).
-  import { longpress } from '../longpress';
+  import { longpress } from '../ui/longpress';
   import { fineSpeed, fineStep, knobText, turned, type KnobView } from './patchgraph';
 
   let {

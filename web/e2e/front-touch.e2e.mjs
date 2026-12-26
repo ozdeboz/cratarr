@@ -5,17 +5,11 @@
 // on its head (a real one, through the browser's touch events) moves the sheet or its list, never what is behind it. A failure
 // names the element found or what scrolled, so the run says what to fix.
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
-import { device, inModule, PAGE, signIn } from './browser.mjs';
+import { test } from 'node:test';
+import { fileDevice, inModule, PAGE, signIn } from './browser.mjs';
 import { discoverAlike, libraryFromIndex, standin } from './views.mjs';
 
-let d;
-before(async () => (d = await device()));
-after(async () => {
-  await standin(d.page, 'up').catch(() => {});
-  assert.deepEqual(d.errors, [], 'the page threw nothing');
-  await d.browser.close();
-});
+const d = fileDevice((x) => standin(x.page, 'up').catch(() => {}));
 
 /** The sheet in front: the last modal dialog shown. */
 const FRONT = () => [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].filter((e) => e.getBoundingClientRect().height > 0).at(-1) ?? null;
@@ -65,7 +59,7 @@ async function toastsAway(page) {
   said.push(...words);
   if (words.length) console.log(`toasts over a sheet: ${JSON.stringify(words)}`);
   for (let k = 0; k < 5 && (await page.locator('.toast').count()); k++) {
-    await inModule(page, '/src/lib/toast.svelte.ts', (m) => m.toast.dismiss());
+    await inModule(page, '/src/lib/core/toast.svelte.ts', (m) => m.toast.dismiss());
     await page.waitForTimeout(150);
   }
 }
@@ -105,8 +99,8 @@ test('on a phone, every kind of sheet and menu takes the touch in front of the p
   // The stand-in lists no records: the Library's are what the device keeps (e2e/views).
   await libraryFromIndex(page);
   // A record's menu: its row's ⋮ (the Library's rows, the default layout; a long press on the cover is the cover button's
-  // own, which lib/longpress leaves to it).
-  await inModule(page, '/src/lib/prefs.svelte.ts', (m) => void (m.prefs.albumLayout = 'rows'));
+  // own, which lib/ui/longpress leaves to it).
+  await inModule(page, '/src/lib/core/prefs.svelte.ts', (m) => void (m.prefs.albumLayout = 'rows'));
   await page.locator('li[data-subject] button[aria-label^="Menu of "]').first().click({ timeout: 20_000 });
   await frontTakes(page, cdp, "a record's menu");
   // The pill's sheets: the filter and View.
@@ -148,7 +142,7 @@ async function phoneOverTallPage(viewport) {
   const cdp = await context.newCDPSession(page);
   await signIn(page, 'ann');
   await libraryFromIndex(page);
-  await inModule(page, '/src/lib/prefs.svelte.ts', (m) => void (m.prefs.albumLayout = 'rows'));
+  await inModule(page, '/src/lib/core/prefs.svelte.ts', (m) => void (m.prefs.albumLayout = 'rows'));
   const room = await page.evaluate(() => {
     const tall = Object.assign(document.createElement('div'), { style: 'height:2400px', ariaHidden: 'true' });
     document.querySelector('.content > .page')?.append(tall);
@@ -162,7 +156,7 @@ async function phoneOverTallPage(viewport) {
 test("a sheet whose entries fit: a finger held on an entry and moved up never scrolls the page behind", async () => {
   // The owner, 2026-12-04, live on the phone (Discover › Alike, a record's menu; recorded over CDP): the sheet below 92dvh, its
   // entries fitting, `.body` with nothing to scroll; the finger on an entry, small moves while held; the one scroll was the
-  // document's. Down, the sheet takes the press (lib/sheetDrag's touchMove prevents it); UP, the page does. Suspects, named:
+  // document's. Down, the sheet takes the press (lib/ui/sheetDrag's touchMove prevents it); UP, the page does. Suspects, named:
   // touch-action stops at the nearest scroll container (`.body`, overflow-y: auto), so the sheet's `none` doesn't reach its
   // entries; `.body` has nothing to scroll, so the pan chains to the document; sheetDrag prevents only a move down from the top;
   // nothing locks the document while a sheet is open.
@@ -214,7 +208,7 @@ test("a sheet whose entries fit: a finger held on an entry and moved up never sc
 
 test('a sheet at its full height, its list scrolling: a hold and drag on its head or its list never moves the page behind', async () => {
   // The owner, 2026-12-04, live on the phone: a press on a menu sheet's head while the sheet was at its full height, held and
-  // moved, moved the page behind. At full height (lib/MenuSheet: 92dvh at most) its entries scroll in `.body` (overflow-y: auto,
+  // moved, moved the page behind. At full height (lib/ui/MenuSheet: 92dvh at most) its entries scroll in `.body` (overflow-y: auto,
   // no overscroll-behavior), and a press just under the card falls in that scroller: the suspect is its scroll chaining to the
   // page's once it reaches its end. On a shorter phone, so a record's menu reaches it.
   const { context, page, cdp } = await phoneOverTallPage({ width: 412, height: 640 });

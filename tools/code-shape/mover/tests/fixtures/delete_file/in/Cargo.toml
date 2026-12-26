@@ -1,0 +1,11 @@
+# A fixture of the mover's tests: an old step's file of `a` deleted by the plan, with its module's own file.
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"

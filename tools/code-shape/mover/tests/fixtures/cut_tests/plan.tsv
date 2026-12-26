@@ -1,0 +1,4 @@
+unit	from	to	lines	why
+crates/a/src/util.rs#util/go().	a	b	4	to its owner
+crates/a/src/util.rs#util/Failed#	a	b	3	to its owner
+crates/a/src/util.rs#util/impl#[Failed][Display]fmt().	a	b	3	to its owner

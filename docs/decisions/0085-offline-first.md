@@ -45,6 +45,20 @@ app and the desktop app; the generated protocol types (lib/generated) are its me
 (lib/shelfStore: the downloaded tracks' details and small covers, in the app's WebView, the desktop app and an installed
 page alike); it moves into the Rust core's store once, with step 4 in 0.13, rather than being built twice.
 
+*Amended 2026-12-14 (the owner, by question, on a survey of sync products):* the sync stays Cratarr's own, as 0087
+built it (the change log's counter, what changed since, writes queued on the device and sent through the API, the
+server's answer final), with three points settled:
+
+- **The page's copy is the Rust core's store**, compiled to WebAssembly, its SQLite in the browser's private file storage
+  (OPFS). It takes the IndexedDB shelf store's place when the core's store comes, so the page, the Android app and the
+  desktop app share one store and one sync.
+- **The live channel's `changed` is the signal to pull**: a device reads the change log from the last change it saw
+  when the server says something changed, beside the reads it makes on reconnect.
+- **No sync product, one to watch.** PowerSync, Zero and Electric need Postgres beside the server's SQLite, and Zero has
+  no native Android client; sqlite-sync syncs to its own backend; cr-sqlite shows little activity; and their
+  many-writer models are more than a library with one authority needs. Turso Sync keeps a server on SQLite: once its
+  sync server can be self-hosted and has matured, it is the product to switch to.
+
 ## Graceful degradation, first
 
 The owner (2026-10-30): "graceful degradation is the way to go in first instance, so we don't show what we cannot

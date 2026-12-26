@@ -4,8 +4,11 @@
 
 
 pub mod app;
+pub mod files;
 pub mod opus_copies;
 pub mod opus_copy;
 pub mod snapcast;
+pub mod source;
 pub mod stream;
 pub mod stream_forms;
+pub mod userdata;

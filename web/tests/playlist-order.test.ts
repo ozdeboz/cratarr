@@ -1,11 +1,11 @@
-// The playlists' orders (lib/playlistOrder; the owner, 2026-10-31): Playing first off the page, kept in a menu as
+// The playlists' orders (lib/lists/playlistOrder; the owner, 2026-10-31): Playing first off the page, kept in a menu as
 // Ticked first; Length and Last played by the playlists' facts, one without the fact last whichever way round; the
 // table's columns that order it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { LIST_ORDERS, PLAYLIST_ORDERS, playlistBy } = await import('../src/lib/playlistOrder.ts');
-const { columnOrder } = await import('../src/lib/lists.ts');
+const { LIST_ORDERS, PLAYLIST_ORDERS, playlistBy } = await import('../src/lib/lists/playlistOrder.ts');
+const { columnOrder } = await import('../src/lib/lists/lists.ts');
 
 type P = { id: string; name: string; count: number; dead?: number };
 const p = (id: string, count = 1, dead = 0): P => ({ id, name: id, count, dead });

@@ -19,7 +19,7 @@ async fn chosen_tracks_are_analysed_again_as_a_job() {
     assert_eq!(task["task"]["kind"], json!("analyse-again"), "its task, which the page follows: {task}");
     let (status, _) = send(&w, &me, Method::POST, "/api/analysis/again", json!({ "tracks": [] })).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "no track named");
-    w.served.users.from_directory("alice", false, None).unwrap();
+    w.served.accounts.users.from_directory("alice", false, None).unwrap();
     let alice = w.session("alice");
     let (status, _) = send(&w, &alice, Method::POST, "/api/analysis/again", json!({ "tracks": ["tr-1"] })).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "administrators only");

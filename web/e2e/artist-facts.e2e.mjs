@@ -1,3 +1,4 @@
+// e2e: both (the real server's run and the stand-in's)
 // The artist panel's facts inside the panel's gutter (plans.md, 0.19's changes; the owner's tablet, 2026-12-04): on a wide panel
 // the facts (Style, Era, AudioMuse's line) stand beside the artist's records, and an artist with none of their own (one track on
 // another's record) had them flush against the panel's edge, while the title and "Appears on" kept the gutter. The stand-in
@@ -5,27 +6,19 @@
 import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { after, before, test } from 'node:test';
-import { device, inModule, PAGE, signIn } from './browser.mjs';
+import { test } from 'node:test';
+import { fileDevice, inModule, PAGE, signedInPage } from './browser.mjs';
 import { oneTrackArtist } from './views.mjs';
 
-let d;
-before(async () => (d = await device()));
-after(async () => {
-  assert.deepEqual(d.errors, [], 'the page threw nothing');
-  await d.browser.close();
-});
+const d = fileDevice();
 
 test("an artist with no records of their own: their facts keep the panel's gutter, as Appears on does", async () => {
   // No service worker: the page's asks go to the network, where the stubs answer them (a worker's own fetches pass page.route
   // by, and the stand-in said "Not here." to the artist's).
-  const context = await d.browser.newContext({ viewport: { width: 1920, height: 1200 }, serviceWorkers: 'block' });
-  const page = await context.newPage();
-  page.on('pageerror', (e) => d.errors.push(String(e)));
-  await signIn(page, 'ann');
+  const { context, page } = await signedInPage(d, { viewport: { width: 1920, height: 1200 }, serviceWorkers: 'block' }, 'ann');
   // The panel over the page, as wide as the window (a tablet's), so the facts stand beside the records (ArtistBody: from a
   // 640 px panel); beside the page the panel is narrower and keeps them folded in its header.
-  await inModule(page, '/src/lib/prefs.svelte.ts', (m) => void (m.prefs.sidebar = false));
+  await inModule(page, '/src/lib/core/prefs.svelte.ts', (m) => void (m.prefs.sidebar = false));
   await oneTrackArtist(page, 'Orbit Lane');
   // What the panel asked of Cratarr, for a failure to say what it had.
   const asked = [];
@@ -60,7 +53,7 @@ test("an artist with no records of their own: their facts keep the panel's gutte
     const range = text ? Object.assign(document.createRange(), {}) : null;
     if (range && text) range.selectNodeContents(text);
     const first = range ?? aside?.firstElementChild;
-    // The heading's words (lib/SectionHead: its row padded 16 px from the panel's edge).
+    // The heading's words (lib/ui/SectionHead: its row padded 16 px from the panel's edge).
     const heading = document.querySelector('section[aria-label="Appears on"] .head h2');
     const left = (el) => (el ? Math.round(el.getBoundingClientRect().left) : null);
     return { facts: left(first ?? aside), appears: left(heading), panel: left(aside?.closest('.beside')) };

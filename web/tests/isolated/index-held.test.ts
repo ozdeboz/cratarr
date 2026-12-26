@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import '../harness/pageGlobals.ts';
 
-const { instantiateIndex } = await import('../../src/lib/indexEngine.ts');
+const { instantiateIndex } = await import('../../src/lib/core/indexEngine.ts');
 
 const vector = (name: string) => new Uint8Array(readFileSync(new URL(`../../../server/rules/tests/vectors/index/${name}`, import.meta.url)));
 const module = await WebAssembly.compile(readFileSync(new URL('../../src/lib/wasm/index.wasm', import.meta.url)));

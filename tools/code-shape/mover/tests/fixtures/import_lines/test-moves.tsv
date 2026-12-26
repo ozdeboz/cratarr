@@ -1,0 +1,2 @@
+test	file	how	crate	methods	why
+crates/a/src/hub.rs#hub/tests/a_hub_is_read_thrice().	crates/a/src/hub.rs	stay			reads nothing moved

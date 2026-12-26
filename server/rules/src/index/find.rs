@@ -190,7 +190,7 @@ impl Index {
     }
 
     /// What the words find, of each kind asked: `{artists, records, tracks}`, each `{total, rows}`. As rows, for the page to say them in
-    /// its own shapes (lib/deviceReads); an artist's row carries its picture field (PIC.2), never a record's cover.
+    /// its own shapes (lib/core/deviceReads); an artist's row carries its picture field (PIC.2), never a record's cover.
     pub fn found_json(&self, finder: &Finder, ask: &Ask) -> String {
         let p = &self.packed;
         let (a, r, t, w) = (&p.artists, &p.records, &p.tracks, &p.words);
@@ -392,7 +392,7 @@ mod tests {
         assert_eq!(panel["picture"], stand_in);
     }
 
-    /// What the index answers is its types field for field (lib/deviceReads' rows): each answer read back with none left over, every
+    /// What the index answers is its types field for field (lib/core/deviceReads' rows): each answer read back with none left over, every
     /// field there. The JSON is written by hand (`read`), so this is what holds it to the page's shape.
     #[test]
     fn every_answer_the_index_gives_reads_back_as_its_type_with_nothing_over() {

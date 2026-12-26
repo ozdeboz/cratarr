@@ -8,8 +8,9 @@ use cratarr_domain::ids::AccountId;
 
 use super::App;
 use super::filter_builds_tests::fixture_app;
-use cratarr_core::serve::who::{Acting, Scope};
+use cratarr_domain::serve::who::{Acting, Scope};
 use cratarr_store::userdata::Kind;
+use cratarr_listening::app::listening_data::ListeningData;
 
 /// Long enough on a slow machine; reached only when a test fails.
 const LONG: Duration = Duration::from_secs(60);
@@ -32,12 +33,12 @@ async fn insights_from_a_spawned_task_are_the_askers() {
     let app = fixture_app("a45-insights").await;
     let ud = app.served.as_ref().unwrap().userdata.clone();
     let songs = songs(&app);
-    ud.set_starred(&AccountId::from_raw("alice"), Kind::Song, &songs, true).unwrap();
-    ud.set_starred(&AccountId::from_raw("bob"), Kind::Song, &songs[..1], true).unwrap();
+    ud.file().write_blocking(|ud_tx| ud.set_starred(ud_tx, &AccountId::from_raw("alice"), Kind::Song, &songs, true)).unwrap();
+    ud.file().write_blocking(|ud_tx| ud.set_starred(ud_tx, &AccountId::from_raw("bob"), Kind::Song, &songs[..1], true)).unwrap();
     let favourites = |who: &'static str| {
         let app = app.clone();
         async move {
-            let report = cratarr_core::run::spawn(async move { app.insights.get(None, &[], cratarr_base::app::history::Period::All, &acting(who)).await }).await.unwrap().unwrap();
+            let report = cratarr_core::run::spawn(async move { app.insights.get(None, &[], cratarr_listening::app::history::Period::All, &acting(who)).await }).await.unwrap().unwrap();
             report.overview.as_ref().expect("Cratarr's own library is open").favourites
         }
     };
@@ -54,13 +55,13 @@ async fn radios_recent_and_starred_from_a_spawned_task_are_the_askers() {
     let ud = served.userdata.clone();
     let songs = songs(&app);
     let albums = served.library.albums_of(&songs).unwrap();
-    let now = cratarr_store::app::moment::now_secs();
-    let played = |who: &str, song: &str| ud.count_play(&AccountId::from_raw(who), (song, song), &albums[song], &[], now - 60).unwrap();
-    ud.set_starred(&AccountId::from_raw("alice"), Kind::Song, &songs[..1], true).unwrap();
+    let now = cratarr_core::app::moment::now_secs();
+    let played = |who: &str, song: &str| ud.file().write_blocking(|ud_tx| ud.count_play(ud_tx, &AccountId::from_raw(who), (song, song), &albums[song], &[], now - 60)).unwrap();
+    ud.file().write_blocking(|ud_tx| ud.set_starred(ud_tx, &AccountId::from_raw("alice"), Kind::Song, &songs[..1], true)).unwrap();
     played("alice", &songs[0]);
-    ud.set_starred(&AccountId::from_raw("bob"), Kind::Song, &songs[1..2], true).unwrap();
+    ud.file().write_blocking(|ud_tx| ud.set_starred(ud_tx, &AccountId::from_raw("bob"), Kind::Song, &songs[1..2], true)).unwrap();
     played("bob", &songs[1]);
-    let (index, recent) = tokio::time::timeout(LONG, cratarr_core::run::spawn(async move { cratarr_playing::app::radio::ready(&served, &acting("bob")).await }))
+    let (index, recent) = tokio::time::timeout(LONG, cratarr_core::run::spawn(async move { cratarr_playing::app::radio::ready(&served.library, &served.catalogue, &served.userdata, Some(&app.crates), &acting("bob")).await }))
         .await
         .expect("radio was ready")
         .unwrap()

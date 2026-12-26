@@ -9,7 +9,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const { cardStanding, notFetching, ON_ITS_WAY, standing, standingTone } = await import('../src/lib/requestState.ts');
+const { cardStanding, notFetching, ON_ITS_WAY, standing, standingTone } = await import('../src/lib/requests/requestState.ts');
 
 const said = (t: number) => `at ${t}`;
 const FETCHED = 'Not handed over to Lidarr: Lidarr does not know Quiet Lanes by Rowan Fell; Soulseek searches for it';

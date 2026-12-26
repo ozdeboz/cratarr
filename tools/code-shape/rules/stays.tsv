@@ -1,0 +1,442 @@
+# file	its crate	why it stays (read 2026-12-14: its header and its users; OWN-1, a crate holds one meaning)
+crates/base/src/app/library.rs	base	shared below the owners: The library
+crates/base/src/app/commands.rs	base	shared below the owners: The one command path
+crates/base/src/app/settings.rs	base	shared below the owners: Settings
+crates/base/src/folders.rs	base	shared below the owners: Folders, chosen and shown
+crates/base/src/app/collection.rs	base	shared below the owners: Collection
+crates/base/src/app/shelf.rs	base	shared below the owners: Album lists read from a server's libraries, for the pages that list albums
+crates/base/src/app/runtime_base.rs	base	shared below the owners: The server's settings in force, below Incoming
+crates/base/src/fixtures_base.rs	base	shared below the owners: The fixture library's parts that the areas' tests below the top reach
+crates/base/src/app/incoming_base.rs	base	shared below the owners: `incoming`'s Lidarr view and connection, in base
+crates/base/src/app/mod.rs	base	the crate's root: its modules
+crates/base/src/app/queue_base.rs	base	shared below the owners: `queue`'s repeat and where a queue was heard, in base
+crates/base/src/app/retention_base.rs	base	shared below the owners: What a record or an artist forgotten answers
+crates/base/src/app/playlists_base.rs	base	shared below the owners: `playlists`' telling of the sources, in base
+crates/base/src/app/crates_base.rs	base	shared below the owners: what the playlists' kept favourites ask of Crates, in base (S5)
+crates/base/src/app/settings_base.rs	base	shared below the owners: What the Settings page asks of Incoming and of the playlists, below them
+crates/base/src/app/soulseek_base.rs	base	shared below the owners: Soulseek's word of a request's record, in base
+crates/base/src/app/analysis_pass_base.rs	base	shared below the owners: The analysis pass's mode and whether this server hears beats, below Incoming
+crates/base/src/app/replace_base.rs	base	shared below the owners: The catalogue rows after a Replace from someone's own copy, below the areas whose tests ma…
+crates/base/src/app/base_host.rs	base	base's host: what its functions read of the app (the app split's phase 1)
+crates/base/src/app/along_base.rs	base	shared below the owners: `playon::along`'s followed player, in base
+crates/base/src/app/file_facts_base.rs	base	shared below the owners: `file_facts`' switch, in base
+crates/base/src/source/kinds.rs	base	shared below the owners: The plugins, listed
+crates/base/src/app/backup_list.rs	base	shared below the owners: The backup's list of shared copies
+crates/base/src/lib.rs	base	the crate's root: its modules
+crates/base/src/source/mod.rs	base	the crate's root: its modules
+crates/base/src/app/matching_base.rs	base	shared below the owners: `matching`'s match, in base
+crates/crates/src/app/crates.rs	crates	Crates' own: Crates
+crates/crates/src/app/crates/out.rs	crates	Crates' own: An artist Out everywhere
+crates/crates/src/app/crates_from_radio.rs	crates	Crates' own: What the crates read of an account's Radio settings and plays, moved down from radio.rs
+crates/crates/src/app/crates_insights.rs	crates	Crates' own: The crates as insights ask them
+crates/crates/src/app/mod.rs	crates	the crate's root: its modules
+crates/crates/src/lib.rs	crates	the crate's root: its modules
+crates/crates/src/app/crates_db.rs	crates	Crates' handle (0115 point 2; S10, the owner, 2026-12-16, by question): the files its methods reach
+crates/discography/src/credit_hand.rs	discography	Records' handle's own: A record's credit set by hand
+crates/discography/src/label_join.rs	discography	Records' handle's own: A hand join of two labels
+crates/discography/src/record_log.rs	discography	Records' handle's own: What a record view shows that a write changed, owed to the user data's change log
+crates/discography/src/records.rs	discography	Records' handle's own: The records' own rows as the records
+crates/discography/src/artists.rs	discography	Records' handle's own: The records' artists
+crates/discography/src/lib.rs	discography	the crate's root: its modules
+crates/gate/src/moves.rs	file-changes	file-changes' own: Moving an album's files between Cratarr's folders
+crates/gate/src/retag.rs	file-changes	file-changes' own: Writing tags into a track without touching its audio
+crates/gate/src/trash.rs	file-changes	file-changes' own: Albums deleted from Cratarr go to a trash folder inside their own library's folder
+crates/gate/src/covers_inside.rs	file-changes	file-changes' own: Covers inside the files and next to them
+crates/gate/src/lib.rs	file-changes	the crate's root: its modules
+crates/gate/src/runs_host.rs	file-changes	file-changes' own hook: what a run asks of the app (S3)
+crates/health/src/app/health.rs	health	Health's own: One health report
+crates/health/src/app/health_host.rs	health	Health's host: what its functions read of the app (the app split's phase 1)
+crates/health/src/app/record_issues.rs	health	Health's own: A record's issues as Health and the record's own Health both read them
+crates/health/src/app/mod.rs	health	the crate's root: its modules
+crates/health/src/lib.rs	health	the crate's root: its modules
+crates/incoming/src/app/incoming.rs	incoming	Incoming's own: Incoming
+crates/incoming/src/app/incoming/replace.rs	incoming	Incoming's own: Replace
+crates/incoming/src/app/incoming/queue.rs	incoming	Incoming's own: The conversion queue
+crates/incoming/src/app/incoming/carry_on.rs	incoming	Incoming's own: Carry on playing
+crates/incoming/src/app/incoming_host.rs	incoming	Incoming's host: what its functions read of the app (the app split's phase 1)
+crates/incoming/src/app/mod.rs	incoming	the crate's root: its modules
+crates/incoming/src/app/incoming_settings.rs	incoming	Incoming's own: Incoming as the Settings page asks it
+crates/incoming/src/lib.rs	incoming	the crate's root: its modules
+crates/listening/src/app/lastfm.rs	listening	Listening's own: Last.fm into Cratarr
+crates/listening/src/app/scrobble.rs	listening	Listening's own: Scrobbling
+crates/listening/src/app/listenbrainz.rs	listening	Listening's own: Listening history from ListenBrainz
+crates/listening/src/app/plays.rs	listening	Listening's own: Plays told by players
+crates/listening/src/app/import/history.rs	listening	Listening's own: Listens into an account's history
+crates/listening/src/serve/import_base.rs	listening	Listening's own: What an import decides of one item from what the server says of it, moved down from import…
+crates/listening/src/app/resume.rs	listening	Listening's own: A long import's read, kept as it goes
+crates/listening/src/app/listening.rs	listening	Listening's own: One way in for listening
+crates/listening/src/app/mod.rs	listening	the crate's root: its modules
+crates/listening/src/app/queues_listening.rs	listening	Listening's own: A song heard, as the Subsonic apps' plays and Playing's reports count it
+crates/listening/src/app/import.rs	listening	Listening's own: One import
+crates/listening/src/lib.rs	listening	the crate's root: its modules
+crates/listening/src/serve/mod.rs	listening	the crate's root: its modules
+crates/listening/src/app/listening_db.rs	listening	Listening's handle (0115 point 2; S10, the owner, 2026-12-16, by question): the files its methods reach
+crates/playing/src/app/playon.rs	playing	Playing's own: Play On
+crates/playing/src/app/playing.rs	playing	Playing's own: What plays
+crates/playing/src/app/kodi.rs	playing	Playing's own: Play on Kodi
+crates/playing/src/app/radio.rs	playing	Playing's own: Radio and Autoplay
+crates/playing/src/app/playon/along.rs	playing	Playing's own: Listening along
+crates/playing/src/app/play.rs	playing	Playing's own: Playing a collection
+crates/playing/src/app/queue.rs	playing	Playing's own: A player's queue as Cratarr holds it
+crates/playing/src/snapcast/mod.rs	playing	Playing's own: Sync play
+crates/playing/src/opus_copy.rs	playing	Playing's own: Smaller copies for the app's downloads
+crates/playing/src/opus_copies.rs	playing	Playing's own: The Opus copies the Android app streams on mobile data
+crates/playing/src/snapcast/listen.rs	playing	Playing's own: Sync play for a player without Snapcast's player
+crates/playing/src/stream.rs	playing	Playing's own: Local playback's audio
+crates/playing/src/app/queue_requests.rs	playing	Playing's own: Queue requests
+crates/playing/src/snapcast/proto.rs	playing	Playing's own: Snapcast's binary protocol
+crates/playing/src/stream_forms.rs	playing	Playing's own: Forms of a lossless track for browsers whose media source takes neither FLAC nor Opus in M…
+crates/playing/src/app/together.rs	playing	Playing's own: Sync play
+crates/playing/src/app/visuals.rs	playing	Playing's own: The visuals a sync group shares
+crates/playing/src/app/similar.rs	playing	Playing's own: Lists like a list, of its own kind
+crates/playing/src/app/playing_host.rs	playing	Playing's host: what its functions read of the app (the app split's phase 1)
+crates/playing/src/app/mod.rs	playing	the crate's root: its modules
+crates/playing/src/app/playon_players.rs	playing	Playing's own: Play On as Cratarr's own source asks it
+crates/playing/src/lib.rs	playing	the crate's root: its modules
+crates/playing/src/app/playing_db.rs	playing	Playing's handle (0115 point 2; S10, the owner, 2026-12-16, by question): the files its methods reach
+crates/playlists/src/app/playlists.rs	playlists	Playlists' own: Playlists
+crates/playlists/src/app/playlists/ops.rs	playlists	Playlists' own: A playlist's edits as operations
+crates/playlists/src/app/playlists_settings.rs	playlists	Playlists' own: The playlists as the Settings page asks them
+crates/playlists/src/app/mod.rs	playlists	the crate's root: its modules
+crates/playlists/src/lib.rs	playlists	the crate's root: its modules
+crates/playlists/src/app/playlists_db.rs	playlists	Playlists' handle (0115 point 2; S10, the owner, 2026-12-16, by question): the files its methods reach
+crates/records/src/app/references.rs	records	Records' own: A record's references
+crates/records/src/app/labels.rs	records	Records' own: A label's page
+crates/records/src/app/discogs.rs	records	Records' own: Discogs
+crates/records/src/app/classical.rs	records	Records' own: Classical, a kind of record, and a track's Other versions
+crates/records/src/app/works.rs	records	Records' own: What MusicBrainz says of the library's releases as music
+crates/records/src/app/artists.rs	records	Records' own: Artists' descriptions and photos
+crates/records/src/app/discogs_facts.rs	records	Records' own: What Discogs says of the library's albums and artists, and of Discover's release groups
+crates/records/src/app/related.rs	records	Records' own: Related artists to explore, on an artist's page
+crates/records/src/app/references_door.rs	records	Records' own: The References door
+crates/records/src/app/cover_cache.rs	records	Records' own: Covers of albums not in the library, kept by Cratarr
+crates/records/src/app/bandcamp_credit.rs	records	Records' own: A Bandcamp record's artist on MusicBrainz
+crates/records/src/app/originals.rs	records	Records' own: Albums' original years from MusicBrainz
+crates/records/src/app/track_fetch_records.rs	records	Records' own: `track_fetch`'s release, in records
+crates/records/src/app/editions.rs	records	Records' own: F12.1
+crates/records/src/app/records_host.rs	records	Records' host: what its functions read of the app (the app split's phase 1)
+crates/records/src/app/mod.rs	records	the crate's root: its modules
+crates/records/src/app/insights_records.rs	records	Records' own: What insights ask of the playlists, below them
+crates/records/src/lib.rs	records	the crate's root: its modules
+crates/records/src/app/records_db.rs	records	The records crate's handle (0115 point 2; S10, the owner, 2026-12-16, by question): the files its methods reach
+crates/requests/src/app/soulseek.rs	requests	Requests' own: Soulseek in Cratarr
+crates/requests/src/app/soulseek_list.rs	requests	Requests' own: Soulseek's list, its file and what was read from it
+crates/requests/src/app/requests.rs	requests	Requests' own: Requests
+crates/requests/src/app/track_fetch.rs	requests	Requests' own: Single-track replacement
+crates/requests/src/app/room.rs	requests	Requests' own: Room
+crates/requests/src/app/spotify/mod.rs	requests	Requests' own: Spotify as a Library source
+crates/requests/src/app/spotify/marks.rs	requests	Requests' own: What Cratarr has of an account's Spotify lists
+crates/requests/src/app/spotify/web.rs	requests	Requests' own: Spotify's Web API as decision 0073 uses it
+crates/requests/src/fixtures/gate.rs	requests	Requests' own: The gate cases
+crates/requests/src/app/spotify/store.rs	requests	Requests' own: `spotify.sqlite`
+crates/requests/src/app/track_fetch/rows.rs	requests	Requests' own: The page's single searches and fetches on rows in the journal's file
+crates/requests/src/app/health_requests.rs	requests	Requests' own: Health's checks of the requests
+crates/requests/src/app/spotify/export.rs	requests	Requests' own: Spotify's data export
+crates/requests/src/app/soulseek/held.rs	requests	Requests' own: SKR2.2
+crates/requests/src/app/requests_host.rs	requests	Requests' host: what its functions read of the app (the app split's phase 1)
+crates/requests/src/app/mod.rs	requests	the crate's root: its modules
+crates/requests/src/lib.rs	requests	the crate's root: its modules
+crates/requests/src/fixtures/mod.rs	requests	the crate's root: its modules
+crates/search/src/app/search.rs	search	Search's own: One search, answered by kind
+crates/search/src/app/search_host.rs	search	Search's host: what its functions read of the app (the app split's phase 1)
+crates/search/src/app/mod.rs	search	the crate's root: its modules
+crates/search/src/lib.rs	search	the crate's root: its modules
+crates/search/src/app/search_db.rs	search	Search's handle (0115 point 2; S10, the owner, 2026-12-16, by question): the files its methods reach
+crates/served/src/serve/mod.rs	served	Served's own: Cratarr as an OpenSubsonic server
+crates/served/src/serve/playlists.rs	served	Served's own: Cratarr's playlists as the OpenSubsonic API shows them
+crates/served/src/serve/files.rs	served	Served's own: Sending a song's file
+crates/base/src/app/backup_list_write.rs	base	shared below the owners: The backup's list of shared copies written
+crates/served/src/serve/device_index_settled.rs	served	Served's own: What a device's index was last settled at, below the app
+crates/served/src/lib.rs	served	the crate's root: its modules
+# every tier (the check widened 2026-12-14, 0.20's design review): by the tier's meaning, OWN-1
+crates/api/src/api/records.rs	api	a route or its answer (OWN-1: every route at the api tier)
+crates/api/src/api/settings.rs	api	a route or its answer (OWN-1: every route at the api tier)
+crates/api/src/api/playing.rs	api	a route or its answer (OWN-1: every route at the api tier)
+crates/api/src/api/crates.rs	api	a route or its answer (OWN-1: every route at the api tier): What `GET /api/favorites/{source}/tracks` answers
+crates/api/src/api/listening.rs	api	a route or its answer (OWN-1: every route at the api tier): The ListenBrainz user whose listens are the asking account's
+crates/api/src/mcp.rs	api	a route or its answer (OWN-1: every route at the api tier): Cratarr as an MCP server
+crates/api/src/serve/routes.rs	api	a route or its answer (OWN-1: every route at the api tier): The `/rest` endpoints
+crates/api/src/api/library.rs	api	a route or its answer (OWN-1: every route at the api tier)
+crates/api/src/api/incoming.rs	api	a route or its answer (OWN-1: every route at the api tier)
+crates/api/src/serve/import.rs	api	a route or its answer (OWN-1: every route at the api tier): Importing what an account did on a media server into Cratarr's own user data
+crates/api/src/api/common.rs	api	a route or its answer (OWN-1: every route at the api tier): What went wrong behind an answer's words, where the words say less
+crates/api/src/api/playlists.rs	api	a route or its answer (OWN-1: every route at the api tier): One kept item as `POST /api/kept` answers it
+crates/api/src/serve/accounts.rs	api	a route or its answer (OWN-1: every route at the api tier): One's own account and, for the administrators, everyone's
+crates/api/src/serve/guest.rs	api	a route or its answer (OWN-1: every route at the api tier): The guest portal
+crates/api/src/serve/access.rs	api	a route or its answer (OWN-1: every route at the api tier): Sign-in everywhere, the check around every route and the keys
+crates/api/src/serve/ldap.rs	api	a route or its answer (OWN-1: every route at the api tier): The directory's settings
+crates/api/src/serve/signin.rs	api	a route or its answer (OWN-1: every route at the api tier): The sign-in page
+crates/api/src/serve/views/sheets.rs	api	a route or its answer (OWN-1: every route at the api tier): The track's, the playlist's and the crate's entities and their routes
+crates/api/src/serve/queues.rs	api	a route or its answer (OWN-1: every route at the api tier): What plays, and the saved queue, as Subsonic apps see them
+crates/api/src/serve/library_api.rs	api	a route or its answer (OWN-1: every route at the api tier): Cratarr's own library calls
+crates/api/src/api/router.rs	api	a route or its answer (OWN-1: every route at the api tier): An answer slower than this
+crates/api/src/serve/views/record.rs	api	a route or its answer (OWN-1: every route at the api tier): The record's view and its route
+crates/api/src/serve/review.rs	api	a route or its answer (OWN-1: every route at the api tier): Reviewing Incoming albums by Cratarr's album id
+crates/api/src/idempotent.rs	api	a route or its answer (OWN-1: every route at the api tier): A change sent again gives its first answer
+crates/api/src/page_errors.rs	api	a route or its answer (OWN-1: every route at the api tier): A page's own errors in the server's log
+crates/api/src/serve/along.rs	api	a route or its answer (OWN-1: every route at the api tier): Listening along and queue requests
+crates/api/src/ctx.rs	api	a route or its answer (OWN-1: every route at the api tier): What a request reaches
+crates/api/src/serve/auth_check.rs	api	a route or its answer (OWN-1: every route at the api tier): `GET /api/auth/check`
+crates/api/src/api.rs	api	a route or its answer (OWN-1: every route at the api tier): HTTP API
+crates/api/src/serve/mod.rs	api	the crate's root: its modules
+crates/api/src/lib.rs	api	the crate's root: its modules
+crates/api/src/serve/views/mod.rs	api	the crate's root: its modules
+crates/app/src/app/app_runs.rs	app	the app's answers to file-changes' hook (S3)
+crates/app/src/app/filter.rs	app	the top, reading owners that may not reach each other (OWN-1: wired together at the top): The Filter sheet's engine
+crates/app/src/app/core/artists.rs	app	the top: The artist as one entity, read from Records, Discover, Discography and the catalogue; no owner below holds the artist whole
+crates/app/src/app/events.rs	app	the top, reading owners that may not reach each other (OWN-1: wired together at the top): The page's live channel
+crates/app/src/app/import_files.rs	app	the top, reading owners that may not reach each other (OWN-1: wired together at the top): Importing from files
+crates/app/src/app/core/credit_hand.rs	app	the top, reading owners that may not reach each other (OWN-1: wired together at the top): A record's credit by hand
+crates/app/src/app/mod.rs	app	the top, reading owners that may not reach each other (OWN-1: wired together at the top): Wiring
+crates/app/src/app/core/labels.rs	app	the top, reading owners that may not reach each other (OWN-1: wired together at the top): The label as one entity
+crates/app/src/fixtures.rs	app	the fixture library for the tests at the top (decision 0093), until the tests are modelled
+crates/app/src/app/core/records.rs	app	the top, reading owners that may not reach each other (OWN-1: wired together at the top): The record as one object, read
+crates/app/src/app/kept.rs	app	the top, reading owners that may not reach each other (OWN-1: wired together at the top): Kept on this device
+crates/app/src/app/start.rs	app	the top, reading owners that may not reach each other (OWN-1: wired together at the top): The server's start
+crates/app/src/app/app_home.rs	app	the top: Home's sections as the app answers them (a host the app gives an owner, the app split's phase 1)
+crates/app/src/app/capabilities.rs	app	the top, reading owners that may not reach each other (OWN-1: wired together at the top): What this install can do
+crates/app/src/app/app_requests.rs	app	the top: The app as the requests' functions read it (a host the app gives an owner, the app split's phase 1)
+crates/app/src/app/app_health.rs	app	the top: Health as the app answers it (a host the app gives an owner, the app split's phase 1)
+crates/app/src/app/app_albums.rs	app	the top: The Library page's one list and the album actions as the app answers them (a host the app gives an owner, the app split's phase 1)
+crates/app/src/app/app_playing.rs	app	the top: The app as playing's functions read it (a host the app gives an owner, the app split's phase 1)
+crates/app/src/app/app_incoming.rs	app	the top: The app as incoming's functions read it (a host the app gives an owner, the app split's phase 1)
+crates/app/src/app/app_served.rs	app	the top: What the crates' facts take from the app (a host the app gives an owner, the app split's phase 1)
+crates/app/src/app/app_records.rs	app	the top: The app as records' functions read it (a host the app gives an owner, the app split's phase 1)
+crates/app/src/app/app_base.rs	app	the top: The app as base's functions read it (a host the app gives an owner, the app split's phase 1)
+crates/app/src/app/app_search.rs	app	the top: The app as search reads it (a host the app gives an owner, the app split's phase 1)
+crates/app/src/lib.rs	app	the crate's root: its modules
+crates/app/src/app/core/mod.rs	app	the crate's root: its modules
+crates/catalogue/src/tags.rs	catalogue	the Catalogue's own: Reading a file's tags and audio properties
+crates/catalogue/src/index_log.rs	catalogue	the Catalogue's own: The library's change log
+crates/catalogue/src/files.rs	catalogue	the Catalogue's own: The catalogue's file rows as a pass writes them
+crates/catalogue/src/changed_files.rs	catalogue	the Catalogue's own: What changed of the files the library is built from
+crates/catalogue/src/id3.rs	catalogue	the Catalogue's own: A tolerant ID3v2 reader for the text fields, used only when the main reader
+crates/catalogue/src/folders.rs	catalogue	the Catalogue's own: A library folder's rows as a person's Change folder and a walk write them
+crates/catalogue/src/walk.rs	catalogue	the Catalogue's own: Walking a music folder
+crates/catalogue/src/placements.rs	catalogue	the Catalogue's own: The placings Cratarr says before their files appear
+crates/catalogue/src/lib.rs	catalogue	the crate's root: its modules
+crates/catalogue/src/catalogue_db.rs	catalogue	The catalogue's handle (0115 point 2; S10, the owner, 2026-12-16, by question): the files its methods reach
+crates/core/src/diagnostics.rs	core	core (OWN-1's third tier: what every owner stands on): Diagnostics
+crates/core/src/db/store.rs	core	core (OWN-1's third tier: what every owner stands on): One store type
+crates/core/src/db/marks.rs	core	core (OWN-1's third tier: what every owner stands on): the owners' marks, Catalogue, Records, Served and Media among them, all but the store's own; kept through B1a (the owner, 2026-12-21, by question)
+crates/core/src/memwatch.rs	core	core (OWN-1's third tier: what every owner stands on): Cratarr's memory, watched
+crates/core/src/run/pace.rs	core	core (OWN-1's third tier: what every owner stands on): The one pace of background reads of the music volume
+crates/core/src/run.rs	core	core (OWN-1's third tier: what every owner stands on): One spawn for every task
+crates/core/src/db/owned.rs	core	core (OWN-1's third tier: what every owner stands on): A store's file as one owner reaches it
+crates/core/src/run/builds.rs	core	core (OWN-1's third tier: what every owner stands on): A filter's builds, bounded per account
+crates/core/src/serve/proxy.rs	core	core (OWN-1's third tier: what every owner stands on): Whose `X-Forwarded-*` headers Cratarr believes
+crates/core/src/serve/rate.rs	core	core (OWN-1's third tier: what every owner stands on): A runaway client, flagged
+crates/core/src/web.rs	core	core (OWN-1's third tier: what every owner stands on): Serves the built Svelte UI from a folder
+crates/core/src/run/job.rs	core	core (OWN-1's third tier: what every owner stands on): A request's work and background work, apart by type
+crates/core/src/db.rs	core	core (OWN-1's third tier: what every owner stands on): Opening Cratarr's SQLite files
+crates/core/src/run/join.rs	core	core (OWN-1's third tier: what every owner stands on): SCENARIOS-0181
+crates/core/src/run/whole.rs	core	core (OWN-1's third tier: what every owner stands on): The whole-library turn
+crates/core/src/mounts.rs	core	core (OWN-1's third tier: what every owner stands on): The folders mounted into Cratarr's container, offered in Settings as music folders
+crates/core/src/run/clock.rs	core	core (OWN-1's third tier: what every owner stands on): Time as the server's work takes it
+crates/core/src/config.rs	core	core (OWN-1's third tier: what every owner stands on): What belongs to the container
+crates/core/src/serve/notices.rs	core	core (OWN-1's third tier: what every owner stands on): "The library changed" as the owners below the served library tell it
+crates/core/src/db/step.rs	core	core (OWN-1's third tier: what every owner stands on): A shared file's open steps
+crates/core/src/lib.rs	core	the crate's root: its modules
+crates/core/src/serve/who.rs	core	core (OWN-1's third tier: what every owner stands on): Who a request is for
+crates/core/src/fs.rs	core	core (OWN-1's third tier: what every owner stands on): Files made durable the same way on every system
+crates/core/src/gains.rs	core	core (OWN-1's third tier: what every owner stands on): The albums' gains as the served rows read them
+crates/core/src/serve/pages.rs	core	core (OWN-1's third tier: what every owner stands on): Bandcamp's album pages as kept
+crates/core/src/serve/changes.rs	core	core (OWN-1's third tier: what every owner stands on): The change log as the one path writes to it
+crates/core/src/serve/mod.rs	core	the crate's root: its modules
+crates/core/src/app/excluded_artists.rs	core	core (OWN-1's third tier: what every owner stands on): Excluding an artist everywhere
+crates/core/src/app/mod.rs	core	the crate's root: its modules
+crates/core/src/similarity.rs	core	core (OWN-1's third tier: what every owner stands on): One similarity lives in the rules crate
+crates/domain/src/record.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): The record as one object
+crates/domain/src/credits.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): A record's credits
+crates/domain/src/can.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): Who may do what with a record, its copies and its arrivals
+crates/domain/src/can/subjects.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): Who may do what with a playlist, a crate and a track in a list
+crates/domain/src/label.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): A label as one entity
+crates/domain/src/facts.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): A record's facts with their sources
+crates/domain/src/change.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): One command path, one Undo
+crates/domain/src/artist.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): An artist as one entity
+crates/domain/src/soulseek.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): A Soulseek item as one machine
+crates/domain/src/issues.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): Issues
+crates/domain/src/ids.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): The ids, each a type of its own
+crates/domain/src/identity.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): Whether two names are one
+crates/domain/src/relations.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): An artist's relations as facts with sources, on ids
+crates/domain/src/view.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): What the server sends of an object
+crates/domain/src/when.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): Where a record is seen from, the when-table's shell
+crates/domain/src/which_release.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): An arrival's "Which release" row
+crates/domain/src/credited.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): A record's credit, worked out
+crates/domain/src/wording.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): The one wording table for requests and Soulseek's items
+crates/domain/src/sheet.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): The track's, the playlist's and the crate's sheets as the server sends them
+crates/domain/src/words.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): The record's words, in one place
+crates/domain/src/list_values.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): List values
+crates/domain/src/request.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): A request as one machine
+crates/domain/src/release_match.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): An album matched with a MusicBrainz release, decided
+crates/domain/src/pace.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): Background reads within limits
+crates/domain/src/owners.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): Each table has one owner
+crates/domain/src/objectives.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): Cratarr's own objectives
+crates/domain/src/waits.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): What waits, and why
+crates/domain/src/steps.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): A change that crosses a boundary
+crates/domain/src/failures.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): What a failure of an outside service or fetcher comes to for whoever asked
+crates/domain/src/facts_due.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): When the crate facts
+crates/domain/src/artist_rows.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): An artist's list rows
+crates/domain/src/twin.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): Which recording a file is, by what AcoustID says of it
+crates/domain/src/event_reads.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): A subject's own reads, begun by its event
+crates/domain/src/artist_reads.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): An artist's own reads, begun by its open, by the builder's schedule, or by Discover's look
+crates/domain/src/hold.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): A service's hold, decided
+crates/domain/src/whats_new.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): What's New, the server's half
+crates/domain/src/store.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): The stores' turns
+crates/domain/src/discogs_sides.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): Discogs side letters as sides, and a side's disc
+crates/domain/src/readiness.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): Whether Cratarr can do its work now
+crates/domain/src/upgrade/opening.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): Whether a data folder may be opened
+crates/domain/src/joined_artists.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): A file's multi-value ARTISTS holding the others joined
+crates/domain/src/arrival.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): The arrival's machine, its first form
+crates/domain/src/lib.rs	domain	the crate's root: its modules
+crates/domain/src/live.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): What changes live
+crates/domain/src/which_page.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): Which page runs
+crates/domain/src/rounds.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): The runner's rounds, decided where a moved loop needs a decision of its own
+crates/domain/src/picture.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): A record's one picture resolver
+crates/domain/src/lookups.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): The outside lookups' small decisions
+crates/domain/src/walk.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): What a walk of a library folder says of each file it knew
+crates/domain/src/editions.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): Which edition's page is a record's
+crates/domain/src/timestamp.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): A timestamp as the outside services write it
+crates/domain/src/year.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): A record's year, one rule per shown fact
+crates/domain/src/track_place.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): A track's place, its disc and its number, one rule per shown fact
+crates/domain/src/titles.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): A track's shown title
+crates/domain/src/upgrade.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): Upgrades between releases, decided pure
+crates/fetchers/src/slskd.rs	fetchers	Fetchers' own: slskd's REST API
+crates/fetchers/src/lidarr.rs	fetchers	Fetchers' own: Lidarr, only as far as Incoming and Discover need it
+crates/fetchers/src/lib.rs	fetchers	the crate's root: its modules
+crates/library/src/build.rs	index	the Index's own: The served library's build, its parts on its own tables
+crates/library/src/change_log.rs	index	the Index's own: The change log
+crates/library/src/schema.rs	index	the Index's own: The served library's tables
+crates/library/src/lib.rs	index	the crate's root: its modules
+crates/library/src/index_db.rs	index	The index's handle (0115 point 2; S10, the owner, 2026-12-16, by question): the files its methods reach
+crates/media/src/convert.rs	media	Media's own: Lossless audio above a quality limit to FLAC at it
+crates/media/src/wind.rs	media	Media's own: Winding
+crates/media/src/rewind.rs	media	Media's own: Tape rewind
+crates/media/src/serve/art.rs	media	Media's own: Album art for the OpenSubsonic API
+crates/media/src/covers.rs	media	Media's own: Album covers, read straight from the album folder in the music library, else the picture e…
+crates/media/src/lib.rs	media	the crate's root: its modules
+crates/media/src/serve/mod.rs	media	the crate's root: its modules
+crates/outside/src/app/turn.rs	outside	Outside's own: One turn per outside service
+crates/outside/src/bandcamp.rs	outside	Outside's own: Bandcamp, read to play from
+crates/outside/src/app/outside.rs	outside	Outside's own: The outside sources behind one gate
+crates/outside/src/acoustid.rs	outside	Outside's own: A file's fingerprint and what AcoustID says it is
+crates/outside/src/app/musicbrainz.rs	outside	Outside's own: MusicBrainz as Settings shows it
+crates/outside/src/app/track_fetch_turn.rs	outside	Outside's own: What the turn reads of track_fetch.rs, moved down from the app
+crates/outside/src/app/requests_turn.rs	outside	Outside's own: What the turn reads of requests.rs, moved down from the app
+crates/outside/src/app/references_turn.rs	outside	Outside's own: What the turn reads of references.rs, moved down from the app
+crates/outside/src/app/mod.rs	outside	the crate's root: its modules
+crates/outside/src/lib.rs	outside	the crate's root: its modules
+crates/privacy/src/shape.rs	privacy	the privacy checker (OWN-1's lowest tier: a tool of its own): A commit's shape, for the commits since the baseline
+crates/privacy/src/check.rs	privacy	the privacy checker (OWN-1's lowest tier: a tool of its own): The check over a range
+crates/privacy/src/commit.rs	privacy	the privacy checker (OWN-1's lowest tier: a tool of its own): A commit as git gives it, read from git's own output by pure parsers
+crates/privacy/src/main.rs	privacy	the privacy checker (OWN-1's lowest tier: a tool of its own): `cratarr-privacy <range>`
+crates/privacy/src/finding.rs	privacy	the privacy checker (OWN-1's lowest tier: a tool of its own): What the checker found
+crates/privacy/src/list.rs	privacy	the privacy checker (OWN-1's lowest tier: a tool of its own): The name list, in git filter-repo's `--replace-text` format, the one file the history rewr…
+crates/privacy/src/mailmap.rs	privacy	the privacy checker (OWN-1's lowest tier: a tool of its own): The identities allowed to author and commit
+crates/privacy/src/lib.rs	privacy	the crate's root: its modules
+rules/src/crates.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): Crates
+rules/src/index.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): The library's index on a device
+rules/src/wasm.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): The page's way in
+rules/src/index/device.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): A device answering for itself
+rules/src/lists.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): Lists by kind
+rules/src/similarity.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): One similarity
+rules/src/radio.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): Radio's picker
+rules/src/matcher.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): One matcher for names
+rules/src/genres.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): Genres
+rules/src/lib.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): Cratarr's rules for what plays and in what order
+rules/src/matcher/json.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): The matcher's JSON for the page
+rules/src/hygiene.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): Tag hygiene
+rules/src/names.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): Names to match by
+rules/src/index/find.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): Finding in what a device keeps, with no Cratarr to ask
+rules/src/index/read.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): What a device reads of its index, as JSON
+rules/src/holding.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): The holding, the one had rule
+rules/src/index/sync.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): When a device fetches what of its index
+rules/src/index/answers.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): What a device's index answers, as types
+rules/assign/src/lib.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): A record's tracklist paired one for one with a copy's or a folder's files
+rules/src/excluded_artists.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): Excluding an artist everywhere
+rules/src/lines.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): A playlist's lines as tracks
+rules/src/crate_records.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): A crate shown as records
+rules/src/level.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): Levelling
+rules/src/index/own.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): What an account keeps that a device must hold to answer for it
+rules/src/matcher/aliases.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): Other names a genre goes by
+rules/src/page.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): Which page runs
+rules/src/brake.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): A let-go's brake
+rules/src/excluded_labels.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): A label put out everywhere
+rules/src/ids.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): What an id says by its own shape
+rules/src/plays.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): A counted play
+crates/runner/src/jobs.rs	runner	the Runner's own: The runner's jobs
+crates/runner/src/resource.rs	runner	the Runner's own: The runner's resources
+crates/runner/src/kinds.rs	runner	the Runner's own: The job kinds the runner knows
+crates/runner/src/words.rs	runner	the Runner's own: The one wording table for jobs
+crates/runner/src/state.rs	runner	the Runner's own: A job's states
+crates/runner/src/lib.rs	runner	the crate's root: its modules
+crates/runner/src/runner_db.rs	runner	The runner's handle (0115 point 2; S10, the owner, 2026-12-16, by question): the files its methods reach
+src/main.rs	server	the binary's own (OWN-1's last tier): `cratarr-server --healthcheck`
+src/sizes.rs	server	the binary's own (OWN-1's last tier): `--sizes <key file>`
+src/open_steps.rs	server	the binary's own (OWN-1's last tier): The catalogue file's open steps in order
+crates/sources/src/jellyfin.rs	sources	Sources' own: Thin Jellyfin API client
+crates/sources/src/source/jellyfin.rs	sources	Sources' own: Jellyfin as a source
+crates/sources/src/source/subsonic.rs	sources	Sources' own: A Subsonic server as a source
+crates/sources/src/nowplaying.rs	sources	Sources' own: Working out what is playing
+crates/sources/src/lib.rs	sources	the crate's root: its modules
+crates/sources/src/source/mod.rs	sources	the crate's root: its modules
+crates/store/src/userdata/mod.rs	store	the store's own until 0.21 splits the tables by owner (0.20 moves code, never data): What each user did with the music
+crates/store/src/userdata/moved.rs	store	the store's own until 0.21 splits the tables by owner (0.20 moves code, never data): What user data names by a track id that has gone, moved to the id that took its place
+crates/store/src/catalogue/mod.rs	store	the store's own until 0.21 splits the tables by owner (0.20 moves code, never data): The catalogue
+crates/store/src/moved.rs	store	the store's own until 0.21 splits the tables by owner (0.20 moves code, never data): Ids that move, in what is not a table
+crates/store/src/userdata/parts/annotations.rs	store	the store's own until 0.21 splits the tables by owner (0.20 moves code, never data): How a heard track ended
+crates/store/src/catalogue/parts/identify.rs	store	the store's own until 0.21 splits the tables by owner (0.20 moves code, never data): How many of a folder's files `set_folders` looks for at a path, to tell whether those rows…
+crates/store/src/userdata/offline.rs	store	the store's own until 0.21 splits the tables by owner (0.20 moves code, never data): What offline writes need kept
+crates/store/src/userdata/albums.rs	store	the store's own until 0.21 splits the tables by owner (0.20 moves code, never data): What the user data holds of an album, moved from the hashes it was known by to its record'…
+crates/store/src/placement.rs	store	the store's own until 0.21 splits the tables by owner (0.20 moves code, never data): Which folders a server's music lies in
+crates/store/src/albums.rs	store	the store's own until 0.21 splits the tables by owner (0.20 moves code, never data): Duplicate albums
+crates/store/src/app/moment.rs	store	the store's own until 0.21 splits the tables by owner (0.20 moves code, never data): Home's moment
+crates/store/src/entries.rs	store	the store's own until 0.21 splits the tables by owner (0.20 moves code, never data): The one table of Changes
+crates/store/src/userdata/words.rs	store	the store's own until 0.21 splits the tables by owner (0.20 moves code, never data): The library's words as each source said them
+crates/store/src/userdata/parts/requests.rs	store	the store's own until 0.21 splits the tables by owner (0.20 moves code, never data): An album asked for
+crates/store/src/userdata/parts/exclusions.rs	store	the store's own until 0.21 splits the tables by owner (0.20 moves code, never data): One account's row of an item
+crates/store/src/userdata/parts/account.rs	store	the store's own until 0.21 splits the tables by owner (0.20 moves code, never data): The app that saved it
+crates/store/src/userdata/labels.rs	store	the store's own until 0.21 splits the tables by owner (0.20 moves code, never data): A label put out everywhere by an account
+crates/store/src/opening.rs	store	the store's own until 0.21 splits the tables by owner (0.20 moves code, never data): What a data folder's stores say of the old upgrade steps
+crates/store/src/lib.rs	store	the crate's root: its modules
+crates/store/src/userdata/parts/library_facts.rs	store	the store's own until 0.21 splits the tables by owner (0.20 moves code, never data): The rule release types are found by
+crates/store/src/userdata/parts/bandcamp_found.rs	store	the store's own until 0.21 splits the tables by owner (0.20 moves code, never data): A MusicBrainz id's shape
+crates/store/src/app/mod.rs	store	the crate's root: its modules
+crates/store/src/userdata/parts/mod.rs	store	the crate's root: its modules
+crates/store/src/catalogue/parts/mod.rs	store	the crate's root: its modules
+crates/store/src/catalogue/guard.rs	store	the store's own until 0.21 splits the tables by owner (0.20 moves code, never data): The walk's guard
+crates/base/src/app/arrivals_base.rs	base	shared below the owners: Incoming tells Requests of its arrivals through a notice in base
+crates/base/src/app/intake_base.rs	base	shared below the owners: the intake card asks the app through IncomingHost, in its own words (S1)
+crates/base/src/app/base_db.rs	base	Base's handle (0115 point 2; S10, the owner, 2026-12-16, by question): the files its methods reach
+crates/incoming/src/app/incoming/port.rs	incoming	Incoming's own: IncomingService answering base's Incoming port for the Library (S2)
+crates/incoming/src/app/incoming_db.rs	incoming	Incoming's handle (0115 point 2; S10, the owner, 2026-12-16, by question): the files its methods reach
+crates/domain/src/incomplete.rs	domain	plain data: an album's missing tracks, as Health and the served index read them
+crates/domain/src/intake_heard.rs	domain	plain data: what the intake card heard, kept by Requests and read by Records
+crates/gate/src/track_undo.rs	file-changes	a placed track's Undo, beside the gate's trash it restores from
+crates/privacy/src/push.rs	privacy	the pre-push checks, the privacy checker's own
+crates/requests/src/app/arrivals.rs	requests	Requests' side of Incoming's arrivals notice
+crates/requests/src/app/requests_db.rs	requests	Requests' handle (0115 point 2; S10, the owner, 2026-12-16, by question): the files its methods reach
+crates/served/src/serve/incomplete.rs	served	the served index's read of the albums whose missing-tracks rows still fit
+crates/served/src/serve/served_db.rs	served	The served crate's handle (0115 point 2; S10, the owner, 2026-12-16, by question): the files its methods reach
+crates/requests/src/app/retention_protected.rs	requests	what retention keeps: the requests' records (moved in B0)
+crates/requests/src/app/track_intake_base.rs	requests	a split leftover: the bulk queue's stand-ins, with the intake (2026-12-11; moved in B0)
+crates/requests/src/app/track_intake.rs	requests	the owner, 2026-12-11: fetching and searching for tracks is Requests' (moved in B0)
+crates/requests/src/app/requests_data.rs	requests	Requests' own: its methods on the user data, the extension trait B0 made
+crates/incoming/src/app/intake_card.rs	incoming	0.20's list: the intake card from requests to incoming (moved in B0)
+crates/incoming/src/app/arrival_job.rs	incoming	an arrival's job, beside the intake card (0.20's list; moved in B0)
+crates/incoming/src/app/incoming_catalogue.rs	incoming	Incoming's own: what it asks of the catalogue (made in B0)
+crates/incoming/src/app/incoming_data.rs	incoming	Incoming's own: what it asks of the user data (made in B0)
+crates/incoming/src/serve/library.rs	incoming	Incoming's own: Lacks' words, a free fn B0 moved here
+crates/incoming/src/serve/listener.rs	incoming	Incoming's own: Listener's hears_one_of, a free fn B0 moved here
+crates/incoming/src/serve/mod.rs	incoming	Incoming's own: its serve module (made in B0)
+crates/incoming/src/userdata/albums.rs	incoming	Incoming's own: the user data's album moves B0 brought here
+crates/incoming/src/userdata/mod.rs	incoming	Incoming's own: its userdata module (made in B0)
+crates/app/src/app/app_undo.rs	app	app's own: undo's token and the rule of who may undo
+crates/core/src/db/file.rs	core	core (OWN-1's third tier: what every owner stands on): a store's database file handling
+crates/store/src/data_file.rs	store	storage: the data folder's files written whole through a file beside them, a cut-off one set aside; its users (requests, incoming) above (2026-12-20, B1a at the 0.19.8 forward)
+crates/domain/src/writability.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): what Cratarr may do in a library folder, each right a yes, a no with its reason or not known (the owner, 2026-12-21, by question)
+crates/core/src/writability.rs	core	core (OWN-1's third tier: what every owner stands on): the one owner of each folder's kept rights, beside the probe that finds them (mounts.rs) (the owner, 2026-12-21, by question)
+crates/domain/src/preview.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): a pure rule on a record's track list, which Bandcamp track plays its row; not the player's, though Playing alone asks it (the owner, 2026-12-21, by question)
+rules/src/scrobble.rs	rules	the pure rules (OWN-1's lowest tier: every pure decision, one crate the page and the app share): the services' scrobble floor, one rule for the server and a device's own sending (decision 0091) (the owner, 2026-12-21, by question)
+crates/domain/src/scrobble.rs	domain	the pure domain (OWN-1's second tier: every owner's pure rules and ids): the server's name for the rules' scrobble floor, with its table of cases (the owner, 2026-12-21, by question)
+crates/requests/src/app/handover.rs	requests	Requests' own: a request's stored hand-over line, read and written in one place until 0.21 gives it its column (the owner, 2026-12-21, by question)

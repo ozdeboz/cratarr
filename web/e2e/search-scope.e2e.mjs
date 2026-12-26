@@ -3,17 +3,11 @@
 // (the globe, the words cleared, another page), where it finds nothing too, saying so in its results' place; never the page's
 // search taking over unchosen because the words were edited to nothing found.
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
-import { device, signIn } from './browser.mjs';
+import { test } from 'node:test';
+import { fileDevice, signIn } from './browser.mjs';
 import { libraryFromIndex, standin } from './views.mjs';
 
-let d;
-before(async () => (d = await device()));
-after(async () => {
-  await standin(d.page, 'up').catch(() => {});
-  assert.deepEqual(d.errors, [], 'the page threw nothing');
-  await d.browser.close();
-});
+const d = fileDevice((x) => standin(x.page, 'up').catch(() => {}));
 
 test('global search edited to nothing found stays global, and says it found nothing', async () => {
   const { page } = d;

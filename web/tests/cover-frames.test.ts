@@ -1,8 +1,8 @@
-// Small covers as they come off the wire (lib/coverFrames): where things end, in whatever pieces the body arrives.
+// Small covers as they come off the wire (lib/core/coverFrames): where things end, in whatever pieces the body arrives.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { CoverFrames } = await import('../src/lib/coverFrames.ts');
+const { CoverFrames } = await import('../src/lib/core/coverFrames.ts');
 
 const u32 = (n: number) => [...new Uint8Array(new Uint32Array([n]).buffer)];
 const i64 = (n: number) => [...new Uint8Array(new BigInt64Array([BigInt(n)]).buffer)];

@@ -6,16 +6,18 @@ mod retention {
     use std::collections::BTreeSet;
 
     use cratarr_store::catalogue::Catalogue;
-    use cratarr_library::ids;
+    use cratarr_domain::ids::served as ids;
+    use cratarr_app::app::retention::testing::*;
     use cratarr_requests::app::retention::testing::*;
         use cratarr_base::app::retention_base::unknown_album;
+    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
 
     /// RT01: Cratarr's album forgotten answers "no longer known" (410), by its tombstone; one never known, as before.
     #[test]
     fn a_forgotten_record_answers_no_longer_known() {
-        let cat = Catalogue::open(None, Vec::new()).unwrap();
+        let cat = Catalogue::open(None).unwrap();
         let gone = unseen(&cat, "Undertow");
-        assert_eq!(cat.forget_quiet(NOW, &BTreeSet::new()).unwrap(), [gone]);
+        assert_eq!(cat.file().write_blocking(|cat_tx| cat.forget_quiet(cat_tx, NOW, &BTreeSet::new())).unwrap(), [gone]);
         let answer = unknown_album(&cat, &ids::record(gone)).expect("no longer known");
         assert_eq!(answer.to_string(), "This album is no longer known: nobody had opened it or seen it in a list for six months.");
         let status = axum::response::IntoResponse::into_response(crate::api::ApiError::from(answer)).status();
@@ -30,22 +32,22 @@ mod access {
     use axum::Router;
     use axum::routing::get;
 
-    use cratarr_served::serve::access::*;
-    use cratarr_served::serve::now;
-    use cratarr_served::serve::signin::COOKIE;
+    use crate::serve::access::require;
+    use cratarr_core::serve::now;
+    use cratarr_accounts::serve::signin::COOKIE;
     use axum::body::Body;
     use axum::http::Request as HttpRequest;
     use tower::ServiceExt;
-    use cratarr_served::serve::access::testing::*;
+    use cratarr_app::serve::access::testing::*;
 
     #[tokio::test]
     async fn a_request_is_from_home_as_the_client_after_the_proxies_screen_is() {
         let s = served(true);
-        let (token, _) = s.sessions.create("me", "d", now()).unwrap();
+        let (token, _) = s.accounts.sessions.create("me", "d", now()).unwrap();
         let app = || {
             Router::new()
-                .route("/api/home", get(|who: Option<axum::Extension<cratarr_core::serve::who::Who>>| async move { format!("{:?}", who.map(|axum::Extension(w)| w.home)) }))
-                .layer(axum::middleware::from_fn_with_state(s.clone(), require))
+                .route("/api/home", get(|who: Option<axum::Extension<cratarr_domain::serve::who::Who>>| async move { format!("{:?}", who.map(|axum::Extension(w)| w.home)) }))
+                .layer(axum::middleware::from_fn_with_state(s.accounts.clone(), require))
                 .layer(axum::middleware::from_fn(crate::api::request_ids))
         };
         let home = |peer: &str, forwarded: Option<&str>| {
@@ -73,30 +75,32 @@ mod access {
 /// From `crate::serve::listener`'s tests.
 #[cfg(test)]
 mod listener {
-    use cratarr_store::serve::listener::*;
-    use cratarr_store::serve::listener::tests::*;
-    use cratarr_base::source::cratarr::KIND;
+    use cratarr_index::serve::listener::*;
+    use cratarr_store::serve::listener::testing::*;
+    use cratarr_app::serve::listener::testing::*;
+    use cratarr_core::source::cratarr::KIND;
+    use cratarr_analyses::analyses_catalogue::AnalysesCatalogue;
 
     #[test]
     fn the_waveform_is_the_file_that_plays() {
         let t = two("wave");
         for (folder, rel, level) in [(0, FLAC, 1u8), (1, MP3, 2)] {
-            let a = cratarr_media::analysis::Analysis {
-                version: cratarr_media::analysis::VERSION,
+            let a = cratarr_analyses::analysis::Analysis {
+                version: cratarr_analyses::analysis::VERSION,
                 duration_secs: 200.0,
                 loudness_lufs: -14.0,
                 track_gain_db: -4.0,
                 track_peak: 0.9,
-                blocks: cratarr_media::analysis::Loudness(vec![(1, 40)]),
+                blocks: cratarr_domain::analysis::Loudness(vec![(1, 40)]),
                 bpm: Some(120.0),
                 bpm_confidence: 0.9,
-                waveform: vec![level; cratarr_media::analysis::WAVEFORM_BINS],
+                waveform: vec![level; cratarr_analyses::analysis::WAVEFORM_BINS],
                 complete: Some(true),
                 beats: None,
                 rhythm: None,
             };
             let (_, size, mtime) = t.cat.file_to_analyse(cratarr_domain::ids::FolderKey::of_row(folder), rel).unwrap();
-            t.cat.store_analysis(cratarr_domain::ids::FolderKey::of_row(folder), rel, size, mtime, &a).unwrap();
+            t.cat.file().write_blocking(|cat_tx| t.cat.store_analysis(cat_tx, cratarr_domain::ids::FolderKey::of_row(folder), rel, size, mtime, &a)).unwrap();
         }
         let wave = |who: &Listener, asked: Option<&str>| crate::api::waveform_for(&t.cat, who, KIND.id, &t.song, asked).unwrap();
         let (row, other) = (t.who(None, &[]), t.who(Some("ann"), &[0]));

@@ -1,59 +1,21 @@
 // BACK (the owner, 2026-11-20: "going back from a panel to a page, it would show the panel open transition in reverse"): Back walks
 // the panel's own trail, closes the panel with its motion reversed, and only then moves the page, on a tablet as on a phone
-// (lib/panel's guard, beside the page too); a panel's coming and going slides from its right edge (lib/panelMotion, App); page to
+// (lib/panel's guard, beside the page too); a panel's coming and going slides from its right edge (lib/ui/panelMotion, App); page to
 // page stays instant. The real lib/panel on tests/harness/pageGlobals, with a history that keeps its entries and its listeners
-// caught as they register; App, which takes a whole app, read. Red first: at 7da786c91 a tablet's Back moved the page at once,
+// caught as they register (tests/harness/pageHistory); App, which takes a whole app, read. Red first: at 7da786c91 a tablet's Back moved the page at once,
 // past its side panel, and nothing said how the panel went.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import '../harness/pageGlobals.ts';
+import { history, visit } from '../harness/pageHistory.ts';
 
 const g = globalThis as Record<string, unknown>;
-type Entry = { state: unknown; url: string };
-const entries: Entry[] = [{ state: null, url: 'http://cratarr.test/#/home' }];
-let at = 0;
-const heard: Record<string, (() => void)[]> = {};
-const fire = (type: string) => (heard[type] ?? []).forEach((f) => f());
-const go = (url?: string) => {
-  const href = url ? new URL(url, entries[at].url).href : entries[at].url;
-  g.location = new URL(href);
-  return href;
-};
-go();
-g.history = {
-  get state() {
-    return entries[at].state;
-  },
-  replaceState(state: unknown, _title: string, url?: string) {
-    entries[at] = { state: structuredClone(state), url: go(url) };
-  },
-  pushState(state: unknown, _title: string, url?: string) {
-    entries.splice(at + 1);
-    entries.push({ state: structuredClone(state), url: go(url) });
-    at += 1;
-  },
-  back() {
-    at -= 1;
-    go();
-    fire('popstate');
-  },
-};
-g.addEventListener = (type: string, f: () => void) => void (heard[type] ??= []).push(f);
 
-const { closePlaylist, panel, panelMoved, setBeside, upToPage, viewOver, viewPlaylist } = await import('../../src/lib/panel.svelte.ts');
-const { pageHere } = await import('../../src/lib/addresses.ts');
-const { PANEL_MS, panelMs } = await import('../../src/lib/panelMotion.ts');
-const history = g.history as { back(): void };
+const { closePlaylist, panel, panelMoved, setBeside, upToPage, viewOver, viewPlaylist } = await import('../../src/lib/core/panel.svelte.ts');
+const { pageHere } = await import('../../src/lib/core/addresses.ts');
+const { PANEL_MS, panelMs } = await import('../../src/lib/ui/panelMotion.ts');
 
-/** A link followed to another page (a step of the page's history of its own, no panel's word in it). */
-function visit(hash: string) {
-  entries.splice(at + 1);
-  entries.push({ state: null, url: new URL(hash, entries[at].url).href });
-  at += 1;
-  go();
-  fire('hashchange');
-}
 const app = readFileSync(new URL('../../src/App.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 test('tablet: Back with a two-step panel trail steps, then closes the panel, and only then moves the page', () => {
@@ -132,7 +94,7 @@ test('page to page: no transition; nor a breadcrumb\'s page, a hand-over, reduce
 });
 
 test("the device's Back on a tablet, the panel two deep: Back, Back, then the page, then none (BACK's second part)", async () => {
-  const { backDoes, overThePage } = await import('../../src/lib/deviceBack.ts');
+  const { backDoes, overThePage } = await import('../../src/lib/ui/deviceBack.ts');
   setBeside(true);
   closePlaylist();
   // From Home: the test before left the Library shown (its breadcrumb's page), so the step before must be said.

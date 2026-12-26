@@ -8,7 +8,8 @@
 //!
 //! Which files are production code is the module tree's word, never a file's name: a package's crate roots (`src/lib.rs`,
 //! `src/main.rs`, `src/bin/*.rs`) and every module they declare outside a test gate. [`file`] reads one file so, [`module`] a
-//! module with the modules it declares, [`files`] lists a folder's files of production code and [`walk`] reads them. [`whole`]
+//! module with the modules it declares, [`files`] lists a folder's files of production code and [`walk`] reads them, and
+//! [`functions`] finds a function by its head wherever its file stands, as a check finds the code it reads. [`whole`]
 //! reads a file as it is, for a check that must read a test, and [`rust_files`] lists every .rs, for the guard that no check
 //! reads the code another way (`tests/guard.rs`).
 
@@ -140,6 +141,29 @@ pub fn walk(root: impl AsRef<Path>) -> std::io::Result<Vec<(PathBuf, String)>> {
         .collect()
 }
 
+/// Every `.rs` file under `root`, tests included (a package's `tests/`, its test modules' files), sorted; the build's, the
+/// vendored copies' and the page's packages' folders passed over. What a guard over test code walks (every ignored test says
+/// why), where [`files`] gives production code alone.
+pub fn every_rust_file(root: impl AsRef<Path>) -> std::io::Result<Vec<PathBuf>> {
+    fn into(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+        for e in std::fs::read_dir(dir)? {
+            let path = e?.path();
+            if path.is_dir() {
+                if !matches!(path.file_name().and_then(|n| n.to_str()), Some("target" | "vendor" | "node_modules")) {
+                    into(&path, out)?;
+                }
+            } else if path.extension().is_some_and(|x| x == "rs") {
+                out.push(path);
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    into(root.as_ref(), &mut out)?;
+    out.sort();
+    Ok(out)
+}
+
 /// The server's sources: each crate's under `crates` (a crate added later among them as it comes), sorted, then the server
 /// package's own (`crates/../src`). What a guard over the whole server walks ([`walk`]).
 pub fn server_sources(crates: &Path) -> std::io::Result<Vec<PathBuf>> {
@@ -237,6 +261,102 @@ pub fn parameters(code: &str) -> Vec<&str> {
 /// A file as it is, its line ends `\n`: for a check that must read a test too (a test of the tests, the guard).
 pub fn whole(path: impl AsRef<Path>) -> std::io::Result<String> {
     Ok(std::fs::read_to_string(path)?.replace("\r\n", "\n"))
+}
+
+/// The server's functions whose text opens with `head`, wherever their files stand: of every crate's production code and the
+/// server package's ([`server_sources`], [`walk`]), (file, the function from its `fn ` through its body's `}`), by file. `head`
+/// is `fn <name>(` (or `<`) and as much of the signature after it as tells the function from its namesakes. A trait's
+/// declaration, which has no body, is not one. A check finds the code it reads so, never by its file's path, which a move
+/// changes (0.20's one landing edits no check by hand).
+pub fn functions(crates: impl AsRef<Path>, head: &str) -> std::io::Result<Vec<(PathBuf, String)>> {
+    let mut out = Vec::new();
+    for src in server_sources(crates.as_ref())? {
+        for (path, code) in walk(&src)? {
+            out.extend(functions_in(&code, head).into_iter().map(|f| (path.clone(), f)));
+        }
+    }
+    Ok(out)
+}
+
+/// The item holding line `line` (from 0) of `code`: the innermost function whose text, from its `fn` through its body's `}`,
+/// holds it, else the `static` or `const` holding it; its name, none at a module's top. A check names a site so,
+/// `<file>::<item>`, which the 0.20 move carries to the piece holding the item. A head in a comment or a literal is none. Pure.
+pub fn enclosing(code: &str, line: usize) -> Option<String> {
+    let c: Vec<char> = code.chars().collect();
+    let starts: Vec<usize> = std::iter::once(0).chain(c.iter().enumerate().filter(|(_, x)| **x == '\n').map(|(i, _)| i + 1)).collect();
+    let at = *starts.get(line)?;
+    let line_end = starts.get(line + 1).map_or(c.len(), |&next| next - 1);
+    let (mut function, mut value) = (None, None);
+    let mut from = 0;
+    while let Some(i) = word_from(&c, from).filter(|&i| i <= line_end) {
+        from = i + 1;
+        let Some(head) = ["fn ", "static ", "const "].into_iter().find(|h| source_at(&c, i, h)) else { continue };
+        let end = item_end(&c, i);
+        // An item ended above the line holds nothing of it, nor do the items inside it.
+        if end <= at {
+            from = end.max(from);
+            continue;
+        }
+        let (first, after) = word_after(&c, i + head.len());
+        let name = if head == "static " && first == "mut" { word_after(&c, after).0 } else { first };
+        // `const fn` is its function's head, read at its `fn`.
+        let fn_next = head == "const " && matches!(name.as_str(), "fn" | "unsafe" | "async" | "extern");
+        if !name.is_empty() && !fn_next {
+            if head == "fn " {
+                function = Some(name);
+            } else {
+                value = Some(name);
+            }
+        }
+        from = i + head.len();
+    }
+    function.or(value)
+}
+
+/// The first place from `i` on where a word may start: outside comments and literals, no identifier running into it. None
+/// where `c` ends first.
+fn word_from(c: &[char], mut i: usize) -> Option<usize> {
+    while i < c.len() {
+        let past = past_literal(c, i);
+        if past == i && !(i > 0 && (c[i - 1].is_alphanumeric() || c[i - 1] == '_')) {
+            return Some(i);
+        }
+        i = past.max(i + 1);
+    }
+    None
+}
+
+/// The word (an identifier) after any spaces from `i`, and where it ends.
+fn word_after(c: &[char], mut i: usize) -> (String, usize) {
+    while c.get(i).is_some_and(|x| x.is_whitespace()) {
+        i += 1;
+    }
+    let start = i;
+    while c.get(i).is_some_and(|x| x.is_alphanumeric() || *x == '_') {
+        i += 1;
+    }
+    (c[start..i].iter().collect(), i)
+}
+
+/// The functions of `code` whose text opens with `head` ([`functions`]), each from its `fn ` through its body's `}`, in their
+/// order. A head in a comment or a literal is none. Pure.
+pub fn functions_in(code: &str, head: &str) -> Vec<String> {
+    let c: Vec<char> = code.chars().collect();
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(i) = word_from(&c, from) {
+        from = i + 1;
+        if source_at(&c, i, head) {
+            let end = item_end(&c, i);
+            let text: String = c[i..end].iter().collect();
+            // A declaration ends at its `;`: no body, so no function to read.
+            if text.ends_with('}') {
+                out.push(text);
+            }
+            from = end.max(from);
+        }
+    }
+    out
 }
 
 /// Every .rs file under `root`, test or not, declared or not, by path: for the guard alone, which must read them all.

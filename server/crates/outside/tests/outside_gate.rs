@@ -12,7 +12,7 @@ use std::path::Path;
 /// Where a question may go out, each with its reason.
 const GATES: [(&str, &str); 2] = [
     ("crates/outside/src/app/outside.rs", "the gate (OS1): every outside source's switch, pause, turn and answer"),
-    ("crates/store/src/app/reach.rs", "`Sent` itself, and a person's pasted link fetched (`fetched`): any public address, no source's"),
+    ("crates/core/src/app/reach.rs", "`Sent` itself, and a person's pasted link fetched (`fetched`): any public address, no source's"),
 ];
 
 /// Where a page asks while its person waits (OS2), each with its reason.
@@ -33,7 +33,7 @@ const PAGES: [(&str, &str); 10] = [
 /// `reach::client(`), each with its reason. It only shrinks. Since O5 every outside source's client is its service's, kept in
 /// `outside::SERVICES`: what stays is where every client is made and the LAN's servers (no outside source: their own lanes).
 const CLIENTS: [(&str, &str); 6] = [
-    ("crates/store/src/app/reach.rs", "where every client is made, by its purpose (`client`, `lan_client`)"),
+    ("crates/core/src/app/reach.rs", "where every client is made, by its purpose (`client`, `lan_client`)"),
     ("crates/fetchers/src/lidarr.rs", "a LAN server's client (Lidarr): no outside source"),
     ("crates/fetchers/src/slskd.rs", "a LAN server's client (slskd): no outside source"),
     ("crates/sources/src/jellyfin.rs", "a LAN server's client (Jellyfin): no outside source"),

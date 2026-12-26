@@ -96,7 +96,7 @@ impl OpusCopies {
     async fn send_kept(&self, kept: &Path, headers: &HeaderMap) -> Response {
         let k = kept.to_path_buf();
         let _ = cratarr_core::run::spawn_blocking(move || std::fs::File::options().write(true).open(&k).and_then(|f| f.set_modified(SystemTime::now()))).await;
-        cratarr_served::serve::files::serve_file(kept, headers, false).await
+        crate::files::serve_file(kept, headers, false).await
     }
 
     /// The copy's progress: one already being made, else one started now. `None` for a file that is not lossless.
@@ -104,12 +104,10 @@ impl OpusCopies {
         if let Some(made) = self.making.lock().unwrap_or_else(|e| e.into_inner()).get(key) {
             return Some(made.clone());
         }
-        let probe = path.clone();
-        let lossless = cratarr_core::run::spawn_blocking(move || cratarr_media::convert::Source::open(&probe).ok().flatten().is_some()).await.ok()?;
-        if !lossless {
+        if !cratarr_media::convert::is_lossless(&path).await {
             return None;
         }
-        self.begin(key, "opus", move |out| cratarr_base::opus_copy_base::copy(&path, out, gains, title.as_deref()))
+        self.begin(key, "opus", move |out| cratarr_media::opus_copy_base::copy(&path, out, gains, title.as_deref()))
     }
 
     /// A copy made in the background into `<key>.<ext>` by `make` (which says whether it made one), followed as it grows.
@@ -130,7 +128,7 @@ impl OpusCopies {
         let (me, key) = (self.clone(), key.to_string());
         cratarr_core::run::spawn(async move {
             let (tx, file) = begun;
-            let permit = cratarr_base::opus_copy_base::COPIES.acquire().await;
+            let permit = cratarr_media::opus_copy_base::COPIES.acquire().await;
             let (p, k) = (part.clone(), me.dir.join(format!("{key}.{ext}")));
             let tx = Arc::new(tx);
             let progress = tx.clone();
@@ -208,7 +206,7 @@ async fn stream_key(path: &Path, form: Form) -> Option<String> {
     let meta = tokio::fs::metadata(path).await.ok()?;
     let mtime = meta.modified().ok().and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
     let mut h = Sha256::new();
-    h.update(format!("stream\0{}\0{}\0{mtime}\0{form:?}\0{}", path.display(), meta.len(), cratarr_base::opus_copy_base::BITRATE));
+    h.update(format!("stream\0{}\0{}\0{mtime}\0{form:?}\0{}", path.display(), meta.len(), cratarr_media::opus_copy_base::BITRATE));
     Some(h.finalize().iter().take(16).map(|b| format!("{b:02x}")).collect())
 }
 
@@ -296,7 +294,7 @@ impl OpusCopies {
 /// another copy).
 fn key(path: &Path, size: u64, mtime: u64, gains: (Option<f64>, Option<f64>), title: Option<&str>) -> String {
     let mut h = Sha256::new();
-    h.update(format!("{}\0{size}\0{mtime}\0{:?}\0{}\0{title:?}", path.display(), gains, cratarr_base::opus_copy_base::BITRATE));
+    h.update(format!("{}\0{size}\0{mtime}\0{:?}\0{}\0{title:?}", path.display(), gains, cratarr_media::opus_copy_base::BITRATE));
     h.finalize().iter().take(16).map(|b| format!("{b:02x}")).collect()
 }
 
@@ -394,7 +392,7 @@ mod tests {
     async fn a_stream_form_is_kept_whole_with_its_headers() {
         let d = dir("stream");
         let music = d.join("a.wav");
-        crate::opus_copy::tests::wav(&music, 44_100, 3.0);
+        crate::opus_copy::testing::wav(&music, 44_100, 3.0);
         let copies = OpusCopies::open_in(d.join("copies"), CAP).unwrap();
         let form = Form::Opus { lossy_too: false };
         assert!(copies.serve_stream(music.clone(), form, &HeaderMap::new()).await.is_none(), "not kept yet");
@@ -421,7 +419,7 @@ mod tests {
     async fn a_copy_is_made_once_then_served_whole_with_ranges() {
         let d = dir("once");
         let music = d.join("a.wav");
-        crate::opus_copy::tests::wav(&music, 44_100, 3.0);
+        crate::opus_copy::testing::wav(&music, 44_100, 3.0);
         let copies = OpusCopies::open_in(d.join("copies"), CAP).unwrap();
         let first = copies.serve(music.clone(), (None, None), None, &HeaderMap::new()).await.unwrap();
         let first = body(first).await;
@@ -454,7 +452,7 @@ mod tests {
         // Two copies over a cap of one byte: after each is made, the older goes.
         for (name, secs) in [("a.wav", 2.0), ("b.wav", 2.5)] {
             let music = d.join(name);
-            crate::opus_copy::tests::wav(&music, 44_100, secs);
+            crate::opus_copy::testing::wav(&music, 44_100, secs);
             body(copies.serve(music, (None, None), None, &HeaderMap::new()).await.unwrap()).await;
         }
         let left: Vec<_> = std::fs::read_dir(d.join("copies")).unwrap().flatten().collect();

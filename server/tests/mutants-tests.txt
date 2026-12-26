@@ -1,0 +1,47 @@
+# The tests a mutant of the pure core is run against (scripts/gate/mutants-run.sh): each test file of the rules and the
+# domain, `<package> <file> behaviour|guard`. A behaviour test runs the code (its vectors, its scenarios); a guard reads
+# the repository's text or tools (a ratchet, a scan, the gate's own files) and never runs a mutant's code, so it only
+# costs a mutant its build and can "catch" one by reading the changed text. Each file is listed once (domain's gate.rs
+# holds it): a new test file is classified as it lands. The crates' own unit tests run too, but the request walk, a scan.
+domain album_groups guard
+domain album_keys guard
+domain artist_ids guard
+domain crate_edges guard
+domain crate_ids guard
+domain domain behaviour
+domain file_access guard
+domain folder_ids guard
+domain gate guard
+domain generated_types guard
+domain hold behaviour
+domain ids behaviour
+domain issues behaviour
+domain job_makers guard
+domain label_rules behaviour
+domain link_sites guard
+domain live behaviour
+domain names guard
+domain pace behaviour
+domain playlist_ids behaviour
+domain pure guard
+domain raw_tags guard
+domain release_match behaviour
+domain release_sums guard
+domain rust_pin guard
+domain sheets behaviour
+domain store behaviour
+domain store_on_worker guard
+domain supply_chain guard
+domain test_runner guard
+domain ts_gates guard
+rules brake behaviour
+rules crate_records behaviour
+rules genres behaviour
+rules level behaviour
+rules lines behaviour
+rules lists behaviour
+rules player_copies guard
+rules plays behaviour
+rules pure guard
+rules spread behaviour
+rules vectors behaviour

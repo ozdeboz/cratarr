@@ -2,7 +2,7 @@
  * Scrobbling from the device (decision 0091; the owner, 2026-10-31: "scrobbling should indeed move to the device! This
  * also makes more sense privacy wise"): the app's player, which plays with the page closed, tells ListenBrainz and
  * Last.fm itself what it played, with this device's own sign-ins, sealed here and never sent to Cratarr's server. As the
- * page does in a browser (web/src/lib/scrobbleDevice, lib/scrobbles): each play once, by its id; Last.fm within 14 days;
+ * page does in a browser (web/src/lib/listening/scrobbleDevice, lib/scrobbles): each play once, by its id; Last.fm within 14 days;
  * a queue kept while a service is down. The account's way (each device, or through the server) and its tracking are as
  * the page last told them. Through the server, the plays of other servers' tracks are handed to Cratarr's server
  * (`/api/scrobbles`), which counts its own tracks' plays itself. A server whose "This server scrobbles for me" is on

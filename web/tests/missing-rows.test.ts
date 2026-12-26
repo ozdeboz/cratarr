@@ -1,10 +1,11 @@
-// An artist's records not had and Discover's missing list (lib/missingRows): rows as the server sends them since 3a-5 (the
+// An artist's records not had and Discover's missing list (lib/listening/missingRows): rows as the server sends them since 3a-5 (the
 // record list's shape: its record as `id`, its credit as `credit`, its kind as `type`; no `id` for a list row no record holds).
 // 0.18.0-0.18.2 read the old names, so every tile opened `album:cratarr/undefined` ("The server could not read this album").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { missingKey, missingOpenable, missingLine, versionsLine } = await import('../src/lib/missingRows.ts');
+const { missingKey, missingLine, versionsLine } = await import('../src/lib/listening/missingRows.ts');
+const { missingOpenable } = await import('../src/lib/records/missingOpenable.ts');
 
 // Two rows exactly as GET /api/artists/missing answers (discover::Missing's serde): one a record holds, one a list row.
 const held = JSON.parse('{"id":"al-5","title":"Pachyman In Dub","credit":"Pachyman","year":2021,"type":"Album","cover":"/api/records/al-5/cover","release_group":"g-1"}');

@@ -5,33 +5,33 @@
   // Local music (decision 0052, local mode): Android's permission while it is not given, then the folders Android found
   // music in, each with its track count and a switch; local mode reads only those on, and with one on the switcher shows.
   // How it plays (the owner, 2026-10-24: a play affair, kept with the device): where its music plays (the device
-  // sheet, lib/OutputSheet), and levelling (decision 0035: in the app its own player's, here this browser's). On a
+  // sheet, lib/playing/OutputSheet), and levelling (decision 0035: in the app its own player's, here this browser's). On a
   // phone's browser: Lossless, off by default (lossless tracks stream as Opus there, the owner 2026-10-24).
   // Servers (decision 0098): the Jellyfin and Subsonic servers signed in to, each a mode; `thing` a server's own page.
-  import { allowBackground, appInfo, backgroundSettings, inApp, setDevice } from '../app.svelte';
-  import { startStopNow } from '../device.svelte';
-  import { isPhone } from '../localPlayer.svelte';
-  import LevelItems from './LevelItems.svelte';
+  import { allowBackground, appInfo, backgroundSettings, inApp, setDevice } from '../core/app.svelte';
+  import { startStopNow } from '../core/device.svelte';
+  import { isPhone } from '../playing/localPlayer.svelte';
+  import LevelItems from '../playing/LevelItems.svelte';
   import VisualsAutoGroup from './VisualsAutoGroup.svelte';
-  import OutputSheet from '../OutputSheet.svelte';
-  import { outputName } from '../playOn.svelte';
-  import { allowDeviceMusic, askFolders, device, deviceMusicSettings, setFolder } from '../deviceMusic.svelte';
-  import { askForPlace } from '../momentHere.svelte';
-  import { indexWord } from '../deviceIndexRule';
-  import { indexSync, tryIndexAgain } from '../deviceSync.svelte';
-  import { plural } from '../insights.svelte';
-  import { switchable } from '../deviceMusic.svelte';
-  import { ownMode } from '../serverMode.svelte';
-  import { prefs } from '../prefs.svelte';
-  import { defaultBrowserName } from '../playOnTarget.svelte';
-  import Group from './Group.svelte';
-  import Item from './Item.svelte';
-  import { offerReset } from './reset.svelte';
+  import OutputSheet from '../playing/OutputSheet.svelte';
+  import { outputName } from '../playing/playOn.svelte';
+  import { allowDeviceMusic, askFolders, device, deviceMusicSettings, setFolder } from '../core/deviceMusic.svelte';
+  import { askForPlace } from '../home/momentHere.svelte';
+  import { indexWord } from '../core/deviceIndexRule';
+  import { indexSync, tryIndexAgain } from '../core/deviceSync.svelte';
+  import { plural } from '../listening/insights.svelte';
+  import { switchable } from '../core/deviceMusic.svelte';
+  import { ownMode } from '../core/serverMode.svelte';
+  import { prefs } from '../core/prefs.svelte';
+  import { defaultBrowserName } from '../playing/playOnTarget.svelte';
+  import Group from '../ui/Group.svelte';
+  import Item from '../ui/Item.svelte';
+  import { offerReset } from '../core/reset.svelte';
   import { deviceItems } from './resetItems.svelte';
-  import ValueSheet from './ValueSheet.svelte';
-  import StartStopSheet from '../StartStopSheet.svelte';
-  import { askServers, servers } from '../servers.svelte';
-  import { nameThing } from '../settingsSections.svelte';
+  import ValueSheet from '../ui/ValueSheet.svelte';
+  import StartStopSheet from '../playing/StartStopSheet.svelte';
+  import { askServers, servers } from '../core/servers.svelte';
+  import { nameThing } from './settingsSections.svelte';
   import ServerPage from './ServerPage.svelte';
   import ServersGroup from './ServersGroup.svelte';
 
@@ -66,10 +66,10 @@
 <Group title="Playing">
   <Item name="Player name" value={name} onclick={() => (naming = true)} />
   <Item name="Where music plays" value={outputName()} onclick={() => (where = true)} />
-  <!-- Level the volume (lib/settings/LevelItems: the same rows as the Level button's long press). -->
+  <!-- Level the volume (lib/playing/LevelItems: the same rows as the Level button's long press). -->
   <LevelItems />
   <!-- The tape (the owner, 2026-10-27: one page in order): Start and stop, the tape, its four motions, the deck, on its
-       own page (lib/StartStopSheet, as the play button's long press opens it). -->
+       own page (lib/playing/StartStopSheet, as the play button's long press opens it). -->
   {@const tape = startStopNow()}
   <Item name="Tape" value={[tape.mode === 'off' ? 'No effect' : tape.mode === 'vinyl' ? 'Vinyl' : 'Fade', tape.rewind ? 'winding' : null].filter(Boolean).join(' · ')} onclick={() => (tapeOpen = true)} />
   <!-- Snippets (0.12, lib/snippetPlayer): a track's menu plays its liveliest 20 s; off, menus stay silent. -->

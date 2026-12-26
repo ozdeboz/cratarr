@@ -5,15 +5,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
 import '../harness/fakeIdb.ts';
-
-const g = globalThis as Record<string, unknown>;
-g.window = globalThis;
-const every = setInterval;
-g.setInterval = (...args: Parameters<typeof setInterval>) => every(...args).unref();
-g.matchMedia = () => ({ matches: false, addEventListener() {} });
-g.screen = { width: 1000, height: 800 };
-g.MediaSource = { isTypeSupported: () => true };
-Object.defineProperty(globalThis, 'navigator', { value: { onLine: true, serviceWorker: { addEventListener() {} } }, configurable: true });
+import '../harness/pageWindow.ts';
+import '../harness/mediaSource.ts';
 
 let lists = 0;
 globalThis.fetch = (async (url: string) => {
@@ -21,8 +14,8 @@ globalThis.fetch = (async (url: string) => {
   return Response.json([]);
 }) as typeof fetch;
 
-const { emit } = await import('../../src/lib/events.svelte.ts');
-const { crates, loadCrates } = await import('../../src/lib/crates.svelte.ts');
+const { emit } = await import('../../src/lib/core/events.svelte.ts');
+const { crates, loadCrates } = await import('../../src/lib/crates/crates.svelte.ts');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 test('told the crates changed, the list is read again once it has been read; never before', async () => {

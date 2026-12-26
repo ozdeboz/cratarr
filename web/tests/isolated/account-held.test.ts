@@ -4,32 +4,24 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
 import { effects } from '../harness/pageGlobals.ts';
+import { preferencesAnswer, type Held } from '../harness/preferencesServer.ts';
 
-type Held = { value: unknown; changed: number };
 /** The account's preferences, as the server keeps them, and each one sent to it. */
-let held: Record<string, Held> = {};
+let held: Held = {};
 const sent: { key: string; value: unknown }[] = [];
-const json = (v: unknown) => new Response(JSON.stringify(v), { headers: { 'content-type': 'application/json' } });
-globalThis.fetch = (async (input: string, init?: RequestInit) => {
-  const path = String(input);
-  const key = path.match(/\/api\/me\/preferences\/(\w+)$/)?.[1];
-  if (key && init?.method === 'PUT') {
-    const { value, changed } = JSON.parse(String(init.body));
-    sent.push({ key, value });
-    return json((held[key] = { value, changed }));
-  }
-  return json(path.endsWith('/api/me/preferences') ? { values: held } : {});
-}) as typeof fetch;
+globalThis.fetch = (async (input: string, init?: RequestInit) =>
+  preferencesAnswer(String(input), init, held, (key, value) => void sent.push({ key, value })) ?? Response.json({})) as typeof fetch;
 
 /** A draft of a crate that is there, kept beside one for a new crate. */
 const OLD = { name: 'From before', conditions: [], off: [] };
 
-const { accountLearnt } = await import('../../src/lib/account.ts');
-const { fittedCopy, HOME_HEADER, homePicture, localCovers } = await import('../../src/lib/localCovers.svelte.ts');
-const { prefs, resetPrefs } = await import('../../src/lib/prefs.svelte.ts');
-const { forgetDraft, keepDraft, keptDraft, startCrate } = await import('../../src/lib/crates.svelte.ts');
+const { accountLearnt } = await import('../../src/lib/core/account.ts');
+const { fittedCopy, HOME_HEADER, homePicture, localCovers } = await import('../../src/lib/core/localCovers.svelte.ts');
+const { resetPrefs } = await import('../../src/lib/core/prefs.svelte.ts');
+const { forgetDraft, keepDraft, keptDraft, startCrate } = await import('../../src/lib/crates/crates.svelte.ts');
+const { cratePrefs } = await import('../../src/lib/crates/cratePrefs.ts');
 const mine = effects.length;
-await import('../../src/lib/accountPrefs.svelte.ts');
+await import('../../src/lib/core/accountPrefs.svelte.ts');
 
 /** What the page's reactions would do now: this device's changes noted, and sent once their wait is over. */
 async function changesGo() {
@@ -68,9 +60,9 @@ test('a crate started from a genre or a grab is a draft like any other', async (
 });
 
 test('resetting the look leaves crates being made alone', () => {
-  const was = prefs.crateDrafts;
+  const was = cratePrefs.crateDrafts;
   resetPrefs();
-  assert.deepEqual(prefs.crateDrafts, was);
+  assert.deepEqual(cratePrefs.crateDrafts, was);
 });
 
 test("Home's picture chosen here reaches the account", async () => {

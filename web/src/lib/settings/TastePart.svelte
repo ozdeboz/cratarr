@@ -2,31 +2,34 @@
   // Taste (the owner, 2026-10-23: "all the exclusions can be managed" here, and later the weights once AudioMuse
   // has heard everything): what one has said one does not want, in one place. Excluded everywhere (decision 0024,
   // amended: out of every crate and every automatic pick), then each crate that leaves tracks out by hand; each opens
-  // its own page here (`thing`: `everywhere`, or `crate:<id>`) with the list to put back (lib/ExcludedList). Then each
+  // its own page here (`thing`: `everywhere`, or `crate:<id>`) with the list to put back (lib/crates/ExcludedList). Then each
   // ranked crate's Not for (fit models, GET /api/crates/fits): what it avoids and its rules, in its sheet
-  // (lib/NotForSheet). Radio and Autoplay are their own part since 0.9.5 (lib/settings/RadioPart).
+  // (lib/crates/NotForSheet). Radio and Autoplay are their own part since 0.9.5 (lib/settings/RadioPart).
   // First the profile as it is built (the owner, 2026-10-25: "one place to adjust it"): what it is built from, each
   // switched as Insights' Profile switches them (the same choice), how much of it AudioMuse has heard, and the profile
-  // itself. Discover's own exclusions sit with the others (`thing` `discover`: lib/DiscoveryList's).
-  import { getCrateFits, getDiscoverExcluded, getTasteProfile, traitLabel, type FitSummary, type TasteProfile } from '../api';
-  import { hrefOf } from '../addresses';
-  import DiscoveryList from '../DiscoveryList.svelte';
-  import { PROFILE_SOURCES } from '../insightsControls.svelte';
-  import { prefs } from '../prefs.svelte';
-  import { setTasteSource, taste, tasteSourceOn } from '../mySettings.svelte';
-  import { crateName, crates, loadCrates } from '../crates.svelte';
-  import ExcludedList from '../ExcludedList.svelte';
-  import ExcludedSheet from '../ExcludedSheet.svelte';
-  import { excluded, loadExcluded } from '../exclusions.svelte';
-  import { excludedArtists, loadExcludedArtists, setExcludedEverywhere } from '../excludedArtists.svelte';
-  import { excludedLabels, loadExcludedLabels, setLabelOut } from '../excludedLabels.svelte';
-  import { when } from './when';
-  import { backFromThing, openThing } from '../panel.svelte';
-  import NotForSheet from '../NotForSheet.svelte';
-  import PageLoading from '../PageLoading.svelte';
-  import { nameThing } from '../settingsSections.svelte';
-  import Group from './Group.svelte';
-  import Item from './Item.svelte';
+  // itself. Discover's own exclusions sit with the others (`thing` `discover`: lib/listening/DiscoveryList's).
+  import { type FitSummary, type TasteProfile } from '../core/api';
+import { getDiscoverExcluded, getTasteProfile } from '../listening/calls';
+import { getCrateFits } from './calls';
+import { traitLabel } from '../crates/calls';
+  import { hrefOf } from '../core/addresses';
+  import DiscoveryList from '../listening/DiscoveryList.svelte';
+  import { PROFILE_SOURCES } from '../listening/insightsControls.svelte';
+  import { prefs } from '../core/prefs.svelte';
+  import { setTasteSource, taste, tasteSourceOn } from '../core/mySettings.svelte';
+  import { crateName, crates, loadCrates } from '../crates/crates.svelte';
+  import ExcludedList from '../crates/ExcludedList.svelte';
+  import ExcludedSheet from '../crates/ExcludedSheet.svelte';
+  import { excluded, loadExcluded } from '../crates/exclusions.svelte';
+  import { excludedArtists, loadExcludedArtists, setExcludedEverywhere } from '../crates/excludedArtists.svelte';
+  import { excludedLabels, loadExcludedLabels, setLabelOut } from '../crates/excludedLabels.svelte';
+  import { when } from '../ui/when';
+  import { backFromThing, openThing } from '../core/panel.svelte';
+  import NotForSheet from '../crates/NotForSheet.svelte';
+  import PageLoading from '../ui/PageLoading.svelte';
+  import { nameThing } from './settingsSections.svelte';
+  import Group from '../ui/Group.svelte';
+  import Item from '../ui/Item.svelte';
 
   let { thing = null }: { thing?: string | null } = $props();
 

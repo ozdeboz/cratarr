@@ -6,9 +6,9 @@ import assert from 'node:assert/strict';
 import { audio, fromRest, player, runFor, server, settle, track } from '../harness/fakeStream.ts';
 
 const { enqueue, jump, local, next, playQueue, remove, seek, setAutoplay, togglePlay } = player;
-const { reach, reached } = await import('../../src/lib/reach.svelte.ts');
-const { readsNow } = await import('../../src/lib/deviceIndex.svelte.ts');
-const { heldAt, holdAfterCut, HOLD_FIRST_MS, HOLD_MOST_MS } = await import('../../src/lib/player/holdOn.ts');
+const { reach, reached } = await import('../../src/lib/core/reach.svelte.ts');
+const { readsNow } = await import('../../src/lib/core/deviceIndex.svelte.ts');
+const { heldAt, holdAfterCut, HOLD_FIRST_MS, HOLD_MOST_MS } = await import('../../src/lib/playing/player/holdOn.ts');
 
 const heard = () => audio.heard()?.track ?? null;
 const shown = () => local.queue[local.index]?.id ?? null;

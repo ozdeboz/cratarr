@@ -1,10 +1,10 @@
-// The tape's motion as one value (lib/player/motionSlot), over the sequences the player runs: a hold's wind and its
+// The tape's motion as one value (lib/playing/player/motionSlot), over the sequences the player runs: a hold's wind and its
 // end, a plain hold on a track that cannot be wound, the app's wind gliding between reports, and one motion replacing
 // another.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { motionSlot } = await import('../src/lib/player/motionSlot.ts');
+const { motionSlot } = await import('../src/lib/playing/player/motionSlot.ts');
 type W = { id: string };
 type P = { dir: 1 | -1; speeding: boolean };
 type G = { from: number; to: number };

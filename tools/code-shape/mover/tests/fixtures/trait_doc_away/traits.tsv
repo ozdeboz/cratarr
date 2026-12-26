@@ -1,0 +1,3 @@
+unit	trait	crate	file	why
+crates/store/src/journal.rs#journal/impl#[Journal]weight().	ListeningJournal	listening	crates/listening/src/listening_journal.rs	owner Listening
+crates/store/src/journal.rs#journal/impl#[Journal]label().	AppJournal	app	crates/app/src/app_journal.rs	owner App

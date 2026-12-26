@@ -4,12 +4,12 @@
   // carries only the local network); the app looks again at every change of network. The address in use, and a test of
   // both. Signing in away from home is Cratarr's sign-in page (decision 0039), not a setting here. This device's own; it
   // acts at once. Only in the app.
-  import { toast } from '../toast.svelte';
-  import { appInfo, inApp, networkTest, setDevice, testNetwork } from '../app.svelte';
-  import Group from './Group.svelte';
-  import Item from './Item.svelte';
-  import { offerReset, pref } from './reset.svelte';
-  import ValueSheet from './ValueSheet.svelte';
+  import { toast } from '../core/toast.svelte';
+  import { appInfo, inApp, networkTest, setDevice, testNetwork } from '../core/app.svelte';
+  import Group from '../ui/Group.svelte';
+  import Item from '../ui/Item.svelte';
+  import { offerReset, pref } from '../core/reset.svelte';
+  import ValueSheet from '../ui/ValueSheet.svelte';
 
   // Its Reset: Prefer local network off; the addresses stay (lib/settings/reset).
   // What Reset puts back (lib/settings/reset): Prefer local network; the addresses stay.

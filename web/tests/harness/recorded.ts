@@ -9,16 +9,16 @@ import { dirname, join } from 'node:path';
 
 // settings.svelte.ts and reach.svelte.ts make their state with Svelte's rune at load; outside Svelte it is the value.
 (globalThis as Record<string, unknown>).$state = <T>(v: T) => v;
-const { decode: decodeSignals } = await import('../../src/lib/visuals/signals.ts');
-const { decode: decodeBeats } = await import('../../src/lib/visuals/beats.ts');
+const { decode: decodeSignals } = await import('../../src/lib/playing/signals.ts');
+const { decode: decodeBeats } = await import('../../src/lib/playing/beats.ts');
 const { musicOf, newMusicState } = await import('../../src/lib/visuals/music-core.ts');
 const { FLUID_FULL } = await import('../../src/lib/visuals/settings.svelte.ts');
 
 import type { EngineFrame } from '../../src/lib/visuals/engine/graph.ts';
 import type { Music } from '../../src/lib/visuals/music-core.ts';
 import type { VisualSettings } from '../../src/lib/visuals/settings.svelte.ts';
-import type { Signals } from '../../src/lib/visuals/signals.ts';
-import type { Beats } from '../../src/lib/visuals/beats.ts';
+import type { Signals } from '../../src/lib/playing/signals.ts';
+import type { Beats } from '../../src/lib/playing/beats.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 /** The recorded tracks: a deep-house groove (with beats), an ambient one, a surf-rock one and a Chopin nocturne. */

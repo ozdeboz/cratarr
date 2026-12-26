@@ -1,9 +1,9 @@
-// A track asked of the player elsewhere (lib/player/asked; the owner, 2026-11-02: the phone driving the tablet, a row
+// A track asked of the player elsewhere (lib/playing/player/asked; the owner, 2026-11-02: the phone driving the tablet, a row
 // tapped flipped between it and the track before): reports from before it are not taken, its own is, and past
 // ASKED_MS the player's word stands.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ask, ASKED_MS, heard } from '../src/lib/player/asked.ts';
+import { ask, ASKED_MS, heard } from '../src/lib/playing/player/asked.ts';
 
 const queue = ['a', 'b', 'c', 'b'];
 const keyAt = (i: number) => queue[i] ?? null;

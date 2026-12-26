@@ -1,10 +1,10 @@
-// A playlist viewed (lib/PlaylistView): a list is known by its id, what shows says its name (decision 0101: an id is
+// A playlist viewed (lib/playlists/PlaylistView): a list is known by its id, what shows says its name (decision 0101: an id is
 // `pl-` and 12 hex digits, no name). Read from the source, as the view does not run here.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const view = readFileSync(new URL('../src/lib/PlaylistView.svelte', import.meta.url), 'utf8');
+const view = readFileSync(new URL('../src/lib/playlists/PlaylistView.svelte', import.meta.url), 'utf8');
 /** Each call of the snippet that draws a row of a list: what it is given. */
 const rows = [...view.matchAll(/@render trackRow\((.*?)\)\}/g)].map((m) => m[1].split(',').map((x) => x.trim()));
 const snippet = view.match(/\{#snippet trackRow\((.*)\)\}/)?.[1] ?? '';

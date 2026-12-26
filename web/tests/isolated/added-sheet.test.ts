@@ -7,13 +7,14 @@ import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fromRest, player, settle, track } from '../harness/fakeStream.ts';
+import { album, ids, playingWithAdded, queueNow, undoneToQueueLeft } from '../harness/queueView.ts';
 
-const { enqueue, keptHere, local, playQueue } = player;
-const { port } = await import('../../src/lib/player/port.svelte.ts');
-const { prefs } = await import('../../src/lib/prefs.svelte.ts');
-const { toast } = await import('../../src/lib/toast.svelte.ts');
-const { playCollection } = await import('../../src/lib/play.svelte.ts');
-const { addedAsk } = await import('../../src/lib/addedAsk.svelte.ts');
+const { enqueue, local, playQueue } = player;
+const { port } = await import('../../src/lib/playing/player/port.svelte.ts');
+const { prefs } = await import('../../src/lib/core/prefs.svelte.ts');
+const { toast } = await import('../../src/lib/core/toast.svelte.ts');
+const { playCollection } = await import('../../src/lib/playing/play.svelte.ts');
+const { addedAsk } = await import('../../src/lib/playing/addedAsk.svelte.ts');
 
 /** The server's pick for a Play: `picked`'s tracks. */
 let picked: ReturnType<typeof track>[] = [];
@@ -26,8 +27,6 @@ globalThis.fetch = (async (input: string, init?: RequestInit) => {
 }) as typeof fetch;
 
 const read = (f: string) => readFileSync(new URL(`../../src/${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-const ids = () => local.queue.map((t) => t.id);
-const album = (name: string, n: number) => Array.from({ length: n }, (_, i) => track(`${name}${i + 1}`, 100));
 
 beforeEach(async () => {
   await fromRest();
@@ -35,14 +34,6 @@ beforeEach(async () => {
   prefs.addedOnPlay = 'ask';
   toast.dismiss();
 });
-
-/** Album A playing from a1, p added by Play next and q by Add to queue. */
-async function playingWithAdded() {
-  playQueue(album('a', 4), 0, 'A');
-  enqueue([track('p', 100)], 'next');
-  enqueue([track('q', 100)], 'last');
-  await settle();
-}
 
 const playB = async () => {
   await port().playTracks(album('b', 3), 'play', 'B', 'cratarr');
@@ -109,15 +100,11 @@ test('PB.9: a remembered Keep keeps at once', async () => {
 
 test('PB.3: the Undo takes the queue left behind up again, as it stood', async () => {
   await playingWithAdded();
-  const before = { id: keptHere.id, ids: ids(), index: local.index, from: local.from };
+  const before = queueNow();
   await playB();
   addedAsk.value!.choose(true, false);
   await settle();
-  assert.equal(toast.current?.text, 'New queue');
-  assert.equal(toast.current?.act?.label, 'Undo');
-  toast.current!.act!.run();
-  await settle();
-  assert.deepEqual({ id: keptHere.id, ids: ids(), index: local.index, from: local.from }, before);
+  await undoneToQueueLeft(before);
 });
 
 test('PB.3: nothing playing, no Undo', async () => {
@@ -137,8 +124,8 @@ test('PB.2: a list of one is a Play like any other: a new queue of it, with the 
 });
 
 test("PB.9: the choice is the account's, in Settings' Player part", () => {
-  assert.match(read('lib/accountPrefs.svelte.ts'), /added_on_play: 'addedOnPlay'/, 'on the account with its other preferences');
+  assert.match(read('lib/core/accountPrefs.svelte.ts'), /added_on_play: 'addedOnPlay'/, 'on the account with its other preferences');
   const part = read('lib/settings/PlayerPart.svelte');
-  assert.match(part, /prefs\.addedOnPlay/, "the Player part shows and changes it");
+  assert.match(part, /playerPrefs\.addedOnPlay/, "the Player part shows and changes it");
   assert.match(part, /'ask'[^]*'keep'[^]*'clear'/, 'Ask, Keep and Clear');
 });

@@ -17,9 +17,9 @@ use anyhow::{Result, bail};
 use serde_json::Value;
 
 use cratarr_outside::{acoustid::Found, acoustid::Print};
-use cratarr_store::catalogue::identity::Ref;
+use cratarr_catalogue::catalogue::identity::Ref;
 use cratarr_domain::facts::RefTrack;
-use cratarr_store::source::Fut;
+use cratarr_core::source::Fut;
 
 use super::references::{Read, ReadMore};
 
@@ -93,9 +93,9 @@ pub struct Real {
 }
 
 impl Real {
-    /// The adapter with `served`'s own keys (none: no AcoustID).
-    pub fn of(served: Option<&cratarr_served::serve::Serve>) -> Real {
-        Real { acoustid_key: None, userdata: served.map(|s| s.userdata.clone()) }
+    /// The adapter with `userdata`'s own keys (none: no AcoustID).
+    pub fn of(userdata: Option<&Arc<cratarr_store::userdata::UserData>>) -> Real {
+        Real { acoustid_key: None, userdata: userdata.cloned() }
     }
 
     /// Discogs as its server's user data asks it; none, anonymous: a keyed test's door, or a tracklist reader made with no server.
@@ -209,43 +209,45 @@ async fn musicbrainz_search(artist: &str, title: &str, by: cratarr_outside::app:
         .collect())
 }
 
-/// Tests: the stand-in a test handed to a server (`StandIn::hand`), kept with that server (`Serve::kept`): no other server, and so
-/// no other test, ever sees it.
+/// Tests: the stand-in a test handed to a server (`StandIn::hand`), kept with that server's outside services (`Outside::stand_in`), as
+/// it stands in for asking them: no other server, and so no other test, ever sees it.
 #[cfg(any(test, feature = "test-utils"))]
 #[derive(Default)]
 struct Handed(std::sync::Mutex<Option<Arc<dyn References>>>);
 
-/// Tests: the stand-in handed to `served`, if a test handed one.
+/// Tests: the stand-in handed to `outside`, if a test handed one.
 #[cfg(any(test, feature = "test-utils"))]
-fn handed(served: Option<&cratarr_served::serve::Serve>) -> Option<Arc<dyn References>> {
-    served.and_then(|s| s.kept::<Handed>().0.lock().unwrap_or_else(|p| p.into_inner()).clone())
+fn handed(outside: Option<&Arc<cratarr_outside::app::outside::Outside>>) -> Option<Arc<dyn References>> {
+    outside.and_then(|outside| outside.stand_in::<Handed>().0.lock().unwrap_or_else(|p| p.into_inner()).clone())
 }
 
-/// The door as installed, made for `served` (G2.3: its AcoustID key that server's; none: a tracklist's reader, which asks AcoustID
-/// nothing): the real adapter, or the stand-in a test handed to that server.
-pub fn door(served: Option<&cratarr_served::serve::Serve>) -> Arc<dyn References> {
-    #[cfg(any(test, feature = "test-utils"))]
-    if let Some(d) = handed(served) {
+/// Outside the tests nobody hands one.
+#[cfg(not(any(test, feature = "test-utils")))]
+fn handed(_: Option<&Arc<cratarr_outside::app::outside::Outside>>) -> Option<Arc<dyn References>> {
+    None
+}
+
+/// The door as installed, made for `userdata` (G2.3: its keys; none: a tracklist's reader, which asks AcoustID nothing): the real
+/// adapter, or the stand-in a test handed to `outside`.
+pub fn door(userdata: Option<&Arc<cratarr_store::userdata::UserData>>, outside: Option<&Arc<cratarr_outside::app::outside::Outside>>) -> Arc<dyn References> {
+    if let Some(d) = handed(outside) {
         return d;
     }
-    Arc::new(Real::of(served))
+    Arc::new(Real::of(userdata))
 }
 
 /// The door as installed, the real adapter asking AcoustID with `key` (the server's, read by its caller): what a job begun by a
 /// handler takes with it, as the process's own server may not be the one it reads.
-pub fn door_with_acoustid(served: &cratarr_served::serve::Serve, key: Option<String>) -> Arc<dyn References> {
-    #[cfg(not(any(test, feature = "test-utils")))]
-    let _ = served;
-    #[cfg(any(test, feature = "test-utils"))]
-    if let Some(d) = handed(Some(served)) {
+pub fn door_with_acoustid(outside: &Arc<cratarr_outside::app::outside::Outside>, key: Option<String>) -> Arc<dyn References> {
+    if let Some(d) = handed(Some(outside)) {
         return d;
     }
     Arc::new(Real { acoustid_key: key, userdata: None })
 }
 
 /// `references::tracklist`'s reader (C51a) through the door as installed now.
-pub fn read(served: Option<&cratarr_served::serve::Serve>, r: Ref, by: cratarr_outside::app::outside::By) -> impl std::future::Future<Output = Result<Option<Read>>> + Send + 'static + use<> {
-    let d = door(served);
+pub fn read(userdata: Option<&Arc<cratarr_store::userdata::UserData>>, outside: Option<&Arc<cratarr_outside::app::outside::Outside>>, r: Ref, by: cratarr_outside::app::outside::By) -> impl std::future::Future<Output = Result<Option<Read>>> + Send + 'static + use<> {
+    let d = door(userdata, outside);
     async move { Ok(d.tracklist(r, by).await?.map(Listing::read)) }
 }
 
@@ -257,15 +259,15 @@ pub fn read_through(d: Arc<dyn References>, by: cratarr_outside::app::outside::B
     }
 }
 
-/// What AcoustID knows of a print, through the door as installed now, made for `served`.
-pub fn recordings(served: Option<&cratarr_served::serve::Serve>, print: Print, by: cratarr_outside::app::outside::By) -> impl std::future::Future<Output = Result<Vec<Found>>> + Send + 'static + use<> {
-    let d = door(served);
+/// What AcoustID knows of a print, through the door as installed now, made for `userdata`.
+pub fn recordings(userdata: Option<&Arc<cratarr_store::userdata::UserData>>, outside: Option<&Arc<cratarr_outside::app::outside::Outside>>, print: Print, by: cratarr_outside::app::outside::By) -> impl std::future::Future<Output = Result<Vec<Found>>> + Send + 'static + use<> {
+    let d = door(userdata, outside);
     async move { d.recordings(&print, by).await }
 }
 
 /// Whether AcoustID has fingerprints of `recording`, through the door as installed now.
-pub fn prints(served: Option<&cratarr_served::serve::Serve>, recording: String, by: cratarr_outside::app::outside::By) -> impl std::future::Future<Output = Result<bool>> + Send + 'static + use<> {
-    let d = door(served);
+pub fn prints(userdata: Option<&Arc<cratarr_store::userdata::UserData>>, outside: Option<&Arc<cratarr_outside::app::outside::Outside>>, recording: String, by: cratarr_outside::app::outside::By) -> impl std::future::Future<Output = Result<bool>> + Send + 'static + use<> {
+    let d = door(userdata, outside);
     async move { d.prints(&recording, by).await }
 }
 
@@ -376,11 +378,11 @@ impl StandIn {
         self.violations.lock().unwrap().clone()
     }
 
-    /// This stand-in as `served`'s door (G4: a test hands its stand-in to its own server, never to the process): what it was asked
+    /// This stand-in as `outside`'s door (G4: a test hands its stand-in to its own server's, never to the process): what it was asked
     /// read through what this gives back.
-    pub fn hand(self, served: &cratarr_served::serve::Serve) -> Arc<StandIn> {
+    pub fn hand(self, outside: &cratarr_outside::app::outside::Outside) -> Arc<StandIn> {
         let me = Arc::new(self);
-        *served.kept::<Handed>().0.lock().unwrap_or_else(|p| p.into_inner()) = Some(me.clone());
+        *outside.stand_in::<Handed>().0.lock().unwrap_or_else(|p| p.into_inner()) = Some(me.clone());
         me
     }
 
@@ -455,84 +457,29 @@ pub fn listing(tracks: &[(&str, Option<i64>)]) -> Listing {
     Listing { tracks, ..Listing::default() }
 }
 
+#[cfg(any(test, feature = "test-utils"))]
+pub mod testing {
+    use super::*;
+
+    /// A MusicBrainz release's reference.
+    pub fn release(id: &str) -> Ref {
+        Ref::new("musicbrainz", "release", id)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::app::references::tests::wanted;
-    use crate::app::references::tracklist;
-    use cratarr_outside::app::references_turn::SwitchedOff;
-    use cratarr_outside::{app::turn::class, app::turn::Pinned};
+    use super::testing::release;
+    use cratarr_outside::app::turn::class_at;
     use cratarr_domain::failures::Failure;
-    use cratarr_store::catalogue::Catalogue;
-
-    fn release(id: &str) -> Ref {
-        Ref::new("musicbrainz", "release", id)
-    }
 
     /// A search's phrase: its quotes and backslashes escaped (matching's, moved with the search into the door).
     #[test]
     fn a_search_phrase_is_escaped() {
         assert_eq!(phrase(r#"He said "hi"\"#), r#""He said \"hi\"\\""#);
-    }
-
-    /// CU15.4: Soulseek's list through the door (`references::tracklist`, its reader the door): C51a's order, MusicBrainz's release
-    /// asked first, then Discogs', then Bandcamp's (decision 0105 rule 1: the order says only who is asked first); a source switched
-    /// off passed over; "no such release" giving way to the next; C51a's own cases answered by the stand-in as by their readers. A
-    /// list is read once for a record in a round. (Soulseek's own job reads no Bandcamp page: THE Bandcamp rule, DC2's KM13.)
-    #[tokio::test]
-    async fn soulseek_reads_its_list_through_the_door() {
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
-        let served = cratarr_served::serve::Serve::with_catalogue_for_tests(cat.clone());
-        let (bandcamp, discogs) = (Ref::new("bandcamp", "album", "https://kitetheory.bandcamp.com/album/night-walks"), Ref::new("discogs", "release", "2000003"));
-        let all = wanted(&cat, "Night Walks", &[("bandcamp", "album", &bandcamp.value), ("discogs", "release", "2000003"), ("musicbrainz", "release", "r3")]);
-        let lamplight = || Some(listing(&[("Lamplight", Some(200_000))]));
-        let door = StandIn::new().tracklist(release("r3"), lamplight()).tracklist(discogs.clone(), lamplight()).tracklist(bandcamp.clone(), lamplight()).hand(&served);
-        assert_eq!(tracklist(&cat, all, |r| read(Some(&served), r, cratarr_outside::app::outside::By::for_tests())).await.unwrap().unwrap().timed.unwrap().0, "musicbrainz", "MusicBrainz's release asked first");
-        assert_eq!(tracklist(&cat, all, |r| read(Some(&served), r, cratarr_outside::app::outside::By::for_tests())).await.unwrap().unwrap().timed.unwrap().0, "musicbrainz", "kept: asked again, nothing read");
-        assert_eq!(door.asked(), [Asked::Tracklist(release("r3"))], "read once");
-        assert!(door.violations().is_empty(), "{:?}", door.violations());
-        drop(door);
-
-        // No such release gives way to the next.
-        let undated = Ref::new("bandcamp", "album", "https://kitetheory.bandcamp.com/album/undated");
-        let gone = wanted(&cat, "Undated", &[("bandcamp", "album", &undated.value), ("musicbrainz", "release", "r4")]);
-        let door = StandIn::new().tracklist(release("r4"), None).tracklist(undated.clone(), Some(listing(&[("Morning", Some(200_000))]))).hand(&served);
-        assert_eq!(tracklist(&cat, gone, |r| read(Some(&served), r, cratarr_outside::app::outside::By::for_tests())).await.unwrap().unwrap().timed.unwrap().0, "bandcamp", "MusicBrainz has no such release: the next");
-        assert_eq!(door.asked(), [Asked::Tracklist(release("r4")), Asked::Tracklist(undated)]);
-        drop(door);
-
-        // A source switched off is passed over (X3, Y12), and alone it is out of reach.
-        let both = wanted(&cat, "Night Walks II", &[("musicbrainz", "release", "r5"), ("discogs", "release", "2000005")]);
-        let five = Ref::new("discogs", "release", "2000005");
-        let door = StandIn::new().tracklist_fails(release("r5"), || SwitchedOff("MusicBrainz").into()).tracklist(five, lamplight()).hand(&served);
-        assert_eq!(tracklist(&cat, both, |r| read(Some(&served), r, cratarr_outside::app::outside::By::for_tests())).await.unwrap().unwrap().timed.unwrap().0, "discogs");
-        drop(door);
-        let alone = wanted(&cat, "Alone", &[("musicbrainz", "release", "r6")]);
-        let door = StandIn::new().tracklist_fails(release("r6"), || SwitchedOff("MusicBrainz").into()).hand(&served);
-        assert!(tracklist(&cat, alone, |r| read(Some(&served), r, cratarr_outside::app::outside::By::for_tests())).await.unwrap_err().is::<SwitchedOff>());
-        assert!(door.violations().is_empty(), "{:?}", door.violations());
-    }
-
-    /// G4: a stand-in is its own server's alone. Handed to server A, A's door is it on any thread (a job's, wherever the runtime
-    /// runs it); server B's door, on the very thread that handed it, is B's own, and so is a door made for no server; the door a
-    /// card's job takes with A's key is A's stand-in too. RED before: the stand-in was the thread's, whatever the server.
-    #[test]
-    fn a_stand_in_is_its_own_servers_alone() {
-        let serve = || cratarr_served::serve::Serve::with_catalogue_for_tests(Arc::new(Catalogue::open(None, Vec::new()).unwrap()));
-        let (a, b) = (serve(), serve());
-        let stand = StandIn::new().hand(&a);
-        let is_stand = |d: &Arc<dyn References>| std::ptr::addr_eq(Arc::as_ptr(d), Arc::as_ptr(&stand));
-        assert!(!is_stand(&door(Some(&b))), "B's door is B's own");
-        assert!(!is_stand(&door(None)), "a door for no server is the real one");
-        let elsewhere = {
-            let a = a.clone();
-            std::thread::spawn(move || door(Some(&a))).join().unwrap()
-        };
-        assert!(is_stand(&elsewhere), "A's door on another thread is A's stand-in");
-        assert!(is_stand(&door_with_acoustid(&a, None)), "the door a job takes with A's key is A's stand-in");
-        assert!(!is_stand(&door_with_acoustid(&b, None)), "and B's is B's own");
     }
 
     /// A file's production code (`code::walk`'s) without its comment lines.
@@ -584,37 +531,38 @@ mod tests {
 
     /// CU15.6: the real adapter keeps each source's class through the door: MusicBrainz held until t0+60 answers Paused until then,
     /// at once, its question never sent; AcoustID's code 14 answers Paused until its minute is out. The door adds no pace of its own:
-    /// its questions go at each source's turn.
+    /// its questions go at each source's turn. One App of the test's own, on a clock of its own at t0 (PRF-1): no pin, nothing shared
+    /// held and put back.
     #[tokio::test(start_paused = true)]
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn the_door_keeps_each_sources_class() {
-        let _one = cratarr_store::app::switches::TEST_STATE.write().await;
-        let t0 = Pinned::now();
-        let t0 = t0.0;
-        let shared = cratarr_outside::app::outside::Outside::for_tests();
-        let turn = shared.turn(cratarr_outside::app::outside::Source::MusicBrainz);
-        let was = turn.as_held();
-        turn.hold_for(Duration::from_secs(60));
-        let door = Real::keyed("key");
-        let start = tokio::time::Instant::now();
-        let held = door.tracklist(release("00000000-0000-4000-8000-000000000301"), cratarr_outside::app::outside::By::for_tests()).await;
-        let group = door.tracklist(Ref::new("musicbrainz", "release-group", "00000000-0000-4000-8000-000000000302"), cratarr_outside::app::outside::By::for_tests()).await;
-        turn.put_back(was);
-        assert_eq!(class(&held.unwrap_err()), Failure::Paused { until: t0 + 60 }, "paused until then, never NotFound or Away");
-        assert_eq!(class(&group.unwrap_err()), Failure::Paused { until: t0 + 60 }, "a release group's read alike");
-        assert_eq!(tokio::time::Instant::now(), start, "told at once: no wait of the door's own");
-
+        let _one = cratarr_store::app::switches::TEST_STATE.read().await;
+        let t0 = 1_800_000_000;
+        let clock = cratarr_core::run::clock::Clock::at(t0);
+        let class = |e: &anyhow::Error| class_at(e, clock.now_secs());
+        // Its fake answers AcoustID: the first ask, then its code 14 (MusicBrainz, held, is never asked).
         let error = r#"{"status":"error","error":{"code":14,"message":"rate limit exceeded"}}"#;
         let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let (by, _fake) = {
+        let fake = {
             let asked = asked.clone();
-            cratarr_outside::acoustid::faked(move |_| {
+            cratarr_outside::app::fake::Fake::new(Arc::new(move |_: &cratarr_core::app::reach::stand_ins::Asked| {
                 let mut asked = asked.lock().unwrap();
                 asked.push(tokio::time::Instant::now());
                 let (status, body) = if asked.len() == 1 { (200, r#"{"status":"ok","results":[]}"#) } else { (429, error) };
-                (status, body.to_string())
-            })
+                Some((status, body.to_string()))
+            }))
         };
+        let by = cratarr_outside::app::outside::By::faked_on(&fake, clock);
+        by.outside().turn(cratarr_outside::app::outside::Source::MusicBrainz).hold_for(Duration::from_secs(60));
+        let door = Real::keyed("key");
+        let start = tokio::time::Instant::now();
+        let held = door.tracklist(release("00000000-0000-4000-8000-000000000301"), by.clone()).await;
+        let group = door.tracklist(Ref::new("musicbrainz", "release-group", "00000000-0000-4000-8000-000000000302"), by.clone()).await;
+        assert_eq!(class(&held.unwrap_err()), Failure::Paused { until: t0 + 60 }, "paused until then, never NotFound or Away");
+        assert_eq!(class(&group.unwrap_err()), Failure::Paused { until: t0 + 60 }, "a release group's read alike");
+        assert_eq!(tokio::time::Instant::now(), start, "told at once: no wait of the door's own");
+        assert!(asked.lock().unwrap().is_empty(), "MusicBrainz never asked while held");
+
         let print = cratarr_outside::app::turn::fakes::print();
         door.recordings(&print, by.clone()).await.unwrap();
         let limited = door.recordings(&print, by).await.unwrap_err();
@@ -659,60 +607,5 @@ mod tests {
         assert_eq!(order("check"), (1..=5).map(|i| format!("check-{i}")).collect::<Vec<_>>());
         assert!(card[2].is_err() && card.iter().enumerate().all(|(i, a)| i == 2 || a.is_ok()), "the card's error is the card's: {card:?}");
         assert!(check.iter().all(|a| matches!(a, Ok(1))), "none of it on the check: {check:?}");
-    }
-
-    /// G2.3 (SCENARIOS-S3 G2: the door holds what it reads, set where it is made): a door made for server A asks AcoustID with A's
-    /// key, whatever server the thread names (B, whose key is another). RED before: the door read the key through the process-wide
-    /// locator.
-    #[tokio::test]
-    async fn g23_a_door_made_for_a_server_asks_acoustid_with_its_key() {
-        let keyed = |key: &str| {
-            let s = cratarr_served::serve::Serve::with_catalogue_for_tests(Arc::new(Catalogue::open(None, Vec::new()).unwrap()));
-            s.userdata.set_import_choice(ACOUSTID_KEY, key).unwrap();
-            s
-        };
-        let (a, _b) = (keyed("key-a"), keyed("key-b"));
-        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let (by, _fake) = {
-            let sent = sent.clone();
-            cratarr_outside::acoustid::faked(move |form| {
-                sent.lock().unwrap().extend(form.iter().filter(|(k, _)| k == "client").map(|(_, v)| v.clone()));
-                (200, r#"{"status":"ok","results":[]}"#.to_string())
-            })
-        };
-        door(Some(&a)).recordings(&cratarr_outside::app::turn::fakes::print(), by).await.unwrap();
-        assert_eq!(*sent.lock().unwrap(), ["key-a"], "A's key");
-    }
-
-    /// G2.3 (the Discogs client holds its user data, read at each request; no locator): a Discogs read made for server A sends A's key,
-    /// whatever server the thread names (B, another key); and the records' due read (`references::due_reader`) asks Discogs with its own
-    /// server's key, never anonymously, the path that would go quiet. RED before: Discogs' key was read through the process-wide locator.
-    #[tokio::test]
-    async fn g23_discogs_asks_with_the_key_of_the_server_it_is_for() {
-        let keyed = |key: &str| {
-            let s = cratarr_served::serve::Serve::with_catalogue_for_tests(Arc::new(Catalogue::open(None, Vec::new()).unwrap()));
-            s.userdata.set_import_choice(crate::app::discogs::KEY, key).unwrap();
-            s.userdata.set_import_choice(crate::app::discogs::SECRET, "secretsecret").unwrap();
-            s
-        };
-        let (a, _b) = (keyed("keyaaaaaaaa"), keyed("keybbbbbbbb"));
-        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
-        // The App's fake Discogs (G4): every question's key noted, nothing there (404).
-        let fake = {
-            let sent = sent.clone();
-            cratarr_outside::app::fake::Fake::new(Arc::new(move |q: &cratarr_outside::app::fake::Asked| {
-                if q.source == "discogs" {
-                    sent.lock().unwrap().push(q.authorization.clone().unwrap_or_default());
-                }
-                Some((404, String::new()))
-            }))
-        };
-        let by = cratarr_outside::app::outside::By::faked(&fake);
-        let a_key = "Discogs key=keyaaaaaaaa, secret=secretsecret".to_string();
-        crate::app::discogs::release_raw(&crate::app::discogs::Discogs::of(&a), 9, by.clone()).await.unwrap();
-        assert_eq!(sent.lock().unwrap().drain(..).collect::<Vec<_>>(), [a_key.clone()], "a read made for A");
-        let read = crate::app::references::due_reader(a.clone(), by);
-        let _ = read(Ref::new("discogs", "release", "9")).await;
-        assert_eq!(sent.lock().unwrap().drain(..).collect::<Vec<_>>(), [a_key], "the due read: its server's key");
     }
 }

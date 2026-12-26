@@ -2,15 +2,15 @@
   // This device's listening services (decision 0091, from each device): ListenBrainz and Last.fm signed in to here, kept
   // on this device only (the app's own store, a browser's), never sent to Cratarr's server. As the server's (lib/
   // settings/ListeningPart): a row each with its state, its own page behind it (`thing`) with its sign-in and Disconnect.
-  import { backFromThing, openThing } from '../panel.svelte';
-  import { forgetHere, keepListenBrainz, lastFmBack, readHere, scrobbling, signInLastFm } from '../scrobbles.svelte';
-  import type { ScrobbleService } from '../scrobbleDevice';
-  import { nameThing } from '../settingsSections.svelte';
-  import ConfirmSheet from './ConfirmSheet.svelte';
-  import Group from './Group.svelte';
-  import Item from './Item.svelte';
-  import ValueSheet from './ValueSheet.svelte';
-  import { errorWords } from '../said';
+  import { backFromThing, openThing } from '../core/panel.svelte';
+  import { forgetHere, keepListenBrainz, lastFmBack, readHere, scrobbling, signInLastFm } from '../listening/scrobbles.svelte';
+  import type { ScrobbleService } from '../listening/scrobbleDevice';
+  import { nameThing } from './settingsSections.svelte';
+  import ConfirmSheet from '../ui/ConfirmSheet.svelte';
+  import Group from '../ui/Group.svelte';
+  import Item from '../ui/Item.svelte';
+  import ValueSheet from '../ui/ValueSheet.svelte';
+  import { errorWords } from '../core/said';
 
   let { thing = null }: { thing?: string | null } = $props();
   const NAMES = { listenbrainz: 'ListenBrainz', lastfm: 'Last.fm' } as const;

@@ -1,9 +1,9 @@
-// One shuffle for every way of playing (lib/shuffle; the architecture audit, 2026-10-29: two biased
+// One shuffle for every way of playing (lib/core/shuffle; the architecture audit, 2026-10-29: two biased
 // `sort(() => Math.random() - 0.5)` beside two copies of Fisher–Yates).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { shuffled } = await import('../src/lib/shuffle.ts');
+const { shuffled } = await import('../src/lib/core/shuffle.ts');
 
 test('a shuffle keeps every track once and leaves the list as it was', () => {
   const tracks = Array.from({ length: 50 }, (_, i) => i);

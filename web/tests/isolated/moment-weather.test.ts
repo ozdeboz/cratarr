@@ -30,10 +30,10 @@ globalThis.fetch = (async (input: string) => {
   return new Response(JSON.stringify(answer), { headers: { 'content-type': 'application/json' } });
 }) as typeof fetch;
 
-const { momentHere, momentNow, weatherHere } = await import('../../src/lib/momentHere.svelte.ts');
-const { prefs } = await import('../../src/lib/prefs.svelte.ts');
-const { networkSaid, reach } = await import('../../src/lib/reach.svelte.ts');
-const { network } = await import('../../src/lib/away.svelte.ts');
+const { momentHere, momentNow, weatherHere } = await import('../../src/lib/home/momentHere.svelte.ts');
+const { prefs } = await import('../../src/lib/core/prefs.svelte.ts');
+const { networkSaid, reach } = await import('../../src/lib/core/reach.svelte.ts');
+const { network } = await import('../../src/lib/core/away.svelte.ts');
 
 const HALF_HOUR = 30 * 60_000;
 const nav = navigator as unknown as { onLine: boolean };
@@ -53,7 +53,7 @@ beforeEach(() => {
 });
 
 test('off by default, and kept once turned on', async () => {
-  const { DEFAULTS, fromSaved } = await import('../../src/lib/prefs.svelte.ts');
+  const { DEFAULTS, fromSaved } = await import('../../src/lib/core/prefs.svelte.ts');
   assert.equal(DEFAULTS.momentWeather, false);
   assert.equal(fromSaved('momentWeather', true), true);
 });

@@ -13,11 +13,9 @@ test-utils = []
 
 [dependencies]
 cratarr-core.workspace = true
-cratarr-domain.workspace = true
 cratarr-rules.workspace = true
 anyhow.workspace = true
 base64.workspace = true
-ebur128.workspace = true
 flacenc.workspace = true
 image.workspace = true
 # A background read's pages let go (`analysis::reads`, SCENARIOS-AN1 AN1.1): `posix_fadvise`, Linux only.
@@ -26,10 +24,12 @@ lofty.workspace = true
 md-5.workspace = true
 realfft.workspace = true
 rubato.workspace = true
-serde.workspace = true
 symphonia.workspace = true
-taktus.workspace = true
 tokio.workspace = true
+cratarr-domain.workspace = true
+mp3lame-encoder.workspace = true
+opusic-sys.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

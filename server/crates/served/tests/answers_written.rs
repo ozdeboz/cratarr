@@ -5,20 +5,8 @@
 //! the file is committed, and an app that no longer reads it fails its own test.
 
 use cratarr_served::serve::Health;
+use cratarr_test_utils::shared::written;
 use serde::Serialize;
-
-/// An answer's examples, kept in shared/answers/ in their written form: written where it differs, and the test fails until it is
-/// committed (as shared/lists.json).
-fn written(file: &str, table: &impl Serialize) {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../shared/answers").join(file);
-    let json = serde_json::to_string_pretty(table).unwrap() + "\n";
-    let kept = std::fs::read_to_string(&path).unwrap_or_default().replace('\r', "");
-    if kept != json {
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, &json).unwrap();
-        panic!("shared/answers/{file} was not the answer's written form: written now, commit it");
-    }
-}
 
 #[derive(Serialize)]
 struct Examples<T: Serialize> {
@@ -38,8 +26,8 @@ struct Example<T: Serialize> {
 fn the_health_check_as_the_apps_read_it() {
     let instance = || Some("0123456789abcdef0123456789abcdef".to_string());
     written(
-        "health.json",
-        &Examples {
+        "answers/health.json",
+        &serde_json::to_string_pretty(&Examples {
             about: "GET /api/health as the server's type (cratarr_served::serve::Health) writes it, written by cratarr-served's tests (answers_written.rs). The desktop app's and the Android app's tests read every example: each is Cratarr's.",
             examples: vec![
                 Example {
@@ -57,6 +45,7 @@ fn the_health_check_as_the_apps_read_it() {
                     body: Health { status: "ok", instance: instance(), web: None, short_of_space: true, facts: false },
                 },
             ],
-        },
+        })
+        .unwrap(),
     );
 }

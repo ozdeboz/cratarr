@@ -274,12 +274,41 @@ mod tests {
         assert_eq!(syncsafe(&[0, 0, 0x02, 0x01]), 257);
     }
 
+    /// Garbage never panics, and what it reads as is what a reader of the tags relies on: text frames' items alone (`T…`, and
+    /// `TXXX:…`, `TIPL:…`, `TMCL:…`), each value trimmed and never empty; each frame skipped named by its id. Some start with a
+    /// text frame's head, so the frames' own paths are gone through, not only the padding's.
     #[test]
     fn garbage_never_panics() {
-        for len in 0..64 {
-            let junk: Vec<u8> = (0..len).map(|i| (i * 37 % 251) as u8).collect();
-            let _ = parse(3, 0xc0, &junk);
-            let _ = parse(4, 0x40, &junk);
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut byte = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 24) as u8
+        };
+        let (mut read, mut skipped) = (0, 0);
+        for len in 0..512 {
+            let mut junk: Vec<u8> = (0..len).map(|_| byte()).collect();
+            // Every eighth a text frame's head that fits (its size under 128, the same read either version's way), its text
+            // garbage, every other one's in Latin-1 and the rest in whatever encoding its byte says.
+            if (11..138).contains(&len) && len % 8 == 0 {
+                junk[..10].copy_from_slice(&[b'T', b'I', b'T', b'2', 0, 0, 0, (len - 10) as u8, 0, 0]);
+                if len % 16 == 0 {
+                    junk[10] = 0;
+                }
+            }
+            for (version, flags) in [(3, 0xc0), (4, 0x40), (3, 0), (4, 0)] {
+                let t = parse(version, flags, &junk);
+                for (key, _, value) in &t.items {
+                    assert!(key.starts_with('T'), "a text frame's: {key}");
+                    assert!(!value.is_empty() && value.trim() == value, "{key}: {value:?}");
+                }
+                for note in &t.skipped {
+                    assert!((note.starts_with('T') || note.starts_with("IPLS")) && note.as_bytes().get(4) == Some(&b':'), "named by its id: {note}");
+                }
+                (read, skipped) = (read + t.items.len(), skipped + t.skipped.len());
+            }
         }
+        assert!(read > 0 && skipped > 0, "the frames' own paths gone through: {read} read, {skipped} skipped");
     }
 }

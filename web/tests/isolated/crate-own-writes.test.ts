@@ -6,15 +6,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
 import '../harness/fakeIdb.ts';
-
-const g = globalThis as Record<string, unknown>;
-g.window = globalThis;
-const every = setInterval;
-g.setInterval = (...args: Parameters<typeof setInterval>) => every(...args).unref();
-g.matchMedia = () => ({ matches: false, addEventListener() {} });
-g.screen = { width: 1000, height: 800 };
-g.MediaSource = { isTypeSupported: () => true };
-Object.defineProperty(globalThis, 'navigator', { value: { onLine: true, serviceWorker: { addEventListener() {} } }, configurable: true });
+import '../harness/pageWindow.ts';
+import '../harness/mediaSource.ts';
 
 type Asked = { method: string; path: string; body: unknown; answer: (v: unknown) => void };
 const asked: Asked[] = [];
@@ -30,7 +23,7 @@ globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
   );
 }) as typeof fetch;
 
-const lib = await import('../../src/lib/crates.svelte.ts');
+const lib = await import('../../src/lib/crates/crates.svelte.ts');
 const { crates, crateNameKnown, deleteOwnCrate, loadCrates, saveOwnCrate, startCrate, keptDraft, keepDraft, draftOf, resumable } = lib;
 type Listed = NonNullable<typeof crates.list>[number];
 const crate = (id: string, name: string) => ({ id, name, favourites: 'all', counts: { all: 1, only: 0, none: 1 }, permanent: false, image: false }) as Listed;

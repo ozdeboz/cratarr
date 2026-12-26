@@ -1,0 +1,17 @@
+# A fixture of the mover's tests: a crate whose library no longer reads a crate below, its test helpers still reading
+# it, takes that line optional, the helpers' feature turning it on.
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+fix-a = { path = "crates/a" }
+fix-b = { path = "crates/b" }
+fix-c = { path = "crates/c" }
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"

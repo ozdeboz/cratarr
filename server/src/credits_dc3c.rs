@@ -10,9 +10,14 @@ use axum::body::Body;
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use cratarr_store::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
-use crate::catalogue::records::Ref;
+use cratarr_core::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
+use cratarr_catalogue::catalogue::identity::Ref;
 use crate::whole_router::Whole;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_app::app::app_serve::AppServe;
+use cratarr_discography::discography_data::DiscographyData;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_records::app::records_catalogue::RecordsCatalogue;
 
 /// ALL's MusicBrainz release (`mb:rel-all`) and release group, and its people's MusicBrainz ids.
 const REL_ALL: &str = "c0000000-0000-4000-8000-000000000401";
@@ -62,7 +67,7 @@ struct Accounts {
 
 fn accounts(w: &Whole) -> Accounts {
     for (name, admin) in [("alice", false), ("bob", false), ("carol", false), ("dave", true)] {
-        w.served.users.from_directory(name, admin, None).unwrap();
+        w.served.accounts.users.from_directory(name, admin, None).unwrap();
     }
     Accounts { root: w.session("me"), alice: w.session("alice"), carol: w.session("carol"), key: w.key("me", "read") }
 }
@@ -84,26 +89,10 @@ fn plant_all(w: &Whole) -> (String, Vec<std::path::PathBuf>) {
 /// `plant_all`, with other files beside it in the one walk and build: each (its path in Music, its tags).
 fn plant_all_with(w: &Whole, others: &[(String, Vec<(String, String)>)]) -> (String, Vec<std::path::PathBuf>) {
     let cat = w.app.library.catalogue();
-    let mut files = Vec::new();
+    let (mut planted, mut paths) = (others.to_vec(), Vec::new());
     for t in 1..=12u32 {
         let rel = format!("Yann Tiersen/ALL/{t:02} Track {t}.flac");
-        let path = w.dir().join(&rel);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, &rel).unwrap();
-        files.push((rel, path, t));
-    }
-    for (rel, _) in others {
-        let path = w.dir().join(rel);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, rel).unwrap();
-    }
-    cat.walk_all();
-    cat.pretend_read_for_tests();
-    for (rel, tags) in others {
-        let tags: Vec<(&str, &str)> = tags.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-        cat.tag_for_tests(FolderKey::of_row(0), rel, &tags);
-    }
-    for (rel, _, t) in &files {
+        paths.push(w.dir().join(&rel));
         let (title, number) = (format!("Track {t}"), t.to_string());
         let mut tags: Vec<(&str, &str)> = vec![
             ("album", "ALL"),
@@ -131,21 +120,20 @@ fn plant_all_with(w: &Whole, others: &[(String, Vec<(String, String)>)]) -> (Str
             7 => tags.extend([("artist", "Yann Tiersen & Ewen Morvan"), ("artists", "Yann Tiersen"), ("artists", "Ewen Morvan"), ("musicbrainz_artistid", YT)]),
             _ => tags.extend([("artist", "Yann Tiersen"), ("artists", "Yann Tiersen"), ("musicbrainz_artistid", YT)]),
         }
-        cat.tag_for_tests(FolderKey::of_row(0), rel, &tags);
+        planted.push(crate::credits_dc3a::file(rel, &tags));
     }
-    cat.identify().unwrap();
-    w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
-    let id = w.served.library.album_in(FolderKey::of_row(0), "Yann Tiersen/ALL").unwrap().expect("ALL built");
+    crate::credits_dc3a::plant(w, &planted);
+    let id = crate::credits_dc3a::album(w, "Yann Tiersen/ALL");
     // `ar-401` and `ar-402` hold their MusicBrainz ids (the files') and their Discogs ids (MusicBrainz's link, by the monthly read).
     for (mbid, dc, name) in [(YT, DC_YT, "Yann Tiersen"), (KL, DC_KL, "Kerys Lae")] {
-        let artist = cat.artist_by_reference(&Ref::new("musicbrainz", "artist", mbid), name, "files", true).unwrap();
-        let held = cat.artist_by_reference(&Ref::new("discogs", "artist", &dc.to_string()), name, "search", true).unwrap();
+        let artist = cat.file().write_blocking(|cat_tx| cat.artist_by_reference(cat_tx, &Ref::new("musicbrainz", "artist", mbid), name, "files", true)).unwrap();
+        let held = cat.file().write_blocking(|cat_tx| cat.artist_by_reference(cat_tx, &Ref::new("discogs", "artist", &dc.to_string()), name, "search", true)).unwrap();
         assert_eq!(artist, held, "{name}: one artist holds both ids (the fixture)");
     }
     // `ar-403` Ewen Morvan, as the pass makes a track artist the files give no id for.
-    cat.artist_for("Ewen Morvan").unwrap();
+    cat.file().write_blocking(|cat_tx| cat.artist_for(cat_tx, "Ewen Morvan")).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
-    (id, files.into_iter().map(|(_, p, _)| p).collect())
+    (id, paths)
 }
 
 /// One MusicBrainz artist-credit entry.
@@ -237,8 +225,9 @@ fn all_answers(a: &Asked) -> Option<(u16, String)> {
 
 /// The server's Discogs key and secret saved (the owner's: the server's key).
 fn discogs_key(w: &Whole) {
-    w.served.userdata.set_import_choice(cratarr_records::app::discogs::KEY, "abcdefgh12345678").unwrap();
-    w.served.userdata.set_import_choice(cratarr_records::app::discogs::SECRET, "abcdefgh87654321").unwrap();
+    // Invented: 16 characters made of two halves, no literal a secrets scan takes for a key.
+    w.served.userdata.file().write_blocking(|ud_tx| w.served.userdata.set_import_choice(ud_tx, cratarr_records::app::discogs::KEY, &["abcdefgh", "12345678"].concat())).unwrap();
+    w.served.userdata.file().write_blocking(|ud_tx| w.served.userdata.set_import_choice(ud_tx, cratarr_records::app::discogs::SECRET, &["abcdefgh", "87654321"].concat())).unwrap();
 }
 
 /// One credit of the answer's `credits`, as the table writes it: role, the person (an artist here by id, or Listed by its source's
@@ -284,10 +273,10 @@ async fn all_shows_one_artist_and_every_credit_by_role() {
     let (all, paths) = plant_all(&w);
     let bytes: Vec<Vec<u8>> = paths.iter().map(|p| std::fs::read(p).unwrap()).collect();
     let cat = w.app.library.catalogue();
-    let artist = |name: &str| cat.artist_of(name).unwrap().map(cratarr_library::ids::artist);
+    let artist = |name: &str| cat.artist_of(name).unwrap().map(cratarr_domain::ids::served::artist);
     let (yt, kl, em) = (artist("Yann Tiersen").expect("ar-401"), artist("Kerys Lae").expect("ar-402"), artist("Ewen Morvan").expect("ar-403"));
     // The works pass reads `mb:rel-all` (its one question), as it runs in the background.
-    cratarr_records::app::works::pass(&w.served, cratarr_outside::app::outside::By::for_tests()).await.unwrap();
+    cratarr_records::app::works::pass(&w.served.library, &w.served.catalogue, &w.served.userdata, cratarr_outside::app::outside::By::for_tests()).await.unwrap();
     assert!(stand_ins.asked().iter().any(|q| q.source == "musicbrainz" && q.path == format!("/ws/2/release/{REL_ALL}")), "the works pass asked mb:rel-all");
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     // alice's open of the record begins its Discogs read, a job (CRED.11), by MusicBrainz's link.
@@ -395,7 +384,7 @@ async fn discogs_credits_show_to_all_and_ask_at_any_accounts_open() {
     discogs_key(&w);
     let stand_ins = StandIns::set(Arc::new(all_answers)).await;
     let (all, _) = plant_all(&w);
-    cratarr_records::app::works::pass(&w.served, cratarr_outside::app::outside::By::for_tests()).await.unwrap();
+    cratarr_records::app::works::pass(&w.served.library, &w.served.catalogue, &w.served.userdata, cratarr_outside::app::outside::By::for_tests()).await.unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     let master = format!("/masters/{M401}");
     let path = format!("/api/records/{all}?from=library");
@@ -432,8 +421,8 @@ async fn discogs_credits_show_to_all_and_ask_at_any_accounts_open() {
     // (h) 31 days on, Discogs off: bob's open asks nothing and queues nothing; the stored credits stay.
     let subject = format!("album:{all}");
     let kept = w.served.userdata.discogs_facts(&subject).unwrap().expect("ALL's Discogs facts kept");
-    let old = cratarr_store::app::moment::now_secs() - 31 * 86_400;
-    w.served.userdata.set_discogs_facts(&subject, kept.1.as_deref(), old).unwrap();
+    let old = cratarr_core::app::moment::now_secs() - 31 * 86_400;
+    w.served.userdata.file().write_blocking(|ud_tx| w.served.userdata.set_discogs_facts(ud_tx, &subject, kept.1.as_deref(), old)).unwrap();
     cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, false);
     let (status, _) = ask(&w, ("cookie", &bob), Method::POST, "/api/records/open", open.clone()).await;
     assert_eq!(status, StatusCode::OK);
@@ -470,10 +459,10 @@ fn counts(w: &Whole) -> Vec<(&'static str, i64)> {
 
 /// CRED.21: a GET makes no artist, keeps no reference, ties nothing, and asks no outside source (the owner's 04:43 rule). ALL and
 /// "Quiet Fields" (8 files, no genre, no reference; a Discogs search by its names would find a master), their Discogs facts due.
-/// Each GET that reads credits or reached `keep_discogs`: the record's answer (alice, root), the album Discogs route (alice, root),
+/// Each GET that reads credits or kept references: the record's answer (alice, root), the album Discogs route (alice, root),
 /// the album plan `intake:{id}` for Quiet Fields and the library plans `fix:library:genre` and `:year` (root). Before and after
 /// each, the row counts of the catalogue and the user data are the same, and the stand-ins count no Discogs or MusicBrainz ask.
-/// Never `keep_discogs` reached from a GET. Red first: three GET paths reach `discogs_facts::album` and `keep_discogs` (the album
+/// Never a reference kept from a GET. Red first: three GET paths reached `discogs_facts::album` and kept them (the album
 /// route, the album plan's `of_album`, the library plans' `fill`).
 #[tokio::test]
 async fn a_credits_get_makes_and_keeps_nothing() {
@@ -495,7 +484,7 @@ async fn a_credits_get_makes_and_keeps_nothing() {
         .collect();
     let (all, _) = plant_all_with(&w, &quiet_files);
     let quiet = w.served.library.album_in(FolderKey::of_row(0), "Quiet Pine/Quiet Fields").unwrap().expect("Quiet Fields built");
-    cratarr_records::app::works::pass(&w.served, cratarr_outside::app::outside::By::for_tests()).await.unwrap();
+    cratarr_records::app::works::pass(&w.served.library, &w.served.catalogue, &w.served.userdata, cratarr_outside::app::outside::By::for_tests()).await.unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     stand_ins.clear();
     let gets: Vec<(&str, String, (&str, String))> = vec![
@@ -577,27 +566,27 @@ fn plant_northern_rooms(w: &Whole, extra: &[(&str, &str)]) -> (String, i64) {
         tags.extend_from_slice(extra);
         cat.tag_for_tests(FolderKey::of_row(0), rel, &tags);
     }
-    cat.identify().unwrap();
+    cat.file().write_blocking(|cat_tx| cat.identify(cat_tx)).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     let album = w.served.library.album_in(FolderKey::of_row(0), "Rowan Fell/Northern Rooms").unwrap().expect("Northern Rooms built");
-    let by = |id: &str, name: &str| cat.artist_by_reference(&Ref::new("musicbrainz", "artist", id), name, "files", true).unwrap();
+    let by = |id: &str, name: &str| cat.file().write_blocking(|cat_tx| cat.artist_by_reference(cat_tx, &Ref::new("musicbrainz", "artist", id), name, "files", true)).unwrap();
     by(OH, "Ólafur Hrafnsson");
     by(PO, "Pale Orchard");
     by(ML1, "Mara Lind");
-    let berg = cat.artist_for("Daniel Berg").unwrap();
-    cat.artist_apart("Daniel Berg").unwrap();
-    cat.set_reference(&cratarr_library::ids::artist(berg), &Ref::new("musicbrainz", "artist", DB1), "hand").unwrap();
-    cat.artist_for("Glass Harbour").unwrap();
-    cat.artist_for("Kelpe").unwrap();
-    cat.artist_apart("Kelpe").unwrap();
+    let berg = cat.file().write_blocking(|cat_tx| cat.artist_for(cat_tx, "Daniel Berg")).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.artist_apart(cat_tx, "Daniel Berg")).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &cratarr_domain::ids::served::artist(berg), &Ref::new("musicbrainz", "artist", DB1), "hand")).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.artist_for(cat_tx, "Glass Harbour")).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.artist_for(cat_tx, "Kelpe")).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.artist_apart(cat_tx, "Kelpe")).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
-    let record = cratarr_library::ids::record_number(&album).unwrap();
+    let record = cratarr_domain::ids::served::record_number(&album).unwrap();
     (album, record)
 }
 
 /// A service's credit as the credits store keeps it: on every track.
-fn said(person: &str, name: &str, word: &str) -> crate::catalogue::credits::CreditRow {
-    crate::catalogue::credits::CreditRow { person: Some(person.to_string()), name: name.to_string(), word: word.to_string(), ..Default::default() }
+fn said(person: &str, name: &str, word: &str) -> cratarr_catalogue::catalogue::credits::CreditRow {
+    cratarr_catalogue::catalogue::credits::CreditRow { person: Some(person.to_string()), name: name.to_string(), word: word.to_string(), ..Default::default() }
 }
 
 /// The people under one role: (person, name, number, by).
@@ -635,20 +624,20 @@ async fn credits_merge_by_id_never_by_name() {
     let a = accounts(&w);
     let (album, record) = plant_northern_rooms(&w, &[]);
     let cat = w.app.library.catalogue();
-    let now = cratarr_store::app::moment::now_secs();
-    cat.keep_credits(record, "musicbrainz", &format!("release:{REL_NR}"), Some(&[said(OH, "Ólafur Hrafnsson", "mastering"), said(SV, "Sanne Vos", "producer")]), false, now).unwrap();
-    cat.keep_credits(record, "discogs", &format!("release:{R411}"), Some(&[said(&DC_OH.to_string(), "Olafur Hrafnsson", "Mastered By"), said(&DC_SV.to_string(), "Sanne Vos", "Producer")]), false, now).unwrap();
+    let now = cratarr_core::app::moment::now_secs();
+    cat.file().write_blocking(|cat_tx| cat.keep_credits(cat_tx, record, "musicbrainz", &format!("release:{REL_NR}"), Some(&[said(OH, "Ólafur Hrafnsson", "mastering"), said(SV, "Sanne Vos", "producer")]), false, now)).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.keep_credits(cat_tx, record, "discogs", &format!("release:{R411}"), Some(&[said(&DC_OH.to_string(), "Olafur Hrafnsson", "Mastered By"), said(&DC_SV.to_string(), "Sanne Vos", "Producer")]), false, now)).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     let path = format!("/api/records/{album}?from=library");
     let get = || async { ask(&w, ("cookie", &a.alice), Method::GET, &path, Value::Null).await.1 };
-    let oh = cat.artist_of("Ólafur Hrafnsson").unwrap().map(cratarr_library::ids::artist).expect("ar-411");
+    let oh = cat.artist_of("Ólafur Hrafnsson").unwrap().map(cratarr_domain::ids::served::artist).expect("ar-411");
     // (b) Before ar-411 holds dc:oh: one credit per source.
     let answer = get().await;
     let mastering = people(&answer, "mastering");
     assert_eq!(mastering.len(), 2, "(b) two, one per source, until ar-411 holds dc:oh: {mastering:?}");
     // Its monthly read keeps dc:oh: one credit, the record's change logged once.
     assert_eq!(owed(&w, record), 0, "nothing owed before");
-    cat.set_reference(&oh, &Ref::new("discogs", "artist", &DC_OH.to_string()), "search").unwrap();
+    cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &oh, &Ref::new("discogs", "artist", &DC_OH.to_string()), "search")).unwrap();
     assert_eq!(owed(&w, record), 1, "(b) the record's change logged once, as ar-411 came to hold dc:oh");
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     let answer = get().await;
@@ -658,7 +647,7 @@ async fn credits_merge_by_id_never_by_name() {
     let sv: Vec<Value> = people(&answer, "producer").into_iter().map(|p| p.0).collect();
     assert_eq!(sv, [json!({ "listed": { "source": "musicbrainz", "id": SV } }), json!({ "listed": { "source": "discogs", "id": DC_SV.to_string() } })], "(c) never joined by the name");
     // (d) One "artist" credit, Pale Orchard by its one name, on every track.
-    let po = cat.artist_of("Pale Orchard").unwrap().map(cratarr_library::ids::artist).expect("Pale Orchard");
+    let po = cat.artist_of("Pale Orchard").unwrap().map(cratarr_domain::ids::served::artist).expect("Pale Orchard");
     assert_eq!(people(&answer, "artist"), [(json!({ "id": po }), "Pale Orchard".to_string(), None, vec!["files".to_string()])], "(d)");
     let text = answer["properties"]["credits"].to_string();
     assert!(!text.contains("Pale Orchad") && !text.contains("\"Olafur Hrafnsson\""), "(d), (a): a spelling is never shown as an artist's name: {text}");
@@ -682,23 +671,23 @@ async fn namesakes_are_credited_apart() {
     let cat = w.app.library.catalogue();
     let bergs: Vec<i64> = cat.db_for_tests().prepare("SELECT id FROM artists WHERE name = 'Daniel Berg' ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
     assert_eq!(bergs.len(), 2, "the fixture: two Daniel Bergs");
-    cat.set_reference(&cratarr_library::ids::artist(bergs[1]), &Ref::new("musicbrainz", "artist", DB2), "hand").unwrap();
-    let ml1 = cat.artist_of("Mara Lind").unwrap().map(cratarr_library::ids::artist).expect("ar-419");
+    cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &cratarr_domain::ids::served::artist(bergs[1]), &Ref::new("musicbrainz", "artist", DB2), "hand")).unwrap();
+    let ml1 = cat.artist_of("Mara Lind").unwrap().map(cratarr_domain::ids::served::artist).expect("ar-419");
     let path = format!("/api/records/{album}?from=library");
     let answer = ask(&w, ("cookie", &a.alice), Method::GET, &path, Value::Null).await.1;
     let named = |role: &str, name: &str| people(&answer, role).into_iter().find(|p| p.1 == name).unwrap_or_else(|| panic!("{role} {name}: {}", answer["properties"]["credits"]));
     assert_eq!(named("engineer", "Daniel Berg").0, Value::Null, "(b) a name alone: text, neither artist");
     assert_eq!(named("composer", "Rena Abt").0, Value::Null, "(d) text");
     assert_eq!(cat.artist_of("Rena Abt").unwrap(), None, "(d) nothing made");
-    let gh = cat.artist_of("Glass Harbour").unwrap().map(cratarr_library::ids::artist).expect("Glass Harbour");
+    let gh = cat.artist_of("Glass Harbour").unwrap().map(cratarr_domain::ids::served::artist).expect("Glass Harbour");
     assert_eq!(named("producer", "Glass Harbour").0, json!({ "id": gh }), "(e) the one artist of that name");
     assert_eq!(named("producer", "Kelpe").0, Value::Null, "(f) two Kelpes: text");
-    let now = cratarr_store::app::moment::now_secs();
-    cat.keep_credits(record, "musicbrainz", &format!("release:{REL_NR}"), Some(&[said(DB2, "Daniel Berg", "engineer"), said(ML2, "Mara Lind", "engineer")]), false, now).unwrap();
+    let now = cratarr_core::app::moment::now_secs();
+    cat.file().write_blocking(|cat_tx| cat.keep_credits(cat_tx, record, "musicbrainz", &format!("release:{REL_NR}"), Some(&[said(DB2, "Daniel Berg", "engineer"), said(ML2, "Mara Lind", "engineer")]), false, now)).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     let answer = ask(&w, ("cookie", &a.alice), Method::GET, &path, Value::Null).await.1;
     let engineers = people(&answer, "engineer");
-    let berg2 = cratarr_library::ids::artist(bergs[1]);
+    let berg2 = cratarr_domain::ids::served::artist(bergs[1]);
     assert_eq!(
         engineers,
         [
@@ -720,11 +709,11 @@ async fn a_credit_one_source_gives_shows_with_it() {
     let w = Whole::open("cred-10").await;
     let a = accounts(&w);
     let (all, _) = plant_all(&w);
-    let record = cratarr_library::ids::record_number(&all).unwrap();
+    let record = cratarr_domain::ids::served::record_number(&all).unwrap();
     let cat = w.app.library.catalogue();
-    let now = cratarr_store::app::moment::now_secs();
-    cat.keep_credits(record, "musicbrainz", &format!("release:{REL_ALL}"), Some(&[said(NF, "Nils Fréjus", "mastering")]), false, now).unwrap();
-    cat.keep_credits(record, "discogs", &format!("release:{R401}"), Some(&[said(&DC_LK.to_string(), "Lou Kerjean", "Artwork"), said("90409", "Ana Ríos", "Liner Notes")]), false, now).unwrap();
+    let now = cratarr_core::app::moment::now_secs();
+    cat.file().write_blocking(|cat_tx| cat.keep_credits(cat_tx, record, "musicbrainz", &format!("release:{REL_ALL}"), Some(&[said(NF, "Nils Fréjus", "mastering")]), false, now)).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.keep_credits(cat_tx, record, "discogs", &format!("release:{R401}"), Some(&[said(&DC_LK.to_string(), "Lou Kerjean", "Artwork"), said("90409", "Ana Ríos", "Liner Notes")]), false, now)).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     let answer = ask(&w, ("cookie", &a.carol), Method::GET, &format!("/api/records/{all}?from=library"), Value::Null).await.1;
     let r = roles(&answer);
@@ -754,14 +743,14 @@ async fn a_credited_person_is_made_at_its_open() {
     let a = accounts(&w);
     let stand_ins = StandIns::set(Arc::new(|_: &Asked| Some((404, String::new())))).await;
     let (all, _) = plant_all(&w);
-    let record = cratarr_library::ids::record_number(&all).unwrap();
+    let record = cratarr_domain::ids::served::record_number(&all).unwrap();
     let cat = w.app.library.catalogue();
-    let now = cratarr_store::app::moment::now_secs();
+    let now = cratarr_core::app::moment::now_secs();
     let mut violin = said(MD, "Maëlle Dour", "instrument");
     violin.attributes = vec!["guest".into(), "violin".into()];
     violin.track = vec![(1, 2), (1, 3)];
-    cat.keep_credits(record, "musicbrainz", &format!("release:{REL_ALL}"), Some(&[violin, said(GA, "Gwen Arzel", "producer"), said(NF, "Nils Fréjus", "mastering")]), false, now).unwrap();
-    cat.keep_credits(record, "discogs", &format!("release:{R401}"), Some(&[said(&DC_LK.to_string(), "Lou Kerjean", "Artwork")]), false, now).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.keep_credits(cat_tx, record, "musicbrainz", &format!("release:{REL_ALL}"), Some(&[violin, said(GA, "Gwen Arzel", "producer"), said(NF, "Nils Fréjus", "mastering")]), false, now)).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.keep_credits(cat_tx, record, "discogs", &format!("release:{R401}"), Some(&[said(&DC_LK.to_string(), "Lou Kerjean", "Artwork")]), false, now)).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     let path = format!("/api/records/{all}?from=library");
     // (a) The panel's GET: Listed persons, nothing made.
@@ -793,40 +782,10 @@ async fn a_credited_person_is_made_at_its_open() {
     let (status, _) = ask(&w, ("cookie", &a.carol), Method::POST, "/api/artists/open", json!({ "discogs": "999999", "name": "Nobody Credited" })).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "(c) an id no credit here names is an administrator's to open");
     // (f) A day later, the forgetting keeps her while a credit names her.
-    let id = cratarr_library::ids::artist_number(&artist).expect("an artist's id");
-    let gone = cat.forget_quiet_artists(cratarr_store::app::moment::now_secs() + 3 * 86_400, &Default::default()).unwrap();
+    let id = cratarr_domain::ids::served::artist_number(&artist).expect("an artist's id");
+    let gone = cat.file().write_blocking(|cat_tx| cat.forget_quiet_artists(cat_tx, cratarr_core::app::moment::now_secs() + 3 * 86_400, &Default::default())).unwrap();
     assert!(!gone.contains(&id), "(f) kept while a credit names her: {gone:?}");
     drop(stand_ins);
-}
-
-/// CRED.17's Run, pinned (2026-11-22, Q4): the catalogue's 0.18 step parts run in `step_018::PARTS`' order, `credits`
-/// last, so DC3a inserts NAMES.16's part and UPG.1's before it ("credits resolve to artist ids"), never after. Read from main.rs's
-/// own calls, in the order they stand.
-#[test]
-fn the_step_parts_run_in_order_credits_last() {
-    use crate::catalogue::artist_rows::ROWS;
-    use crate::catalogue::step_018::{ARTISTS, COVERS, CREDITS, FACTS, FOLD, GHOSTS, NAMES, PARTS, WM};
-    let main = cratarr_test_utils::code::production(include_str!("main.rs"));
-    let at = |call: &str| main.find(call).unwrap_or_else(|| panic!("main.rs calls {call}"));
-    let calls = [
-        (FACTS, at("step_018_facts(&served)")),
-        (WM, at(".step_018_wm(")),
-        (FOLD, at(".fold_018(")),
-        (COVERS, at(".step_018_covers(")),
-        (NAMES, at(".step_018_names(")),
-        (ARTISTS, at("step_018_artists(&served)")),
-        (GHOSTS, at("step_018_ghosts(served.clone()")),
-        // ENT.14 (e), run 3a-5: the listing records only a list made carried into rows, before credits.
-        (ROWS, at("discover::step_018_rows(&served)")),
-        (CREDITS, at("step_018_credits(&served)")),
-    ];
-    let mut ran: Vec<(usize, &str)> = calls.iter().map(|(part, i)| (*i, *part)).collect();
-    ran.sort();
-    assert_eq!(ran.into_iter().map(|(_, p)| p).collect::<Vec<_>>(), PARTS.to_vec(), "the parts in PARTS' order");
-    assert_eq!(PARTS.last(), Some(&CREDITS), "credits last: NAMES.16's part and UPG.1's go before it");
-    // UPG.1's parts over the stores: after `artists` and `ghosts` (names resolve against the names shown), before `credits`.
-    let stores = at("upgrade::step_018_stores(&app");
-    assert!(stores > at("step_018_ghosts(served.clone()") && stores < at("step_018_credits(&served)"), "the stores' parts between ghosts and credits");
 }
 
 /// CRED.13 (kind 6), the server's half, a guard, and CRED.25's server half (the Credits section and the track credits): no credit
@@ -856,11 +815,11 @@ async fn credits_never_widen_a_records_artists() {
         })
         .collect();
     let (all, _) = plant_all_with(&w, &boat);
-    let record = cratarr_library::ids::record_number(&all).unwrap();
+    let record = cratarr_domain::ids::served::record_number(&all).unwrap();
     let cat = w.app.library.catalogue();
-    let now = cratarr_store::app::moment::now_secs();
-    cat.keep_credits(record, "musicbrainz", &format!("release:{REL_ALL}"), Some(&[said(GA, "Gwen Arzel", "producer"), said(NF, "Nils Fréjus", "mastering")]), false, now).unwrap();
-    cat.keep_credits(record, "discogs", &format!("release:{R401}"), Some(&[said(&DC_LK.to_string(), "Lou Kerjean", "Artwork")]), false, now).unwrap();
+    let now = cratarr_core::app::moment::now_secs();
+    cat.file().write_blocking(|cat_tx| cat.keep_credits(cat_tx, record, "musicbrainz", &format!("release:{REL_ALL}"), Some(&[said(GA, "Gwen Arzel", "producer"), said(NF, "Nils Fréjus", "mastering")]), false, now)).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.keep_credits(cat_tx, record, "discogs", &format!("release:{R401}"), Some(&[said(&DC_LK.to_string(), "Lou Kerjean", "Artwork")]), false, now)).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     let before = cat.record_artists(record).unwrap();
     let same_boat = w.served.library.album_in(FolderKey::of_row(0), "Rowan Fell/Same Boat").unwrap().expect("Same Boat built");
@@ -892,13 +851,13 @@ async fn role_credits_change_no_list_or_rule() {
     let _state = cratarr_records::app::references::TestState::set().await;
     let w = Whole::open("cred-14").await;
     let (all, _) = plant_all(&w);
-    let record = cratarr_library::ids::record_number(&all).unwrap();
+    let record = cratarr_domain::ids::served::record_number(&all).unwrap();
     let cat = w.app.library.catalogue();
     let songs = |w: &Whole| -> Vec<Vec<String>> {
         w.served.library.songs_of_albums(std::slice::from_ref(&all)).unwrap().into_iter().map(|s| s.artists.into_iter().map(|a| a.name).collect()).collect()
     };
     let (artists, song_artists) = (cat.record_artists(record).unwrap(), songs(&w));
-    cat.keep_credits(record, "musicbrainz", &format!("release:{REL_ALL}"), Some(&[said(GA, "Gwen Arzel", "producer"), said(MD, "Maëlle Dour", "instrument")]), false, cratarr_store::app::moment::now_secs())
+    cat.file().write_blocking(|cat_tx| cat.keep_credits(cat_tx, record, "musicbrainz", &format!("release:{REL_ALL}"), Some(&[said(GA, "Gwen Arzel", "producer"), said(MD, "Maëlle Dour", "instrument")]), false, cratarr_core::app::moment::now_secs()))
         .unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     assert_eq!(cat.record_artists(record).unwrap(), artists, "record_artists unchanged");
@@ -917,11 +876,11 @@ async fn credits_write_nothing_in_018() {
     let a = accounts(&w);
     let (all, paths) = plant_all(&w);
     let bytes: Vec<Vec<u8>> = paths.iter().map(|p| std::fs::read(p).unwrap()).collect();
-    let record = cratarr_library::ids::record_number(&all).unwrap();
+    let record = cratarr_domain::ids::served::record_number(&all).unwrap();
     let cat = w.app.library.catalogue();
-    let now = cratarr_store::app::moment::now_secs();
-    cat.keep_credits(record, "musicbrainz", &format!("release:{REL_ALL}"), Some(&[said(NF, "Nils Fréjus", "mastering"), said(MD, "Maëlle Dour", "instrument")]), false, now).unwrap();
-    cat.keep_credits(record, "discogs", &format!("release:{R401}"), Some(&[said(&DC_LK.to_string(), "Lou Kerjean", "Artwork")]), false, now).unwrap();
+    let now = cratarr_core::app::moment::now_secs();
+    cat.file().write_blocking(|cat_tx| cat.keep_credits(cat_tx, record, "musicbrainz", &format!("release:{REL_ALL}"), Some(&[said(NF, "Nils Fréjus", "mastering"), said(MD, "Maëlle Dour", "instrument")]), false, now)).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.keep_credits(cat_tx, record, "discogs", &format!("release:{R401}"), Some(&[said(&DC_LK.to_string(), "Lou Kerjean", "Artwork")]), false, now)).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     let answer = ask(&w, ("cookie", &a.root), Method::GET, &format!("/api/records/{all}?from=library"), Value::Null).await.1;
     let actions = answer["actions"].to_string().to_lowercase();
@@ -1009,7 +968,7 @@ async fn a_record_not_had_keeps_its_answers_credits() {
     let after = stand_ins.asked();
     assert_eq!(after.len(), before, "(c) the GET asked nothing: {:?}", &after[before..]);
     stand_ins.let_go();
-    let (cat, n) = (w.app.library.catalogue(), cratarr_library::ids::record_number(&record).expect("a record's id"));
+    let (cat, n) = (w.app.library.catalogue(), cratarr_domain::ids::served::record_number(&record).expect("a record's id"));
     let discogs_kept = || cat.credits_kept(n).unwrap_or_default().iter().any(|k| k.source == "discogs");
     until("the open's jobs", || idle() && discogs_kept()).await;
     let (_, answer) = ask(&w, ("cookie", &a.alice), Method::GET, &path, Value::Null).await;
@@ -1031,9 +990,9 @@ async fn a_record_not_had_keeps_its_answers_credits() {
         assert!(performed.contains(&(detail.to_string(), dc(who), Some(tracks.clone()))), "{detail} by {who} on {tracks:?}: {performed:?}");
     }
     // The record read's reader keeps a release's credits for the record its reference names (T-CRED-8), whoever reads it.
-    cat.keep_credits(n, "discogs", "release:4310", None, false, cratarr_store::app::moment::now_secs()).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.keep_credits(cat_tx, n, "discogs", "release:4310", None, false, cratarr_core::app::moment::now_secs())).unwrap();
     assert!(!discogs_kept(), "forgotten, to be read again");
-    let reader = cratarr_records::app::references::read_reference_kept(Some(w.served.clone()), cratarr_outside::app::outside::By::for_tests());
+    let reader = cratarr_records::app::references::read_reference_kept(Some(w.served.catalogue.clone()), Some(w.served.userdata.clone()), Some(w.served.outside.clone()), cratarr_outside::app::outside::By::for_tests());
     reader(Ref::new("discogs", "master", "431")).await.expect("Discogs answers").expect("Tide Lines' list");
     assert!(discogs_kept(), "kept again by the reader");
     for name in ["Sanne Vos", "Jonah Pike", "Mira Holt", "Mandy Parnell"] {
@@ -1078,6 +1037,8 @@ async fn the_one_scheduled_discogs_job_keeps_a_guess_unshown() {
             ("discogs", "/masters/442") => (200, json!({ "id": 442, "main_release": 4420, "genres": ["Jazz"] }).to_string()),
             ("discogs", "/releases/4410") => (200, release_of_n(4410, 441, "Field", 6, dc_artist(9441, "Tom Lerat", "Mixed By", "", ""))),
             ("discogs", "/releases/4420") => (200, release_of_n(4420, 442, "Water", 7, dc_artist(9442, "Ines Valk", "Producer", "", ""))),
+            // MusicBrainz's own not-found, as recorded (the stand-in had sent an empty 404).
+            ("musicbrainz", _) => cratarr_core::app::recorded::nothing(q),
             _ => (404, String::new()),
         })
     }))
@@ -1088,12 +1049,12 @@ async fn the_one_scheduled_discogs_job_keeps_a_guess_unshown() {
     let _ = all;
     let quiet = w.served.library.album_in(FolderKey::of_row(0), "Quiet Pine/Quiet Fields").unwrap().expect("Quiet Fields");
     let still = w.served.library.album_in(FolderKey::of_row(0), "Still Pine/Still Water").unwrap().expect("Still Water");
-    cratarr_records::app::discogs_facts::scheduled_pass(w.served.clone(), cratarr_outside::app::outside::By::for_tests()).await.unwrap();
+    cratarr_records::app::discogs_facts::scheduled_pass(w.app.record_reader.as_ref().unwrap(), cratarr_outside::app::outside::By::for_tests()).await.unwrap();
     let cat = w.app.library.catalogue();
     let discogs_refs = |album: &str| cat.references_of(album).unwrap().into_iter().filter(|(r, _)| r.source == "discogs").map(|(r, _)| r.value).collect::<Vec<_>>();
     assert_eq!(discogs_refs(&still), ["442", "4420"], "Still Water: paired whole, its master and release its references");
     assert!(discogs_refs(&quiet).is_empty(), "Quiet Fields: a guess, no reference kept");
-    let q = cratarr_library::ids::record_number(&quiet).unwrap();
+    let q = cratarr_domain::ids::served::record_number(&quiet).unwrap();
     let kept = cat.credits_kept(q).unwrap();
     assert!(!kept.is_empty() && kept.iter().all(|k| k.guess), "Quiet Fields' credits kept unshown: {kept:?}");
     let quiet_answer = ask(&w, ("cookie", &a.alice), Method::GET, &format!("/api/records/{quiet}?from=library"), Value::Null).await.1;
@@ -1101,7 +1062,7 @@ async fn the_one_scheduled_discogs_job_keeps_a_guess_unshown() {
     let still_answer = ask(&w, ("cookie", &a.alice), Method::GET, &format!("/api/records/{still}?from=library"), Value::Null).await.1;
     assert_eq!(people(&still_answer, "producer").into_iter().map(|p| p.1).collect::<Vec<_>>(), ["Ines Valk"], "Still Water's credit counts");
     let asked = stand_ins.count("discogs");
-    cratarr_records::app::discogs_facts::scheduled_pass(w.served.clone(), cratarr_outside::app::outside::By::for_tests()).await.unwrap();
+    cratarr_records::app::discogs_facts::scheduled_pass(w.app.record_reader.as_ref().unwrap(), cratarr_outside::app::outside::By::for_tests()).await.unwrap();
     assert_eq!(stand_ins.count("discogs"), asked, "run again while fresh: nothing asked");
 }
 

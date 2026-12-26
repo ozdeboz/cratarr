@@ -34,7 +34,7 @@ test('A1–A6: an album in its own order is the table\'s', () => {
 });
 
 test("the page's player keeps no copy of the rule", () => {
-  const p = read('lib/localPlayer.svelte.ts');
+  const p = read('lib/playing/localPlayer.svelte.ts');
   assert.doesNotMatch(p, /UNKNOWN_DB/, 'no −6 dB of its own');
   assert.doesNotMatch(p, /\b(trackGain|albumGain|trackPeak|albumPeak)\b/, 'no gain or peak read: the old-server fallback goes (LV6)');
   assert.doesNotMatch(p, /const sameAlbum/, 'no album-in-order test of its own');
@@ -45,7 +45,7 @@ test("the page's player keeps no copy of the rule", () => {
 });
 
 test('LV5: a failed gain ask is asked again at the track\'s next start, never kept', () => {
-  const p = read('lib/localPlayer.svelte.ts');
+  const p = read('lib/playing/localPlayer.svelte.ts');
   assert.match(p, /async function appendTrack[\s\S]*?wantGain\(index, true\);/, "a track's start asks again past a failure");
   assert.match(p, /failedGains\.add\(key\)/, 'a failure is marked, so a start can ask again');
   assert.doesNotMatch(p, /\(\) => gains\.set\(key, \{\}\)\)/, 'not kept as an answer for good');

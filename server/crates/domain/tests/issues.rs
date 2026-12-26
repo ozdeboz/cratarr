@@ -7,6 +7,8 @@ use cratarr_domain::facts::{List, Present, RefTrack, Reference, Resolved, Said, 
 use cratarr_domain::issues::*;
 use cratarr_domain::picture::{FIRST, Picture, resolve};
 
+mod common;
+
 /// A record the house has, live.
 fn rec(id: &str, title: &str) -> Record {
     Record { id: id.to_string(), title: title.to_string(), had: true, live: true }
@@ -537,21 +539,14 @@ fn vectors() -> serde_json::Value {
     })
 }
 
-const VECTORS: &str = include_str!("vectors/issues.json");
-
 /// The shared cases are the rules' answers: a rule changed without its vectors written again fails here.
 #[test]
 fn the_vectors_are_the_rules_answers() {
-    let kept: serde_json::Value = serde_json::from_str(VECTORS).expect("tests/vectors/issues.json reads");
-    assert_eq!(kept, vectors(), "tests/vectors/issues.json is not what the rules answer: write it again, on purpose");
+    assert_eq!(common::kept("issues.json"), vectors(), "tests/vectors/issues.json is not what the rules answer: write it again, on purpose");
 }
 
 #[test]
-#[ignore = "writes the vectors: only when a rule changes on purpose"]
+#[ignore = "not a test: writes the vectors: only when a rule changes on purpose"]
 fn write() {
-    if std::env::var("CRATARR_RULES_WRITE").as_deref() != Ok("1") {
-        return;
-    }
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors/issues.json");
-    std::fs::write(path, serde_json::to_string_pretty(&vectors()).unwrap() + "\n").unwrap();
+    common::write("issues.json", &vectors());
 }

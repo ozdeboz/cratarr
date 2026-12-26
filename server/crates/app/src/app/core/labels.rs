@@ -17,9 +17,17 @@ use cratarr_base::{
     app::commands::Applied, app::commands::Boxed, app::commands::Command, app::commands::Commands, app::commands::Failed,
     app::commands::Plan, app::commands::Planned, app::commands::Shows, app::commands::Undoable, app::commands::Undone,
 };
-use cratarr_store::app::error::ToggleError;
+use cratarr_core::app::error::ToggleError;
 use cratarr_records::{app::labels::LabelEntry, app::labels::ListRead};
 use cratarr_served::serve::Serve;
+use cratarr_index::index_data::IndexData;
+use cratarr_playing::app::playing_catalogue::PlayingCatalogue;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_crates::app::crates_data::CratesData;
+use crate::app::app_data::AppData;
+use super::{blocking, undone};
 
 /// One of a label's two lists (LBL.1): "In your library" (`had`) and "Not in your library" (`not_had`), each the one record list
 /// (LISTS, DEL.5) at its place in the lists' table (`place` `label`, `kind` `record`), its rows in the record row's shape.
@@ -71,10 +79,10 @@ pub fn label_entity(serve: &Serve, label: i64, viewer: &Viewer, off: &[i64], fro
     let cat = serve.catalogue();
     let rev = serve.userdata.change_rev()?;
     let epoch = cratarr_domain::record::epoch(viewer, &cratarr_domain::when::Place::Missing, off);
-    let id = cratarr_library::ids::label(label);
+    let id = cratarr_domain::ids::served::label(label);
     // Joined into another (MATCH.8 (e), LVA.3): it answers as merged, naming the label it is now; never shown as current.
     if let cratarr_domain::label::Stands::Merged { into } = cat.label_stands(label)? {
-        let state = LabelShown { is: LabelIs::Merged, words: String::new(), at: None, into: Some(cratarr_library::ids::label(into)) };
+        let state = LabelShown { is: LabelIs::Merged, words: String::new(), at: None, into: Some(cratarr_domain::ids::served::label(into)) };
         return Ok(Some(LabelEntity { class: "label".into(), id, rev, epoch, properties: None, state, actions: Vec::new(), sections: vec![Section::Head], lists: Vec::new(), reads: Vec::new(), links: Vec::new() }));
     }
     let Some((kept, had, not_had)) = cratarr_records::app::labels::kept_lists(cat, label, off)? else {
@@ -116,7 +124,7 @@ pub fn label_entity(serve: &Serve, label: i64, viewer: &Viewer, off: &[i64], fro
         line: cratarr_domain::label::line(had.len()),
         favorite,
     };
-    let reads = cratarr_records::app::labels::reads_of(cat, &kept, &cratarr_records::app::labels::sources(&cratarr_records::app::discogs::Discogs::of(serve)), cratarr_store::app::moment::now_secs());
+    let reads = cratarr_records::app::labels::reads_of(cat, &kept, &cratarr_records::app::labels::sources(&cratarr_records::app::discogs::Discogs::with(serve.userdata.clone())), cratarr_core::app::moment::now_secs());
     Ok(Some(LabelEntity {
         class: "label".into(),
         actions: cratarr_domain::label::actions(viewer, &id, elsewhere, favorite, out),
@@ -175,7 +183,7 @@ pub fn shown_label(serve: &Serve, label: i64) -> Result<Option<String>> {
 pub fn label_out_list(serve: &Serve, user: &AccountId) -> Result<Vec<LabelOuted>> {
     let mut out = Vec::new();
     for l in serve.userdata.excluded_label_list(&AccountId::from_raw(user.as_str()) /* I2: app next */)? {
-        let name = cratarr_library::ids::label_number(&l.label).map(|n| shown_label(serve, n)).transpose()?.flatten();
+        let name = cratarr_domain::ids::served::label_number(&l.label).map(|n| shown_label(serve, n)).transpose()?.flatten();
         out.push(LabelOuted { label: l.label, name, at: Some(l.at) });
     }
     Ok(out)
@@ -183,10 +191,6 @@ pub fn label_out_list(serve: &Serve, user: &AccountId) -> Result<Vec<LabelOuted>
 
 fn out_user(v: &Viewer) -> Result<String, ToggleError> {
     Some(v.account.clone()).filter(|a| !a.is_empty()).ok_or_else(|| ToggleError::Forbidden(said::OUT.into()))
-}
-
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T, ToggleError> {
-    Ok(cratarr_core::run::spawn_blocking(f).await.map_err(|e| anyhow::anyhow!("{e}"))??)
 }
 
 /// Whether `user`'s list holds `label` now.
@@ -209,7 +213,7 @@ impl Command for LabelOut {
     fn plan<'a>(&'a self, v: &'a Viewer) -> Boxed<'a, Result<Plan<LabelOuted>, ToggleError>> {
         Box::pin(async move {
             let user = out_user(v)?;
-            let number = cratarr_library::ids::label_number(self.label.trim());
+            let number = cratarr_domain::ids::served::label_number(self.label.trim());
             let (cat, asked) = (self.serve.catalogue().clone(), self.label.clone());
             // A label by its id alone (LBL.7's Never): the one it is now; a name or a Listed label's reference refused in words.
             let stands = match number {
@@ -217,7 +221,7 @@ impl Command for LabelOut {
                 None => cratarr_domain::label::Stands::Gone,
             };
             let label = match cratarr_domain::label::put_out(&asked, stands) {
-                Ok(id) => cratarr_library::ids::label(id),
+                Ok(id) => cratarr_domain::ids::served::label(id),
                 // Taken back by an id no longer here: the entry as kept.
                 Err(_) if !self.out && number.is_some() => asked.trim().to_string(),
                 Err(words) if words == said::GONE => return Err(ToggleError::NotFound(words.into())),
@@ -228,7 +232,7 @@ impl Command for LabelOut {
                 return Ok(Plan::Nothing(LabelOuted { label, name: None, at: None }));
             }
             let (serve, l) = (self.serve.clone(), label.clone());
-            let name = blocking(move || Ok(cratarr_library::ids::label_number(&l).map(|n| shown_label(&serve, n)).transpose()?.flatten())).await?.unwrap_or_else(|| label.clone());
+            let name = blocking(move || Ok(cratarr_domain::ids::served::label_number(&l).map(|n| shown_label(&serve, n)).transpose()?.flatten())).await?.unwrap_or_else(|| label.clone());
             let words = if self.out { format!("{name} excluded everywhere.") } else { format!("{name} back everywhere.") };
             Ok(Plan::Change(Planned {
                 object: label.clone(),
@@ -243,13 +247,16 @@ impl Command for LabelOut {
             let user = out_user(v)?;
             let d: OutData = serde_json::from_value(planned.data.clone()).map_err(|e| anyhow::anyhow!("{e}"))?;
             let (serve, u, label, out) = (self.serve.clone(), user.clone(), d.label.clone(), d.out);
+            // SE1: the entry and the view it changes in one write, so neither stands without the other.
             let Some(rev) = blocking(move || {
-                let rev = serve.userdata.set_label_out(&AccountId::from_raw(u.clone()) /* I2: app next */, &label, out)?;
-                // LVA.1: the view of the label changed for this account alone.
-                if rev.is_some() {
-                    serve.userdata.label_changed_for(&AccountId::from_raw(u.clone()) /* I2: app next */, &label)?;
-                }
-                Ok(rev)
+                serve.userdata.file().write_blocking(|ud_tx| {
+                    let rev = serve.userdata.set_label_out(ud_tx, &AccountId::from_raw(u.clone()) /* I2: app next */, &label, out)?;
+                    // LVA.1: the view of the label changed for this account alone.
+                    if rev.is_some() {
+                        serve.userdata.label_changed_for(ud_tx, &AccountId::from_raw(u.clone()) /* I2: app next */, &label)?;
+                    }
+                    Ok(rev)
+                })
             })
             .await?
             else {
@@ -308,6 +315,8 @@ impl Undoable for LabelOutKind {
 /// everything back; nothing written into a file, nothing asked outside.
 pub struct LabelJoin {
     pub serve: Arc<Serve>,
+    /// What the library's changes are told to: its builder.
+    pub notices: std::sync::Arc<dyn cratarr_core::serve::notices::Notices>,
     pub from: i64,
     pub into: i64,
 }
@@ -315,7 +324,7 @@ pub struct LabelJoin {
 /// What a label join keeps for its Undo: what it moved in the catalogue and in the user data.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct LabelJoinData {
-    catalogue: cratarr_store::catalogue::label_join::LabelJoined,
+    catalogue: cratarr_discography::label_join::LabelJoined,
     userdata: cratarr_store::userdata::labels::LabelUserJoined,
 }
 
@@ -328,9 +337,9 @@ pub struct LabelJoined {
 
 /// The records a label join or its Undo touched: each owed to the change log, the library built (the crates' facts and the device's
 /// index read their labels again).
-fn after_label_join(serve: &Serve, records: &[i64]) -> Result<()> {
-    serve.catalogue().owe_records(records)?;
-    serve.refresh(cratarr_core::run::job::ByHand::hand_edit().into())?;
+fn after_label_join(serve: &Serve, notices: &dyn cratarr_core::serve::notices::Notices, records: &[i64]) -> Result<()> {
+    { let cat = serve.catalogue(); cat.file().write_blocking(|cat_tx| cat.owe_records(cat_tx, records)) }?;
+    notices.library_changed(cratarr_core::run::job::ByHand::hand_edit().into())?;
     Ok(())
 }
 
@@ -361,7 +370,7 @@ impl Command for LabelJoin {
                 }
             }
             Ok(Plan::Change(Planned {
-                object: cratarr_library::ids::label(from),
+                object: cratarr_domain::ids::served::label(from),
                 name: format!("Joined {}", name.unwrap_or_default()),
                 data: serde_json::to_value((from, into)).map_err(|e| anyhow::anyhow!("{e}"))?,
             }))
@@ -370,20 +379,20 @@ impl Command for LabelJoin {
 
     fn apply<'a>(&'a self, _v: &'a Viewer, id: ChangeId, _planned: &'a Planned) -> Boxed<'a, Result<Applied<LabelJoined>, ToggleError>> {
         Box::pin(async move {
-            let (serve, from, into) = (self.serve.clone(), self.from, self.into);
+            let (serve, notices, from, into) = (self.serve.clone(), self.notices.clone(), self.from, self.into);
             let joined = blocking(move || -> Result<bool> {
                 let cat = serve.catalogue();
-                let Some(catalogue) = cat.join_labels(from, into)? else { return Ok(false) };
-                let userdata = serve.userdata.join_labels(&cratarr_library::ids::label(from), &cratarr_library::ids::label(into))?;
-                cat.keep_label_join(id.0, &serde_json::to_string(&LabelJoinData { catalogue: catalogue.clone(), userdata })?)?;
-                after_label_join(&serve, &catalogue.records())?;
+                let Some(catalogue) = cat.file().write_blocking(|cat_tx| cat.join_labels(cat_tx, from, into))? else { return Ok(false) };
+                let userdata = serve.userdata.file().write_blocking(|ud_tx| serve.userdata.join_labels(ud_tx, &cratarr_domain::ids::served::label(from), &cratarr_domain::ids::served::label(into)))?;
+                cat.file().write_blocking(|cat_tx| cat.keep_label_join(cat_tx, id.0, &serde_json::to_string(&LabelJoinData { catalogue: catalogue.clone(), userdata })?))?;
+                after_label_join(&serve, &*notices, &catalogue.records())?;
                 Ok(true)
             })
             .await?;
             if !joined {
                 return Err(ToggleError::Refused(said::JOIN_ITSELF.into()));
             }
-            Ok(Applied { result: LabelJoined { label: cratarr_library::ids::label(from), into: cratarr_library::ids::label(into) }, rev: None, records: Vec::new() })
+            Ok(Applied { result: LabelJoined { label: cratarr_domain::ids::served::label(from), into: cratarr_domain::ids::served::label(into) }, rev: None, records: Vec::new() })
         })
     }
 }
@@ -391,6 +400,8 @@ impl Command for LabelJoin {
 /// A label join's Undo (MATCH.8 (e), LBL.8 (c)): the label known again with all it held, where the join still holds it (CP5).
 pub struct LabelJoinKind {
     pub serve: Arc<Serve>,
+    /// What the library's changes are told to: its builder.
+    pub notices: std::sync::Arc<dyn cratarr_core::serve::notices::Notices>,
 }
 
 impl Undoable for LabelJoinKind {
@@ -413,25 +424,19 @@ impl Undoable for LabelJoinKind {
 
     fn undo<'a>(&'a self, _path: &'a Commands, c: &'a Change, _by: &'a Viewer, _parts: Option<&'a [String]>) -> Boxed<'a, Result<Undone, Failed>> {
         Box::pin(async move {
-            let (serve, id) = (self.serve.clone(), c.id.0);
-            let undone = cratarr_core::run::spawn_blocking(move || -> Result<bool> {
+            let (serve, notices, id) = (self.serve.clone(), self.notices.clone(), c.id.0);
+            undone(move || {
                 let Some(kept) = serve.catalogue().label_join_kept(id)? else { return Ok(false) };
                 let d: LabelJoinData = serde_json::from_str(&kept)?;
-                if !serve.catalogue().unjoin_labels(&d.catalogue)? {
+                if !{ let cat = serve.catalogue(); cat.file().write_blocking(|cat_tx| cat.unjoin_labels(cat_tx, &d.catalogue)) }? {
                     return Ok(false);
                 }
-                serve.userdata.unjoin_labels(&d.userdata)?;
-                serve.catalogue().forget_label_join(id)?;
-                after_label_join(&serve, &d.catalogue.records())?;
+                serve.userdata.file().write_blocking(|ud_tx| serve.userdata.unjoin_labels(ud_tx, &d.userdata))?;
+                { let cat = serve.catalogue(); cat.file().write_blocking(|cat_tx| cat.forget_label_join(cat_tx, id)) }?;
+                after_label_join(&serve, &*notices, &d.catalogue.records())?;
                 Ok(true)
             })
             .await
-            .map_err(|e| Failed::Error(anyhow::anyhow!("{e}").into()))?
-            .map_err(|e| Failed::Error(e.into()))?;
-            if !undone {
-                return Err(Failed::Refused(Refusal::ChangedSince(None)));
-            }
-            Ok(Undone { rev: None, redo: None, records: Vec::new() })
         })
     }
 }
@@ -439,10 +444,12 @@ impl Undoable for LabelJoinKind {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cratarr_domain::list_values::Rules;
-    use cratarr_store::catalogue::labels::LabelListed;
-    use cratarr_store::catalogue::records::Ref;
+    use cratarr_discography::discography_catalogue::labels::LabelListed;
+    use cratarr_catalogue::catalogue::identity::Ref;
     use cratarr_domain::can::May;
+    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_index::index_data::IndexData;
+    use cratarr_listening::app::listening_data::ListeningData;
 
     const MUSIC: i64 = 0;
     const MORE: i64 = 4;
@@ -450,8 +457,7 @@ mod tests {
     const WARP_MB: &str = "d3000000-0000-4000-8000-00000000a301";
 
     fn served() -> std::sync::Arc<Serve> {
-        let serve = Serve::open(None, Rules::default(), &|_| None).unwrap();
-        serve.attach_catalogue(std::sync::Arc::new(cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap()));
+        let serve = Serve::open_on(None, &|_| None, std::sync::Arc::new(cratarr_store::catalogue::Catalogue::open(None).unwrap())).unwrap();
         serve
     }
 
@@ -474,7 +480,7 @@ mod tests {
         if let Some(folder) = folder {
             cat.copy_for_tests(record, cratarr_domain::ids::FolderKey::of_row(folder));
         }
-        cat.tie_label(record, label, "").unwrap();
+        cat.file().write_blocking(|cat_tx| cat.tie_label(cat_tx, record, label, "")).unwrap();
         record
     }
 
@@ -498,14 +504,14 @@ mod tests {
     fn a_label_is_one_entity_in_the_places_set() {
         let serve = served();
         let cat = serve.catalogue();
-        let warp = cat.open_label(&Ref::new("musicbrainz", "label", WARP_MB), "Warp", true).unwrap();
-        assert!(cat.set_reference(&cratarr_library::ids::label(warp), &Ref::new("discogs", "label", "23"), "link").unwrap());
+        let warp = cat.file().write_blocking(|cat_tx| cat.open_label(cat_tx, &Ref::new("musicbrainz", "label", WARP_MB), "Warp", true)).unwrap();
+        assert!(cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &cratarr_domain::ids::served::label(warp), &Ref::new("discogs", "label", "23"), "link")).unwrap());
         let had: Vec<i64> = ["Selected Ambient Works 85-92", "Analord 10", "Drukqs"].iter().map(|t| tied(&serve, warp, t, Some(MUSIC))).collect();
         let more = tied(&serve, warp, "Syro", Some(MORE));
         let rows: Vec<LabelListed> = (0..40)
             .map(|i| LabelListed { reference: Ref::new("discogs", "master", &(9000 + i).to_string()), title: format!("Row {i}"), artist: "Glass Harbour".into(), year: Some(1990 + i as i32), ..Default::default() })
             .collect();
-        cat.keep_label_rows(warp, "discogs", &rows, None, true, cratarr_store::app::moment::now_secs()).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.keep_label_rows(cat_tx, warp, "discogs", &rows, None, true, cratarr_core::app::moment::now_secs())).unwrap();
         let e = label_entity(&serve, warp, &alice(), &[MORE], Some("search")).unwrap().expect("la-301 answers");
         let mut want_had = vec!["Analord 10".to_string(), "Drukqs".to_string(), "Selected Ambient Works 85-92".to_string()];
         want_had.sort();
@@ -516,7 +522,7 @@ mod tests {
         assert!(rest.contains(&"Syro".to_string()), "MORE's record under Not in your library: {rest:?}");
         assert_eq!(rest.len(), 41, "with the forty rows");
         let p = e.properties.clone().expect("its properties");
-        assert_eq!((e.class.as_str(), e.id.clone(), e.rev), ("label", cratarr_library::ids::label(warp), serve.userdata.change_rev().unwrap()));
+        assert_eq!((e.class.as_str(), e.id.clone(), e.rev), ("label", cratarr_domain::ids::served::label(warp), serve.userdata.change_rev().unwrap()));
         assert!(!e.epoch.is_empty());
         assert_eq!((p.name.as_str(), p.count, p.line.as_deref()), ("Warp", 3, Some("3 records in your library")), "the whole number in her set, not the rows");
         let refs: Vec<(String, String, String)> = p.references.iter().map(|r| (r.source.clone(), r.value.clone(), r.address.clone())).collect();
@@ -535,12 +541,12 @@ mod tests {
         let e = label_entity(&serve, warp, &root, &[], Some("search")).unwrap().unwrap();
         assert_eq!((titles(&e, "had").len(), e.properties.as_ref().unwrap().line.as_deref()), (4, Some("4 records in your library")), "the set's whole number");
         // Two records: one cover; none: the stand-in, no line.
-        let small = cat.label_for("Small Label").unwrap();
+        let small = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Small Label")).unwrap();
         let first = tied(&serve, small, "One", Some(MUSIC));
         tied(&serve, small, "Two", None);
         let p = label_entity(&serve, small, &alice(), &[], Some("search")).unwrap().unwrap().properties.unwrap();
         assert_eq!((p.picture.covers.clone(), p.picture.stand_in, p.line.as_deref()), (vec![cover(first)], false, Some("1 record in your library")));
-        let empty = cat.label_for("Empty Label").unwrap();
+        let empty = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Empty Label")).unwrap();
         let p = label_entity(&serve, empty, &alice(), &[], Some("search")).unwrap().unwrap().properties.unwrap();
         assert_eq!((p.picture.covers.is_empty(), p.picture.stand_in, p.line), (true, true, None), "the stand-in, nothing said");
     }
@@ -553,7 +559,7 @@ mod tests {
     #[test]
     fn a_labels_actions_are_decided_by_the_server() {
         let serve = served();
-        let warp = serve.catalogue().label_for("Warp").unwrap();
+        let warp = { let cat = serve.catalogue(); cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Warp")) }.unwrap();
         // What the sheet offers: its actions (each with its address on the server), then its links (Go to, Share, Web search).
         let names = |v: &Viewer, from: &str| {
             let e = label_entity(&serve, warp, v, &[], Some(from)).unwrap().unwrap();
@@ -563,7 +569,7 @@ mod tests {
         assert_eq!(names(&carol(), "search"), ["play", "shuffle", "add_to_queue", "start_radio", "favourite", "out_everywhere", "go_label", "share", "web_search"]);
         assert_eq!(names(&key(), "search"), ["play", "go_label", "share", "web_search"]);
         assert_eq!(names(&alice(), "label"), ["play", "shuffle", "add_to_queue", "start_radio", "add_to_playlist", "favourite", "out_everywhere", "share", "web_search"], "no Go to on its own page");
-        let id = cratarr_library::ids::label(warp);
+        let id = cratarr_domain::ids::served::label(warp);
         let e = label_entity(&serve, warp, &alice(), &[], Some("search")).unwrap().unwrap();
         assert!(e.actions.iter().all(|a| a.href.starts_with("/api/")), "each action's address on the server");
         assert!(e.links.iter().any(|l| l.name == "go_label" && l.href == format!("label:{id}")), "Go to opens the label's page");
@@ -585,5 +591,21 @@ mod tests {
             ("LabelListRead", &["source: \"musicbrainz\" | \"discogs\",", "at?: number,", "said?: \"off\" | \"unanswered\" | \"none\",", "reading: boolean,", "more: boolean,"]),
             ("RequestMark", &["state: \"wanted\" | \"downloading\", done?: number, }"]),
         ]);
+    }
+
+    /// S11: a label put out everywhere and its view's change (LVA.1) are one write, so a failure at the second leaves neither:
+    /// the answer's error is the whole story, never a label out with no Undo.
+    #[tokio::test]
+    async fn a_label_put_out_and_its_views_change_go_together() {
+        let serve = served();
+        let cat = serve.catalogue();
+        let warp = cat.file().write_blocking(|cat_tx| cat.open_label(cat_tx, &Ref::new("musicbrainz", "label", WARP_MB), "Warp", true)).unwrap();
+        let path = cratarr_base::app::commands::Commands::new(Arc::new(cratarr_store::journal::Journal::open(None).unwrap()), Some(crate::app::app_serve::testing::log_of(&serve)), Arc::new(|| 14));
+        // The view's change refused, as a full disk would: a TEMP trigger on the writer's own connection.
+        serve.userdata.exec_for_tests("CREATE TEMP TRIGGER no_view BEFORE INSERT ON change_log WHEN NEW.kind = 'label' BEGIN SELECT RAISE(ABORT, 'refused'); END");
+        let out = LabelOut { serve: serve.clone(), label: cratarr_domain::ids::served::label(warp), out: true };
+        assert!(path.run(&alice(), None, &out).await.is_err(), "the view's failure said");
+        let left = serve.userdata.excluded_label_list(&AccountId::from_raw("alice")).unwrap();
+        assert!(left.is_empty(), "not out, as the answer said: {} on the list", left.len());
     }
 }

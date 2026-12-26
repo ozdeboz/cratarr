@@ -1,8 +1,8 @@
-// API keys kept with what uses them (lib/apiKeys): MCP's address from the server's own, and each connection's keys only.
+// API keys kept with what uses them (lib/settings/apiKeys): MCP's address from the server's own, and each connection's keys only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { keysFor, lastUsed, mcpAddress } = await import('../src/lib/apiKeys.ts');
+const { keysFor, lastUsed, mcpAddress } = await import('../src/lib/settings/apiKeys.ts');
 
 const key = (id: string, purpose: 'home_assistant' | 'mcp' | null, last_used: number | null = null) => ({ id, name: id, created: 1, last_used, purpose });
 

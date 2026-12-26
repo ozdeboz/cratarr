@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 
 const read = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf8');
 const SW = read('../public/sw.js');
-const OFFLINE = read('../src/lib/offline.svelte.ts');
+const OFFLINE = read('../src/lib/core/offline.svelte.ts');
 const name = (src: string, key: string) => src.match(new RegExp(`^const ${key} = '([^']+)';`, 'm'))?.[1];
 
 /** The names kept under before: 0.15's, and 0.16's shell (raised for 0.17, W12). */

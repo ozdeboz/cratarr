@@ -1,3 +1,4 @@
+// e2e: both (the real server's run and the stand-in's)
 // What a device does between two accounts when no one signs out by the book (decision 0101, points 13 and 14): a session
 // that ended with no page open, another tab, and the change of account itself, which only a browser's own reactions can
 // show to be no change of anyone's preferences.
@@ -5,8 +6,8 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { askSignOut, device, inModule, PAGE, signIn, signInOnly, signOut, storage } from './browser.mjs';
 
-const PREFS = '/src/lib/prefs.svelte.ts';
-const ACCOUNT = '/src/lib/account.ts';
+const PREFS = '/src/lib/core/prefs.svelte.ts';
+const ACCOUNT = '/src/lib/core/account.ts';
 const settled = () => new Promise((r) => setTimeout(r, 1200));
 /** When each of `who`'s preferences last changed here, as this device's copy says. */
 /** Whether Cratarr holds a session for this browser, asked from outside the page with its cookies: a sign-out moves the page itself
@@ -40,8 +41,8 @@ test('another one signing in is no change of anyone’s: nothing is stamped as m
 });
 
 test('a crate being made and Home’s picture are hers here, under her name', async () => {
-  await inModule(d.page, '/src/lib/crates.svelte.ts', (m) => m.keepDraft(null, { name: 'Her crate', conditions: [] }));
-  await inModule(d.page, '/src/lib/localCovers.svelte.ts', (m) => m.takeHomePicture('data:image/gif;base64,R0lGODlhAQABAAAAACw='));
+  await inModule(d.page, '/src/lib/crates/crates.svelte.ts', (m) => m.keepDraft(null, { name: 'Her crate', conditions: [] }));
+  await inModule(d.page, '/src/lib/core/localCovers.svelte.ts', (m) => m.takeHomePicture('data:image/gif;base64,R0lGODlhAQABAAAAACw='));
   await settled();
   const s = await storage(d.page);
   assert.equal(JSON.parse(s['cratarr-prefs@ann']).crateDrafts.new.name, 'Her crate');
@@ -92,7 +93,8 @@ test('another account in one tab starts another over at once: nothing is refused
   await other.waitForFunction(() => localStorage.getItem('cratarr-who') === '"bob"');
   await other.evaluate(() => (window.__before = true));
   await d.page.evaluate(() => localStorage.setItem('cratarr-who', '"ann"'));
-  await other.waitForFunction(() => !window.__before, null, { timeout: 5_000 });
+  const startedOver = await other.waitForFunction(() => !window.__before, null, { timeout: 5_000 }).then(() => true, () => false);
+  assert.ok(startedOver, 'the other tab started over within 5 s');
   await other.close();
 });
 

@@ -8,7 +8,8 @@ use std::sync::Mutex;
 
 use anyhow::{Context, Result, bail};
 
-use cratarr_store::{
+use cratarr_core::app::library::epoch_now;
+use cratarr_core::{
     source::Choice, source::Field, source::FieldKind, source::Fut, source::Kind, source::Library, source::Playing,
     source::PlaylistChange, source::PlaylistEvent, source::Source, source::Status, source::text, source::Track, source::Upcoming,
     source::Values,
@@ -23,7 +24,7 @@ const MAX_PLAYING_AGE_SECS: i64 = 3 * 3600;
 
 fn fields() -> Vec<Field> {
     vec![
-        Field { key: "url", label: "Server address", kind: FieldKind::Url, required: true, help: None, bound_to: &[] },
+        super::address_field(),
         Field {
             key: "api_key",
             label: "API key",
@@ -55,10 +56,7 @@ fn fields() -> Vec<Field> {
 }
 
 fn connect(values: &Values, partial: bool) -> Result<Box<dyn Source>> {
-    let url = text(values, "url").context("the server address is required")?.trim_end_matches('/');
-    if !url.starts_with("http://") && !url.starts_with("https://") {
-        bail!("the server address must start with http:// or https://");
-    }
+    let url = super::address_of(values)?;
     let key = text(values, "api_key").context("the API key is required")?;
     let _ = partial; // nothing here waits on a choice
     Ok(Box::new(JellyfinSource {
@@ -286,10 +284,6 @@ pub fn player_choices(sessions: &[Session], devices: &[Device]) -> Vec<Choice> {
     out
 }
 
-fn epoch_now() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
-}
-
 struct JellyfinSource {
     jf: Jellyfin,
     player: Player,
@@ -357,9 +351,9 @@ impl JellyfinSource {
 }
 
 /// The info chips from Jellyfin's description of the file: its audio stream, and the play count for the account.
-fn track_info(d: &crate::jellyfin::MediaDetails) -> cratarr_store::source::TrackInfo {
+fn track_info(d: &crate::jellyfin::MediaDetails) -> cratarr_core::source::TrackInfo {
     let audio = d.media_streams.iter().find(|s| s.kind.as_deref() == Some("Audio"));
-    cratarr_store::source::TrackInfo {
+    cratarr_core::source::TrackInfo {
         play_count: d.user_data.as_ref().and_then(|u| u.play_count),
         codec: audio.and_then(|a| a.codec.clone()),
         bitrate_kbps: audio.and_then(|a| a.bit_rate).map(|b| ((b + 500) / 1000) as u32),
@@ -378,9 +372,9 @@ fn from_track(queue: &[String], track: &str) -> Vec<String> {
 }
 
 /// A track's artists as its tags credit them, else the album's.
-fn album_track(i: AlbumTrackItem) -> cratarr_store::source::AlbumTrack {
+fn album_track(i: AlbumTrackItem) -> cratarr_core::source::AlbumTrack {
     let artist = if i.artists.is_empty() { i.album_artist.clone() } else { Some(i.artists.join(", ")) };
-    cratarr_store::source::AlbumTrack {
+    cratarr_core::source::AlbumTrack {
         id: i.id,
         title: i.name,
         artist,
@@ -402,7 +396,7 @@ fn to_track((i, library_id): (PlayingItem, Option<String>)) -> Track {
 impl JellyfinSource {
     /// Send tracks to the player the page follows (every session of its device). `start_ticks`: where in the first
     /// track to start (PlayNow only).
-    async fn cast(&self, ids: &[String], how: cratarr_store::source::PlayHow, start_ticks: Option<i64>) -> Result<String> {
+    async fn cast(&self, ids: &[String], how: cratarr_core::source::PlayHow, start_ticks: Option<i64>) -> Result<String> {
         let sessions = self.jf.sessions().await?;
         let targets = cast_targets(&sessions, &self.player);
         let Some(first) = targets.first() else {
@@ -415,12 +409,12 @@ impl JellyfinSource {
         // Finamp re-sorts a multi-track PlayNext/PlayLast batch by track number, so those go one track per
         // command (decision 0006).
         let commands: Vec<(&str, Vec<String>)> = match how {
-            cratarr_store::source::PlayHow::Replace => vec![("PlayNow", ids.to_vec())],
+            cratarr_core::source::PlayHow::Replace => vec![("PlayNow", ids.to_vec())],
             // In file order, not reversed: Finamp puts each "play next" track after the ones already queued
             // as next (verified on the tablet 2026-10-12: reversed sending played them backwards). Now: as next, then
             // on to it (Jellyfin has no "play now, keep the queue").
-            cratarr_store::source::PlayHow::Next | cratarr_store::source::PlayHow::Now => ids.iter().map(|i| ("PlayNext", vec![i.clone()])).collect(),
-            cratarr_store::source::PlayHow::Last => ids.iter().map(|i| ("PlayLast", vec![i.clone()])).collect(),
+            cratarr_core::source::PlayHow::Next | cratarr_core::source::PlayHow::Now => ids.iter().map(|i| ("PlayNext", vec![i.clone()])).collect(),
+            cratarr_core::source::PlayHow::Last => ids.iter().map(|i| ("PlayLast", vec![i.clone()])).collect(),
         };
         let mut last_error = None;
         let mut sent = 0;
@@ -435,7 +429,7 @@ impl JellyfinSource {
                 }
             }
             // Every session of the device, as `transport` sends: the one that takes NextTrack does.
-            if ok && how == cratarr_store::source::PlayHow::Now {
+            if ok && how == cratarr_core::source::PlayHow::Now {
                 let _ = self.jf.playstate(session, "NextTrack").await;
             }
             if ok {
@@ -507,7 +501,7 @@ impl Source for JellyfinSource {
         })
     }
 
-    fn own_playlists<'a>(&'a self, user: &'a str) -> Fut<'a, Vec<cratarr_store::source::OwnPlaylist>> {
+    fn own_playlists<'a>(&'a self, user: &'a str) -> Fut<'a, Vec<cratarr_core::source::OwnPlaylist>> {
         Box::pin(async move {
             Ok(self
                 .jf
@@ -515,7 +509,7 @@ impl Source for JellyfinSource {
                 .await?
                 .into_iter()
                 .filter(|p| !own_playlist_is_imported(p.path.as_deref()))
-                .map(|p| cratarr_store::source::OwnPlaylist { id: p.id, name: p.name, stamp: p.etag })
+                .map(|p| cratarr_core::source::OwnPlaylist { id: p.id, name: p.name, stamp: p.etag })
                 .collect())
         })
     }
@@ -645,7 +639,7 @@ impl Source for JellyfinSource {
         })
     }
 
-    fn library_scan(&self) -> Fut<'_, cratarr_store::source::LibraryScan> {
+    fn library_scan(&self) -> Fut<'_, cratarr_core::source::LibraryScan> {
         Box::pin(self.jf.library_scan())
     }
 
@@ -653,7 +647,7 @@ impl Source for JellyfinSource {
         Box::pin(self.jf.library_roots(library_id, 50))
     }
 
-    fn now_playing<'a>(&'a self, _acting: &'a cratarr_core::serve::who::Acting) -> Fut<'a, Option<Playing>> {
+    fn now_playing<'a>(&'a self, _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, Option<Playing>> {
         Box::pin(async move {
             let (activity, sessions) = tokio::join!(self.jf.activity(100), self.jf.sessions());
             let sessions = sessions.unwrap_or_else(|e| {
@@ -708,7 +702,7 @@ impl Source for JellyfinSource {
         })
     }
 
-    fn players<'a>(&'a self, _acting: &'a cratarr_core::serve::who::Acting) -> Fut<'a, Option<String>> {
+    fn players<'a>(&'a self, _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, Option<String>> {
         Box::pin(async move {
             let sessions = self.jf.sessions().await?;
             let mut lines: Vec<String> = sessions
@@ -725,7 +719,7 @@ impl Source for JellyfinSource {
         })
     }
 
-    fn track_info<'a>(&'a self, track: &'a str, _acting: &'a cratarr_core::serve::who::Acting) -> Fut<'a, Option<cratarr_store::source::TrackInfo>> {
+    fn track_info<'a>(&'a self, track: &'a str, _acting: &'a cratarr_domain::serve::who::Acting, _off: &'a [i64]) -> Fut<'a, Option<cratarr_core::source::TrackInfo>> {
         Box::pin(async move {
             let sessions = self.jf.sessions().await.unwrap_or_default();
             let user = self.account_for(&sessions, track).await.ok();
@@ -734,7 +728,7 @@ impl Source for JellyfinSource {
         })
     }
 
-    fn jump_to<'a>(&'a self, track: &'a str, _acting: &'a cratarr_core::serve::who::Acting) -> Fut<'a, String> {
+    fn jump_to<'a>(&'a self, track: &'a str, _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, String> {
         Box::pin(async move {
             let sessions = self.jf.sessions().await?;
             // What comes next as the player reports it (see now_playing), from the session playing for the page.
@@ -745,11 +739,11 @@ impl Source for JellyfinSource {
                 .map(|s| s.now_playing_queue_full_items.iter().map(|i| i.id.clone()).collect::<Vec<_>>())
                 .find(|q| q.iter().any(|i| i == track))
                 .context("that track is no longer in the player's queue")?;
-            self.cast(&from_track(&queue, track), cratarr_store::source::PlayHow::Replace, None).await
+            self.cast(&from_track(&queue, track), cratarr_core::source::PlayHow::Replace, None).await
         })
     }
 
-    fn count_play<'a>(&'a self, track: &'a str, _acting: &'a cratarr_core::serve::who::Acting) -> Fut<'a, ()> {
+    fn count_play<'a>(&'a self, track: &'a str, _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, ()> {
         Box::pin(async move {
             let sessions = self.jf.sessions().await?;
             let user = self.account_for(&sessions, track).await?;
@@ -757,7 +751,7 @@ impl Source for JellyfinSource {
         })
     }
 
-    fn favorite_tracks<'a>(&'a self, _acting: &'a cratarr_core::serve::who::Acting) -> Fut<'a, Vec<String>> {
+    fn favorite_tracks<'a>(&'a self, _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, Vec<String>> {
         Box::pin(async move {
             let sessions = self.jf.sessions().await.unwrap_or_default();
             let user = self.account_for(&sessions, "").await?;
@@ -765,7 +759,7 @@ impl Source for JellyfinSource {
         })
     }
 
-    fn favorite_albums<'a>(&'a self, _acting: &'a cratarr_core::serve::who::Acting) -> Fut<'a, Vec<String>> {
+    fn favorite_albums<'a>(&'a self, _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, Vec<String>> {
         Box::pin(async move {
             let sessions = self.jf.sessions().await.unwrap_or_default();
             let user = self.account_for(&sessions, "").await?;
@@ -773,7 +767,7 @@ impl Source for JellyfinSource {
         })
     }
 
-    fn favorite_artists<'a>(&'a self, _acting: &'a cratarr_core::serve::who::Acting) -> Fut<'a, Vec<String>> {
+    fn favorite_artists<'a>(&'a self, _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, Vec<String>> {
         Box::pin(async move {
             let sessions = self.jf.sessions().await.unwrap_or_default();
             let user = self.account_for(&sessions, "").await?;
@@ -781,7 +775,7 @@ impl Source for JellyfinSource {
         })
     }
 
-    fn playlist_favorites<'a>(&'a self, _acting: &'a cratarr_core::serve::who::Acting) -> Fut<'a, BTreeMap<String, bool>> {
+    fn playlist_favorites<'a>(&'a self, _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, BTreeMap<String, bool>> {
         Box::pin(async move {
             let sessions = self.jf.sessions().await.unwrap_or_default();
             // No track: the account Cratarr plays as, else the followed player's (see `whose`).
@@ -794,7 +788,7 @@ impl Source for JellyfinSource {
         })
     }
 
-    fn set_playlist_favorite<'a>(&'a self, name: &'a str, on: bool, _acting: &'a cratarr_core::serve::who::Acting) -> Fut<'a, ()> {
+    fn set_playlist_favorite<'a>(&'a self, name: &'a str, on: bool, _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, ()> {
         Box::pin(async move {
             let sessions = self.jf.sessions().await.unwrap_or_default();
             let user = self.account_for(&sessions, "").await?;
@@ -807,7 +801,7 @@ impl Source for JellyfinSource {
         })
     }
 
-    fn favorites<'a>(&'a self, tracks: &'a [String], _acting: &'a cratarr_core::serve::who::Acting) -> Fut<'a, BTreeMap<String, bool>> {
+    fn favorites<'a>(&'a self, tracks: &'a [String], _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, BTreeMap<String, bool>> {
         Box::pin(async move {
             let sessions = self.jf.sessions().await?;
             // The account of the player the page follows (no track of these need be playing).
@@ -822,7 +816,7 @@ impl Source for JellyfinSource {
         })
     }
 
-    fn favorite<'a>(&'a self, track: &'a str, _acting: &'a cratarr_core::serve::who::Acting) -> Fut<'a, Option<bool>> {
+    fn favorite<'a>(&'a self, track: &'a str, _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, Option<bool>> {
         Box::pin(async move {
             let sessions = self.jf.sessions().await?;
             match self.account_for(&sessions, track).await {
@@ -832,7 +826,7 @@ impl Source for JellyfinSource {
         })
     }
 
-    fn set_favorite<'a>(&'a self, track: &'a str, on: bool, _acting: &'a cratarr_core::serve::who::Acting) -> Fut<'a, bool> {
+    fn set_favorite<'a>(&'a self, track: &'a str, on: bool, _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, bool> {
         Box::pin(async move {
             let sessions = self.jf.sessions().await?;
             let user = self.account_for(&sessions, track).await?;
@@ -875,7 +869,7 @@ impl Source for JellyfinSource {
         })
     }
 
-    fn album_details<'a>(&'a self, folder: &'a str) -> Fut<'a, BTreeMap<String, cratarr_store::albums::Known>> {
+    fn album_details<'a>(&'a self, folder: &'a str) -> Fut<'a, BTreeMap<String, cratarr_domain::albums::Known>> {
         Box::pin(async move {
             let term = cratarr_store::albums::search_term(folder);
             self.jf.album_tracks(&term, folder).await
@@ -886,10 +880,10 @@ impl Source for JellyfinSource {
         true
     }
 
-    fn track_paths<'a>(&'a self, library_id: &'a str, since: Option<i64>, start: usize, limit: usize) -> Fut<'a, cratarr_store::source::TrackPage> {
+    fn track_paths<'a>(&'a self, library_id: &'a str, since: Option<i64>, start: usize, limit: usize) -> Fut<'a, cratarr_core::source::TrackPage> {
         Box::pin(async move {
             let (items, total) = self.jf.track_page(library_id, since, start, limit).await?;
-            Ok(cratarr_store::source::TrackPage { items, total })
+            Ok(cratarr_core::source::TrackPage { items, total })
         })
     }
 
@@ -897,21 +891,21 @@ impl Source for JellyfinSource {
         true
     }
 
-    fn albums<'a>(&'a self, library_id: &'a str, limit: usize) -> Fut<'a, Vec<cratarr_store::source::Listed>> {
+    fn albums<'a>(&'a self, library_id: &'a str, limit: usize) -> Fut<'a, Vec<cratarr_core::source::Listed>> {
         Box::pin(async move {
             let heads = self.jf.album_heads(library_id, limit).await?;
-            Ok(heads.into_iter().map(|(album, stamp)| cratarr_store::source::Listed { album, stamp }).collect())
+            Ok(heads.into_iter().map(|(album, stamp)| cratarr_core::source::Listed { album, stamp }).collect())
         })
     }
 
-    fn album_summary<'a>(&'a self, album: &'a str) -> Fut<'a, Option<cratarr_store::source::AlbumDetails>> {
+    fn album_summary<'a>(&'a self, album: &'a str) -> Fut<'a, Option<cratarr_core::source::AlbumDetails>> {
         Box::pin(async move {
             let s = self.jf.album_summary(album).await?;
-            Ok(Some(cratarr_store::source::AlbumDetails { tracks: s.tracks, format: s.format, bitrate_kbps: s.bitrate_kbps, duration_secs: s.duration_secs }))
+            Ok(Some(cratarr_core::source::AlbumDetails { tracks: s.tracks, format: s.format, bitrate_kbps: s.bitrate_kbps, duration_secs: s.duration_secs }))
         })
     }
 
-    fn tracks_of_album<'a>(&'a self, album_id: &'a str) -> Fut<'a, Vec<cratarr_store::source::AlbumTrack>> {
+    fn tracks_of_album<'a>(&'a self, album_id: &'a str) -> Fut<'a, Vec<cratarr_core::source::AlbumTrack>> {
         Box::pin(async move { Ok(self.jf.tracks_of_album(album_id).await?.into_iter().map(album_track).collect()) })
     }
 
@@ -945,7 +939,7 @@ impl Source for JellyfinSource {
         })
     }
 
-    fn transport<'a>(&'a self, command: cratarr_store::source::Transport, _acting: &'a cratarr_core::serve::who::Acting) -> Fut<'a, String> {
+    fn transport<'a>(&'a self, command: cratarr_core::source::Transport, _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, String> {
         Box::pin(async move {
             let sessions = self.jf.sessions().await?;
             let targets = control_targets(&sessions, &self.player);
@@ -957,11 +951,11 @@ impl Source for JellyfinSource {
             // that arrives late, twice, or at the wrong session could do the opposite of what the page shows.
             let paused = targets.iter().find(|t| t.now_playing_item.is_some()).and_then(|t| t.play_state.as_ref()).and_then(|p| p.is_paused);
             let name = match command {
-                cratarr_store::source::Transport::Previous => "PreviousTrack",
-                cratarr_store::source::Transport::PlayPause if paused == Some(true) => "Unpause",
-                cratarr_store::source::Transport::PlayPause => "Pause",
-                cratarr_store::source::Transport::Next => "NextTrack",
-                cratarr_store::source::Transport::Stop => "Stop",
+                cratarr_core::source::Transport::Previous => "PreviousTrack",
+                cratarr_core::source::Transport::PlayPause if paused == Some(true) => "Unpause",
+                cratarr_core::source::Transport::PlayPause => "Pause",
+                cratarr_core::source::Transport::Next => "NextTrack",
+                cratarr_core::source::Transport::Stop => "Stop",
             };
             // Every session of the device (see cast_targets). Verified on the tablet 2026-10-12, one command and one
             // session at a time: the reporting session ignores Pause, Unpause and NextTrack; the command-less
@@ -982,12 +976,12 @@ impl Source for JellyfinSource {
         })
     }
 
-    fn play_tracks<'a>(&'a self, ids: &'a [String], how: cratarr_store::source::PlayHow, _acting: &'a cratarr_core::serve::who::Acting) -> Fut<'a, String> {
+    fn play_tracks<'a>(&'a self, ids: &'a [String], how: cratarr_core::source::PlayHow, _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, String> {
         Box::pin(self.cast(ids, how, None))
     }
 
-    fn play_from<'a>(&'a self, ids: &'a [String], start_secs: f64, _acting: &'a cratarr_core::serve::who::Acting) -> Fut<'a, String> {
-        Box::pin(self.cast(ids, cratarr_store::source::PlayHow::Replace, Some((start_secs * 10_000_000.0) as i64)))
+    fn play_from<'a>(&'a self, ids: &'a [String], start_secs: f64, _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, String> {
+        Box::pin(self.cast(ids, cratarr_core::source::PlayHow::Replace, Some((start_secs * 10_000_000.0) as i64)))
     }
 
     fn album_cover<'a>(&'a self, album_id: &'a str) -> Fut<'a, Option<(String, Vec<u8>)>> {
@@ -1000,7 +994,7 @@ impl Source for JellyfinSource {
 
     /// The played tracks, then the favourites (Jellyfin cannot list either at once). The first page also counts the
     /// favourites, so the whole listing's size is known from the start.
-    fn track_data<'a>(&'a self, user: &'a str, cursor: Option<&'a str>) -> Fut<'a, cratarr_store::source::TrackDataPage> {
+    fn track_data<'a>(&'a self, user: &'a str, cursor: Option<&'a str>) -> Fut<'a, cratarr_core::source::TrackDataPage> {
         Box::pin(async move {
             let (filter, start) = import_cursor(cursor)?;
             let (items, listed) = self.jf.user_track_data(user, filter, start, IMPORT_PAGE).await?;
@@ -1009,15 +1003,15 @@ impl Source for JellyfinSource {
                 Some(_) => None,
             };
             let next = next_import_cursor(filter, start, items.len());
-            Ok(cratarr_store::source::TrackDataPage { items, next, total })
+            Ok(cratarr_core::source::TrackDataPage { items, next, total })
         })
     }
 
-    fn favorite_groups<'a>(&'a self, user: &'a str) -> Fut<'a, cratarr_store::source::FavoriteGroups> {
+    fn favorite_groups<'a>(&'a self, user: &'a str) -> Fut<'a, cratarr_core::source::FavoriteGroups> {
         Box::pin(self.jf.favorite_groups(user))
     }
 
-    fn albums_added<'a>(&'a self, cursor: Option<&'a str>) -> Fut<'a, cratarr_store::source::AddedPage> {
+    fn albums_added<'a>(&'a self, cursor: Option<&'a str>) -> Fut<'a, cratarr_core::source::AddedPage> {
         Box::pin(async move {
             const PAGE: usize = 250;
             let start: usize = match cursor {
@@ -1027,7 +1021,7 @@ impl Source for JellyfinSource {
             let (items, total) = self.jf.albums_added(start, PAGE).await?;
             // Counted before the undated ones were left out.
             let next = (start + PAGE < total).then(|| (start + PAGE).to_string());
-            Ok(cratarr_store::source::AddedPage { items, next, total: Some(total) })
+            Ok(cratarr_core::source::AddedPage { items, next, total: Some(total) })
         })
     }
 }
@@ -1197,7 +1191,7 @@ mod tests {
             (Some("flac"), Some(754), Some(16), Some(44100), Some(16), None)
         );
         let bare: crate::jellyfin::MediaDetails = serde_json::from_value(serde_json::json!({})).unwrap();
-        assert_eq!(track_info(&bare), cratarr_store::source::TrackInfo::default());
+        assert_eq!(track_info(&bare), cratarr_core::source::TrackInfo::default());
     }
 
     #[test]

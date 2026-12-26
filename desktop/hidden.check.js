@@ -41,8 +41,21 @@ async function drawing(win, ms) {
   return null;
 }
 
-/** The page's state over `ms`: its visibility at the end, and the frames drawn meanwhile. */
-async function over(win, ms) {
+/** Waits up to `ms` for the page to read `state`; whether it did. */
+async function reads(win, state, ms) {
+  for (let waited = 0; waited < ms; waited += 50) {
+    if ((await win.webContents.executeJavaScript('document.visibilityState')) === state) return true;
+    await wait(50);
+  }
+  return false;
+}
+
+/** The page's state over `ms`: its visibility at the end, and the frames drawn meanwhile. With `from`, counted only from
+ *  when the page reads that state (waiting up to 2 s for it): frames drawn before it reads hidden, while the window is
+ *  still going, are not the hidden page's (a Windows run, 2026-12-17: minimized, read hidden, yet 16 frames counted);
+ *  nor are a page's first 300 ms, before it reads visible, the shown page's (0 frames, the desktop tests run together). */
+async function over(win, ms, from) {
+  if (from) await reads(win, from, 2000);
   const before = await win.webContents.executeJavaScript('window.frames_');
   await wait(ms);
   const [after, state] = await win.webContents.executeJavaScript('[window.frames_, document.visibilityState]');
@@ -64,10 +77,10 @@ app.whenReady().then(async () => {
   // to 4.4 s, and over 10 s). Later shows find it running.
   win.showInactive();
   const drew = await drawing(win, 30_000);
-  const shown = { ...(await over(win, 500)), after: drew };
+  const shown = { ...(await over(win, 500, 'visible')), after: drew };
   win.hide();
   await wait(300);
-  const hidden = await over(win, 700);
+  const hidden = await over(win, 700, 'hidden');
   win.showInactive();
   await drawing(win, 5000);
   // Minimized when the window says so, never after a fixed wait: on X11 the window manager minimizes it some 300-500 ms after
@@ -78,8 +91,7 @@ app.whenReady().then(async () => {
   win.minimize();
   const done = await minimizing;
   const after = done ? Date.now() - asked : null;
-  await wait(200);
-  const minimized = { ...(await over(win, 700)), done, after };
+  const minimized = { ...(await over(win, 700, 'hidden')), done, after };
   const gpu = app.getGPUFeatureStatus().gpu_compositing;
   process.stdout.write(`${JSON.stringify({ shown, hidden, minimized, gpu, gone })}\n`);
   app.exit(0);

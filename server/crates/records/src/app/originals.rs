@@ -8,6 +8,8 @@
 use std::time::Duration;
 
 use anyhow::Result;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_data::DiscographyData;
 
 /// Releases asked about in one pass, kept together at its end: each keeping builds the library again.
 const BATCH: usize = 500;
@@ -29,44 +31,35 @@ fn held() -> bool {
 
 /// Whether anything is due MusicBrainz' pass now, asked without a job: the lists 0.17's step left, a release's year or types, or the
 /// works' releases and artists.
-async fn anything_due(served: &std::sync::Arc<cratarr_served::serve::Serve>) -> bool {
-    let served = served.clone();
-    let (s, now) = (served.clone(), cratarr_store::app::moment::now_secs());
-    let lists = cratarr_core::run::spawn_blocking(move || s.catalogue().lists_to_read(1).map(|l| !l.is_empty())).await.ok().and_then(Result::ok).unwrap_or(false);
+async fn anything_due(library: &std::sync::Arc<cratarr_index::serve::library::Library>, catalogue: &std::sync::Arc<cratarr_store::catalogue::Catalogue>, userdata: &std::sync::Arc<cratarr_store::userdata::UserData>) -> bool {
+    let library = library.clone();
+    let catalogue = catalogue.clone();
+    let userdata = userdata.clone();
+    let (catalogue2, now) = (catalogue.clone(), cratarr_core::app::moment::now_secs());
+    let lists = cratarr_core::run::spawn_blocking(move || catalogue2.lists_to_read(1).map(|l| !l.is_empty())).await.ok().and_then(Result::ok).unwrap_or(false);
     if lists {
         return true;
     }
-    let s = served.clone();
-    let years = cratarr_core::run::spawn_blocking(move || due_now(&s, now).map(|d| !d.is_empty())).await.ok().and_then(Result::ok).unwrap_or(false);
-    years || super::works::anything_due(&served).await
+    let library2 = library.clone();
+    let userdata2 = userdata.clone();
+    let years = cratarr_core::run::spawn_blocking(move || due_now(&library2, &userdata2, now).map(|d| !d.is_empty())).await.ok().and_then(Result::ok).unwrap_or(false);
+    years || super::works::anything_due(&library, &catalogue, &userdata).await
 }
 
 /// The background asker (SCENARIOS-RN2 RN2.1): a schedule on the runner, from the server's start (a few minutes in, after its own
 /// work), looked at every `IDLE` while nothing is due; a round drains what is due, a pass at a time: the lists 0.17's step left
 /// first (their records wait off Health's item), then the years and types, then the works, in turn with them, so the two keep one
 /// pace. Its questions go behind any page's (`musicbrainz::behind`): no one waits for these.
-pub fn start(served: &std::sync::Arc<cratarr_served::serve::Serve>) {
-    // Its server held, not looked up (G2.2); `Weak`: the runner is the process's until G2.1, and a server gone (a stop, a test's end)
-    // is due nothing.
-    let (d, w) = (std::sync::Arc::downgrade(served), std::sync::Arc::downgrade(served));
-    let outside = served.outside();
-    let due = move || {
-        let d = d.clone();
-        async move {
-            let served = d.upgrade()?;
-            anything_due(&served).await.then(|| (KIND.to_string(), ()))
-        }
-    };
-    let work = move |(), job: std::sync::Arc<cratarr_runner::Running>| {
-        let w = w.clone();
+pub fn start(reader: &super::reader::RecordReader) {
+    let due = |reader: super::reader::RecordReader| async move { anything_due(&reader.library, &reader.catalogue, &reader.userdata).await.then(|| (KIND.to_string(), ())) };
+    let work = |reader: super::reader::RecordReader, (), job: std::sync::Arc<cratarr_runner::Running>| {
         // Background work: the pause holds its questions (OS2).
-        let by = cratarr_outside::app::outside::By::background(&outside, job.job());
+        let by = cratarr_outside::app::outside::By::background(&reader.outside, job.job());
         async move {
-            let Some(served) = w.upgrade() else { return Ok(()) };
             let mut asked = 0usize;
             while !held() {
                 job.step("Reading MusicBrainz", asked as u64, None);
-                let now = round(&served, by.clone()).await;
+                let now = round(&reader.library, &reader.catalogue, &reader.userdata, by.clone()).await;
                 if now == 0 {
                     break;
                 }
@@ -78,26 +71,26 @@ pub fn start(served: &std::sync::Arc<cratarr_served::serve::Serve>) {
     // RN2.3: held by background reading's pause as well as switched off; what is due asked again as a round ends, so Activity shows its
     // next round, and a record its due reads by it, while something is left.
     let when = cratarr_runner::When::every(IDLE).spread().first(Duration::from_secs(300)).paused(held).background().asks_again();
-    if let Err(e) = cratarr_runner::runner().every_with(KIND, when, due, work) {
+    if let Err(e) = reader.every(KIND, when, due, work) {
         tracing::warn!("MusicBrainz' pass not scheduled: {e}");
     }
 }
 
 /// One pass of the round: the lists 0.17's step left, else the years and types, else the works. How many were asked.
-async fn round(served: &std::sync::Arc<cratarr_served::serve::Serve>, by: cratarr_outside::app::outside::By) -> usize {
-    let asked = super::references::lists_pass(served, by.clone()).await.unwrap_or_else(|e| {
+async fn round(library: &std::sync::Arc<cratarr_index::serve::library::Library>, catalogue: &std::sync::Arc<cratarr_store::catalogue::Catalogue>, userdata: &std::sync::Arc<cratarr_store::userdata::UserData>, by: cratarr_outside::app::outside::By) -> usize {
+    let asked = super::references::lists_pass(library, catalogue, by.clone()).await.unwrap_or_else(|e| {
         tracing::info!("the lists 0.17's step left: MusicBrainz could not be asked now: {e:#}");
         0
     });
     if asked > 0 {
         return asked;
     }
-    let asked = pass(served, by.clone()).await.unwrap_or_else(|e| {
+    let asked = pass(library, userdata, by.clone()).await.unwrap_or_else(|e| {
         tracing::info!("original years: MusicBrainz could not be asked now: {e:#}");
         0
     });
     match asked {
-        0 => super::works::pass(served, by).await.unwrap_or_else(|e| {
+        0 => super::works::pass(library, catalogue, userdata, by).await.unwrap_or_else(|e| {
             tracing::info!("works: MusicBrainz could not be asked now: {e:#}");
             0
         }),
@@ -107,8 +100,8 @@ async fn round(served: &std::sync::Arc<cratarr_served::serve::Serve>, by: cratar
 
 /// The releases due their year or types at `now` (those without a year not asked yet, then those whose types are not asked yet), up
 /// to `BATCH`: (release, its year wanted). Blocking.
-fn due_now(served: &cratarr_served::serve::Serve, now: i64) -> Result<Vec<(String, bool)>> {
-    let (lib, ud) = (&served.library, &served.userdata);
+fn due_now(library: &std::sync::Arc<cratarr_index::serve::library::Library>, userdata: &std::sync::Arc<cratarr_store::userdata::UserData>, now: i64) -> Result<Vec<(String, bool)>> {
+    let (lib, ud) = (library, userdata);
     let asked = ud.original_years_asked(now - AGAIN_SECS)?;
     let typed = ud.release_types_asked("mb:", now - AGAIN_SECS)?;
     let years: std::collections::HashSet<String> = lib.releases_without_original()?.into_iter().filter(|r| !asked.contains(r)).collect();
@@ -119,12 +112,14 @@ fn due_now(served: &cratarr_served::serve::Serve, now: i64) -> Result<Vec<(Strin
 }
 
 /// One pass: up to `BATCH` releases not asked about yet, their years kept at the end. How many were asked.
-async fn pass(served: &std::sync::Arc<cratarr_served::serve::Serve>, by: cratarr_outside::app::outside::By) -> Result<usize> {
-    let served = served.clone();
-    let now = cratarr_store::app::moment::now_secs();
+async fn pass(library: &std::sync::Arc<cratarr_index::serve::library::Library>, userdata: &std::sync::Arc<cratarr_store::userdata::UserData>, by: cratarr_outside::app::outside::By) -> Result<usize> {
+    let library = library.clone();
+    let userdata = userdata.clone();
+    let now = cratarr_core::app::moment::now_secs();
     // (release, its year wanted): those without a year not asked yet, then those whose types are not asked yet.
-    let s = served.clone();
-    let due: Vec<(String, bool)> = cratarr_core::run::spawn_blocking(move || due_now(&s, now)).await??;
+    let library2 = library.clone();
+    let userdata2 = userdata.clone();
+    let due: Vec<(String, bool)> = cratarr_core::run::spawn_blocking(move || due_now(&library2, &userdata2, now)).await??;
     if due.is_empty() {
         return Ok(0);
     }
@@ -146,11 +141,11 @@ async fn pass(served: &std::sync::Arc<cratarr_served::serve::Serve>, by: cratarr
         }
     }
     let n = types.len();
-    let ud = served.userdata.clone();
+    let ud = userdata.clone();
     cratarr_core::run::spawn_blocking(move || -> Result<()> {
-        let at = cratarr_store::app::moment::now_secs();
-        ud.set_original_years(&found, at)?;
-        ud.set_release_types(&types, at)
+        let at = cratarr_core::app::moment::now_secs();
+        ud.file().write_blocking(|ud_tx| ud.set_original_years(ud_tx, &found, at))?;
+        ud.file().write_blocking(|ud_tx| ud.set_release_types(ud_tx, &types, at))
     })
     .await??;
     tracing::info!("original years and release types: {n} albums asked of MusicBrainz");
@@ -159,22 +154,22 @@ async fn pass(served: &std::sync::Arc<cratarr_served::serve::Serve>, by: cratarr
 
 /// One release's group read (SCENARIOS-RN2 RN2.2, a subject's own reads): its first year kept where `year_wanted`, its types kept,
 /// as the pass keeps them; asked on MusicBrainz' turn. MusicBrainz out of reach: an error, nothing kept.
-pub async fn read_group(served: &cratarr_served::serve::Serve, release: &str, year_wanted: bool, by: cratarr_outside::app::outside::By) -> Result<()> {
+pub async fn read_group(userdata: &std::sync::Arc<cratarr_store::userdata::UserData>, release: &str, year_wanted: bool, by: cratarr_outside::app::outside::By) -> Result<()> {
     // O7: from the release's kept answer where it is fresh and came with its group; asked else.
-    let (year, primary, secondary) = match super::works::kept_group_of(served, release).await? {
+    let (year, primary, secondary) = match super::works::kept_group_of(userdata, release).await? {
         Some((g, _)) => {
-            let (primary, secondary) = cratarr_store::serve::library::release_words(g.primary.iter().chain(&g.secondary).map(String::as_str));
+            let (primary, secondary) = cratarr_discography::serve::library::release_words(g.primary.iter().chain(&g.secondary).map(String::as_str));
             (g.first_year, primary, secondary)
         }
         None => release_group(release, by).await?.unwrap_or_default(),
     };
-    let (ud, r) = (served.userdata.clone(), release.to_string());
+    let (ud, r) = (userdata.clone(), release.to_string());
     cratarr_core::run::spawn_blocking(move || -> Result<()> {
-        let at = cratarr_store::app::moment::now_secs();
+        let at = cratarr_core::app::moment::now_secs();
         if year_wanted {
-            ud.set_original_years(&[(r.clone(), year)], at)?;
+            ud.file().write_blocking(|ud_tx| ud.set_original_years(ud_tx, &[(r.clone(), year)], at))?;
         }
-        ud.set_release_types(&[(format!("mb:{r}"), primary, secondary)], at)
+        ud.file().write_blocking(|ud_tx| ud.set_release_types(ud_tx, &[(format!("mb:{r}"), primary, secondary)], at))
     })
     .await?
 }
@@ -213,7 +208,7 @@ async fn release_group(release: &str, by: cratarr_outside::app::outside::By) -> 
     let Some(v) = ask(&format!("https://musicbrainz.org/ws/2/release/{release}?inc=release-groups&fmt=json"), by).await? else { return Ok(None) };
     let g = &v["release-group"];
     let words = g["primary-type"].as_str().into_iter().chain(g["secondary-types"].as_array().into_iter().flatten().filter_map(|t| t.as_str()));
-    let (primary, secondary) = cratarr_store::serve::library::release_words(words);
+    let (primary, secondary) = cratarr_discography::serve::library::release_words(words);
     Ok(Some((year_of(&v), primary, secondary)))
 }
 
@@ -226,32 +221,11 @@ pub(crate) fn year_of(release: &serde_json::Value) -> Option<u32> {
 mod tests {
     use super::*;
 
-    /// O6c: a background read under a busy MusicBrainz is asked as the gate's rule says (5 refusals, each hold waited out) and is
-    /// told the pause at the 5th, with no wait of this reader's own after it: its once-more is a page's and a person's (the owner's
-    /// sync 2026-10-25), not the background's.
+    /// O6c: a background read under a busy MusicBrainz waits only the gate's refusals (`busy_reads`).
     #[tokio::test(start_paused = true)]
-    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn a_background_read_waits_only_the_gates_refusals() {
-        use cratarr_store::app::switches::{BACKGROUND, MUSICBRAINZ, TEST_STATE, set_for_tests};
-        let _one = TEST_STATE.write().await;
-        let (reading, on) = (set_for_tests(BACKGROUND, true), set_for_tests(MUSICBRAINZ, true));
-        let last = std::sync::Arc::new(std::sync::Mutex::new(None::<tokio::time::Instant>));
-        let seen = last.clone();
-        let stand = cratarr_store::app::reach::stand_ins::StandIns::set(std::sync::Arc::new(move |_: &cratarr_store::app::reach::stand_ins::Asked| {
-            *seen.lock().unwrap() = Some(tokio::time::Instant::now());
-            Some((503, String::new()))
-        }))
-        .await;
-        cratarr_outside::app::outside::Outside::for_tests().turn(cratarr_outside::app::outside::Source::MusicBrainz).lift(None);
-        let read = ask("https://musicbrainz.org/ws/2/release/0f0e0d0c-0b0a-4909-8807-060504030201?inc=release-groups&fmt=json", cratarr_outside::app::outside::By::background_for_tests()).await;
-        let done = tokio::time::Instant::now();
-        cratarr_outside::app::outside::Outside::for_tests().turn(cratarr_outside::app::outside::Source::MusicBrainz).lift(None);
-        set_for_tests(BACKGROUND, reading);
-        set_for_tests(MUSICBRAINZ, on);
-        assert!(read.is_err_and(|e| e.is::<cratarr_outside::app::turn::Paused>()), "told the pause");
-        assert_eq!(stand.count(cratarr_outside::app::outside::Source::MusicBrainz.name()), 5, "the gate's five refusals, no more");
-        let last = last.lock().unwrap().expect("asked");
-        assert!(done - last < BUSY, "no wait of its own after the gate's last refusal: {:?}", done - last);
+        let read = ask("https://musicbrainz.org/ws/2/release/0f0e0d0c-0b0a-4909-8807-060504030201?inc=release-groups&fmt=json", cratarr_outside::app::outside::By::background_for_tests());
+        crate::app::busy_reads::waits_only_the_gates_refusals(false, BUSY, read).await;
     }
 
     #[test]

@@ -1,21 +1,14 @@
-// A request's posts (0.19.9): Accept where it arrived short (K7), and Ask Lidarr again; the real lib/api, Cratarr stood in.
+// A request's posts (0.19.9): Accept where it arrived short (K7), and Ask Lidarr again; the real lib/requests/calls, Cratarr stood in.
 // Only here does lib/api load (tests/harness/pageGlobals: its ApiError declares its fields in its constructor, which Node's
 // stripping refuses). Each test puts fetch back, whatever happens.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
 import '../harness/fakeIdb.ts';
+import '../harness/pageWindow.ts';
+import '../harness/mediaSource.ts';
 
-const g = globalThis as Record<string, unknown>;
-g.window = globalThis;
-const every = setInterval;
-g.setInterval = (...args: Parameters<typeof setInterval>) => every(...args).unref();
-g.matchMedia = () => ({ matches: false, addEventListener() {} });
-g.screen = { width: 1000, height: 800 };
-g.MediaSource = { isTypeSupported: () => true };
-Object.defineProperty(globalThis, 'navigator', { value: { onLine: true, serviceWorker: { addEventListener() {} } }, configurable: true });
-
-const api = await import('../../src/lib/api.ts');
+const api = await import('../../src/lib/requests/calls.ts');
 
 /** `go` with Cratarr answering `body` to every ask, what it was asked kept; fetch put back after, always. */
 async function standIn(body: unknown, go: () => Promise<void>) {

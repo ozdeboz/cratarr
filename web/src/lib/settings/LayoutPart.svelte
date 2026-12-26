@@ -2,12 +2,12 @@
   // Layout (the owner, 2026-10-25: Display's concerns apart): where things sit below 1024 px, where the bar of pages
   // runs along an edge: the bar's edge and when it slides away, the sticky action bar, the mini-player's edge and its Previous
   // and Next buttons, and where each of the two kinds of controls floats (App reads them all).
-  import ChoiceRow from './ChoiceRow.svelte';
-  import { glass } from '../glass.svelte';
-  import { prefs } from '../prefs.svelte';
-  import Group from './Group.svelte';
-  import Item from './Item.svelte';
-  import { offerReset, pref } from './reset.svelte';
+  import ChoiceRow from '../ui/ChoiceRow.svelte';
+  import { glass } from '../ui/glass.svelte';
+  import { prefs } from '../core/prefs.svelte';
+  import Group from '../ui/Group.svelte';
+  import Item from '../ui/Item.svelte';
+  import { offerReset, pref } from '../core/reset.svelte';
 
   const EDGES: { value: 'top' | 'bottom'; label: string }[] = [
     { value: 'top', label: 'Top' },

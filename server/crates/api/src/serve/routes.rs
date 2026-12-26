@@ -17,11 +17,18 @@ use axum::routing::get;
 use serde_json::{Value, json};
 
 use cratarr_served::serve::Serve;
-use cratarr_store::{serve::api, serve::api::Album, serve::api::Artist, serve::api::Song};
-use cratarr_store::serve::read::AlbumOrder;
-use cratarr_served::serve::users::User;
-use cratarr_library::change_log::{ChangeKind, Op, item_id};
+use super::parts::Parts;
+use cratarr_index::{serve::api, serve::api::Album, serve::api::Artist, serve::api::Song};
+use cratarr_index::serve::read::AlbumOrder;
+use cratarr_accounts::serve::users::User;
+use cratarr_index::change_log::{ChangeKind, Op, item_id};
 use cratarr_store::{userdata::Annotation, userdata::Kind};
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_index::index_data::IndexData;
+use cratarr_playing::app::playing_data::PlayingData;
 
 /// A request's parameters; a name may repeat (`id=1&id=2`).
 pub struct Params(Vec<(String, String)>);
@@ -92,7 +99,8 @@ pub(super) fn not_found(what: &str) -> Failed {
     Failed(70, format!("{what} not found"))
 }
 
-pub fn router(serve: Arc<Serve>) -> Router {
+pub fn router(parts: Parts) -> Router {
+    let serve = parts.serve.clone();
     Router::new()
         .route("/rest/{method}", get(rest).post(rest))
         .route("/api/subsonic/password", axum::routing::post(change_password))
@@ -100,18 +108,18 @@ pub fn router(serve: Arc<Serve>) -> Router {
         // listening into an account.
         .merge(
             Router::new()
-                .route("/api/subsonic/accounts", get(accounts).post(create_account))
                 .route("/api/subsonic/import", get(super::import::status).post(super::import::start).delete(super::import::undo))
                 .route("/api/subsonic/import/sources", get(super::import::sources))
-                .layer(axum::middleware::from_fn_with_state(Some(serve.clone()), cratarr_served::serve::access::admin)),
+                .route("/api/subsonic/accounts", get(accounts).post(create_account))
+                .layer(axum::middleware::from_fn_with_state(Some(serve.accounts.clone()), crate::serve::access::admin)),
         )
-        .with_state(serve.clone())
-        .merge(super::auth_check::router(serve.clone()))
-        .merge(cratarr_served::serve::signin::router(serve.clone()))
-        .merge(cratarr_served::serve::access::router(serve.clone()))
-        .merge(super::accounts::router(serve.clone()))
-        .merge(cratarr_served::serve::ldap::router(serve.clone()))
-        .merge(super::library_api::router(serve))
+        .with_state(parts.clone())
+        .merge(super::auth_check::router(serve.accounts.clone()))
+        .merge(super::signin::router(serve.accounts.clone()))
+        .merge(super::access::router(serve.accounts.clone()))
+        .merge(super::accounts::router(parts.clone()))
+        .merge(super::ldap::router(serve.accounts.clone()))
+        .merge(super::library_api::router(parts))
 }
 
 /// The Subsonic accounts (decision 0030): their names, administrators first; passwords are never sent back.
@@ -123,7 +131,7 @@ pub struct SubsonicAccounts {
 
 /// The Settings page's Subsonic section: the accounts, and creating the first one (decision 0030).
 async fn accounts(State(serve): State<Arc<Serve>>) -> Response {
-    axum::Json(SubsonicAccounts { accounts: serve.users.names() }).into_response()
+    axum::Json(SubsonicAccounts { accounts: serve.accounts.users.names() }).into_response()
 }
 
 #[derive(serde::Deserialize)]
@@ -133,8 +141,8 @@ struct NewAccount {
 }
 
 async fn create_account(State(serve): State<Arc<Serve>>, axum::Json(a): axum::Json<NewAccount>) -> Response {
-    match serve.users.create_first(&a.username, &a.password) {
-        Ok(()) => axum::Json(SubsonicAccounts { accounts: serve.users.names() }).into_response(),
+    match serve.accounts.users.create_first(&a.username, &a.password) {
+        Ok(()) => axum::Json(SubsonicAccounts { accounts: serve.accounts.users.names() }).into_response(),
         Err(why) => refused(StatusCode::CONFLICT, why),
     }
 }
@@ -147,63 +155,64 @@ struct NewPassword {
 }
 
 /// One's own account's (an administrator's: any, knowing its password). With a sign-in, as `/api/me/password`.
-async fn change_password(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, headers: HeaderMap, axum::Json(p): axum::Json<NewPassword>) -> Response {
+async fn change_password(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, headers: HeaderMap, axum::Json(p): axum::Json<NewPassword>) -> Response {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
-    if !cratarr_served::serve::access::signed_in(&serve, acting) {
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
+    if !cratarr_accounts::serve::access::signed_in(&serve.accounts, acting) {
         return refused(StatusCode::FORBIDDEN, "This takes a sign-in, not a key.");
     }
-    if !cratarr_served::serve::access::administering(Some(&*serve), acting) && serve.account_for(acting).as_ref().map(AccountId::as_str) != Some(p.username.as_str()) {
+    if !cratarr_accounts::serve::access::administering(Some(&*serve.accounts), acting) && acting.account().map(AccountId::as_str) != Some(p.username.as_str()) {
         return refused(StatusCode::FORBIDDEN, "Only your own account's.");
     }
-    match serve.users.change_password(&p.username, &p.current, &p.password) {
+    match serve.accounts.users.change_password(&p.username, &p.current, &p.password) {
         Ok(()) => {
             // The account's other signed-in devices sign in again with the new password (decision 0039).
-            let keep = cratarr_served::serve::signin::session_of(&serve, &headers).map(|s| s.id);
-            if let Err(e) = serve.sessions.blocking({ let username = p.username.to_owned(); let keep = keep.clone(); move |ses| ses.revoke_user(&username, keep.as_deref()) }).await {
+            let keep = cratarr_accounts::serve::signin::session_of(&serve.accounts, &headers).map(|s| s.id);
+            if let Err(e) = serve.accounts.sessions.blocking({ let username = p.username.to_owned(); let keep = keep.clone(); move |ses| ses.revoke_user(&username, keep.as_deref()) }).await {
                 tracing::warn!("sessions: {}'s not ended after the new password: {e:#}", p.username);
             }
-            axum::Json(SubsonicAccounts { accounts: serve.users.names() }).into_response()
+            axum::Json(SubsonicAccounts { accounts: serve.accounts.users.names() }).into_response()
         }
         Err(why) => refused(StatusCode::BAD_REQUEST, why),
     }
 }
 
 async fn rest(
-    State(serve): State<Arc<Serve>>,
+    State(parts): State<Parts>,
     Path(method): Path<String>,
     RawQuery(query): RawQuery,
     headers: HeaderMap,
     peer: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     body: Bytes,
 ) -> Response {
+    let serve = &parts.serve;
     let params = Params::parse(query.as_deref(), if is_form(&headers) { &body } else { &[] });
     let method = method.strip_suffix(".view").unwrap_or(&method).to_string();
     // Repeated wrong passwords hold the account and the client back a while (decision 0051), as the sign-in page does.
-    let client = cratarr_served::serve::signin::client(&headers, peer.map(|p| p.0.0));
+    let client = cratarr_accounts::serve::signin::client(&headers, peer.map(|p| p.0.0));
     let keys = [format!("client {client}"), format!("account {}", params.get("u").unwrap_or("").to_lowercase())];
-    if let Some(wait) = serve.throttle.wait(&keys, cratarr_served::serve::now()) {
+    if let Some(wait) = serve.accounts.throttle.wait(&keys, cratarr_core::serve::now()) {
         let message = format!("Too many tries. Try again in {} min.", (wait + 59) / 60);
         return json_response(api::error(40, &message));
     }
-    let user = match serve.users.check(params.get("u"), params.get("t"), params.get("s"), params.get("p")) {
+    let user = match serve.accounts.users.check(params.get("u"), params.get("t"), params.get("s"), params.get("p")) {
         Ok(u) => {
-            serve.throttle.succeeded(&keys);
+            serve.accounts.throttle.succeeded(&keys);
             u
         }
         Err(refused) => {
             // A Subsonic app with a wrong or missing login (decision 0045): the app's own name (`c`), never what it sent.
             let (user, app) = (params.get("u").unwrap_or(""), params.get("c").unwrap_or(""));
-            if refused == cratarr_served::serve::users::Refused::Wrong {
-                serve.throttle.failed(&keys, cratarr_served::serve::now());
+            if refused == cratarr_accounts::serve::users::Refused::Wrong {
+                serve.accounts.throttle.failed(&keys, cratarr_core::serve::now());
             }
             tracing::warn!(target: "subsonic", client, path = %format!("/rest/{method}"), user, app, code = refused.code(), reason = refused.message(), "login refused");
             return json_response(api::error(refused.code(), refused.message()));
         }
     };
     // As its account (decision 0051): its own players, favourites and plays. An app controls; it administers nothing.
-    let acting = cratarr_core::serve::who::Acting::of(&cratarr_core::serve::who::Who { user: user.name.clone(), admin: user.admin, scope: cratarr_core::serve::who::Scope::Control, home: cratarr_core::serve::proxy::at_home(&client) });
-    match handle(&serve, &user, &method, &params, &headers, &acting).await {
+    let acting = cratarr_domain::serve::who::Acting::of(&cratarr_domain::serve::who::Who { user: user.name.clone(), admin: user.admin, scope: cratarr_domain::serve::who::Scope::Control, home: cratarr_core::serve::proxy::at_home(&client) });
+    match handle(&parts, &user, &method, &params, &headers, &acting).await {
         Ok(Answer::Json(body)) => json_response(api::ok(body)),
         Ok(Answer::Raw(r)) => r,
         Err(Failed(501, m)) => (StatusCode::NOT_IMPLEMENTED, axum::Json(api::error(0, &m))).into_response(),
@@ -239,7 +248,8 @@ fn folder_name(folder: &std::path::Path, own: Option<&std::path::Path>, user: &s
     }
 }
 
-pub async fn handle(serve: &Arc<Serve>, user: &User, method: &str, p: &Params, headers: &HeaderMap, acting: &cratarr_core::serve::who::Acting) -> Result<Answer, Failed> {
+pub async fn handle(parts: &Parts, user: &User, method: &str, p: &Params, headers: &HeaderMap, acting: &cratarr_domain::serve::who::Acting) -> Result<Answer, Failed> {
+    let serve = &parts.serve;
     let s = serve.clone();
     let me = user.name.clone();
     match method {
@@ -262,7 +272,7 @@ pub async fn handle(serve: &Arc<Serve>, user: &User, method: &str, p: &Params, h
         }
         "getMusicFolders" => {
             // Every library: the Library page's filter is that page's (the owner, 2026-11-07), and an app has its own.
-            let own = serve.own_music();
+            let own = serve.data_dir.as_deref().and_then(cratarr_store::settings::own_music);
             let folders: Vec<Value> = serve
                 .catalogue()
                 .folders()
@@ -275,7 +285,7 @@ pub async fn handle(serve: &Arc<Serve>, user: &User, method: &str, p: &Params, h
         "startScan" => start_scan(serve, user),
         "getArtists" | "getIndexes" => {
             // getIndexes: nothing new since the client's copy (Navidrome's `ifModifiedSince`, `server/subsonic/browsing.go`).
-            let built = serve.built_at();
+            let built = serve.library.built_at();
             if method == "getIndexes" && p.number("ifModifiedSince").is_some_and(|since| since >= built * 1000) {
                 return Ok(Answer::Json(json!({ "indexes": { "lastModified": built * 1000, "ignoredArticles": "The A An" } })));
             }
@@ -296,8 +306,8 @@ pub async fn handle(serve: &Arc<Serve>, user: &User, method: &str, p: &Params, h
         "getArtist" => {
             let id = p.get("id").ok_or_else(|| missing("id"))?.to_string();
             // ENT.4, ENT.10: an artist joined into another answers as that one, as a merged record does (RV3).
-            let id = match cratarr_library::ids::artist_number(&id) {
-                Some(a) => serve.catalogue().blocking(move |cat| cat.merged_artists()).await?.get(&a).map_or(id, |into| cratarr_library::ids::artist(*into)),
+            let id = match cratarr_domain::ids::served::artist_number(&id) {
+                Some(a) => serve.catalogue().blocking(move |cat| cat.merged_artists()).await?.get(&a).map_or(id, |into| cratarr_domain::ids::served::artist(*into)),
                 None => id,
             };
             let mut artist = blocking(move || s.library.artist(&id)).await?.ok_or_else(|| not_found("Artist"))?;
@@ -321,7 +331,7 @@ pub async fn handle(serve: &Arc<Serve>, user: &User, method: &str, p: &Params, h
             // An unknown artist answers so before the radio's scorer runs.
             let (lib, wanted) = (s.library.clone(), id.clone());
             let artist = blocking(move || lib.artist(&wanted)).await?.ok_or_else(|| not_found("Artist"))?;
-            let similar = cratarr_playing::app::radio::similar_artists(serve, &id, count, acting).await.unwrap_or_else(|e| {
+            let similar = cratarr_playing::app::radio::similar_artists(&serve.library, &serve.catalogue, &serve.userdata, parts.crates.as_deref(), &id, count, acting).await.unwrap_or_else(|e| {
                 tracing::warn!(target: "subsonic", id = %id, reason = %e, "similar artists failed");
                 Vec::new()
             });
@@ -360,7 +370,7 @@ pub async fn handle(serve: &Arc<Serve>, user: &User, method: &str, p: &Params, h
         "getSimilarSongs" | "getSimilarSongs2" => {
             let id = p.get("id").ok_or_else(|| missing("id"))?.to_string();
             let count = p.size("count", 50, 50);
-            let ids = cratarr_playing::app::radio::similar_songs(serve, &id, count, acting).await.unwrap_or_else(|e| {
+            let ids = cratarr_playing::app::radio::similar_songs(&serve.library, &serve.catalogue, &serve.userdata, parts.crates.as_deref(), &id, count, acting).await.unwrap_or_else(|e| {
                 tracing::warn!(target: "subsonic", id = %id, reason = %e, "similar songs failed");
                 Vec::new()
             });
@@ -431,7 +441,7 @@ pub async fn handle(serve: &Arc<Serve>, user: &User, method: &str, p: &Params, h
             let years = (p.number("fromYear").map(|y| y.max(0) as u32), p.number("toYear").map(|y| y.max(0) as u32));
             let folder = folder_of(p);
             // Never what the listener excluded from automatic picks (Cratarr's decision 0024, amended 2026-10-19).
-            let excluded = match cratarr_crates::app::crates::CrateService::held_by(serve) {
+            let excluded = match &parts.crates {
                 Some(pl) => pl.excluded_songs_of(Some(me.as_str())).await.unwrap_or_default(),
                 None => Default::default(),
             };
@@ -502,21 +512,27 @@ pub async fn handle(serve: &Arc<Serve>, user: &User, method: &str, p: &Params, h
                 }
             }
             // An app's saved list can hold an old id: left on it, a heart sits where no list shows it.
-            let song_ids = blocking(move || Ok(song_ids.iter().map(|id| s.song_now(id)).collect::<Vec<_>>())).await?;
+            let song_ids = blocking(move || Ok(song_ids.iter().map(|id| s.catalogue().song_now(id)).collect::<Vec<_>>())).await?;
             // An artist joined into another: its star lands on that one (MATCH.8, MATCH.9).
             let merged = serve.catalogue().blocking(move |cat| cat.merged_artists()).await?;
-            let artist_ids: Vec<String> = artist_ids.into_iter().map(|id| cratarr_library::ids::artist_number(&id).and_then(|a| merged.get(&a)).map_or(id, |into| cratarr_library::ids::artist(*into))).collect();
-            serve.userdata.blocking({ let me = me.to_owned(); let song_ids = song_ids.to_owned(); let on = on.to_owned(); move |ud| ud.set_starred(&AccountId::from_raw(me) /* I2: api next */, Kind::Song, &song_ids, on) }).await?;
-            serve.userdata.blocking({ let me = me.to_owned(); let album_ids = album_ids.to_owned(); let on = on.to_owned(); move |ud| ud.set_starred(&AccountId::from_raw(me) /* I2: api next */, Kind::Album, &album_ids, on) }).await?;
-            serve.userdata.blocking({ let me = me.to_owned(); let artist_ids = artist_ids.to_owned(); let on = on.to_owned(); move |ud| ud.set_starred(&AccountId::from_raw(me) /* I2: api next */, Kind::Artist, &artist_ids, on) }).await?;
-            // Changes made now (decision 0087): an older one an app's outbox sends later does not undo them. An artist's by its id
-            // (UPG.5), as every heart of it is stamped.
-            let marked = song_ids.iter().map(|id| ("track", id.clone()))
-                .chain(album_ids.iter().map(|id| ("album", id.clone())))
-                .chain(artist_ids.iter().map(|id| ("artist", id.clone())));
-            for (what, id) in marked.collect::<Vec<_>>() {
-                mark_now(serve, &me, ChangeKind::Favourite, &item_id(what, CRATARR, &id), Op::of(on));
-            }
+            let artist_ids: Vec<String> = artist_ids.into_iter().map(|id| cratarr_domain::ids::served::artist_number(&id).and_then(|a| merged.get(&a)).map_or(id, |into| cratarr_domain::ids::served::artist(*into))).collect();
+            // SE1: the stars and their made-now marks in one write, so none stands without the others. Made now (decision 0087):
+            // an older one an app's outbox sends later does not undo them. An artist's by its id (UPG.5), as every heart of it is
+            // stamped.
+            let marked: Vec<String> = song_ids.iter().map(|id| item_id("track", CRATARR, id))
+                .chain(album_ids.iter().map(|id| item_id("album", CRATARR, id)))
+                .chain(artist_ids.iter().map(|id| item_id("artist", CRATARR, id)))
+                .collect();
+            let (account, now) = (AccountId::from_raw(me.clone()) /* I2: api next */, now_ms());
+            let kept = serve.userdata.blocking(move |ud| {
+                ud.file().write_blocking(|ud_tx| {
+                    ud.set_starred(ud_tx, &account, Kind::Song, &song_ids, on)?;
+                    ud.set_starred(ud_tx, &account, Kind::Album, &album_ids, on)?;
+                    ud.set_starred(ud_tx, &account, Kind::Artist, &artist_ids, on)?;
+                    marked.iter().try_for_each(|item| ud.mark_changed(ud_tx, &account, ChangeKind::Favourite, item, Op::of(on), now))
+                })
+            });
+            kept.await?;
             Ok(Answer::Json(json!({})))
         }
         "setRating" => {
@@ -527,29 +543,34 @@ pub async fn handle(serve: &Arc<Serve>, user: &User, method: &str, p: &Params, h
                 Some(cratarr_rules::ids::ARTIST) => Kind::Artist,
                 _ => Kind::Song,
             };
-            let id = if kind == Kind::Song { blocking(move || Ok(s.song_now(&id))).await? } else { id };
-            serve.userdata.blocking({ let me = me.to_owned(); let kind = kind.to_owned(); let id = id.to_owned(); let rating = rating.to_owned(); move |ud| ud.set_rating(&AccountId::from_raw(me) /* I2: api next */, kind, &id, rating) }).await?;
-            let named = match kind {
-                Kind::Album => Some(("album", id)),
-                // By its id (UPG.5), as its hearts are.
-                Kind::Artist => Some(("artist", id)),
-                _ => Some(("track", id)),
+            let id = if kind == Kind::Song { blocking(move || Ok(s.catalogue().song_now(&id))).await? } else { id };
+            // SE1: the rating and its made-now mark (decision 0087) in one write, so neither stands without the other. An
+            // artist's by its id (UPG.5), as its hearts are.
+            let what = match kind {
+                Kind::Album => "album",
+                Kind::Artist => "artist",
+                _ => "track",
             };
-            if let Some((what, id)) = named {
-                mark_now(serve, &me, ChangeKind::Rating, &item_id(what, CRATARR, &id), Op::of(rating > 0));
-            }
+            let (item, account, now) = (item_id(what, CRATARR, &id), AccountId::from_raw(me.clone()) /* I2: api next */, now_ms());
+            let kept = serve.userdata.blocking(move |ud| {
+                ud.file().write_blocking(|ud_tx| {
+                    ud.set_rating(ud_tx, &account, kind, &id, rating)?;
+                    ud.mark_changed(ud_tx, &account, ChangeKind::Rating, &item, Op::of(rating > 0), now)
+                })
+            });
+            kept.await?;
             Ok(Answer::Json(json!({})))
         }
         "scrobble" => {
             // A submission counts a play; `submission=false` says what plays now (`getNowPlaying`).
             if p.get("submission").is_some_and(|v| v == "false") {
-                super::queues::now_playing_from_scrobble(serve, user, p).await?;
+                super::queues::now_playing_from_scrobble(parts, user, p).await?;
             } else {
                 let times = p.all("time");
                 for (i, id) in p.all("id").into_iter().enumerate() {
                     let at = times.get(i).and_then(|t| t.parse::<i64>().ok()).map_or_else(now, |ms| ms / 1000);
                     // One way in for listening (decision 0068).
-                    cratarr_base::app::listening_base::heard(serve, &me, &id, &cratarr_store::userdata::Heard::counted(at)).await?;
+                    cratarr_listening::app::listening_base::heard(&serve.library, &serve.catalogue, &serve.userdata, &me, &id, &cratarr_store::userdata::Heard::counted(at)).await?;
                 }
             }
             Ok(Answer::Json(json!({})))
@@ -560,7 +581,7 @@ pub async fn handle(serve: &Arc<Serve>, user: &User, method: &str, p: &Params, h
             let lib = serve.library.clone();
             let song = id.clone();
             let (pid, _, _) = blocking(move || lib.play_targets(&song)).await?.ok_or_else(|| not_found("Song"))?;
-            serve.userdata.blocking({ let me = me.to_owned(); let id = id.to_owned(); let pid = pid.to_owned(); let position = position.to_owned(); let comment = p.get("comment").unwrap_or_default().to_owned(); let by = p.get("c").map(str::to_owned); move |ud| ud.set_bookmark(&AccountId::from_raw(me.clone()) /* I2: api next */, &id, Some(&pid), position, &comment, by.as_deref().map(AccountId::from_raw).as_ref() /* I2: api next */) }).await?;
+            serve.userdata.blocking({ let me = me.to_owned(); let id = id.to_owned(); let pid = pid.to_owned(); let position = position.to_owned(); let comment = p.get("comment").unwrap_or_default().to_owned(); let by = p.get("c").map(str::to_owned); move |ud| ud.file().write_blocking(|ud_tx| ud.set_bookmark(ud_tx, &AccountId::from_raw(me.clone()) /* I2: api next */, &id, Some(&pid), position, &comment, by.as_deref().map(AccountId::from_raw).as_ref() /* I2: api next */)) }).await?;
             Ok(Answer::Json(json!({})))
         }
         "getBookmarks" => {
@@ -573,40 +594,40 @@ pub async fn handle(serve: &Arc<Serve>, user: &User, method: &str, p: &Params, h
                 .iter()
                 .filter_map(|b| {
                     let song = songs.iter().find(|x| x.id == b.item)?;
-                    Some(json!({ "position": b.position_ms, "username": me, "comment": b.comment, "created": api::iso(b.created),
-                        "changed": api::iso(b.changed), "entry": song }))
+                    Some(json!({ "position": b.position_ms, "username": me, "comment": b.comment, "created": cratarr_domain::timestamp::iso(b.created),
+                        "changed": cratarr_domain::timestamp::iso(b.changed), "entry": song }))
                 })
                 .collect();
             Ok(Answer::Json(json!({ "bookmarks": { "bookmark": out } })))
         }
         "deleteBookmark" => {
             let id = p.get("id").ok_or_else(|| missing("id"))?;
-            serve.userdata.blocking({ let me = me.to_owned(); let id = id.to_owned(); move |ud| ud.delete_bookmark(&AccountId::from_raw(me.clone()) /* I2: api next */, &id) }).await?;
+            serve.userdata.blocking({ let me = me.to_owned(); let id = id.to_owned(); move |ud| ud.file().write_blocking(|ud_tx| ud.delete_bookmark(ud_tx, &AccountId::from_raw(me.clone()) /* I2: api next */, &id)) }).await?;
             Ok(Answer::Json(json!({})))
         }
-        "getPlayQueue" => super::queues::get(serve, user, false, acting).await,
-        "getPlayQueueByIndex" => super::queues::get(serve, user, true, acting).await,
+        "getPlayQueue" => super::queues::get(parts, user, false, acting).await,
+        "getPlayQueueByIndex" => super::queues::get(parts, user, true, acting).await,
         "savePlayQueue" => super::queues::save(serve, user, p, false),
         "savePlayQueueByIndex" => super::queues::save(serve, user, p, true),
-        "getNowPlaying" => super::queues::now_playing(serve, user, acting).await,
-        "reportPlayback" => super::queues::report_playback(serve, user, p).await,
+        "getNowPlaying" => super::queues::now_playing(parts, user, acting).await,
+        "reportPlayback" => super::queues::report_playback(parts, user, p).await,
         "download" if !user.permissions.offline => Err(not_permitted("keep tracks offline")),
         "createPlaylist" | "updatePlaylist" | "deletePlaylist" if !user.permissions.playlists => Err(not_permitted("change playlists")),
         "stream" | "download" => {
             let id = p.get("id").ok_or_else(|| missing("id"))?.to_string();
-            let path = serve.song_path(&id, Some(&user.name)).await?.ok_or_else(|| not_found("Song"))?;
-            Ok(Answer::Raw(cratarr_served::serve::files::serve_file(&path, headers, method == "download").await))
+            let path = cratarr_discography::serve::listener::song_path(&serve.library, serve.catalogue(), &id, parts.listener(Some(&user.name))).await?.ok_or_else(|| not_found("Song"))?;
+            Ok(Answer::Raw(cratarr_playing::files::serve_file(&path, headers, method == "download").await))
         }
         "getCoverArt" => {
             let id = p.get("id").ok_or_else(|| missing("id"))?.to_string();
             let size = p.number("size").filter(|n| *n > 0).map(|n| n as u32);
-            Ok(Answer::Raw(serve.cover(&id, size, headers).await?))
+            Ok(Answer::Raw(cratarr_app::serve::cover::answered(&serve.library, serve.catalogue(), &id, size, headers).await?))
         }
-        "getPlaylists" => playlists_listed(serve, acting).await,
+        "getPlaylists" => playlists_listed(parts, acting).await,
         "getPlaylist" => {
-            let service = playlist_service(serve)?;
+            let service = playlist_service(parts)?;
             let (name, lines) = playlist_named(&service, p.get("id"), acting).await?;
-            let lines = serve.held.shown(&held_key(&service, &name, acting)?, lines);
+            let lines = service.held.shown(&held_key(&service, &name, acting)?, lines);
             let mut songs = shown_songs(serve, &lines).await?;
             annotate_songs(serve, &me, &mut songs)?;
             let mut body = playlist_json(&service, &name, &songs, acting)?;
@@ -616,18 +637,18 @@ pub async fn handle(serve: &Arc<Serve>, user: &User, method: &str, p: &Params, h
             Ok(Answer::Json(json!({ "playlist": body })))
         }
         "createPlaylist" => {
-            let service = playlist_service(serve)?;
+            let service = playlist_service(parts)?;
             let add = lines_of_songs(serve, &p.all("songId")).await?;
             let name = match p.get("playlistId") {
                 // With an id: the playlist's songs become these (lines of missing files stay).
                 Some(id) => {
                     let (name, lines) = playlist_named(&service, Some(id), acting).await?;
                     // Its songs replaced: an emptying held for it comes to the same.
-                    serve.held.take(&held_key(&service, &name, acting)?);
+                    service.held.take(&held_key(&service, &name, acting)?);
                     // Shown as they play now, edited as kept: line for line, so a position names the same song.
                     let shown = shown_flags(serve, &lines.now).await?;
                     let all: Vec<usize> = (0..shown.iter().filter(|s| **s).count()).collect();
-                    let new = cratarr_served::serve::playlists::edited(&lines.kept, &shown, &all, &add);
+                    let new = cratarr_playlists::serve::playlists::edited(&lines.kept, &shown, &all, &add);
                     if new != lines.kept {
                         service.set_entries(&name, &lines.kept, &new, acting).await.map_err(toggle_failed)?;
                     }
@@ -636,7 +657,7 @@ pub async fn handle(serve: &Arc<Serve>, user: &User, method: &str, p: &Params, h
                 None => {
                     let wanted = p.get("name").filter(|n| !n.trim().is_empty()).ok_or_else(|| missing("name"))?;
                     let taken = service.own_names(acting).await.map_err(toggle_failed)?;
-                    let name = cratarr_served::serve::playlists::new_name(wanted, &taken);
+                    let name = cratarr_playlists::serve::playlists::new_name(wanted, &taken);
                     service.create_with(&name, &add, acting).await.map_err(toggle_failed)?;
                     service.id_of_name(&name, acting).map_err(toggle_failed)?
                 }
@@ -649,7 +670,7 @@ pub async fn handle(serve: &Arc<Serve>, user: &User, method: &str, p: &Params, h
             Ok(Answer::Json(json!({ "playlist": body })))
         }
         "updatePlaylist" => {
-            let service = playlist_service(serve)?;
+            let service = playlist_service(parts)?;
             let (name, _) = playlist_named(&service, p.get("playlistId"), acting).await?;
             let key = held_key(&service, &name, acting)?;
             let remove: Vec<usize> = p.all("songIndexToRemove").iter().filter_map(|i| i.trim().parse().ok()).collect();
@@ -661,20 +682,20 @@ pub async fn handle(serve: &Arc<Serve>, user: &User, method: &str, p: &Params, h
                 let lines = service.lines(&name, acting).await.map_err(toggle_failed)?;
                 let shown = shown_flags(serve, &lines.now).await?;
                 let lines = lines.kept;
-                let emptied = serve.held.take(&key).filter(|e| e.before == lines).map(|e| e.after);
-                match cratarr_served::serve::playlists::update_step(&lines, &shown, emptied, &remove, &add) {
-                    cratarr_served::serve::playlists::Step::Hold(new) if renamed.is_none() => hold_emptying(serve, &service, &name, lines, new, acting),
-                    cratarr_served::serve::playlists::Step::Hold(new) | cratarr_served::serve::playlists::Step::Write(new) => {
+                let emptied = service.held.take(&key).filter(|e| e.before == lines).map(|e| e.after);
+                match cratarr_playlists::serve::playlists::update_step(&lines, &shown, emptied, &remove, &add) {
+                    cratarr_playlists::serve::playlists::Step::Hold(new) if renamed.is_none() => hold_emptying(&service, &name, lines, new, acting),
+                    cratarr_playlists::serve::playlists::Step::Hold(new) | cratarr_playlists::serve::playlists::Step::Write(new) => {
                         service.set_entries(&name, &lines, &new, acting).await.map_err(toggle_failed)?;
                     }
-                    cratarr_served::serve::playlists::Step::Unchanged => {}
+                    cratarr_playlists::serve::playlists::Step::Unchanged => {}
                 }
             } else if renamed.is_some() {
-                write_held(&service, &name, serve.held.take(&key), acting).await;
+                write_held(&service, &name, service.held.take(&key), acting).await;
             }
             if let Some(wanted) = renamed {
                 let taken: Vec<String> = service.own_names(acting).await.map_err(toggle_failed)?.into_iter().filter(|n| *n != current).collect();
-                let new_name = cratarr_served::serve::playlists::new_name(wanted, &taken);
+                let new_name = cratarr_playlists::serve::playlists::new_name(wanted, &taken);
                 if new_name != current {
                     service.rename(&name, &new_name, acting).await.map_err(toggle_failed)?;
                 }
@@ -682,9 +703,9 @@ pub async fn handle(serve: &Arc<Serve>, user: &User, method: &str, p: &Params, h
             Ok(Answer::Json(json!({})))
         }
         "deletePlaylist" => {
-            let service = playlist_service(serve)?;
+            let service = playlist_service(parts)?;
             let (name, _) = playlist_named(&service, p.get("id"), acting).await?;
-            serve.held.take(&held_key(&service, &name, acting)?);
+            service.held.take(&held_key(&service, &name, acting)?);
             service.delete(&name, acting).await.map_err(toggle_failed)?;
             Ok(Answer::Json(json!({})))
         }
@@ -693,41 +714,39 @@ pub async fn handle(serve: &Arc<Serve>, user: &User, method: &str, p: &Params, h
 }
 
 /// Cratarr's own library, as the change log names its items' source.
-const CRATARR: &str = cratarr_base::source::cratarr::KIND.id;
+const CRATARR: &str = cratarr_core::source::cratarr::KIND.id;
 
 /// A Subsonic app's change, made now (decision 0087): kept as the item's last change. Not kept costs only that.
-fn mark_now(serve: &Serve, me: &str, kind: ChangeKind, item: &str, op: Op) {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
-    if let Err(e) = serve.userdata.mark_changed(&AccountId::from_raw(me) /* I2: api next */, kind, item, op, now) {
-        tracing::warn!("subsonic: the change of {item} not kept: {e:#}");
-    }
+/// Now, in milliseconds: a change's made-now mark (decision 0087).
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
-fn playlist_service(serve: &Serve) -> Result<Arc<cratarr_playlists::app::playlists::PlaylistService>, Failed> {
-    cratarr_crates::app::crates::CrateService::held_by(serve).map(|c| c.playlists().clone()).ok_or_else(|| Failed(0, "Playlists are not ready yet".into()))
+fn playlist_service(parts: &Parts) -> Result<Arc<cratarr_playlists::app::playlists::PlaylistService>, Failed> {
+    parts.crates.as_ref().map(|c| c.playlists().clone()).ok_or_else(|| Failed(0, "Playlists are not ready yet".into()))
 }
 
 /// A playlist's key among everyone's (decision 0051: two accounts' playlists may have one name), for what is kept of
 /// it here: an emptying held, when it was seen, its old names.
-fn held_key(service: &cratarr_playlists::app::playlists::PlaylistService, id: &str, acting: &cratarr_core::serve::who::Acting) -> Result<String, Failed> {
+fn held_key(service: &cratarr_playlists::app::playlists::PlaylistService, id: &str, acting: &cratarr_domain::serve::who::Acting) -> Result<String, Failed> {
     Ok(service.reach(id, acting).map_err(toggle_failed)?.key())
 }
 
 /// Holds a playlist's emptying for the call that refills it (`playlists::Held`); written on its own when none comes,
 /// as the account that asked.
-fn hold_emptying(serve: &Arc<Serve>, service: &Arc<cratarr_playlists::app::playlists::PlaylistService>, name: &str, before: Vec<String>, after: Vec<String>, acting: &cratarr_core::serve::who::Acting) {
+fn hold_emptying(service: &Arc<cratarr_playlists::app::playlists::PlaylistService>, name: &str, before: Vec<String>, after: Vec<String>, acting: &cratarr_domain::serve::who::Acting) {
     let Ok(key) = held_key(service, name, acting) else { return };
-    let ticket = serve.held.hold(&key, before, after);
+    let ticket = service.held.hold(&key, before, after);
     // The asking account's, handed to the task (it was carried there before).
-    let (serve, service, name, acting) = (serve.clone(), service.clone(), name.to_string(), acting.clone());
+    let (service, name, acting) = (service.clone(), name.to_string(), acting.clone());
     cratarr_core::run::spawn(async move {
-        tokio::time::sleep(cratarr_served::serve::playlists::REFILL_WAIT).await;
-        write_held(&service, &name, serve.held.take_ticket(&key, ticket), &acting).await;
+        tokio::time::sleep(cratarr_playlists::serve::playlists::REFILL_WAIT).await;
+        write_held(&service, &name, service.held.take_ticket(&key, ticket), &acting).await;
     });
 }
 
 /// Writes an emptying that was held (`None`: nothing held).
-async fn write_held(service: &cratarr_playlists::app::playlists::PlaylistService, name: &str, held: Option<cratarr_served::serve::playlists::Emptied>, acting: &cratarr_core::serve::who::Acting) {
+async fn write_held(service: &cratarr_playlists::app::playlists::PlaylistService, name: &str, held: Option<cratarr_playlists::serve::playlists::Emptied>, acting: &cratarr_domain::serve::who::Acting) {
     if let Some(e) = held
         && let Err(err) = service.set_entries(name, &e.before, &e.after, acting).await
     {
@@ -738,10 +757,10 @@ async fn write_held(service: &cratarr_playlists::app::playlists::PlaylistService
 /// The playlist a client means by an id, with its lines (as kept and as they play now, `PlaylistService::lines`): by its id; one
 /// kept from before 0.16 by the name it had then, else (renamed since: clients keep a playlist's id across a rename) by where that
 /// name leads.
-async fn playlist_named(service: &cratarr_playlists::app::playlists::PlaylistService, id: Option<&str>, acting: &cratarr_core::serve::who::Acting) -> Result<(String, cratarr_store::playlists::Lines), Failed> {
+async fn playlist_named(service: &cratarr_playlists::app::playlists::PlaylistService, id: Option<&str>, acting: &cratarr_domain::serve::who::Acting) -> Result<(String, cratarr_domain::playlists::Lines), Failed> {
     let name = playlist_name(id)?;
     match service.lines(&name, acting).await {
-        Err(cratarr_store::app::error::ToggleError::UnknownPlaylist) => {
+        Err(cratarr_core::app::error::ToggleError::UnknownPlaylist) => {
             let now = service.moved(&name).ok_or_else(|| not_found("Playlist"))?;
             let lines = service.lines(&now, acting).await.map_err(toggle_failed)?;
             Ok((now, lines))
@@ -753,16 +772,17 @@ async fn playlist_named(service: &cratarr_playlists::app::playlists::PlaylistSer
 /// `getPlaylists`: the asking account's playlists and the shared ones, each with its songs as they play now (`PlaylistService::lines`,
 /// as the page shows them); one gone since the listing is not listed. Its own function so `handle` keeps to its complexity line
 /// (decision 0114).
-async fn playlists_listed(serve: &Arc<Serve>, acting: &cratarr_core::serve::who::Acting) -> Result<Answer, Failed> {
-    let service = playlist_service(serve)?;
+async fn playlists_listed(parts: &Parts, acting: &cratarr_domain::serve::who::Acting) -> Result<Answer, Failed> {
+    let serve = &parts.serve;
+    let service = playlist_service(parts)?;
     let all = service.snapshot(acting).await.map_err(toggle_failed)?;
     let mut out = Vec::with_capacity(all.len());
     for (name, _, _) in all {
         let lines = match service.lines(&name, acting).await {
-            Err(cratarr_store::app::error::ToggleError::UnknownPlaylist) => continue,
+            Err(cratarr_core::app::error::ToggleError::UnknownPlaylist) => continue,
             read => read.map_err(toggle_failed)?,
         };
-        let lines = serve.held.shown(&held_key(&service, &name, acting)?, lines);
+        let lines = service.held.shown(&held_key(&service, &name, acting)?, lines);
         let songs = shown_songs(serve, &lines).await?;
         out.push(playlist_json(&service, &name, &songs, acting)?);
     }
@@ -771,14 +791,14 @@ async fn playlists_listed(serve: &Arc<Serve>, acting: &cratarr_core::serve::who:
 
 fn playlist_name(id: Option<&str>) -> Result<String, Failed> {
     let id = id.ok_or_else(|| missing("id"))?;
-    cratarr_served::serve::playlists::name_of(id).map(str::to_string).ok_or_else(|| not_found("Playlist"))
+    cratarr_playlists::serve::playlists::name_of(id).map(str::to_string).ok_or_else(|| not_found("Playlist"))
 }
 
-fn toggle_failed(e: cratarr_store::app::error::ToggleError) -> Failed {
+fn toggle_failed(e: cratarr_core::app::error::ToggleError) -> Failed {
     match e {
-        cratarr_store::app::error::ToggleError::UnknownPlaylist => not_found("Playlist"),
+        cratarr_core::app::error::ToggleError::UnknownPlaylist => not_found("Playlist"),
         // Another's playlist (decision 0051): "not authorized for the given operation".
-        cratarr_store::app::error::ToggleError::Forbidden(m) => Failed(50, m),
+        cratarr_core::app::error::ToggleError::Forbidden(m) => Failed(50, m),
         other => Failed(0, other.to_string()),
     }
 }
@@ -787,7 +807,7 @@ fn toggle_failed(e: cratarr_store::app::error::ToggleError) -> Failed {
 async fn shown_flags(serve: &Arc<Serve>, lines: &[String]) -> Result<Vec<bool>, Failed> {
     let cat = serve.catalogue().clone();
     let lines = lines.to_vec();
-    blocking(move || Ok(lines.iter().map(|l| cratarr_served::serve::playlists::song_of_line(&cat, l).is_some()).collect())).await
+    blocking(move || Ok(lines.iter().map(|l| cratarr_playlists::serve::playlists::song_of_line(&cat, l).is_some()).collect())).await
 }
 
 /// A playlist's songs in order: its lines the library has.
@@ -795,7 +815,7 @@ async fn shown_songs(serve: &Arc<Serve>, lines: &[String]) -> Result<Vec<Song>, 
     let (cat, lib) = (serve.catalogue().clone(), serve.library.clone());
     let lines = lines.to_vec();
     blocking(move || {
-        let ids: Vec<String> = lines.iter().filter_map(|l| cratarr_served::serve::playlists::song_of_line(&cat, l)).collect();
+        let ids: Vec<String> = lines.iter().filter_map(|l| cratarr_playlists::serve::playlists::song_of_line(&cat, l)).collect();
         lib.songs_by_id(&ids)
     })
     .await
@@ -805,18 +825,18 @@ async fn shown_songs(serve: &Arc<Serve>, lines: &[String]) -> Result<Vec<Song>, 
 async fn lines_of_songs(serve: &Arc<Serve>, songs: &[String]) -> Result<Vec<String>, Failed> {
     let cat = serve.catalogue().clone();
     let songs = songs.to_vec();
-    blocking(move || Ok(songs.iter().filter_map(|s| cratarr_served::serve::playlists::line_of_song(&cat, s)).collect())).await
+    blocking(move || Ok(songs.iter().filter_map(|s| cratarr_playlists::serve::playlists::line_of_song(&cat, s)).collect())).await
 }
 
 /// A playlist as OpenSubsonic shows it (`id`: as the asking account knows it): whose it is, shared (`public`) or not,
 /// and read-only when it is another's (decision 0051).
-fn playlist_json(service: &cratarr_playlists::app::playlists::PlaylistService, id: &str, songs: &[Song], acting: &cratarr_core::serve::who::Acting) -> Result<Value, Failed> {
+fn playlist_json(service: &cratarr_playlists::app::playlists::PlaylistService, id: &str, songs: &[Song], acting: &cratarr_domain::serve::who::Acting) -> Result<Value, Failed> {
     let r = service.reach(id, acting).map_err(toggle_failed)?;
     let (created, changed) = r.store.dates(&r.name).unwrap_or_default();
     let mut v = json!({
         "id": r.key(), "name": r.name, "owner": r.owner, "public": r.shared,
         "songCount": songs.len(), "duration": songs.iter().map(|s| s.duration).sum::<u64>(),
-        "created": api::iso(created), "changed": api::iso(changed), "readonly": !r.mine,
+        "created": cratarr_domain::timestamp::iso(created), "changed": cratarr_domain::timestamp::iso(changed), "readonly": !r.mine,
     });
     if let Some(first) = songs.first() {
         v["coverArt"] = first.cover_art.clone().into();
@@ -837,9 +857,9 @@ fn album_as_directory(a: &Album) -> Value {
 
 fn apply(a: Option<&Annotation>, starred: &mut Option<String>, plays: &mut Option<u32>, played: &mut Option<String>, rating: &mut Option<u8>) {
     let Some(a) = a else { return };
-    *starred = a.starred_at.map(api::iso);
+    *starred = a.starred_at.map(cratarr_domain::timestamp::iso);
     *plays = (a.play_count > 0).then_some(a.play_count);
-    *played = a.play_date.filter(|d| *d > 0).map(api::iso);
+    *played = a.play_date.filter(|d| *d > 0).map(cratarr_domain::timestamp::iso);
     *rating = (a.rating > 0).then_some(a.rating);
 }
 
@@ -874,31 +894,16 @@ fn annotate_artists(serve: &Serve, user: &str, artists: &mut [Artist]) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cratarr_store::{catalogue::Catalogue, catalogue::FolderRules, catalogue::ServedRow};
-    use cratarr_domain::list_values::Rules;
+    use cratarr_store::catalogue::FolderRules;
     use cratarr_store::userdata::AppQueue;
-    use cratarr_store::serve::library::FolderRows;
-
-    fn row(track: i64, rel: &str, tags: &[(&str, &str)]) -> ServedRow {
-        ServedRow {
-            rel: rel.into(),
-            track: Some(track),
-            born: Some(1_700_000_000 + track),
-            format: Some("FLAC".into()),
-            kbps: Some(900),
-            duration_ms: Some(200_000),
-            size: 1000,
-            mtime: 1,
-            tags: tags.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect(),
-            analysis: None,
-            ..ServedRow::default()
-        }
-    }
+    use cratarr_discography::serve::served_library::FolderRows;
+    use cratarr_catalogue::serve::library::testing::row;
+    use cratarr_listening::app::listening_data::ListeningData;
+    use cratarr_playing::app::playing_data::PlayingData;
 
     fn server() -> (Arc<Serve>, User) {
-        let cat = Arc::new(Catalogue::open(None, vec!["/music".into()]).unwrap());
-        let serve = Serve::open(None, Rules::default(), &|_| None).unwrap();
-        serve.attach_catalogue(cat);
+        let cat = Arc::new(cratarr_catalogue::catalogue::testing::open_with_folders(None, vec!["/music".into()]).unwrap());
+        let serve = Serve::open_on(None, &|_| None, cat).unwrap();
         let t = |n: i64, title: &str| {
             row(n, &format!("Björk/Homogenic (1997)/0{n} {title}.flac"), &[
                 ("title", title),
@@ -909,15 +914,20 @@ mod tests {
                 ("genre", "Electronic"),
             ])
         };
-        serve.library.refresh(&[FolderRows { folder: FolderKey::of_row(0), root: "/music".into(), rows: vec![t(1, "Hunter"), t(2, "Jóga")] }], &FolderRules::default()).unwrap();
-        serve.users.set("me", "pw").unwrap();
-        serve.sessions.set_required(false).unwrap();
-        let me = serve.users.check(Some("me"), None, None, Some("pw")).unwrap();
+        cratarr_discography::serve::served_library::refresh(&serve.library, &[FolderRows { folder: FolderKey::of_row(0), root: "/music".into(), rows: vec![t(1, "Hunter"), t(2, "Jóga")] }], &FolderRules::default()).unwrap();
+        serve.accounts.users.set("me", "pw").unwrap();
+        serve.accounts.sessions.set_required(false).unwrap();
+        let me = serve.accounts.users.check(Some("me"), None, None, Some("pw")).unwrap();
         (serve, me)
     }
 
     async fn call(serve: &Arc<Serve>, me: &User, method: &str, query: &str) -> Value {
-        match handle(serve, me, method, &Params::parse(Some(query), &[]), &HeaderMap::new(), &cratarr_core::serve::who::Acting::Cratarr).await {
+        call_on(&Parts::without_app(serve.clone()), me, method, query).await
+    }
+
+    /// `call` on parts kept from one call to the next: what the apps report playing.
+    async fn call_on(parts: &Parts, me: &User, method: &str, query: &str) -> Value {
+        match handle(parts, me, method, &Params::parse(Some(query), &[]), &HeaderMap::new(), &cratarr_domain::serve::who::Acting::Cratarr).await {
             Ok(Answer::Json(v)) => v,
             Ok(Answer::Raw(_)) => panic!("{method} answered bytes"),
             Err(Failed(code, m)) => json!({ "error": code, "message": m }),
@@ -989,6 +999,24 @@ mod tests {
         assert!(call(&s, &me, "getStarred2", "").await["starred2"]["song"].as_array().unwrap().is_empty());
     }
 
+    /// S11: a star (an unstar the same) or a rating and its mark of when it was made (decision 0087) are one write: a failure
+    /// at the mark keeps neither and answers an error, never a star or a rating an app's older one can undo.
+    #[tokio::test]
+    async fn a_star_or_a_rating_and_its_made_now_mark_go_together() {
+        let (s, me) = server();
+        let song = call(&s, &me, "search3", "query=hunter").await["searchResult3"]["song"][0]["id"].as_str().unwrap().to_string();
+        // The marks not kept, as a full disk would: a TEMP trigger on the writer's own connection.
+        s.userdata.exec_for_tests("CREATE TEMP TRIGGER no_mark BEFORE INSERT ON change_at BEGIN SELECT RAISE(ABORT, 'refused'); END");
+        let starred = call(&s, &me, "star", &format!("id={song}")).await;
+        assert!(starred["error"].is_number(), "the mark's failure said: {starred}");
+        let stars = s.userdata.starred(&AccountId::from_raw("me"), Kind::Song).unwrap();
+        assert!(stars.is_empty(), "no star, as the answer said: {stars:?}");
+        let rated = call(&s, &me, "setRating", &format!("id={song}&rating=4")).await;
+        assert!(rated["error"].is_number(), "the mark's failure said: {rated}");
+        let used = s.userdata.used(&AccountId::from_raw("me"), Kind::Song).unwrap();
+        assert!(used.values().all(|a| a.rating == 0), "no rating, as the answer said");
+    }
+
     #[tokio::test]
     async fn each_app_gets_back_its_queue_and_the_last_saved_is_given() {
         let (s, me) = server();
@@ -1010,7 +1038,7 @@ mod tests {
         assert_eq!(call(&s, &me, "savePlayQueueByIndex", &format!("id={h}&currentIndex=1&c=Feishin")).await["error"], 10, "not a place in it");
         // Another app's save is the last: it is given, and the first app's stays its own.
         let older = AppQueue { client: "Feishin".into(), songs: vec![h.clone(), j.clone()], current: Some(1), position_ms: 9, changed: 100 };
-        s.userdata.save_app_queue(&AccountId::from_raw("me"), &older).unwrap();
+        s.userdata.file().write_blocking(|ud_tx| s.userdata.save_app_queue(ud_tx, &AccountId::from_raw("me"), &older)).unwrap();
         // One `id` with commas (Castafiore), and a gone song left out with the place moving along.
         call(&s, &me, "savePlayQueue", &format!("id=tr-999,{j}&current={j}&position=40&c=DSub")).await;
         let q = call(&s, &me, "getPlayQueueByIndex", "").await["playQueueByIndex"].clone();
@@ -1026,34 +1054,35 @@ mod tests {
     #[tokio::test]
     async fn apps_reports_show_what_plays_and_a_stop_late_enough_counts() {
         let (s, me) = server();
-        let song = call(&s, &me, "search3", "query=hunter").await["searchResult3"]["song"][0]["id"].as_str().unwrap().to_string();
+        let parts = Parts::without_app(s.clone());
+        let song = call_on(&parts, &me, "search3", "query=hunter").await["searchResult3"]["song"][0]["id"].as_str().unwrap().to_string();
         let plays = |v: &Value| v["song"]["playCount"].as_u64().unwrap_or(0);
-        assert_eq!(call(&s, &me, "getNowPlaying", "").await, json!({ "nowPlaying": { "entry": [] } }));
+        assert_eq!(call_on(&parts, &me, "getNowPlaying", "").await, json!({ "nowPlaying": { "entry": [] } }));
         let report = |state: &str, at: u64, more: &str| format!("mediaId={song}&mediaType=song&positionMs={at}&state={state}&c=Feishin{more}");
-        assert_eq!(call(&s, &me, "reportPlayback", &report("starting", 0, "")).await, json!({}));
-        call(&s, &me, "reportPlayback", &report("playing", 30_000, "&playbackRate=1.0")).await;
-        let now = call(&s, &me, "getNowPlaying", "").await["nowPlaying"]["entry"][0].clone();
+        assert_eq!(call_on(&parts, &me, "reportPlayback", &report("starting", 0, "")).await, json!({}));
+        call_on(&parts, &me, "reportPlayback", &report("playing", 30_000, "&playbackRate=1.0")).await;
+        let now = call_on(&parts, &me, "getNowPlaying", "").await["nowPlaying"]["entry"][0].clone();
         assert_eq!((now["id"].as_str(), now["playerName"].as_str(), now["state"].as_str()), (Some(song.as_str()), Some("Feishin"), Some("playing")));
         assert_eq!((now["username"].as_str(), now["minutesAgo"].as_u64()), (Some("me"), Some(0)));
         assert!(now["positionMs"].as_u64().unwrap() >= 30_000 && now["playerId"].as_i64().unwrap() >= 0);
         // Half of the 200 s song is the line.
-        call(&s, &me, "reportPlayback", &report("stopped", 99_000, "")).await;
-        assert_eq!(plays(&call(&s, &me, "getSong", &format!("id={song}")).await), 0, "stopped too early");
-        assert_eq!(call(&s, &me, "getNowPlaying", "").await["nowPlaying"]["entry"], json!([]), "a stop ends it");
-        call(&s, &me, "reportPlayback", &report("stopped", 100_000, "&ignoreScrobble=true")).await;
-        assert_eq!(plays(&call(&s, &me, "getSong", &format!("id={song}")).await), 0, "told not to count");
-        call(&s, &me, "reportPlayback", &report("stopped", 100_000, "")).await;
-        assert_eq!(plays(&call(&s, &me, "getSong", &format!("id={song}")).await), 1);
+        call_on(&parts, &me, "reportPlayback", &report("stopped", 99_000, "")).await;
+        assert_eq!(plays(&call_on(&parts, &me, "getSong", &format!("id={song}")).await), 0, "stopped too early");
+        assert_eq!(call_on(&parts, &me, "getNowPlaying", "").await["nowPlaying"]["entry"], json!([]), "a stop ends it");
+        call_on(&parts, &me, "reportPlayback", &report("stopped", 100_000, "&ignoreScrobble=true")).await;
+        assert_eq!(plays(&call_on(&parts, &me, "getSong", &format!("id={song}")).await), 0, "told not to count");
+        call_on(&parts, &me, "reportPlayback", &report("stopped", 100_000, "")).await;
+        assert_eq!(plays(&call_on(&parts, &me, "getSong", &format!("id={song}")).await), 1);
         // Subsonic's "now playing" scrobble shows it and counts nothing.
-        call(&s, &me, "scrobble", &format!("id={song}&submission=false&c=DSub")).await;
-        let now = call(&s, &me, "getNowPlaying", "").await["nowPlaying"]["entry"][0].clone();
+        call_on(&parts, &me, "scrobble", &format!("id={song}&submission=false&c=DSub")).await;
+        let now = call_on(&parts, &me, "getNowPlaying", "").await["nowPlaying"]["entry"][0].clone();
         // Its position runs on from 0 as time passes: a millisecond or more under load (the gate's first full run, 2026-12-07).
         assert_eq!(now["playerName"].as_str(), Some("DSub"));
         assert!(now["positionMs"].as_u64().is_some_and(|ms| ms < 1_000), "played from its start: {now}");
-        assert_eq!(plays(&call(&s, &me, "getSong", &format!("id={song}")).await), 1);
-        assert_eq!(call(&s, &me, "reportPlayback", "mediaId=tr-999&mediaType=song&positionMs=0&state=playing").await["error"], 70);
-        assert_eq!(call(&s, &me, "reportPlayback", &report("rewinding", 0, "")).await["error"], 0);
-        assert_eq!(call(&s, &me, "reportPlayback", &format!("mediaId={song}&mediaType=song&state=playing")).await["error"], 10);
+        assert_eq!(plays(&call_on(&parts, &me, "getSong", &format!("id={song}")).await), 1);
+        assert_eq!(call_on(&parts, &me, "reportPlayback", "mediaId=tr-999&mediaType=song&positionMs=0&state=playing").await["error"], 70);
+        assert_eq!(call_on(&parts, &me, "reportPlayback", &report("rewinding", 0, "")).await["error"], 0);
+        assert_eq!(call_on(&parts, &me, "reportPlayback", &format!("mediaId={song}&mediaType=song&state=playing")).await["error"], 10);
     }
 
     #[tokio::test]

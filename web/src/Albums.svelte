@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { getAlbumDuplicates, type Album, type AlbumGroup } from './lib/api';
-  import { errorWords } from './lib/said';
-  import { shownLine } from './lib/pageLog';
+  import { ApiError, getAlbumDuplicates, type Album, type AlbumGroup } from './lib/core/api';
+  import { errorWords } from './lib/core/said';
+  import { shownLine } from './lib/core/pageLog';
 
   let groups = $state<AlbumGroup[] | null>(null);
   let error = $state<string | null>(null);

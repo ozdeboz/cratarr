@@ -1,11 +1,11 @@
-// A wind only inside its commitment (lib/player/windBound): begun, committed to playing; a ramp ended outright while
+// A wind only inside its commitment (lib/playing/player/windBound): begun, committed to playing; a ramp ended outright while
 // it sounds (a new queue, a Stop, a seek during a ramp) ends the wind through its own end first.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { rampSlot } = await import('../src/lib/player/rampSlot.ts');
-const { motionSlot } = await import('../src/lib/player/motionSlot.ts');
-const { windBound } = await import('../src/lib/player/windBound.ts');
+const { rampSlot } = await import('../src/lib/playing/player/rampSlot.ts');
+const { motionSlot } = await import('../src/lib/playing/player/motionSlot.ts');
+const { windBound } = await import('../src/lib/playing/player/windBound.ts');
 
 function deck() {
   const ramp = rampSlot();

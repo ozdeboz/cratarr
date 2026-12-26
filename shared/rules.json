@@ -515,5 +515,211 @@
         "in_order": false
       }
     ]
+  },
+  "plays": {
+    "about": "A counted play (decision 0022, amended; the owner, 2026-12-12, by question: the scrobble services' standard): a track counts once it has been listened to for half its length or 4 minutes, whichever comes first. Listening is time it actually played: a seek, forward or back, is never listening, nor is a pause. rules::plays; the page (rules.wasm) and the app (rules-ffi) check theirs against these rows. Times in ms; a length not known is null.",
+    "count_most_ms": 240000,
+    "heard": [
+      {
+        "row": "H1",
+        "what": "playing on",
+        "from_ms": 0,
+        "to_ms": 250,
+        "wall_ms": 250,
+        "heard_ms": 250
+      },
+      {
+        "row": "H2",
+        "what": "a seek forward: only the time that passed",
+        "from_ms": 1000,
+        "to_ms": 120000,
+        "wall_ms": 250,
+        "heard_ms": 250
+      },
+      {
+        "row": "H3",
+        "what": "a seek back: nothing",
+        "from_ms": 120000,
+        "to_ms": 1000,
+        "wall_ms": 250,
+        "heard_ms": 0
+      },
+      {
+        "row": "H4",
+        "what": "paused: nothing",
+        "from_ms": 5000,
+        "to_ms": 5000,
+        "wall_ms": 1000,
+        "heard_ms": 0
+      },
+      {
+        "row": "H5",
+        "what": "the position behind the clock: as far as it moved",
+        "from_ms": 0,
+        "to_ms": 200,
+        "wall_ms": 250,
+        "heard_ms": 200
+      },
+      {
+        "row": "H6",
+        "what": "resumed after a long pause: as far as it moved",
+        "from_ms": 60000,
+        "to_ms": 61000,
+        "wall_ms": 540000,
+        "heard_ms": 1000
+      }
+    ],
+    "counts": [
+      {
+        "row": "C1",
+        "what": "a 3-minute track, just short of half",
+        "listened_ms": 89999,
+        "length_ms": 180000,
+        "counts": false
+      },
+      {
+        "row": "C2",
+        "what": "a 3-minute track, half",
+        "listened_ms": 90000,
+        "length_ms": 180000,
+        "counts": true
+      },
+      {
+        "row": "C3",
+        "what": "a 10-minute track, just short of 4 minutes",
+        "listened_ms": 239999,
+        "length_ms": 600000,
+        "counts": false
+      },
+      {
+        "row": "C4",
+        "what": "a 10-minute track, 4 minutes: before half",
+        "listened_ms": 240000,
+        "length_ms": 600000,
+        "counts": true
+      },
+      {
+        "row": "C5",
+        "what": "an 8-minute track: half is 4 minutes",
+        "listened_ms": 240000,
+        "length_ms": 480000,
+        "counts": true
+      },
+      {
+        "row": "C6",
+        "what": "a length not known, just short of 4 minutes",
+        "listened_ms": 239999,
+        "length_ms": null,
+        "counts": false
+      },
+      {
+        "row": "C7",
+        "what": "a length not known, 4 minutes",
+        "listened_ms": 240000,
+        "length_ms": null,
+        "counts": true
+      },
+      {
+        "row": "C8",
+        "what": "a length of 0 is one not known",
+        "listened_ms": 1000,
+        "length_ms": 0,
+        "counts": false
+      }
+    ],
+    "listen": [
+      {
+        "row": "S1",
+        "what": "10 s played, a seek to 95%, played to the end: not a play (the 90% rule counted it)",
+        "length_ms": 180000,
+        "samples": [
+          [
+            0,
+            0
+          ],
+          [
+            10000,
+            10000
+          ],
+          [
+            171000,
+            10250
+          ],
+          [
+            180000,
+            19250
+          ]
+        ],
+        "listened_ms": 19250,
+        "counts": false
+      },
+      {
+        "row": "S2",
+        "what": "played to half",
+        "length_ms": 180000,
+        "samples": [
+          [
+            0,
+            0
+          ],
+          [
+            90000,
+            90000
+          ]
+        ],
+        "listened_ms": 90000,
+        "counts": true
+      },
+      {
+        "row": "S3",
+        "what": "the same 2 minutes played twice: 4 minutes listened",
+        "length_ms": 600000,
+        "samples": [
+          [
+            0,
+            0
+          ],
+          [
+            120000,
+            120000
+          ],
+          [
+            0,
+            120250
+          ],
+          [
+            120000,
+            240250
+          ]
+        ],
+        "listened_ms": 240000,
+        "counts": true
+      },
+      {
+        "row": "S4",
+        "what": "a minute, a long pause, a second more",
+        "length_ms": 600000,
+        "samples": [
+          [
+            0,
+            0
+          ],
+          [
+            60000,
+            60000
+          ],
+          [
+            60000,
+            600000
+          ],
+          [
+            61000,
+            601000
+          ]
+        ],
+        "listened_ms": 61000,
+        "counts": false
+      }
+    ]
   }
 }

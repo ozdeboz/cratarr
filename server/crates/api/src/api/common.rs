@@ -6,10 +6,10 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::json;
 use cratarr_app::app::App;
-use cratarr_store::app::error::ToggleError;
+use cratarr_core::app::error::ToggleError;
 use crate::ctx::{ChangeAt, Ctx};
-use cratarr_store::serve::listener::Listener;
-use cratarr_library::change_log::{ChangeKind, Op};
+use cratarr_index::serve::listener::Listener;
+use cratarr_index::change_log::{ChangeKind, Op};
 
 /// What went wrong behind an answer's words, where the words say less (`ApiError`'s Upstream): its line carries it.
 #[derive(Clone)]
@@ -41,9 +41,11 @@ pub(crate) struct Membership {
 }
 
 pub(crate) use cratarr_served::serve::error_body::refused;
+use cratarr_index::index_data::IndexData;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
 
 /// Whether `group` is one of the request's own players, or a group one of them plays in (decision 0051).
-pub(crate) fn own_group(app: &App, group: &str, acting: &cratarr_core::serve::who::Acting) -> bool {
+pub(crate) fn own_group(app: &App, group: &str, acting: &cratarr_domain::serve::who::Acting) -> bool {
     app.play_on.list(acting).iter().any(|p| p.name == group || p.group.as_deref() == Some(group))
 }
 
@@ -81,7 +83,7 @@ impl LastWins {
 
     /// Made: its time kept, and the change logged.
     pub(crate) fn made(&self, op: Op) {
-        if let Err(e) = self.ud.mark_changed(&AccountId::from_raw(self.account.clone()) /* I2: api next */, self.kind, &self.item, op, self.at) {
+        if let Err(e) = self.ud.file().write_blocking(|ud_tx| self.ud.mark_changed(ud_tx, &AccountId::from_raw(self.account.clone()) /* I2: api next */, self.kind, &self.item, op, self.at)) {
             tracing::warn!("{}: its change not kept: {e:#}", self.item);
         }
     }
@@ -138,14 +140,14 @@ pub(crate) fn applied<T>(answer: T, at: ChangeAt, made: bool) -> Json<Applied<T>
 
 /// A track as Cratarr's library serves it to `who`: its gains and tempo from its analysis, else from its file's tags, of
 /// the file that plays for them.
-pub(crate) async fn served_song(app: &App, who: &Listener, source: &str, id: &str) -> Option<cratarr_store::serve::api::Song> {
+pub(crate) async fn served_song(app: &App, who: &Listener, source: &str, id: &str) -> Option<cratarr_index::serve::api::Song> {
     let (cat, who, source, id) = (app.library.catalogue(), who.clone(), source.to_string(), id.to_string());
-    cratarr_core::run::spawn_blocking(move || who.song(&cat, &source, &id)).await.ok().flatten()
+    cratarr_core::run::spawn_blocking(move || cratarr_discography::serve::listener::song(&who, &cat, &source, &id)).await.ok().flatten()
 }
 
 /// A track's ReplayGain as Cratarr's library serves it (its analysis, else its file's tags), of the file that plays for
 /// `who`: what levels it, and what its Opus copy is written with.
-pub(crate) async fn replay_gain_of(app: &App, who: &Listener, source: &str, id: &str) -> Option<cratarr_store::serve::api::ReplayGain> {
+pub(crate) async fn replay_gain_of(app: &App, who: &Listener, source: &str, id: &str) -> Option<cratarr_index::serve::api::ReplayGain> {
     served_song(app, who, source, id).await?.replay_gain
 }
 
@@ -165,10 +167,10 @@ pub(crate) fn flag<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Er
 
 /// "Download" (T-DC1b-26): every door that keeps music asks `decide()` first, whatever it keeps (offline listening, Export as files,
 /// the device's sync); never playback's `/api/file` or `/api/stream`. Refused: a 403 in the right's one refusal, logged.
-pub(crate) fn may_keep(ctx: &Ctx, acting: &cratarr_core::serve::who::Acting) -> Result<(), ApiError> {
+pub(crate) fn may_keep(ctx: &Ctx, acting: &cratarr_domain::serve::who::Acting) -> Result<(), ApiError> {
     use cratarr_domain::can::{Decision, Why};
     let Some(serve) = ctx.served.as_deref() else { return Ok(()) };
-    let v = cratarr_base::app::requests_base::viewer(serve, acting);
+    let v = cratarr_base::app::requests_base::viewer(&serve.accounts, acting);
     match cratarr_domain::can::subjects::keeps(&v) {
         Decision::Allow | Decision::AskFirst(_) => Ok(()),
         Decision::Deny(why) => {
@@ -244,7 +246,7 @@ pub(crate) fn idempotency_key(headers: &HeaderMap) -> Option<&str> {
 }
 
 /// The gains written into a track's Opus copy (its name says them: the same gains, the same copy).
-pub(crate) fn copy_gains(g: Option<&cratarr_store::serve::api::ReplayGain>) -> (Option<f64>, Option<f64>) {
+pub(crate) fn copy_gains(g: Option<&cratarr_index::serve::api::ReplayGain>) -> (Option<f64>, Option<f64>) {
     g.map_or((None, None), |g| (g.track_gain, g.album_gain))
 }
 
@@ -370,7 +372,7 @@ pub(crate) fn started(task: Result<cratarr_runner::Task, String>) -> StartedAnsw
 /// Every open request's mark (0.9.5), for lists of albums not in the library; none when they cannot be read (the list
 /// is shown without them).
 pub(crate) async fn request_marks(app: &App, serve: &cratarr_served::serve::Serve) -> Option<Arc<cratarr_base::app::requests_base::Marks>> {
-    cratarr_requests::app::requests::marks(app, serve).await.inspect_err(|e| tracing::debug!("the requests' marks not read: {e:#}")).ok()
+    cratarr_requests::app::requests::marks(app, &serve.library, &serve.catalogue, &serve.userdata).await.inspect_err(|e| tracing::debug!("the requests' marks not read: {e:#}")).ok()
 }
 
 pub(crate) fn discoverer(ctx: &Ctx) -> Result<(Arc<cratarr_served::serve::Serve>, AccountId), ApiError> {
@@ -389,21 +391,21 @@ pub(crate) fn refused_as_said(e: anyhow::Error) -> ToggleError {
 
 /// A Want is an open of its record (SCENARIOS-LOOKUPS LK.P3, RV12): a record not had has its read begun as its job, which reads its
 /// pages by their links (Bandcamp's at most once a day, 0109), followed by the account. Its task, where one runs or ran its hour.
-pub(crate) async fn want_read(serve: &Arc<cratarr_served::serve::Serve>, account: &str, record: Option<i64>) -> Option<cratarr_runner::jobs::Task> {
+pub(crate) async fn want_read(reader: &cratarr_records::app::reader::RecordReader, records: &Arc<cratarr_discography::app::discography_db::DiscographyDb>, account: &str, record: Option<i64>) -> Option<cratarr_runner::jobs::Task> {
     let record = record?;
-    let cat = serve.catalogue().clone();
+    let cat = reader.catalogue.clone();
     let had = cratarr_core::run::spawn_blocking(move || cat.record(record)).await.ok().and_then(Result::ok).flatten().is_none_or(|r| r.had);
     if had {
         return None;
     }
-    let _ = cratarr_records::app::references::begin_read(serve.clone(), record, cratarr_outside::app::outside::By::listed_page(&serve.outside())).await;
-    cratarr_runner::runner().follow(cratarr_records::app::references::READ_KIND, &cratarr_library::ids::record(record), account)
+    let _ = cratarr_records::app::references::begin_read(reader, records.clone(), record, cratarr_outside::app::outside::By::listed_page(&reader.outside)).await;
+    cratarr_runner::runner().follow(cratarr_records::app::references::READ_KIND, &cratarr_domain::ids::served::record(record), account)
 }
 
 /// What a Bandcamp read that failed says to the asker (O1): an administrator its cause; anyone else a plain word, never an address or a
 /// connection's details (they told which addresses at home answer).
-pub(crate) fn bandcamp_failed(served: Option<&cratarr_served::serve::Serve>, e: &anyhow::Error, acting: &cratarr_core::serve::who::Acting) -> String {
-    if cratarr_served::serve::access::administering(served, acting) {
+pub(crate) fn bandcamp_failed(served: Option<&cratarr_served::serve::Serve>, e: &anyhow::Error, acting: &cratarr_domain::serve::who::Acting) -> String {
+    if cratarr_accounts::serve::access::administering(served.map(|s| &*s.accounts), acting) {
         format!("{e:#}")
     } else if cratarr_outside::bandcamp::not_read(e) {
         e.to_string()
@@ -422,12 +424,12 @@ const PREVIEW_HEAD: usize = 4096;
 ///   player can seek in it.
 /// - From a moment (`from_ms`, the page's stream): from the place in the file it is at (128 kb/s throughout), at the
 ///   first whole frame there, its time said as a library MP3's is (`x-start-ms`), with no length of its own.
-pub(crate) async fn bandcamp_relay(served: Option<&cratarr_served::serve::Serve>, id: &str, range: Option<&str>, from_ms: u64, acting: &cratarr_core::serve::who::Acting) -> Response {
-    let Some((url, n)) = cratarr_store::bandcamp_ids::read_id(id).filter(|(_, n)| *n > 0) else {
+pub(crate) async fn bandcamp_relay(served: Option<&cratarr_served::serve::Serve>, id: &str, range: Option<&str>, from_ms: u64, acting: &cratarr_domain::serve::who::Acting) -> Response {
+    let Some((url, n)) = cratarr_outside::bandcamp_ids::read_id(id).filter(|(_, n)| *n > 0) else {
         return refused(StatusCode::NOT_FOUND, "No such preview.");
     };
     let at = (from_ms > 0).then(|| format!("bytes={}-", from_ms * cratarr_outside::bandcamp::BYTES_PER_SEC / 1000));
-    let (mut resp, duration) = match cratarr_outside::bandcamp::Bandcamp::get().stream(&url, n, at.as_deref().or(range), cratarr_outside::app::outside::By::listed_page(&served.map_or_else(cratarr_outside::app::outside::Outside::new, |s| s.outside()))).await {
+    let (mut resp, duration) = match cratarr_outside::bandcamp::Bandcamp::get().stream(&url, n, at.as_deref().or(range), cratarr_outside::app::outside::By::listed_page(&served.map_or_else(cratarr_outside::app::outside::Outside::new, |s| s.outside.clone()))).await {
         Ok(r) => r,
         Err(e) => return refused(StatusCode::BAD_GATEWAY, bandcamp_failed(served, &e, acting)),
     };
@@ -499,7 +501,7 @@ pub(crate) struct TasteQuery {
     /// The libraries switched off (`source/library`, comma-separated): Insights' switches.
     pub(crate) without: Option<String>,
     /// Insights' period (week, month, year, all; absent: all): the plays and skips within it.
-    pub(crate) period: Option<cratarr_base::app::history::Period>,
+    pub(crate) period: Option<cratarr_listening::app::history::Period>,
 }
 
 /// A typed search's page (LK.D8): at most 50 rows, from at most 500 on.
@@ -511,7 +513,7 @@ pub(crate) fn search_page(limit: Option<usize>, offset: Option<usize>) -> (usize
 /// where none is kept (its POST begins the job). Asks nothing.
 pub(crate) async fn kept_search_answer(ctx: &Ctx, q: &str, sources: &[String], kinds: &[String], limit: usize, offset: usize) -> Result<Response, ApiError> {
     let serve = ctx.serve()?;
-    let kept = cratarr_domain::lookups::search_key(q, sources, kinds, limit, offset).and_then(|key| cratarr_records::app::beyond::kept_search(&key, cratarr_store::app::moment::now_secs()));
+    let kept = cratarr_domain::lookups::search_key(q, sources, kinds, limit, offset).and_then(|key| cratarr_search::app::beyond::kept_search(&key, cratarr_core::app::moment::now_secs()));
     Ok(match kept {
         Some(found) => Json(searched_answer(&ctx.app, &serve, &found, kinds).await).into_response(),
         None => refused(StatusCode::NOT_FOUND, "Not searched for yet."),
@@ -520,9 +522,9 @@ pub(crate) async fn kept_search_answer(ctx: &Ctx, q: &str, sources: &[String], k
 
 /// A typed search's answer (C57's Beyond): what its job found (`beyond::Searched`) with what is here by reference and the requests'
 /// marks read now (A1.3: where what is here cannot be read, nothing is marked, nothing said not had), the kinds asked for alone.
-pub(crate) async fn searched_answer(app: &Arc<App>, serve: &Arc<cratarr_served::serve::Serve>, found: &cratarr_records::app::beyond::Searched, kinds: &[String]) -> cratarr_records::app::beyond::BeyondFound {
+pub(crate) async fn searched_answer(app: &Arc<App>, serve: &Arc<cratarr_served::serve::Serve>, found: &cratarr_search::app::beyond::Searched, kinds: &[String]) -> cratarr_search::app::beyond::BeyondFound {
     let (cat, a, d, p) = (app.library.catalogue(), found.albums.clone(), found.masters.clone(), found.artists.clone());
-    let known = cratarr_core::run::spawn_blocking(move || cratarr_records::app::beyond::known(&cat, &a, &d, &p)).await.map_err(anyhow::Error::from).and_then(|k| k);
+    let known = cratarr_core::run::spawn_blocking(move || cratarr_search::app::beyond::known(&cat, &a, &d, &p)).await.map_err(anyhow::Error::from).and_then(|k| k);
     if let Err(e) = &known {
         tracing::info!("beyond: what is here not read: {e:#}");
     }
@@ -558,7 +560,7 @@ impl Alike {
 
 /// Change cover (0.9.5): only for Cratarr's own library's albums, whose files Cratarr holds.
 pub(crate) fn own_album(source: &str) -> Result<(), ApiError> {
-    if source != cratarr_base::source::cratarr::KIND.id {
+    if source != cratarr_core::source::cratarr::KIND.id {
         return Err(ToggleError::Refused("Covers are changed for Cratarr's own library's albums.".into()).into());
     }
     Ok(())
@@ -570,10 +572,10 @@ pub(crate) fn words_refused(e: anyhow::Error) -> ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        // Being prepared (SCENARIOS-S3.1): no error, an answer that says so; the page keeps its loader and asks again (lib/api).
+        // Being prepared (SCENARIOS-S3.1): no error, an answer that says so; the page keeps its loader and asks again (lib/core/api).
         // The crate facts being prepared, however the error came (SCENARIOS-S3 ruling 5: `FactsPreparing`): the same answer.
         let facts_preparing = match &self.0 {
-            ToggleError::Upstream(e) => e.chain().any(|c| c.is::<cratarr_store::catalogue::FactsPreparing>()) || format!("{e:#}").contains(cratarr_store::catalogue::FactsPreparing::WORDS),
+            ToggleError::Upstream(e) => e.chain().any(|c| c.is::<cratarr_catalogue::catalogue_ext::record_glue::FactsPreparing>()) || format!("{e:#}").contains(cratarr_catalogue::catalogue_ext::record_glue::FactsPreparing::WORDS),
             _ => false,
         };
         if facts_preparing || matches!(self.0, ToggleError::Preparing) {
@@ -599,14 +601,14 @@ impl IntoResponse for ApiError {
         };
         // Its cause rides on the answer: the request layer's one line carries it (SCENARIOS-LOG LOG.1), none of its own here.
         let cause = matches!(self.0, ToggleError::Upstream(_)).then(|| Cause(format!("{:#}", self.0)));
-        let body = cratarr_served::serve::error_body::ErrorBody {
+        let body = cratarr_domain::serve::error_body::ErrorBody {
             // The device takes another name (decision 0051).
             taken: matches!(self.0, ToggleError::NameTaken(_)),
             // Another user's shared device, away from home: the page says so as it says any refusal.
             fenced: matches!(self.0, ToggleError::Fenced),
             // A newer filter from the same place took its place (FB1): the page reads it by this, and drops it quietly.
             superseded: matches!(self.0, ToggleError::Superseded),
-            ..cratarr_served::serve::error_body::ErrorBody::new(cratarr_store::app::error::plain(self.0.to_string()))
+            ..cratarr_domain::serve::error_body::ErrorBody::new(cratarr_core::app::error::plain(self.0.to_string()))
         };
         let mut r = (status, Json(body)).into_response();
         if let Some(c) = cause {
@@ -619,9 +621,9 @@ impl IntoResponse for ApiError {
 #[cfg(test)]
 mod t1_tests {
     use super::*;
-    use cratarr_base::app::describe::{DescribeAnswer, Described};
+    use cratarr_playing::app::describe::{DescribeAnswer, Described, TrackSummary};
     use cratarr_listening::app::plays::PlaysAnswer;
-    use cratarr_store::serve::api::{GainView, ReplayGain};
+    use cratarr_index::serve::api::{GainView, ReplayGain};
     use serde_json::to_value;
 
     /// `name`'s type as ts-rs writes it, afresh.
@@ -652,20 +654,23 @@ mod t1_tests {
 
         let track = Described {
             source: "cratarr".into(),
-            id: "tr-1".into(),
-            name: "One".into(),
-            artist: Some("Ann".into()),
-            album_id: Some("al-1".into()),
-            album_type: Some("album".into()),
-            album_secondary: vec!["live".into()],
-            duration_secs: Some(201.5),
-            addable: true,
+            track: TrackSummary {
+                id: "tr-1".into(),
+                name: "One".into(),
+                artist: Some("Ann".into()),
+                album_id: Some("al-1".into()),
+                album_type: Some("album".into()),
+                album_secondary: vec!["live".into()],
+                duration_secs: Some(201.5),
+                addable: true,
+                ..Default::default()
+            },
             favorite: None,
             found: true,
             path: Some("/music/one.flac".into()),
             ..Default::default()
         };
-        let bare = Described { source: "bandcamp".into(), id: "b-2".into(), ..Default::default() };
+        let bare = Described { source: "bandcamp".into(), track: TrackSummary { id: "b-2".into(), ..Default::default() }, ..Default::default() };
         let tracks = vec![track, bare];
         assert_eq!(to_value(DescribeAnswer { tracks: tracks.clone() }).unwrap(), json!({ "tracks": tracks }));
         assert!(written::<DescribeAnswer>("DescribeAnswer").contains("tracks: Array<Described>,"));
@@ -738,7 +743,7 @@ mod t1_tests {
     #[test]
     fn the_settings_answers_are_their_json_as_types() {
         use cratarr_served::serve::Health;
-        use cratarr_store::userdata::preferences::{Preference, PreferencesView};
+        use cratarr_index::index_data::preferences::{Preference, PreferencesView};
         for (instance, web) in [(Some("i-1".to_string()), Some(json!({ "version": "0.19.0", "built": 1_760_000_000 }))), (None, None)] {
             let health = Health { status: "ok", instance: instance.clone(), web: web.clone(), short_of_space: true, facts: false };
             assert_eq!(
@@ -759,7 +764,7 @@ mod t1_tests {
     /// A refusal's body (SCENARIOS-S3 T1): today's keys, pinned, and the one named ErrorBody, for every mark it carries.
     #[tokio::test]
     async fn a_refusal_answers_the_one_error_body() {
-        use cratarr_served::serve::error_body::ErrorBody;
+        use cratarr_domain::serve::error_body::ErrorBody;
         async fn body(e: ToggleError) -> serde_json::Value {
             serde_json::from_slice(&axum::body::to_bytes(ApiError(e).into_response().into_body(), 1 << 16).await.unwrap()).unwrap()
         }

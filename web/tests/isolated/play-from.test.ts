@@ -7,11 +7,11 @@ import { readFileSync } from 'node:fs';
 import { audio, fromRest, player, runFor, server, settle, track } from '../harness/fakeStream.ts';
 
 const { enqueue, keptHere, local, playOnCommand, playQueue, seek, setRepeat, switchLocal, windUrl } = player;
-const { accountForgotten, accountLearnt, perAccount } = await import('../../src/lib/account.ts');
-const { library, playListedAlbum } = await import('../../src/lib/albums.svelte.ts');
-const { heardAs } = await import('../../src/lib/copiesRule.ts');
-const { prefs } = await import('../../src/lib/prefs.svelte.ts');
-const { endPreview, startPreview } = await import('../../src/lib/preview.svelte.ts');
+const { accountForgotten, accountLearnt, perAccount } = await import('../../src/lib/core/account.ts');
+const { library, playListedAlbum } = await import('../../src/lib/library/albums.svelte.ts');
+const { heardAs } = await import('../../src/lib/library/copiesRule.ts');
+const { prefs } = await import('../../src/lib/core/prefs.svelte.ts');
+const { endPreview, startPreview } = await import('../../src/lib/playing/preview.svelte.ts');
 
 /** A library's id is its folder, so it holds slashes, and here a space. */
 const COPY = 'cratarr//new music/in';
@@ -210,20 +210,20 @@ const read = (f: string) => readFileSync(new URL(`../../src/lib/${f}`, import.me
 
 test("Play from closes the menu first and goes through the record's own Play", () => {
   // RS01: the server's Play and Play from, each its copy named by its library (`from`).
-  assert.ok(/onclose\(\);\s*navigator\.vibrate\?\.\(8\);\s*void playListedAlbum\(source, \{ id: album, title \}, a\.fields\?\.from\)/.test(read('sheet/Record.svelte')));
+  assert.ok(/onclose\(\);\s*navigator\.vibrate\?\.\(8\);\s*void playListedAlbum\(source, \{ id: album, title \}, a\.fields\?\.from\)/.test(read('records/sheet/Record.svelte')));
 });
 
 test('Play from is offered wherever the queue would go, and asks no account', () => {
   // Where it is offered is the server's (CN4: the copy that plays for the place's libraries); a version line's tap is that action.
-  assert.ok(/a\.name === 'play_from' && a\.fields\?\.from === v\.id/.test(read('sheet/record.ts')));
-  assert.ok(!/\bme\./.test(read('sheet/Record.svelte')));
+  assert.ok(/a\.name === 'play_from' && a\.fields\?\.from === v\.id/.test(read('records/sheet/record.ts')));
+  assert.ok(!/\bme\./.test(read('records/sheet/Record.svelte')));
 });
 
 test("this page's report tells Cratarr the copy of each track it holds", () => {
-  assert.match(read('reportQueue.ts'), /\.\.\.\(q\.from \? \{ from: q\.from \} : \{\}\)/);
-  assert.match(read('playOnTarget.svelte.ts'), /queue: own\.map\(\(q\) => reportEntry\(q\b/);
+  assert.match(read('playing/reportQueue.ts'), /\.\.\.\(q\.from \? \{ from: q\.from \} : \{\}\)/);
+  assert.match(read('playing/playOnTarget.svelte.ts'), /queue: own\.map\(\(q\) => reportEntry\(q\b/);
 });
 
 test('the shelf shows each card as the switches stand', () => {
-  assert.match(read('AlbumShelf.svelte'), /\.map\(\(a\) => heardAs\(a, s\.library_info, on\)\)/);
+  assert.match(read('library/AlbumShelf.svelte'), /\.map\(\(a\) => heardAs\(a, s\.library_info, on\)\)/);
 });

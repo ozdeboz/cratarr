@@ -1,0 +1,16 @@
+# A fixture of the mover's tests: a cut file's module declares a module of its own, which goes whole to the crate one of
+# the cut file's pieces goes to; that piece declares it there.
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+fix-a = { path = "crates/a" }
+fix-b = { path = "crates/b" }
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"

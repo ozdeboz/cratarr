@@ -1,0 +1,3 @@
+test	file	how	crate	methods	why
+crates/a/src/hub.rs#hub/tests/ones().	crates/a/src/hub.rs	move	b		read above
+crates/a/src/hub.rs#hub/tests/threes().	crates/a/src/hub.rs	stay	a		reads the hub

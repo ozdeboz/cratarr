@@ -4,16 +4,16 @@ import { afterEach, beforeEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
 
-const { accountLearnt, perAccount } = await import('../../src/lib/account.ts');
+const { accountLearnt, perAccount } = await import('../../src/lib/core/account.ts');
 accountLearnt('ann');
 const kept = (id: string, album: string) => ({ source: 'cratarr', id, name: id, artist: null, album: 'A record', album_id: album, duration_secs: 60, bytes: 1, at: 1 });
 localStorage.setItem(perAccount('cratarr-offline-index-2'), JSON.stringify({ 'cratarr/tr-1': kept('tr-1', 'al-1'), 'cratarr/tr-2': kept('tr-2', 'al-1') }));
 globalThis.fetch = (async () => new Response('', { status: 502 })) as typeof fetch;
 
-const { albumAway, albumHere, albumsHere, away, rowsAway } = await import('../../src/lib/away.svelte.ts');
-const { reads, readsNow } = await import('../../src/lib/deviceIndex.svelte.ts');
-const { LOOK_AGAIN_MS } = await import('../../src/lib/deviceIndexRule.ts');
-const { networkSaid, reached, unreached } = await import('../../src/lib/reach.svelte.ts');
+const { albumAway, albumHere, albumsHere, away, rowsAway } = await import('../../src/lib/core/away.svelte.ts');
+const { reads, readsNow } = await import('../../src/lib/core/deviceIndex.svelte.ts');
+const { LOOK_AGAIN_MS } = await import('../../src/lib/core/deviceIndexRule.ts');
+const { networkSaid, reached, unreached } = await import('../../src/lib/core/reach.svelte.ts');
 
 beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 2_000_000_000 }));
 afterEach(() => {

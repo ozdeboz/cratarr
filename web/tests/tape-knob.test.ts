@@ -1,10 +1,10 @@
-// The direction knob and the holds against it (lib/player/knob), over the sequences the owner met on 2026-10-30 (the
+// The direction knob and the holds against it (lib/playing/player/knob), over the sequences the owner met on 2026-10-30 (the
 // laptop's playback log): a hold back whose stream came late, Previous while playing backwards, holding back while
 // playing backwards, holding forward there.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { afterLetGo, holdInReverse, knobFor, letGoTo, notSounding, skipWay, travelOf } = await import('../src/lib/player/knob.ts');
+const { afterLetGo, holdInReverse, knobFor, letGoTo, notSounding, skipWay, travelOf } = await import('../src/lib/playing/player/knob.ts');
 
 type Knob = { want: 'L' | 'R'; state: 'forward' | 'stopping' | 'backward' | 'returning' };
 const late = { point: false, handed: false, held: true, reverse: false, retried: false, refused: false };

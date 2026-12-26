@@ -29,9 +29,13 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use cratarr_store::catalogue::Catalogue;
-use cratarr_store::{catalogue::labels::LabelKept, catalogue::labels::LabelListed, catalogue::labels::ROWS_KEPT};
-use cratarr_store::{catalogue::records::Listing, catalogue::records::Ref, catalogue::records::Requested};
-use cratarr_library::ids;
+use cratarr_discography::discography_catalogue::labels::LabelKept;
+use cratarr_discography::discography_catalogue::labels::LabelListed;
+use cratarr_discography::discography_catalogue::labels::ROWS_KEPT;
+use cratarr_discography::discography_catalogue::records::Listing;
+use cratarr_catalogue::catalogue::identity::Ref;
+use cratarr_discography::discography_catalogue::records::Requested;
+use cratarr_domain::ids::served as ids;
 
 /// What a source finds of a label (C56): the references to keep, each with how it was found (`search`, `link`).
 pub type Found = Vec<(Ref, &'static str)>;
@@ -49,9 +53,9 @@ pub trait LabelList: Send + Sync {
     }
     /// The label found there, by its name or through what it is known by already (`refs`): the references to keep, its own among
     /// them where it knows the label.
-    fn find<'a>(&'a self, name: &'a str, refs: &'a [Ref], by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Found>;
+    fn find<'a>(&'a self, name: &'a str, refs: &'a [Ref], by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Found>;
     /// A page of its list of the label it knows as `id`, from `from` (none: its first).
-    fn page<'a>(&'a self, id: &'a str, from: Option<i64>, by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Page>;
+    fn page<'a>(&'a self, id: &'a str, from: Option<i64>, by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Page>;
 }
 
 /// MusicBrainz's list of a label: its releases, each release group once (`discover::mb_label_releases`), a hundred releases from
@@ -67,7 +71,7 @@ impl LabelList for MusicBrainzLabel {
         cratarr_store::app::switches::is_on(cratarr_store::app::switches::MUSICBRAINZ)
     }
 
-    fn find<'a>(&'a self, name: &'a str, _: &'a [Ref], by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Found> {
+    fn find<'a>(&'a self, name: &'a str, _: &'a [Ref], by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Found> {
         Box::pin(async move {
             Ok(match super::discover::mb_label_by_name(name, by).await? {
                 Some(id) => vec![(Ref::new("musicbrainz", "label", &id), "search")],
@@ -76,7 +80,7 @@ impl LabelList for MusicBrainzLabel {
         })
     }
 
-    fn page<'a>(&'a self, id: &'a str, from: Option<i64>, by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Page> {
+    fn page<'a>(&'a self, id: &'a str, from: Option<i64>, by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Page> {
         Box::pin(async move {
             let offset = usize::try_from(from.unwrap_or(0)).unwrap_or(0);
             let (listings, next) = super::discover::mb_label_releases(id, offset, by).await?;
@@ -105,7 +109,7 @@ impl LabelList for DiscogsLabel {
         cratarr_store::app::switches::is_on(cratarr_store::app::switches::DISCOGS)
     }
 
-    fn find<'a>(&'a self, name: &'a str, refs: &'a [Ref], by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Found> {
+    fn find<'a>(&'a self, name: &'a str, refs: &'a [Ref], by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Found> {
         Box::pin(async move {
             let mut found = Vec::new();
             let mbid = match refs.iter().find(|r| r.source == "musicbrainz" && r.kind == "label") {
@@ -125,7 +129,7 @@ impl LabelList for DiscogsLabel {
         })
     }
 
-    fn page<'a>(&'a self, id: &'a str, from: Option<i64>, by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Page> {
+    fn page<'a>(&'a self, id: &'a str, from: Option<i64>, by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Page> {
         Box::pin(async move {
             let Ok(id) = id.parse::<u64>() else { return Ok((Vec::new(), None)) };
             let page = u32::try_from(from.unwrap_or(1)).unwrap_or(1).max(1);
@@ -145,7 +149,7 @@ fn listed_of_discogs(l: &super::discogs::Listed) -> LabelListed {
         artist: l.artist.clone(),
         year: l.year,
         catno: l.catno.clone().unwrap_or_default(),
-        kind: cratarr_store::serve::library::release_words(l.format.as_deref().unwrap_or_default().split(',')).0,
+        kind: cratarr_discography::serve::library::release_words(l.format.as_deref().unwrap_or_default().split(',')).0,
         cover: l.thumb.clone(),
         also: Vec::new(),
     }
@@ -239,7 +243,7 @@ pub struct LabelEntry {
     /// An open request's mark for its record.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(any(test, feature = "test-utils"), ts(optional))]
-    pub request: Option<cratarr_base::app::requests_base::Mark>,
+    pub request: Option<cratarr_domain::app::requests_base::Mark>,
     /// How many editions of one album its record's row stands for, its own among them (F12.1, `app::editions`); none: one.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(any(test, feature = "test-utils"), ts(optional))]
@@ -316,16 +320,6 @@ fn row_refs(l: &LabelListed) -> Vec<(String, String, String)> {
     std::iter::once(&l.reference).chain(l.also.iter().filter(|r| r.kind != "artist")).map(|r| (r.source.clone(), r.kind.clone(), r.value.to_ascii_lowercase())).collect()
 }
 
-/// Whether two rows' references say two albums (A2.3, X8): two release groups, or two Discogs masters. Discogs releases are editions:
-/// two of them say nothing.
-fn two_albums(a: &[(String, String, String)], b: &[(String, String, String)]) -> bool {
-    [("musicbrainz", "release-group"), ("discogs", "master")].iter().any(|(s, k)| {
-        let of = |x: &[(String, String, String)]| x.iter().filter(|(xs, xk, _)| xs == s && xk == k).map(|(.., v)| v.clone()).collect::<Vec<_>>();
-        let (x, y) = (of(a), of(b));
-        !x.is_empty() && !y.is_empty() && !x.iter().any(|v| y.contains(v))
-    })
-}
-
 /// A label's rows from what the catalogue keeps (C56, `LabelKept`): each record once, as merged now, its catalogue number the
 /// first its ties give; a source's row of a record (by its reference) is that record's row, as is one no record holds whose names
 /// point at a had record (`by_names`, in the rows' order, those records read in `holders` where `kept` has them not: F10), and any
@@ -350,7 +344,7 @@ fn rows_of(kept: &LabelKept, by_names: &[Option<i64>], holders: &HashMap<i64, Re
     // A2.3: one album, one row. A source's row no record holds is the row of another of its album: one it shares a reference with
     // (MusicBrainz's link to the Discogs release), else the one of its artist and title whose references say no second album (two
     // release groups, two masters), where the name is one album's alone (X8). A record is never another record's row.
-    let key = |artist: &str, title: &str| (cratarr_domain::identity::artist_key(artist), cratarr_store::catalogue::identity::title_key(title));
+    let key = |artist: &str, title: &str| (cratarr_domain::identity::artist_key(artist), cratarr_domain::identity::title_key(title));
     let mut entries: Vec<(LabelEntry, Vec<(String, String, String)>)> = by_record.into_values().map(|e| {
         let refs = e.album_refs();
         (e, refs)
@@ -360,7 +354,7 @@ fn rows_of(kept: &LabelKept, by_names: &[Option<i64>], holders: &HashMap<i64, Re
         let named = key(&super::discogs::clean_name(&listed.artist), &listed.title);
         let shared = entries.iter().position(|(_, refs)| refs.iter().any(|r| mine.contains(r)));
         let at = shared.or_else(|| {
-            let of_name: Vec<usize> = entries.iter().enumerate().filter(|(_, (e, refs))| key(&e.artist, &e.title) == named && !two_albums(refs, &mine)).map(|(i, _)| i).collect();
+            let of_name: Vec<usize> = entries.iter().enumerate().filter(|(_, (e, refs))| key(&e.artist, &e.title) == named && !cratarr_domain::artist_rows::two_albums(refs, &mine)).map(|(i, _)| i).collect();
             match of_name[..] {
                 [one] if !named.0.is_empty() && !named.1.is_empty() => Some(one),
                 _ => None,
@@ -421,7 +415,7 @@ pub fn kept_lists(cat: &Catalogue, label: i64, off: &[i64]) -> Result<Option<(La
 /// with its list not kept (`off`); failed within `RETRY_SECS` (`unanswered`, asked again after it). None where it answered.
 fn unread(cat: &Arc<Catalogue>, label: i64, source: &'static str, kept: bool, on: bool, now: i64) -> Option<super::references::Said> {
     let said = if on {
-        let failed = readings().lock().unwrap_or_else(|p| p.into_inner()).get(&(Arc::as_ptr(cat) as usize, label, source)).copied();
+        let failed = readings().lock().unwrap_or_else(|p| p.into_inner()).get(&(cat.id(), label, source)).copied();
         matches!(failed, Some(Reading::Failed(at)) if now - at <= RETRY_SECS).then_some("unanswered")
     } else {
         (!kept).then_some("off")
@@ -437,6 +431,8 @@ struct LabelAsked {
 }
 
 use cratarr_domain::label::Known;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use crate::app::records_catalogue::RecordsCatalogue;
 
 /// A label's list at a source being read now, or failed at a time; a read done is kept in the catalogue (`label_reads`).
 #[derive(Debug, Clone, Copy)]
@@ -446,7 +442,7 @@ enum Reading {
 }
 
 /// Who is being read where: by catalogue (its address), label and source.
-type Readings = std::sync::Mutex<HashMap<(usize, i64, &'static str), Reading>>;
+type Readings = std::sync::Mutex<HashMap<(u64, i64, &'static str), Reading>>;
 
 fn readings() -> &'static Readings {
     static READINGS: std::sync::OnceLock<Readings> = std::sync::OnceLock::new();
@@ -459,20 +455,21 @@ const RETRY_SECS: i64 = cratarr_domain::label::READ_RETRY;
 const READ_AT_MOST: Duration = Duration::from_secs(if cfg!(any(test, feature = "test-utils")) { 5 } else { 300 });
 
 /// Ends a read, whatever becomes of its task: done (kept in the catalogue), else failed now (an error, a panic, a task dropped); and
-/// tells its end to the server it was begun for, where there is one (LVA.4, F8: `discover::list_read_ended`; G2c).
-struct Settles(Option<(usize, i64, &'static str)>, bool, Option<Arc<cratarr_served::serve::Serve>>);
+/// tells its end through Records' handle of the server it was begun for, where there is one (LVA.4, F8: `discover::list_read_ended`;
+/// G2c).
+struct Settles(Option<(u64, i64, &'static str)>, bool, Option<Arc<cratarr_discography::app::discography_db::DiscographyDb>>);
 
 impl Settles {
-    /// Its outcome kept, once: a page read leaves nothing behind, else it failed (as a panic or a task dropped leaves it); the server
-    /// to tell and the label, where there is one.
-    fn end(&mut self) -> Option<(Arc<cratarr_served::serve::Serve>, i64)> {
+    /// Its outcome kept, once: a page read leaves nothing behind, else it failed (as a panic or a task dropped leaves it); the handle
+    /// to tell through and the label, where there is one.
+    fn end(&mut self) -> Option<(Arc<cratarr_discography::app::discography_db::DiscographyDb>, i64)> {
         let key = self.0.take()?;
         {
             let mut all = readings().lock().unwrap_or_else(|p| p.into_inner());
             if self.1 {
                 all.remove(&key);
             } else {
-                all.insert(key, Reading::Failed(cratarr_store::app::moment::now_secs()));
+                all.insert(key, Reading::Failed(cratarr_core::app::moment::now_secs()));
             }
         }
         Some((self.2.take()?, key.1))
@@ -480,8 +477,8 @@ impl Settles {
 
     /// A read's end as it settles: kept, then told and awaited (LVA.4), so its task has told its end when it ends.
     async fn settle(mut self) {
-        if let Some((serve, label)) = self.end() {
-            let _ = cratarr_core::run::spawn_blocking(move || serve.label_list_ended(label)).await;
+        if let Some((records, label)) = self.end() {
+            let _ = cratarr_core::run::spawn_blocking(move || records.notices().label_lists_ended(&[label])).await;
         }
     }
 }
@@ -489,22 +486,22 @@ impl Settles {
 impl Drop for Settles {
     /// A read that never settled (a panic, a task dropped): its end told behind it.
     fn drop(&mut self) {
-        if let Some((serve, label)) = self.end() {
-            super::discover::list_read_ended(serve, move |serve| serve.label_list_ended(label));
+        if let Some((records, label)) = self.end() {
+            super::discover::list_read_ended(records, move |records| records.notices().label_lists_ended(&[label]));
         }
     }
 }
 
 /// Whether a label's list at a source is being read now.
 fn being_read(cat: &Arc<Catalogue>, label: i64, source: &'static str) -> bool {
-    matches!(readings().lock().unwrap_or_else(|p| p.into_inner()).get(&(Arc::as_ptr(cat) as usize, label, source)), Some(Reading::Now))
+    matches!(readings().lock().unwrap_or_else(|p| p.into_inner()).get(&(cat.id(), label, source)), Some(Reading::Now))
 }
 
 /// A label's finding at its sources, one at a time (by catalogue and label): two sources' reads ask MusicBrainz for its name once.
 fn finding(cat: &Arc<Catalogue>, label: i64) -> Arc<tokio::sync::Mutex<()>> {
-    type Findings = std::sync::Mutex<HashMap<(usize, i64), Arc<tokio::sync::Mutex<()>>>>;
+    type Findings = std::sync::Mutex<HashMap<(u64, i64), Arc<tokio::sync::Mutex<()>>>>;
     static FINDING: std::sync::OnceLock<Findings> = std::sync::OnceLock::new();
-    FINDING.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner()).entry((Arc::as_ptr(cat) as usize, label)).or_default().clone()
+    FINDING.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner()).entry((cat.id(), label)).or_default().clone()
 }
 
 /// A label's id at `source` among these references.
@@ -533,7 +530,7 @@ async fn known_at(cat: &Arc<Catalogue>, label: &LabelAsked, source: &dyn LabelLi
     {
         let r = Ref::new("discogs", "label", &id.to_string());
         return cratarr_core::run::spawn_blocking(move || -> Result<Option<String>> {
-            if c.set_reference(&subject, &r, "link")? {
+            if c.file().write_blocking(|cat_tx| c.set_reference(cat_tx, &subject, &r, "link"))? {
                 return Ok(Some(r.value));
             }
             let holder = c.subject_of(&r)?.into_iter().find(|s| *s != subject).unwrap_or_default();
@@ -562,14 +559,14 @@ async fn known_at(cat: &Arc<Catalogue>, label: &LabelAsked, source: &dyn LabelLi
                 // stays and is read by; this one is what the answer says, kept beside it as differing, never chosen.
                 let held = label_id_at(c.references_of(&subject)?.iter().map(|(r, _)| r), &r.source);
                 if let cratarr_domain::label::Found::Differs { by } = cratarr_domain::label::found(held.as_deref(), &r.value, &r.source, how) {
-                    c.keep_label_said(label_id, r, &AccountId::from_raw(by.clone()) /* I2: records next */)?;
+                    c.file().write_blocking(|cat_tx| c.keep_label_said(cat_tx, label_id, r, &AccountId::from_raw(by.clone()) /* I2: records next */))?;
                     if r.source == source_name {
                         id = held;
                     }
                     continue;
                 }
             }
-            let kept = c.set_reference(&subject, r, how)?;
+            let kept = c.file().write_blocking(|cat_tx| c.set_reference(cat_tx, &subject, r, how))?;
             if r.source == source_name && r.kind == "label" {
                 if kept {
                     id = Some(r.value.clone());
@@ -591,14 +588,14 @@ async fn read_page(cat: &Arc<Catalogue>, label: &LabelAsked, source: &dyn LabelL
         Some(id) => source.page(&id, from, by).await?,
         None => (Vec::new(), None),
     };
-    let (c, id, name, at) = (cat.clone(), label.id, source.source(), cratarr_store::app::moment::now_secs());
-    cratarr_core::run::spawn_blocking(move || c.keep_label_rows(id, name, &rows, next, from.is_none(), at)).await?
+    let (c, id, name, at) = (cat.clone(), label.id, source.source(), cratarr_core::app::moment::now_secs());
+    cratarr_core::run::spawn_blocking(move || c.file().write_blocking(|cat_tx| c.keep_label_rows(cat_tx, id, name, &rows, next, from.is_none(), at))).await?
 }
 
 /// A page of the label's list at `source` read in a task of its own (C56), unless one is being read (one at a time) or one failed
 /// within `RETRY_SECS`: "More" waits too (Z8), so it cannot ask a source over and over. Whether one is being read now.
-fn start_read(cat: &Arc<Catalogue>, told: Option<&Arc<cratarr_served::serve::Serve>>, label: &Arc<LabelAsked>, source: &Arc<dyn LabelList>, from: Option<i64>, now: i64, by: cratarr_outside::app::outside::By) -> bool {
-    let key = (Arc::as_ptr(cat) as usize, label.id, source.source());
+fn start_read(cat: &Arc<Catalogue>, told: Option<&Arc<cratarr_discography::app::discography_db::DiscographyDb>>, label: &Arc<LabelAsked>, source: &Arc<dyn LabelList>, from: Option<i64>, now: i64, by: cratarr_outside::app::outside::By) -> bool {
+    let key = (cat.id(), label.id, source.source());
     {
         let mut all = readings().lock().unwrap_or_else(|p| p.into_inner());
         match all.get(&key) {
@@ -632,16 +629,16 @@ pub async fn page(cat: Arc<Catalogue>, label: i64, more: Option<&str>, sources: 
     page_with(cat, None, label, more, sources, Known::default(), by).await
 }
 
-/// `page` for `served`'s catalogue, its reads' ends told to `served`'s pages (LVA.4): the tests of the telling.
+/// `page` for `catalogue`, its reads' ends told to its server's pages through `records` (LVA.4): the tests of the telling.
 #[cfg(any(test, feature = "test-utils"))]
-pub async fn page_told(served: &Arc<cratarr_served::serve::Serve>, label: i64, more: Option<&str>, sources: &[Arc<dyn LabelList>], by: cratarr_outside::app::outside::By) -> Result<Option<LabelPage>> {
-    page_with(served.catalogue().clone(), Some(served), label, more, sources, Known::default(), by).await
+pub async fn page_told(catalogue: &Arc<Catalogue>, records: &Arc<cratarr_discography::app::discography_db::DiscographyDb>, label: i64, more: Option<&str>, sources: &[Arc<dyn LabelList>], by: cratarr_outside::app::outside::By) -> Result<Option<LabelPage>> {
+    page_with(catalogue.clone(), Some(records), label, more, sources, Known::default(), by).await
 }
 
 /// `page`, with what the label's job knows of it (`Known`): its job's reads (`begin_read`), their ends told to `told`.
 async fn page_with(
     cat: Arc<Catalogue>,
-    told: Option<&Arc<cratarr_served::serve::Serve>>,
+    told: Option<&Arc<cratarr_discography::app::discography_db::DiscographyDb>>,
     label: i64,
     more: Option<&str>,
     sources: &[Arc<dyn LabelList>],
@@ -651,7 +648,7 @@ async fn page_with(
     let c = cat.clone();
     let Some(kept) = cratarr_core::run::spawn_blocking(move || c.label_kept(label)).await?? else { return Ok(None) };
     let asked = Arc::new(LabelAsked { id: label, name: kept.label.name.clone(), known });
-    let now = cratarr_store::app::moment::now_secs();
+    let now = cratarr_core::app::moment::now_secs();
     let (mut looking, mut reading, mut no_list) = (false, None, Vec::new());
     for source in sources {
         let name = source.source();
@@ -708,9 +705,9 @@ pub const READ_KIND: &str = "label:read";
 /// What a label's job knows before it asks anything (`Known`): from the house's own Discogs facts (A1.7: the one id their labels of
 /// the label's bare name give, unmarked; whether any of them is namesake-marked) and the labels here (another of its bare name).
 /// Blocking.
-pub fn known_of(served: &cratarr_served::serve::Serve, label: i64, name: &str) -> Result<Known> {
-    let shared = served.catalogue().label_shares_its_name(label)?;
-    let (ids, marked) = super::discogs_facts::label_ids_named(served, name)?;
+pub fn known_of(catalogue: &Catalogue, userdata: &cratarr_store::userdata::UserData, label: i64, name: &str) -> Result<Known> {
+    let shared = catalogue.label_shares_its_name(label)?;
+    let (ids, marked) = super::discogs_facts::label_ids_named(userdata, name)?;
     Ok(cratarr_domain::label::known(name, shared, &ids, marked))
 }
 
@@ -720,7 +717,7 @@ pub fn known_of(served: &cratarr_served::serve::Serve, label: i64, name: &str) -
 fn due(cat: &Arc<Catalogue>, kept: &LabelKept, more: Option<&str>, sources: &[Arc<dyn LabelList>], now: i64) -> bool {
     sources.iter().any(|source| {
         let name = source.source();
-        let failed_at = match readings().lock().unwrap_or_else(|p| p.into_inner()).get(&(Arc::as_ptr(cat) as usize, kept.label.id, name)) {
+        let failed_at = match readings().lock().unwrap_or_else(|p| p.into_inner()).get(&(cat.id(), kept.label.id, name)) {
             Some(Reading::Failed(at)) => Some(*at),
             _ => None,
         };
@@ -739,23 +736,23 @@ fn due(cat: &Arc<Catalogue>, kept: &LabelKept, more: Option<&str>, sources: &[Ar
 /// A label's open (`POST /api/labels/open { label }`, `{ label, more }`; RLB.4, LK.D6): its lists' reads begun as a Cratarr-owned job
 /// keyed by the label (one whoever opens it), for any account, where one is due: never on a GET, and the open never waits on it. The
 /// job reads as `page` does, with what `known_of` says (A1.7, X8), and ends when its reads have. Whether one was begun or runs.
-pub async fn begin_read(served: Arc<cratarr_served::serve::Serve>, label: i64, more: Option<&'static str>, sources: Vec<Arc<dyn LabelList>>) -> Result<bool> {
-    let cat = served.catalogue().clone();
+pub async fn begin_read(catalogue: Arc<Catalogue>, userdata: Arc<cratarr_store::userdata::UserData>, records: Arc<cratarr_discography::app::discography_db::DiscographyDb>, label: i64, more: Option<&'static str>, sources: Vec<Arc<dyn LabelList>>) -> Result<bool> {
+    let cat = catalogue.clone();
     let c = cat.clone();
     let Some(kept) = cratarr_core::run::spawn_blocking(move || c.label_kept(label)).await?? else { return Ok(false) };
-    if !due(&cat, &kept, more, &sources, cratarr_store::app::moment::now_secs()) {
+    if !due(&cat, &kept, more, &sources, cratarr_core::app::moment::now_secs()) {
         return Ok(false);
     }
-    let (s, name) = (served.clone(), kept.label.name.clone());
-    let known = cratarr_core::run::spawn_blocking(move || known_of(&s, label, &name)).await??;
+    let (catalogue, userdata, name) = (catalogue.clone(), userdata.clone(), kept.label.name.clone());
+    let known = cratarr_core::run::spawn_blocking(move || known_of(&catalogue, &userdata, label, &name)).await??;
     let handle = match cratarr_runner::runner().begin_keyed(READ_KIND, &ids::label(label), None) {
         Ok(handle) => handle,
         Err(_) => return Ok(true),
     };
     cratarr_runner::jobs::run(Arc::new(handle), move |running| async move {
         // Its questions are its job's (OS2), asked as they were before the gate: for someone, so the pause never stops one midway.
-        let by = cratarr_outside::app::outside::By::job(&served.outside(), running.job());
-        page_with(cat.clone(), Some(&served), label, more, &sources, known, by).await?;
+        let by = cratarr_outside::app::outside::By::job(records.outside(), running.job());
+        page_with(cat.clone(), Some(&records), label, more, &sources, known, by).await?;
         // Its reads run in tasks of their own, each bounded by `READ_AT_MOST`: the job ends when they have.
         while sources.iter().any(|s| being_read(&cat, label, s.source())) {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -908,7 +905,7 @@ pub fn open_record(cat: &Catalogue, o: &Opened) -> Result<Option<i64>> {
     }
     // RG5 (X8 across the whole list): judged with the other rows of its list, a label's page's kept rows (`Catalogue::keep_opened`)
     // or Beyond's as it listed them (`beyond::listed_others`).
-    let listed_others = if label.is_some() { 0 } else { super::beyond::listed_others(&refs, cratarr_store::app::moment::now_secs()) };
+    let listed_others = if label.is_some() { 0 } else { super::beyond::listed_others(&refs, cratarr_core::app::moment::now_secs()) };
     let listing = Listing {
         artist,
         year: o.year.or(listed.as_ref().and_then(|(_, l)| l.year)).or(row.as_ref().and_then(|r| r.year)),
@@ -924,28 +921,28 @@ pub fn open_record(cat: &Catalogue, o: &Opened) -> Result<Option<i64>> {
     let marked = super::discogs::clean_name(&raw) != raw.trim();
     let artist_ref = listed.as_ref().and_then(|(_, l)| l.also.iter().find(|r| r.kind == "artist").cloned());
     let listing = Listing { artist: super::discogs::clean_name(&listing.artist), ..listing };
-    let Some(record) = cat.keep_opened(&listing, label, if marked { 2 } else { listed_others })? else { return Ok(None) };
+    let Some(record) = cat.file().write_blocking(|cat_tx| cat.keep_opened(cat_tx, &listing, label, if marked { 2 } else { listed_others }))? else { return Ok(None) };
     // F18.1: opened from a label's page, credited at once, by the artist reference its row names, else by its name where one artist
     // has it. Beyond's opens credit nobody (F2.8, Z3) until its release is read (F18.2).
     if label.is_some() {
-        cat.credit_opened(record, artist_ref.as_ref(), &listing.artist, !marked)?;
+        cat.file().write_blocking(|cat_tx| cat.credit_opened(cat_tx, record, artist_ref.as_ref(), &listing.artist, !marked))?;
     }
     // ENT.14 (e): opened from the artist's own list row, credited to them (an open makes the record, C56).
     if let (Some(a), Some(_)) = (of, &row) {
-        cat.credit_listed(record, ArtistId::from_raw(a))?;
+        cat.file().write_blocking(|cat_tx| cat.credit_listed(cat_tx, record, ArtistId::from_raw(a)))?;
     }
     if let Some(label) = label {
         // Through this label's own kept row alone, with its catalogue number there (U10).
         if let Some(catno) = listed.as_ref().filter(|(of, _)| *of == label).map(|(_, l)| l.catno.as_str()) {
-            cat.tie_label(record, label, catno)?;
+            cat.file().write_blocking(|cat_tx| cat.tie_label(cat_tx, record, label, catno))?;
         }
     }
     // SRC-5: the page the row or card showed, the record's from its first answer, as a link (BC-7's rule gave it; a page a search
     // guessed never comes here: the route leaves it out). A record that holds a Bandcamp album of its own keeps it.
-    if let Some(page) = o.bandcamp.as_deref().and_then(cratarr_store::bandcamp_ids::album_page) {
+    if let Some(page) = o.bandcamp.as_deref().and_then(cratarr_outside::bandcamp_ids::album_page) {
         let subject = ids::record(record);
         if !cat.references_of(&subject)?.iter().any(|(r, _)| r.source == "bandcamp" && r.kind == "album") {
-            cat.set_reference(&subject, &Ref::new("bandcamp", "album", &page), "link")?;
+            cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &subject, &Ref::new("bandcamp", "album", &page), "link"))?;
         }
     }
     Ok(Some(record))
@@ -1130,18 +1127,51 @@ pub fn open_label(cat: &Catalogue, o: &LabelOpened, named: impl FnOnce(&Ref) -> 
     if name.chars().count() > NAME_MOST {
         anyhow::bail!("A name that long is no label's.");
     }
-    Ok(LabelOpen::Opened(cat.open_label(&r, &name, !namesake)?))
+    Ok(LabelOpen::Opened(cat.file().write_blocking(|cat_tx| cat.open_label(cat_tx, &r, &name, !namesake))?))
 }
 
+/// Test support, for the tests here and the crates' above (SPLIT-PLAN 5.4).
 #[cfg(any(test, feature = "test-utils"))]
-pub mod tests {
-    // Shared with the tests of the crates above (test-utils): idle where no test calls it.
-    #![cfg_attr(not(test), allow(dead_code, unused_imports))]
+pub mod testing {
     use super::*;
+    pub const GROUP_1: &str = "00000000-0000-4000-8000-000000000561";
+
+    pub const GROUP_2: &str = "00000000-0000-4000-8000-000000000562";
+
+    // ---- F18.1, F15.1, A2.3
+
+    /// A row of a label's Discogs list: by its release, of `title` by `artist`.
+    pub fn discogs_row(release: &str, title: &str, artist: &str, catno: &str) -> LabelListed {
+        LabelListed { reference: Ref::new("discogs", "release", release), title: title.into(), artist: artist.into(), year: Some(2020), catno: catno.into(), ..Default::default() }
+    }
+
+    /// A row opened from `label`'s page as the page sends it (`POST /api/records/open`): its references, names and the label.
+    pub fn open_row(cat: &Catalogue, label: i64, l: &LabelListed) -> i64 {
+        let r = &l.reference;
+        let o = Opened {
+            record: None,
+            release_group: (r.kind == "release-group").then(|| r.value.clone()),
+            discogs_master: (r.source == "discogs" && r.kind == "master").then(|| r.value.parse().unwrap()),
+            discogs_release: (r.source == "discogs" && r.kind == "release").then(|| r.value.parse().unwrap()),
+            title: l.title.clone(),
+            artist: crate::app::discogs::clean_name(&l.artist),
+            year: l.year,
+            label: Some(ids::label(label)),
+            of: None,
+            bandcamp: None,
+        };
+        open_record(cat, &o).unwrap().expect("a record")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::testing::{GROUP_1, GROUP_2};
+    use super::testing::*;
+    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
 
     const LABEL_MBID: &str = "00000000-0000-4000-8000-000000000560";
-    const GROUP_1: &str = "00000000-0000-4000-8000-000000000561";
-    const GROUP_2: &str = "00000000-0000-4000-8000-000000000562";
     const DAY: i64 = 86_400;
 
     /// A source of the test's own: the label it finds by name (none: it does not know it), its pages by where they start, and what
@@ -1159,12 +1189,12 @@ pub mod tests {
             self.source
         }
 
-        fn find<'a>(&'a self, _: &'a str, _: &'a [Ref], _by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Found> {
+        fn find<'a>(&'a self, _: &'a str, _: &'a [Ref], _by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Found> {
             let found = self.knows.map(|id| vec![(Ref::new(self.source, "label", id), "search")]).unwrap_or_default();
             Box::pin(async move { Ok(found) })
         }
 
-        fn page<'a>(&'a self, _: &'a str, from: Option<i64>, _by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Page> {
+        fn page<'a>(&'a self, _: &'a str, from: Option<i64>, _by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Page> {
             self.asked.lock().unwrap().push(from);
             Box::pin(async move {
                 if from.is_some()
@@ -1228,8 +1258,8 @@ pub mod tests {
     /// row of its own; nothing read where no source is asked. An id no label has is none.
     #[tokio::test]
     async fn a_label_page_lists_its_kept_rows_by_year() {
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
-        let label = cat.label_for("Low Tide Records").unwrap();
+        let cat = Arc::new(Catalogue::open(None).unwrap());
+        let label = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Low Tide Records")).unwrap();
         let (had, wanted, older) = (cat.record_for_tests("Tide Tables", 2), cat.record_for_tests("Undertow", 0), cat.record_for_tests("Open Water", 0));
         {
             let db = cat.db_for_tests();
@@ -1238,9 +1268,9 @@ pub mod tests {
                 db.execute("INSERT INTO record_labels (record, label, catno, how) VALUES (?1, ?2, ?3, 'listing')", rusqlite::params![record, label, catno]).unwrap();
             }
         }
-        cat.set_reference(&ids::record(wanted), &Ref::new("musicbrainz", "release-group", GROUP_1), "link").unwrap();
+        cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &ids::record(wanted), &Ref::new("musicbrainz", "release-group", GROUP_1), "link")).unwrap();
         let rows = [group_row(GROUP_1, "Undertow", 2019), group_row(GROUP_2, "Paper Kites", 2016)];
-        cat.keep_label_rows(label, "musicbrainz", &rows, None, true, cratarr_store::app::moment::now_secs()).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.keep_label_rows(cat_tx, label, "musicbrainz", &rows, None, true, cratarr_core::app::moment::now_secs())).unwrap();
         let shown = page(cat.clone(), label, None, &[], cratarr_outside::app::outside::By::for_tests()).await.unwrap().expect("a label");
         fn listed(rows: &[LabelEntry]) -> Vec<(&str, Option<i32>, Option<&str>, bool, Option<String>)> {
             rows.iter().map(|r| (r.title.as_str(), r.year, r.catno.as_deref(), r.had, r.record.clone())).collect()
@@ -1267,8 +1297,8 @@ pub mod tests {
     /// the label it was opened from, and the page's row is that record, once.
     #[tokio::test]
     async fn a_label_row_makes_no_record_until_opened() {
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
-        let label = cat.label_for("Low Tide Records").unwrap();
+        let cat = Arc::new(Catalogue::open(None).unwrap());
+        let label = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Low Tide Records")).unwrap();
         let records = || cat.db_for_tests().query_row("SELECT count(*) FROM records", [], |r| r.get::<_, i64>(0)).unwrap();
         let musicbrainz = stub("musicbrainz", Some(LABEL_MBID), |_| (vec![group_row(GROUP_1, "Undertow", 2019), group_row(GROUP_2, "Paper Kites", 2016)], None));
         let discogs = stub("discogs", Some("23528"), |_| (vec![night_walks()], None));
@@ -1314,7 +1344,7 @@ pub mod tests {
     #[test]
     fn a_card_opened_holds_the_page_it_showed() {
         const WHEN_CAN: &str = "https://artist.bandcamp.com/album/when-can";
-        let cat = Catalogue::open(None, Vec::new()).unwrap();
+        let cat = Catalogue::open(None).unwrap();
         let pages = |record: i64| -> Vec<(String, String)> {
             cat.references_of(&ids::record(record)).unwrap().into_iter().filter(|(r, _)| r.source == "bandcamp").map(|(r, row)| (r.value, row.how)).collect()
         };
@@ -1329,45 +1359,16 @@ pub mod tests {
         assert!(pages(odd).is_empty(), "no Bandcamp album's page, no reference");
     }
 
-    /// C56: a row opened twice is one record, by its reference: a record of the same names with another reference is not it, and one
-    /// merged into another answers that one. Never by its names alone; seen as it is made.
-    #[test]
-    fn opening_a_row_makes_its_record_once_by_reference() {
-        let cat = Catalogue::open(None, Vec::new()).unwrap();
-        let namesake = cat.record_for_tests("Night Walks", 0);
-        cat.db_for_tests().execute("UPDATE records SET artist = 'Kite Theory' WHERE id = ?1", [namesake]).unwrap();
-        cat.set_reference(&ids::record(namesake), &Ref::new("musicbrainz", "release-group", GROUP_2), "link").unwrap();
-        let opened = Opened { release_group: Some(GROUP_1.to_uppercase()), title: "Night Walks".into(), artist: "Kite Theory".into(), year: Some(2020), ..Opened::default() };
-        let first = open_record(&cat, &opened).unwrap().expect("made");
-        assert_ne!(first, namesake, "a record of its names with another reference is another");
-        assert_eq!(open_record(&cat, &opened).unwrap(), Some(first), "opened again: the same record");
-        let group = Ref::new("musicbrainz", "release-group", GROUP_1);
-        assert!(cat.references_of(&ids::record(first)).unwrap().iter().any(|(r, _)| *r == group), "by its reference, as MusicBrainz writes it");
-        let seen: Option<i64> = cat.db_for_tests().query_row("SELECT seen_at FROM records WHERE id = ?1", [first], |r| r.get(0)).unwrap();
-        assert!(seen.is_some(), "seen as it is made: RT01's rules from then on");
-        // Merged into another (G3): its reference answers that one.
-        let deluxe = Opened { discogs_master: Some(3001), title: "Night Walks (Deluxe)".into(), artist: "Kite Theory".into(), ..Opened::default() };
-        let deluxe = open_record(&cat, &deluxe).unwrap().expect("made");
-        cat.merge_records(first, deluxe).unwrap();
-        assert_eq!(open_record(&cat, &opened).unwrap(), Some(deluxe), "as merged now");
-        // Never by its names alone.
-        let named = Opened { title: "Night Walks".into(), artist: "Kite Theory".into(), ..Opened::default() };
-        assert_eq!(open_record(&cat, &named).unwrap(), None);
-        assert_eq!(open_record(&cat, &Opened { release_group: Some("not an id".into()), ..named }).unwrap(), None);
-        let made: i64 = cat.db_for_tests().query_row("SELECT count(*) FROM records", [], |r| r.get(0)).unwrap();
-        assert_eq!(made, 3, "nothing made by names");
-    }
-
     /// C56: a source's rows are kept thirty days: an open reads again, from its start, a list read longer ago, by the id kept for
     /// the label, and not one read since; RT01's daily pass lets go of what was read more than thirty days before it.
     #[tokio::test]
     async fn label_rows_expire_after_thirty_days() {
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
-        let label = cat.label_for("Low Tide Records").unwrap();
-        let now = cratarr_store::app::moment::now_secs();
-        cat.set_reference(&ids::label(label), &Ref::new("musicbrainz", "label", LABEL_MBID), "search").unwrap();
-        cat.keep_label_rows(label, "musicbrainz", &[group_row(GROUP_1, "Undertow", 2019)], Some(100), true, now - 31 * DAY).unwrap();
-        cat.keep_label_rows(label, "discogs", &[night_walks()], None, true, now - 29 * DAY).unwrap();
+        let cat = Arc::new(Catalogue::open(None).unwrap());
+        let label = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Low Tide Records")).unwrap();
+        let now = cratarr_core::app::moment::now_secs();
+        cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &ids::label(label), &Ref::new("musicbrainz", "label", LABEL_MBID), "search")).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.keep_label_rows(cat_tx, label, "musicbrainz", &[group_row(GROUP_1, "Undertow", 2019)], Some(100), true, now - 31 * DAY)).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.keep_label_rows(cat_tx, label, "discogs", &[night_walks()], None, true, now - 29 * DAY)).unwrap();
         let musicbrainz = stub("musicbrainz", None, |_| (vec![group_row(GROUP_1, "Undertow", 2019), group_row(GROUP_2, "Paper Kites", 2016)], None));
         let discogs = stub("discogs", Some("23528"), |_| (Vec::new(), None));
         let sources: Vec<Arc<dyn LabelList>> = vec![musicbrainz.clone(), discogs.clone()];
@@ -1376,7 +1377,7 @@ pub mod tests {
         assert!(discogs.asked.lock().unwrap().is_empty(), "read twenty-nine days ago: kept");
         assert_eq!(titles(&shown), ["Night Walks", "Undertow", "Paper Kites"]);
         assert!(!shown.more.musicbrainz, "where the new read ends");
-        assert_eq!(cat.forget_label_rows(now + 2 * DAY).unwrap(), 1, "Discogs' row, read thirty-one days before");
+        assert_eq!(cat.file().write_blocking(|cat_tx| cat.forget_label_rows(cat_tx, now + 2 * DAY)).unwrap(), 1, "Discogs' row, read thirty-one days before");
         let kept = cat.label_kept(label).unwrap().unwrap();
         let mut left: Vec<&str> = kept.rows.iter().map(|(l, _)| l.title.as_str()).collect();
         left.sort();
@@ -1389,10 +1390,10 @@ pub mod tests {
     /// label's row, nor a record made now with no row of the label's.
     #[test]
     fn a_label_ties_only_a_record_made_now_or_found_through_its_rows() {
-        let cat = Catalogue::open(None, Vec::new()).unwrap();
-        let (low, kite) = (cat.label_for("Low Tide Records").unwrap(), cat.label_for("Kite Records").unwrap());
+        let cat = Catalogue::open(None).unwrap();
+        let (low, kite) = (cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Low Tide Records")).unwrap(), cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Kite Records")).unwrap());
         let owned = cat.record_for_tests("Tide Tables", 2);
-        cat.set_reference(&ids::record(owned), &Ref::new("musicbrainz", "release-group", GROUP_1), "files").unwrap();
+        cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &ids::record(owned), &Ref::new("musicbrainz", "release-group", GROUP_1), "files")).unwrap();
         let ties = |record: i64| cat.record_labels(record).unwrap().into_iter().map(|(l, catno)| (l.id, catno)).collect::<Vec<_>>();
         let opened = |group: &str, label: i64| {
             let row = Opened { release_group: Some(group.into()), title: "Tide Tables".into(), artist: "Glass Harbour".into(), label: Some(ids::label(label)), ..Opened::default() };
@@ -1401,7 +1402,7 @@ pub mod tests {
         assert_eq!(opened(GROUP_1, low), owned, "found by its reference");
         assert!(ties(owned).is_empty(), "found, not through the label's rows: not tied");
         let kept = LabelListed { catno: "KR-1".into(), ..group_row(GROUP_1, "Tide Tables", 2012) };
-        cat.keep_label_rows(kite, "musicbrainz", &[kept], None, true, cratarr_store::app::moment::now_secs()).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.keep_label_rows(cat_tx, kite, "musicbrainz", &[kept], None, true, cratarr_core::app::moment::now_secs())).unwrap();
         assert_eq!(opened(GROUP_1, low), owned);
         assert!(ties(owned).is_empty(), "another label's kept row ties it to none");
         assert_eq!(opened(GROUP_1, kite), owned);
@@ -1415,12 +1416,12 @@ pub mod tests {
     /// no label, so the label's page shows nothing of it; the same opened through the label's own kept row is tied, with its number.
     #[test]
     fn a_made_up_row_opened_with_a_label_is_not_tied() {
-        let cat = Catalogue::open(None, Vec::new()).unwrap();
-        let label = cat.label_for("Low Tide Records").unwrap();
+        let cat = Catalogue::open(None).unwrap();
+        let label = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Low Tide Records")).unwrap();
         let made_up = Opened { discogs_release: Some(9_999_001), title: "x".repeat(40), artist: "Anyone".into(), label: Some(ids::label(label)), ..Opened::default() };
         let record = open_record(&cat, &made_up).unwrap().expect("made");
         assert!(cat.record_labels(record).unwrap().is_empty(), "tied to no label");
-        cat.keep_label_rows(label, "discogs", &[night_walks()], None, true, cratarr_store::app::moment::now_secs()).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.keep_label_rows(cat_tx, label, "discogs", &[night_walks()], None, true, cratarr_core::app::moment::now_secs())).unwrap();
         let opened = Opened { discogs_master: Some(3001), title: "Night Walks".into(), artist: "Kite Theory".into(), label: Some(ids::label(label)), ..Opened::default() };
         let night = open_record(&cat, &opened).unwrap().expect("made");
         let ties: Vec<(i64, String)> = cat.record_labels(night).unwrap().into_iter().map(|(l, catno)| (l.id, catno)).collect();
@@ -1430,7 +1431,7 @@ pub mod tests {
     /// Z8: a row opened with a title or an artist longer than `NAME_MOST` is refused, and nothing is made; one as long is opened.
     #[test]
     fn an_opened_rows_names_are_capped() {
-        let cat = Catalogue::open(None, Vec::new()).unwrap();
+        let cat = Catalogue::open(None).unwrap();
         let row = |title: &str, artist: &str| Opened { release_group: Some(GROUP_1.into()), title: title.into(), artist: artist.into(), ..Opened::default() };
         let (long, most) = ("é".repeat(NAME_MOST + 1), "é".repeat(NAME_MOST));
         assert!(open_record(&cat, &row(&long, "Glass Harbour")).is_err(), "a title that long");
@@ -1450,20 +1451,20 @@ pub mod tests {
                 "musicbrainz"
             }
 
-            fn find<'a>(&'a self, _: &'a str, _: &'a [Ref], _by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Found> {
+            fn find<'a>(&'a self, _: &'a str, _: &'a [Ref], _by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Found> {
                 self.0.fetch_add(1, SeqCst);
                 let answer: Result<Found> = Err(anyhow::anyhow!("out of reach"));
                 Box::pin(async move { answer })
             }
 
-            fn page<'a>(&'a self, _: &'a str, _: Option<i64>, _by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Page> {
+            fn page<'a>(&'a self, _: &'a str, _: Option<i64>, _by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Page> {
                 Box::pin(async { Ok((Vec::new(), None)) })
             }
         }
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
+        let cat = Arc::new(Catalogue::open(None).unwrap());
         // Kept for the process: no later test's catalogue takes its address, and with it this failure.
         std::mem::forget(cat.clone());
-        let label = cat.label_for("Low Tide Records").unwrap();
+        let label = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Low Tide Records")).unwrap();
         let failing = Arc::new(Failing(AtomicUsize::new(0)));
         let sources: Vec<Arc<dyn LabelList>> = vec![failing.clone()];
         settled(&cat, label, None, &sources).await;
@@ -1478,8 +1479,8 @@ pub mod tests {
     /// label's MusicBrainz id, found by its name, is kept as its reference.
     #[tokio::test]
     async fn more_reads_the_next_hundred() {
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
-        let label = cat.label_for("Low Tide Records").unwrap();
+        let cat = Arc::new(Catalogue::open(None).unwrap());
+        let label = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Low Tide Records")).unwrap();
         let gate = Arc::new(tokio::sync::Semaphore::new(0));
         let musicbrainz = Arc::new(Stub {
             source: "musicbrainz",
@@ -1542,12 +1543,12 @@ pub mod tests {
             self.source
         }
 
-        fn find<'a>(&'a self, _: &'a str, _: &'a [Ref], _by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Found> {
+        fn find<'a>(&'a self, _: &'a str, _: &'a [Ref], _by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Found> {
             self.finds.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Box::pin(async { Ok(Vec::new()) })
         }
 
-        fn page<'a>(&'a self, id: &'a str, _: Option<i64>, _by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Page> {
+        fn page<'a>(&'a self, id: &'a str, _: Option<i64>, _by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Page> {
             self.ids.lock().unwrap().push(id.to_string());
             Box::pin(async { Ok((Vec::new(), None)) })
         }
@@ -1564,8 +1565,8 @@ pub mod tests {
     /// joins: `a_label_opened_by_its_reference_is_the_one_label_of_its_name`, RG9.)
     #[tokio::test]
     async fn a_label_is_found_or_made_by_its_reference_once() {
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
-        let files = cat.label_for("Quiet Pier").unwrap();
+        let cat = Arc::new(Catalogue::open(None).unwrap());
+        let files = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Quiet Pier")).unwrap();
         let by_discogs = LabelOpened { source: "discogs".into(), id: "23528".into(), name: "Low Tide Records".into(), ..Default::default() };
         let LabelOpen::Opened(made) = open_label(&cat, &by_discogs, named_as("Low Tide Records"), false).unwrap() else { panic!("not opened") };
         assert_ne!(made, files, "by its reference alone: a label of another name is not it");
@@ -1617,7 +1618,7 @@ pub mod tests {
     /// name alone, nor by what is no Discogs id or MBID. Nothing is made where it is refused.
     #[test]
     fn a_label_is_made_only_by_a_reference_the_server_named() {
-        let cat = Catalogue::open(None, Vec::new()).unwrap();
+        let cat = Catalogue::open(None).unwrap();
         let open = |source: &str, id: &str, name: &str, named: Option<&'static str>, administering: bool| {
             open_label(&cat, &LabelOpened { source: source.into(), id: id.into(), name: name.into(), ..Default::default() }, move |_| Ok(named.map(|n| (n.to_string(), false))), administering).unwrap()
         };
@@ -1646,8 +1647,8 @@ pub mod tests {
     /// `artist_key`, so "WARP RECORDS LTD" was refused while its fact names it "Warp Records".
     #[test]
     fn a_labels_right_and_identity_read_one_key() {
-        let cat = Catalogue::open(None, Vec::new()).unwrap();
-        let warp = cat.open_label(&Ref::new("discogs", "label", "23"), "Warp", true).unwrap();
+        let cat = Catalogue::open(None).unwrap();
+        let warp = cat.file().write_blocking(|cat_tx| cat.open_label(cat_tx, &Ref::new("discogs", "label", "23"), "Warp", true)).unwrap();
         let open = |id: &str, name: &str, named: Option<&'static str>, administering: bool| {
             open_label(&cat, &LabelOpened { source: "discogs".into(), id: id.into(), name: name.into(), ..Default::default() }, move |_| Ok(named.map(|n| (n.to_string(), false))), administering).unwrap()
         };
@@ -1664,8 +1665,8 @@ pub mod tests {
     /// Label" (self-released) is text, though Discogs gives it an id.
     #[test]
     fn a_label_known_by_name_alone_opens_only_the_one_of_its_name() {
-        let cat = Catalogue::open(None, Vec::new()).unwrap();
-        let low = cat.label_for("Low Tide Records").unwrap();
+        let cat = Catalogue::open(None).unwrap();
+        let low = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Low Tide Records")).unwrap();
         let text = |t: &str| serde_json::to_value(of_text(&cat, t).unwrap()).unwrap();
         assert_eq!(text(" LOW TIDE RECORDS "), serde_json::json!([{ "name": "LOW TIDE RECORDS", "id": ids::label(low) }]), "(c) the one label of its name");
         assert_eq!(text("Quiet Pier"), serde_json::json!([{ "name": "Quiet Pier" }]), "no label of its name: text");
@@ -1675,8 +1676,8 @@ pub mod tests {
         assert_eq!(at_discogs(&old), serde_json::json!([{ "name": "Low Tide Records", "catno": "LTR-012", "id": ids::label(low) }]), "kept with no id: by its name");
         // (d) A second label of the name, made by its reference, the files' label holding another Discogs id (RG9: by the first, the
         // files' label was joined): the name opens neither.
-        assert_eq!(cat.open_label(&Ref::new("discogs", "label", "23528"), "Low Tide Records", true).unwrap(), low, "the one label of its name");
-        let second = cat.open_label(&Ref::new("discogs", "label", "777"), "Low Tide Records", true).unwrap();
+        assert_eq!(cat.file().write_blocking(|cat_tx| cat.open_label(cat_tx, &Ref::new("discogs", "label", "23528"), "Low Tide Records", true)).unwrap(), low, "the one label of its name");
+        let second = cat.file().write_blocking(|cat_tx| cat.open_label(cat_tx, &Ref::new("discogs", "label", "777"), "Low Tide Records", true)).unwrap();
         assert_ne!(second, low);
         assert_eq!(text("Low Tide Records"), serde_json::json!([{ "name": "Low Tide Records" }]), "(d) two labels of its name: text");
         assert_eq!(at_discogs(&old), serde_json::json!([{ "name": "Low Tide Records", "catno": "LTR-012" }]));
@@ -1695,12 +1696,12 @@ pub mod tests {
     #[tokio::test]
     async fn a_label_opened_by_its_reference_is_the_one_label_of_its_name() {
         const MBID_2: &str = "00000000-0000-4000-8000-000000000569";
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
+        let cat = Arc::new(Catalogue::open(None).unwrap());
         let refs = |id: i64| cat.references_of(&ids::label(id)).unwrap().into_iter().map(|(r, _)| r).collect::<Vec<_>>();
         // The files name Low Tide Records on an album: its label, with no reference yet.
-        let files = cat.label_for("Low Tide Records").unwrap();
+        let files = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Low Tide Records")).unwrap();
         let record = cat.record_for_tests("Night Walks", 2);
-        cat.tie_label(record, files, "LTR-012").unwrap();
+        cat.file().write_blocking(|cat_tx| cat.tie_label(cat_tx, record, files, "LTR-012")).unwrap();
         // Its Discogs id, from a record not had's About: the files' label, given the id.
         let by_discogs = LabelOpened { source: "discogs".into(), id: "23528".into(), name: "low tide records".into(), ..Default::default() };
         assert_eq!(open_label(&cat, &by_discogs, named_as("Low Tide Records"), false).unwrap(), LabelOpen::Opened(files), "the one label of its name");
@@ -1723,7 +1724,7 @@ pub mod tests {
         assert_eq!(discogs.asked(), (vec!["23528".to_string()], 0), "Discogs' list read by its id");
         assert_eq!(shown.discogs.as_deref(), Some("23528"));
         // By its MBID: the one label of its name, which holds none of MusicBrainz's, given it beside its Discogs id.
-        let kite = cat.label_for("Kite Records").unwrap();
+        let kite = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Kite Records")).unwrap();
         let by_mbid = LabelOpened { source: "musicbrainz".into(), id: LABEL_MBID.to_uppercase(), name: "Kite Records".into(), ..Default::default() };
         assert_eq!(open_label(&cat, &by_mbid, named_as("Kite Records"), false).unwrap(), LabelOpen::Opened(kite));
         let kite_discogs = LabelOpened { source: "discogs".into(), id: "4401".into(), name: "Kite Records".into(), ..Default::default() };
@@ -1760,12 +1761,12 @@ pub mod tests {
             self.source
         }
 
-        fn find<'a>(&'a self, _: &'a str, _: &'a [Ref], _by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Found> {
+        fn find<'a>(&'a self, _: &'a str, _: &'a [Ref], _by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Found> {
             let found = vec![(Ref::new(self.source, "label", LABEL_MBID), "search")];
             Box::pin(async move { Ok(found) })
         }
 
-        fn page<'a>(&'a self, _: &'a str, _: Option<i64>, _by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Page> {
+        fn page<'a>(&'a self, _: &'a str, _: Option<i64>, _by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Page> {
             Box::pin(async move {
                 let _turn = self.gate.acquire().await?;
                 Ok((self.rows.clone(), None))
@@ -1781,11 +1782,11 @@ pub mod tests {
             self.0
         }
 
-        fn find<'a>(&'a self, _: &'a str, _: &'a [Ref], _by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Found> {
+        fn find<'a>(&'a self, _: &'a str, _: &'a [Ref], _by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Found> {
             Box::pin(async { Err(anyhow::anyhow!("out of reach")) })
         }
 
-        fn page<'a>(&'a self, _: &'a str, _: Option<i64>, _by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Page> {
+        fn page<'a>(&'a self, _: &'a str, _: Option<i64>, _by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Page> {
             Box::pin(async { Ok((Vec::new(), None)) })
         }
     }
@@ -1802,11 +1803,11 @@ pub mod tests {
             false
         }
 
-        fn find<'a>(&'a self, _: &'a str, _: &'a [Ref], _by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Found> {
+        fn find<'a>(&'a self, _: &'a str, _: &'a [Ref], _by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Found> {
             Box::pin(async { Err(anyhow::anyhow!("asked though switched off")) })
         }
 
-        fn page<'a>(&'a self, _: &'a str, _: Option<i64>, _by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Page> {
+        fn page<'a>(&'a self, _: &'a str, _: Option<i64>, _by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Page> {
             Box::pin(async { Err(anyhow::anyhow!("asked though switched off")) })
         }
     }
@@ -1823,8 +1824,8 @@ pub mod tests {
     /// is had at the next read. Never a had record among the rest; never one list of both.
     #[tokio::test]
     async fn a_label_page_shows_what_is_had_apart() {
-        let cat = Arc::new(Catalogue::open(None, ["/music", "/incoming", "/own/ann"].map(std::path::PathBuf::from).to_vec()).unwrap());
-        let label = cat.label_for("Low Tide Records").unwrap();
+        let cat = Arc::new(cratarr_catalogue::catalogue::testing::open_with_folders(None, ["/music", "/incoming", "/own/ann"].map(std::path::PathBuf::from).to_vec()).unwrap());
+        let label = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Low Tide Records")).unwrap();
         let group = |n: usize| format!("00000000-0000-4000-8000-{:012}", 7000 + n);
         let tied = |title: &str, tracks: usize, year: i32| {
             let record = cat.record_for_tests(title, tracks);
@@ -1840,7 +1841,7 @@ pub mod tests {
         }
         let undertow = tied("Undertow", 0, 2019);
         for (record, n) in [(tide, 1), (open, 2), (undertow, 3)] {
-            cat.set_reference(&ids::record(record), &Ref::new("musicbrainz", "release-group", &group(n)), "files").unwrap();
+            cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &ids::record(record), &Ref::new("musicbrainz", "release-group", &group(n)), "files")).unwrap();
         }
         // Its list: the three had (Harbour Lights by a group no record holds: its names alone), Undertow, and eleven no record holds.
         let mut rows = vec![
@@ -1884,10 +1885,10 @@ pub mod tests {
     /// quarter hour on), one switched off with its list not kept (`off`). One switched off whose list is kept says nothing.
     #[tokio::test]
     async fn a_label_page_says_what_it_reads_and_what_it_could_not() {
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
+        let cat = Arc::new(Catalogue::open(None).unwrap());
         // Kept for the process: no later test's catalogue takes its address, and with it these failures.
         std::mem::forget(cat.clone());
-        let label = cat.label_for("Low Tide Records").unwrap();
+        let label = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Low Tide Records")).unwrap();
         let gate = Arc::new(tokio::sync::Semaphore::new(0));
         let musicbrainz: Arc<dyn LabelList> = Arc::new(Gated { source: "musicbrainz", rows: vec![group_row(GROUP_1, "Undertow", 2019)], gate: gate.clone() });
         let sources: Vec<Arc<dyn LabelList>> = vec![musicbrainz, Arc::new(Unanswering("discogs"))];
@@ -1904,7 +1905,7 @@ pub mod tests {
         let off: Vec<Arc<dyn LabelList>> = vec![Arc::new(Off("musicbrainz")), Arc::new(Unanswering("discogs"))];
         let kept = settled(&cat, label, None, &off).await;
         assert_eq!(said(&kept)["no_list"], serde_json::json!([{ "source": "discogs", "said": "unanswered" }]));
-        let never = settled(&cat, cat.label_for("Kite Records").unwrap(), None, &off).await;
+        let never = settled(&cat, cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Kite Records")).unwrap(), None, &off).await;
         assert_eq!(said(&never)["no_list"], serde_json::json!([{ "source": "musicbrainz", "said": "off" }, { "source": "discogs", "said": "unanswered" }]));
     }
 
@@ -1912,9 +1913,9 @@ pub mod tests {
     /// that source (no page asked), and its page says no reason for it (the source answered: not this label's).
     #[tokio::test]
     async fn a_label_reads_no_list_by_an_id_it_could_not_keep() {
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
-        let holder = cat.label_for("Warp").unwrap();
-        assert!(cat.set_reference(&ids::label(holder), &Ref::new("musicbrainz", "label", LABEL_MBID), "link").unwrap());
+        let cat = Arc::new(Catalogue::open(None).unwrap());
+        let holder = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Warp")).unwrap();
+        assert!(cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &ids::label(holder), &Ref::new("musicbrainz", "label", LABEL_MBID), "link")).unwrap());
         let variant = {
             let db = cat.db_for_tests();
             db.execute("INSERT INTO labels (born, name, key) VALUES (1, 'Warp Imprint', 'warp imprint')", []).unwrap();
@@ -1933,44 +1934,19 @@ pub mod tests {
     /// label of its own; one Discogs gives no mark joins the one of its name, as PB3 has it.
     #[test]
     fn a_discogs_label_namesake_joins_no_label_by_name() {
-        let cat = Catalogue::open(None, Vec::new()).unwrap();
-        let house = cat.label_for("Source").unwrap();
+        let cat = Catalogue::open(None).unwrap();
+        let house = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Source")).unwrap();
         let namesake = LabelOpened { source: "discogs".into(), id: "2880".into(), name: "Source".into(), ..Default::default() };
         let LabelOpen::Opened(opened) = open_label(&cat, &namesake, |_| Ok(Some(("Source".to_string(), true))), false).unwrap() else { panic!("not opened") };
         assert_ne!(opened, house, "a namesake: a label of its own");
         assert!(cat.references_of(&ids::label(house)).unwrap().is_empty(), "the house's Source holds no Discogs id");
         let plain = LabelOpened { source: "discogs".into(), id: "2881".into(), name: "Others".into(), ..Default::default() };
-        let others = cat.label_for("Others").unwrap();
+        let others = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Others")).unwrap();
         assert_eq!(open_label(&cat, &plain, |_| Ok(Some(("Others".to_string(), false))), false).unwrap(), LabelOpen::Opened(others), "no mark: the one of its name");
         // The facts keep Discogs' mark: "Source (2)" named Source, marked.
         let v = serde_json::json!({ "labels": [{ "name": "Source (2)", "catno": "SRC 1", "id": 2880 }] });
         let read = crate::app::discogs::labels_of_for_tests(&v);
         assert_eq!((read[0].name.as_str(), read[0].namesake), ("Source", true));
-    }
-
-    // ---- F18.1, F15.1, A2.3
-
-    /// A row of a label's Discogs list: by its release, of `title` by `artist`.
-    pub fn discogs_row(release: &str, title: &str, artist: &str, catno: &str) -> LabelListed {
-        LabelListed { reference: Ref::new("discogs", "release", release), title: title.into(), artist: artist.into(), year: Some(2020), catno: catno.into(), ..Default::default() }
-    }
-
-    /// A row opened from `label`'s page as the page sends it (`POST /api/records/open`): its references, names and the label.
-    pub fn open_row(cat: &Catalogue, label: i64, l: &LabelListed) -> i64 {
-        let r = &l.reference;
-        let o = Opened {
-            record: None,
-            release_group: (r.kind == "release-group").then(|| r.value.clone()),
-            discogs_master: (r.source == "discogs" && r.kind == "master").then(|| r.value.parse().unwrap()),
-            discogs_release: (r.source == "discogs" && r.kind == "release").then(|| r.value.parse().unwrap()),
-            title: l.title.clone(),
-            artist: crate::app::discogs::clean_name(&l.artist),
-            year: l.year,
-            label: Some(ids::label(label)),
-            of: None,
-            bandcamp: None,
-        };
-        open_record(cat, &o).unwrap().expect("a record")
     }
 
     /// F18.1: rows opened from a label's page credit their artist at once. (a) MusicBrainz's row names its credit's artist by id (A5):
@@ -1981,12 +1957,12 @@ pub mod tests {
     fn a_row_opened_credits_its_artist_by_reference_else_the_one_of_its_name() {
         const A5: &str = "00000000-0000-4000-8000-000000000a51";
         const A6: &str = "00000000-0000-4000-8000-000000000a52";
-        let cat = Catalogue::open(None, Vec::new()).unwrap();
-        let label = cat.label_for("Low Tide Records").unwrap();
-        let harbour = cat.artist_for("Glass Harbour").unwrap();
-        let (club, twin) = (cat.artist_for("Tape Club").unwrap(), cat.artist_apart("Tape Club").unwrap());
-        let lane = cat.artist_for("Orbit Lane").unwrap();
-        assert!(cat.set_reference(&ids::artist(lane), &Ref::new("musicbrainz", "artist", A6), "files").unwrap());
+        let cat = Catalogue::open(None).unwrap();
+        let label = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Low Tide Records")).unwrap();
+        let harbour = cat.file().write_blocking(|cat_tx| cat.artist_for(cat_tx, "Glass Harbour")).unwrap();
+        let (club, twin) = (cat.file().write_blocking(|cat_tx| cat.artist_for(cat_tx, "Tape Club")).unwrap(), cat.file().write_blocking(|cat_tx| cat.artist_apart(cat_tx, "Tape Club")).unwrap());
+        let lane = cat.file().write_blocking(|cat_tx| cat.artist_for(cat_tx, "Orbit Lane")).unwrap();
+        assert!(cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &ids::artist(lane), &Ref::new("musicbrainz", "artist", A6), "files")).unwrap());
         let mb = |group: &str, title: &str, artist: &str, id: &str| LabelListed {
             reference: Ref::new("musicbrainz", "release-group", group),
             title: title.into(),
@@ -1995,14 +1971,14 @@ pub mod tests {
             ..Default::default()
         };
         let (a, a2) = (mb("00000000-0000-4000-8000-000000000a61", "Night Walks", "Kite Theory", A5), mb("00000000-0000-4000-8000-000000000a62", "Morning", "Orbit Lane", A5));
-        cat.keep_label_rows(label, "musicbrainz", &[a.clone(), a2.clone()], None, true, 1).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.keep_label_rows(cat_tx, label, "musicbrainz", &[a.clone(), a2.clone()], None, true, 1)).unwrap();
         let rows = [
             discogs_row("3700001", "Tide Tables", "Glass Harbour", "LTR-1"),
             discogs_row("3700002", "Signal", "Noor Field", "LTR-2"),
             discogs_row("3700003", "Undertow", "Tape Club", "LTR-3"),
             discogs_row("3700004", "Lamplight", "Glass Harbour (2)", "LTR-4"),
         ];
-        cat.keep_label_rows(label, "discogs", &rows, None, true, 1).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.keep_label_rows(cat_tx, label, "discogs", &rows, None, true, 1)).unwrap();
         let credits = |record: i64| cat.record_artists(cat.record(record).unwrap().unwrap().id).unwrap();
         let opened = open_row(&cat, label, &a);
         let kite = credits(opened);
@@ -2033,11 +2009,11 @@ pub mod tests {
         }] });
         let listed = crate::app::discover::label_listings(&answer);
         assert_eq!(listed[0].says.iter().filter(|r| r.kind == "release").cloned().collect::<Vec<_>>(), [Ref::new("discogs", "release", "3600010")], "the link kept with the row");
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
-        let label = cat.label_for("Wonderwheel Recordings").unwrap();
+        let cat = Arc::new(Catalogue::open(None).unwrap());
+        let label = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Wonderwheel Recordings")).unwrap();
         let mb: Vec<LabelListed> = listed.into_iter().filter_map(listed_of_musicbrainz).collect();
-        cat.keep_label_rows(label, "musicbrainz", &mb, None, true, 1).unwrap();
-        cat.keep_label_rows(label, "discogs", &[discogs_row("3600010", "Cenotes", "Glass Harbour", "WW-010")], None, true, 1).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.keep_label_rows(cat_tx, label, "musicbrainz", &mb, None, true, 1)).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.keep_label_rows(cat_tx, label, "discogs", &[discogs_row("3600010", "Cenotes", "Glass Harbour", "WW-010")], None, true, 1)).unwrap();
         let page = settled(&cat, label, None, &[]).await;
         assert_eq!(page.not_had.len(), 1, "one row: {:?}", page.not_had);
         let row = &page.not_had[0];
@@ -2050,22 +2026,22 @@ pub mod tests {
     #[tokio::test]
     async fn a_label_shows_one_row_for_one_artist_and_title_unless_two_albums_are_known() {
         let (g6, g7, g8) = ("00000000-0000-4000-8000-000000000a46", "00000000-0000-4000-8000-000000000a47", "00000000-0000-4000-8000-000000000a48");
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
-        let label = cat.label_for("Wonderwheel Recordings").unwrap();
+        let cat = Arc::new(Catalogue::open(None).unwrap());
+        let label = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Wonderwheel Recordings")).unwrap();
         let group = |g: &str, title: &str| LabelListed { reference: Ref::new("musicbrainz", "release-group", g), title: title.into(), artist: "Glass Harbour".into(), year: Some(2024), ..Default::default() };
-        cat.keep_label_rows(label, "musicbrainz", &[group(g6, "Cenotes"), group(g7, "Orbital"), group(g8, "Orbital")], None, true, 1).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.keep_label_rows(cat_tx, label, "musicbrainz", &[group(g6, "Cenotes"), group(g7, "Orbital"), group(g8, "Orbital")], None, true, 1)).unwrap();
         let fish = cat.record_for_tests("Tropical Fish", 0);
         cat.db_for_tests().execute("UPDATE records SET artist = 'Glass Harbour', year = 2024 WHERE id = ?1", [fish]).unwrap();
-        assert!(cat.set_reference(&ids::record(fish), &Ref::new("discogs", "release", "3600050"), "link").unwrap());
-        cat.tie_label(fish, label, "WW-050").unwrap();
-        cat.keep_label_rows(
+        assert!(cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &ids::record(fish), &Ref::new("discogs", "release", "3600050"), "link")).unwrap());
+        cat.file().write_blocking(|cat_tx| cat.tie_label(cat_tx, fish, label, "WW-050")).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.keep_label_rows(cat_tx, 
             label,
             "discogs",
             &[discogs_row("3600046", "Cenotes", "Glass Harbour", "WW-046"), discogs_row("3600051", "Tropical Fish", "Glass Harbour", "WW-051"), discogs_row("3600052", "Tropical Fish", "Glass Harbour", "WW-052")],
             None,
             true,
             1,
-        )
+        ))
         .unwrap();
         let page = settled(&cat, label, None, &[]).await;
         let named = |title: &str| page.not_had.iter().filter(|r| r.title == title).collect::<Vec<_>>();
@@ -2084,11 +2060,11 @@ pub mod tests {
     #[tokio::test]
     async fn one_label_row_opens_one_record() {
         const G: &str = "00000000-0000-4000-8000-000000000a71";
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
-        let label = cat.label_for("Wonderwheel Recordings").unwrap();
+        let cat = Arc::new(Catalogue::open(None).unwrap());
+        let label = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Wonderwheel Recordings")).unwrap();
         let mb = LabelListed { reference: Ref::new("musicbrainz", "release-group", G), title: "Cenotes".into(), artist: "Glass Harbour".into(), also: vec![Ref::new("discogs", "release", "3600070")], ..Default::default() };
-        cat.keep_label_rows(label, "musicbrainz", &[mb], None, true, 1).unwrap();
-        cat.keep_label_rows(label, "discogs", &[discogs_row("3600070", "Cenotes", "Glass Harbour", "WW-070")], None, true, 1).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.keep_label_rows(cat_tx, label, "musicbrainz", &[mb], None, true, 1)).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.keep_label_rows(cat_tx, label, "discogs", &[discogs_row("3600070", "Cenotes", "Glass Harbour", "WW-070")], None, true, 1)).unwrap();
         let page = settled(&cat, label, None, &[]).await;
         assert_eq!(page.not_had.len(), 1);
         let row = &page.not_had[0];
@@ -2098,7 +2074,7 @@ pub mod tests {
         assert!(held.contains(&("release-group".into(), G.into())) && held.contains(&("release".into(), "3600070".into())), "made with them all: {held:?}");
         let by_release = Opened { discogs_release: Some(3600070), title: "Cenotes".into(), artist: "Glass Harbour".into(), ..Default::default() };
         assert_eq!(open_record(&cat, &by_release).unwrap(), Some(record), "any of its references: that record");
-        assert_eq!(cat.forget_label_rows(1 + ROWS_KEPT + 1).unwrap(), 2, "rows let go after thirty days");
+        assert_eq!(cat.file().write_blocking(|cat_tx| cat.forget_label_rows(cat_tx, 1 + ROWS_KEPT + 1)).unwrap(), 2, "rows let go after thirty days");
         assert!(cat.record(record).unwrap().is_some(), "the record stays");
     }
 }

@@ -7,8 +7,10 @@
 use axum::http::{Method, StatusCode};
 use serde_json::Value;
 
-use crate::catalogue::records::Ref;
+use cratarr_catalogue::catalogue::identity::Ref;
 use crate::lists_dc1b::{send, world};
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_app::app::app_serve::AppServe;
 
 /// The artist here whose name's key holds `word`.
 fn artist(l: &crate::lists_dc1b::Late, word: &str) -> i64 {
@@ -43,9 +45,9 @@ async fn an_artists_counts_leave_the_switched_off_libraries_out() {
     let l = world("viewer01812").await;
     let (glass, kite) = (artist(&l, "glass"), artist(&l, "kite"));
     let cat = l.w.app.library.catalogue();
-    assert!(cat.set_reference(&format!("ar-{kite}"), &Ref::new("discogs", "artist", "9001"), "link").unwrap());
+    assert!(cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &format!("ar-{kite}"), &Ref::new("discogs", "artist", "9001"), "link")).unwrap());
     let member = cratarr_domain::relations::Found { kind: cratarr_domain::relations::Kind::Member, source: "discogs".into(), id: Some("9001".into()), name: "Kite Theory".into(), namesake: false, past: false };
-    cat.keep_relations(cratarr_domain::ids::ArtistId::from_raw(glass), "discogs", &[member], 1).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.keep_relations(cat_tx, cratarr_domain::ids::ArtistId::from_raw(glass), "discogs", &[member], 1)).unwrap();
     l.w.served.refresh(cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests())).unwrap();
     let music = vec![l.w.music_library()];
 

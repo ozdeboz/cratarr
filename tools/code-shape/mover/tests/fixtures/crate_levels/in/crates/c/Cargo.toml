@@ -1,0 +1,10 @@
+[package]
+name = "cratarr-fix-c"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cratarr-fix-b.workspace = true

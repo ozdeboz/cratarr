@@ -1,0 +1,22 @@
+# A fixture of the mover's tests: features forwarding another crate's test helpers, left by the move naming a crate
+# their crate's files no longer name.
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+fix-a = { path = "crates/a" }
+fix-b = { path = "crates/b" }
+fix-c = { path = "crates/c" }
+fix-d = { path = "crates/d" }
+fix-e = { path = "crates/e" }
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"
+
+[workspace.lints.rust]
+unused_imports = "deny"

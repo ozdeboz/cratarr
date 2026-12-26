@@ -1,9 +1,9 @@
-// The tape's passing states (lib/player/graces): a deadline set as each is entered, kept while it stands, dropped
+// The tape's passing states (lib/playing/player/graces): a deadline set as each is entered, kept while it stands, dropped
 // as it is left, and due once past.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { entered, due, soonest, GRACE_MS, NO_DEADLINES } = await import('../src/lib/player/graces.ts');
+const { entered, due, soonest, GRACE_MS, NO_DEADLINES } = await import('../src/lib/playing/player/graces.ts');
 const none = { shownRamp: false, knobTurn: false, idleHold: false, quietRest: null };
 
 test("a hold whose wind has not begun: its deadline from the moment it stood, due past it, gone once it winds", () => {

@@ -6,6 +6,9 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::lists_dc1b::{send, world};
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
+use cratarr_app::app::app_serve::AppServe;
 
 /// One search for alice with `off` switched off: each kind's total and its items' titles.
 async fn search(l: &crate::lists_dc1b::Late, q: &str, off: &[&str]) -> Value {
@@ -73,7 +76,7 @@ async fn insights_answers_fresh_after_a_change() {
     let before = insights().await;
     assert_eq!(before["playlists"]["distinct_tracks"], 0, "Drive empty: {}", before["playlists"]);
     // Night Ferry's track and Two Rooms', by their lines, written through alice's store (its writes are logged as written).
-    let store = l.w.app.playlists.lib().store_for(Some("alice")).unwrap();
+    let store = l.w.app.playlists.stores().store_for(Some("alice")).unwrap();
     assert!(store.set_entries_if("Drive", &[], &[l.night.clone(), l.two.clone()]).await.unwrap(), "Drive's lines written");
     let after_add = insights().await;
     assert_eq!(after_add["playlists"]["distinct_tracks"], 2, "Drive's tracks counted at once: {}", after_add["playlists"]);
@@ -88,7 +91,7 @@ async fn insights_answers_fresh_after_a_change() {
     cat.pretend_read_for_tests();
     let m = cat.folders().id_of(l.w.dir()).unwrap();
     cat.tag_for_tests(m, rel, &[("album", "Ether"), ("albumartist", "Beckon"), ("artist", "Beckon"), ("title", "Track 1"), ("tracknumber", "1")]);
-    cat.identify().unwrap();
+    cat.file().write_blocking(|cat_tx| cat.identify(cat_tx)).unwrap();
     l.w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     let after_album = insights().await;
     let (_, probe) = send(&l.w, &alice, Method::GET, "/api/insights?without=none", Value::Null).await;

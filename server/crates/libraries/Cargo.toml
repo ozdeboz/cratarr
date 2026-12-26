@@ -1,0 +1,37 @@
+[package]
+name = "cratarr-libraries"
+description = "Cratarr's libraries: the Library page's one list across libraries and the moves between them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+cratarr-rules.workspace = true
+cratarr-base.workspace = true
+cratarr-catalogue.workspace = true
+cratarr-core.workspace = true
+cratarr-discography.workspace = true
+cratarr-domain.workspace = true
+cratarr-index.workspace = true
+cratarr-records.workspace = true
+cratarr-accounts.workspace = true
+cratarr-store.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+cratarr-base = { workspace = true, features = ["test-utils"] }
+cratarr-core = { workspace = true, features = ["test-utils"] }
+cratarr-domain = { workspace = true, features = ["test-utils"] }
+cratarr-index = { workspace = true, features = ["test-utils"] }
+cratarr-test-utils.workspace = true
+# The page's types: a record's sheet's answers (ts-rs, test only).
+ts-rs.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

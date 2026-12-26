@@ -1,24 +1,31 @@
 <script lang="ts">
-  // Local mode's Albums (decision 0052): the device's own albums, as the Library shows albums (lib/AlbumShelf), built
+  // Local mode's Albums (decision 0052): the device's own albums, as the Library shows albums (lib/library/AlbumShelf), built
   // from the tracks the app lists (lib/deviceMusic). A tap views one in the panel; its cover's Play plays it here; its
   // menu and the select bar have what local music has: Play, Shuffle, Play next, Add to queue (nothing of Cratarr's).
   // In a server's mode (decision 0098), that server's albums, read a page at a time (lib/serverMode), as Records.
-  import type { ListedAlbum, ShelfSource } from './lib/api';
-  import AlbumShelf from './lib/AlbumShelf.svelte';
-  import { plural } from './lib/insights.svelte';
-  import { askLibrary, asLocal, device, DEVICE, deviceAlbums, type DeviceTrack } from './lib/deviceMusic.svelte';
-  import Icon from './lib/Icon.svelte';
-  import { enqueue, playQueue } from './lib/localPlayer.svelte';
-  import MenuEntry from './lib/MenuEntry.svelte';
-  import MenuSheet from './lib/MenuSheet.svelte';
-  import PageLoading from './lib/PageLoading.svelte';
-  import { albumCoverUrl } from './lib/api';
+  import type { ListedAlbum } from './lib/core/api';
+import type { ShelfSource } from './lib/library/calls';
+  import AlbumShelf from './lib/library/AlbumShelf.svelte';
+  import { ALBUM_WIDTHS } from './lib/library/albumWidths';
+  import { libraryLayout } from './lib/lists/layouts';
+  import { usePageWidths } from './lib/lists/pageView.svelte';
+  import { plural } from './lib/listening/insights.svelte';
+  import { askLibrary, asLocal, device, DEVICE, deviceAlbums, type DeviceTrack } from './lib/core/deviceMusic.svelte';
+  import Icon from './lib/ui/Icon.svelte';
+  import { enqueue, playQueue } from './lib/playing/localPlayer.svelte';
+  import MenuEntry from './lib/ui/MenuEntry.svelte';
+  import MenuSheet from './lib/ui/MenuSheet.svelte';
+  import PageLoading from './lib/ui/PageLoading.svelte';
+import { albumCoverUrl } from './lib/listening/calls';
   import type { RecordOrderKey } from './lib/generated/RecordOrderKey';
-  import { toast } from './lib/toast.svelte';
-  import DownloadEntry from './lib/DownloadEntry.svelte';
-  import type { LocalTrack } from './lib/localPlayer.svelte';
-  import { serverAlbums, serverAlbumTracks, serverMode, serverSource } from './lib/serverMode.svelte';
-  import { errorWords } from './lib/said';
+  import { toast } from './lib/core/toast.svelte';
+  import DownloadEntry from './lib/records/DownloadEntry.svelte';
+  import type { LocalTrack } from './lib/playing/localPlayer.svelte';
+  import { serverAlbums, serverAlbumTracks, serverMode, serverSource } from './lib/core/serverMode.svelte';
+  import { errorWords } from './lib/core/said';
+
+  // The View sheet's sizes: the shelf's cards' own (lib/library/albumWidths).
+  usePageWidths(() => ALBUM_WIDTHS[libraryLayout('albums')]);
 
   const server = serverMode();
   const source = server ? serverSource(server.id) : DEVICE;
@@ -111,7 +118,7 @@
 <style>
   /* As wide as the page, as the Library. */
   main {
-    /* Its side gutter, which Flow's covers reach past to the page's edges (lib/AlbumShelf). */
+    /* Its side gutter, which Flow's covers reach past to the page's edges (lib/library/AlbumShelf). */
     --gutter: clamp(12px, 2vw, 32px);
     padding: 6px var(--gutter) 48px;
   }

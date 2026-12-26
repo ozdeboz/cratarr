@@ -23,18 +23,18 @@ fn a_copy_counts_its_files_as_they_land() {
     let (from, to) = (d.join("from"), d.join("to"));
     std::fs::create_dir_all(&from).unwrap();
     std::fs::create_dir_all(&to).unwrap();
-    let plan: Vec<cratarr_gate::moves::Step> = (1..=24)
+    let plan: Vec<cratarr_base::moves::Step> = (1..=24)
         .map(|n| {
             let name = format!("{n:02} Track.flac");
             std::fs::write(from.join(&name), vec![n as u8; 4096]).unwrap();
-            cratarr_gate::moves::Step { from: (from.clone(), name.clone()), to: (to.clone(), format!("Album/{name}")) }
+            cratarr_base::moves::Step { from: (from.clone(), name.clone()), to: (to.clone(), format!("Album/{name}")) }
         })
         .collect();
     let job = r.begin("copy", "alice", false).unwrap();
     job.step("Copying Night Ferry", 0, Some(24));
     let stepper = job.stepper();
     let seen = std::sync::Mutex::new(Vec::new());
-    cratarr_gate::moves::copy_told(&cratarr_gate::turn::Turn::for_tests(), &plan, &|n| {
+    cratarr_file_changes::moves::copy_told(&cratarr_base::turn::Turn::for_tests(), &plan, &|n| {
         stepper.step("Copying Night Ferry", n as u64, Some(24));
         let row = r.rows().into_iter().find(|x| x.kind == "copy").unwrap();
         seen.lock().unwrap().push((row.done, row.of));
@@ -54,7 +54,7 @@ fn a_copy_counts_its_files_as_they_land() {
 /// and ran); (e) "Waits for memory"; (f) switched off, no row. Never AudioMuse's count in the pass's row.
 #[tokio::test(start_paused = true)]
 async fn the_pass_says_its_file_its_work_and_why() {
-    use super::analysis_pass::{KIND, asked_for, held as pace_held, working};
+    use cratarr_analyses::app::analysis_pass::{KIND, asked_for, held as pace_held, working};
     let r = fresh();
     let rel = "Glass Harbour/Night Ferry/03 Neap.flac";
     let job = r.begin_keyed(KIND, KIND, None).unwrap();

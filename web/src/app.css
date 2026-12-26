@@ -31,7 +31,7 @@
   --accent-ink: var(--accent);
   --warn-ink: color-mix(in srgb, var(--warn) 70%, var(--text));
   --danger-ink: color-mix(in srgb, var(--danger) 75%, var(--text));
-  /* A missing cover's tile (lib/Cover's stand-in): a step lighter than the page. */
+  /* A missing cover's tile (lib/ui/Cover's stand-in): a step lighter than the page. */
   --tile: #20242c;
   /* The floating controls' surface (the pill, back, ✕, the mark, the select bars): the colour of the mini-player's
      unplayed part (the playing cover's at 25 % over the page), a little see-through, what is under it blurred. */
@@ -48,7 +48,7 @@
      has its band (the owner, 2026-10-25: by a third or a half, "whatever rounds well"): beside it 8 px (was 12), above
      and below it 6 px (was 8; half would leave the band 2 px from the bar). */
   --gutter-x: 8px;
-  /* A glass part's measures, the top-left's and the top-right's alike (lib/NavigationControls, lib/ContentControls; the
+  /* A glass part's measures, the top-left's and the top-right's alike (lib/playlists/NavigationControls, lib/shell/ContentControls; the
      owner, 2026-11-04: the magnifier sat 4 px further in than back, "not enough is shared"): its round buttons, the
      glass's room round them, its round ends. */
   --glass-button: 44px;
@@ -103,7 +103,7 @@
   display: none;
 }
 
-/* A glass part (lib/glassMotion: the lead, lib/NavigationControls, and the pill, lib/ContentControls) draws nothing
+/* A glass part (lib/ui/glassMotion: the lead, lib/playlists/NavigationControls, and the pill, lib/shell/ContentControls) draws nothing
    itself: its layers do, under what it holds. The thin glass (`glass`, what an extension is), the main glass over it
    (`main`, where a part has one), and the shade (the ring and the shadow). One set of rules for every part, so no two
    drift apart (the owner, 2026-11-04). */
@@ -136,6 +136,68 @@
   box-shadow: var(--island-ring), 0 2px 12px rgb(0 0 0 / 0.3);
 }
 
+/* A glass pill of round buttons in a panel's bar (lib/lists/PanelFrame's Back and Select, lib/ui/Crumbs' Back and Up): the
+   main glass and its shade as a glass part's, drawn by itself. In App's row on a phone lib/playlists/NavigationControls
+   restyles it as its lead's (`navpill`), and wins. */
+.glass-pill {
+  display: flex;
+  padding: var(--glass-pad);
+  border-radius: var(--glass-round);
+  background: var(--float-bg);
+  -webkit-backdrop-filter: var(--float-blur);
+  backdrop-filter: var(--float-blur);
+  box-shadow: var(--island-ring), 0 2px 12px rgb(0 0 0 / 0.3);
+}
+
+/* A round button of a glass's size, its glyph in the middle (on a glass pill, or in the pill: a panel's Select). */
+.glyph-button {
+  display: grid;
+  place-items: center;
+  width: var(--glass-button);
+  height: var(--glass-button);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--text);
+  cursor: pointer;
+}
+
+/* A round chip on a cover, in the accent (lib/crates/CoverPlay's Play, lib/library/AlbumShelf's heart, lib/listening/
+   CoverStatus' request): one look for the three, so a heart reads as Play does (the owner, 2026-12-14). Each places its own
+   (position, its corner or the middle) and says whether it takes a tap. */
+.cover-chip {
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-text);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+}
+
+.cover-chip.small {
+  width: 22px;
+  height: 22px;
+}
+
+/* A chip in a header's labelled row (lib/library/WordRows' words; lib/playlists/PlaylistView's Typical artists and Not in this
+   crate beside them): one look, so the rows read alike. What a chip opens is each row's own. */
+.row-chip {
+  display: inline-block;
+  margin: 2px 4px 2px 0;
+  padding: 1px 8px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
 /* A row's piece there is no room for (lib/glassRow: one decision for the whole row). */
 [data-row-gone] {
   display: none !important;
@@ -153,7 +215,7 @@ body {
   overscroll-behavior-y: none;
 }
 
-/* What scrolls the page to a thing stops clear of what is drawn over it (lib/reveal; the owner, 2026-10-30): the bar and
+/* What scrolls the page to a thing stops clear of what is drawn over it (lib/ui/reveal; the owner, 2026-10-30): the bar and
    a mini-player along the top, the glass under them (Home's pill floats there too), and the same along the foot. The
    heights the page's own room is made with (App), so they follow as those change. */
 html {
@@ -202,7 +264,7 @@ button[aria-busy='true']::after {
 
 /* Animations off on this device (Display, the owner 2026-10-25): what the system's reduced motion stops (each part's
    rules beside its own), every change of a style at once (no transitions), and a busy button's ring as slow. Svelte's
-   own transitions end at once too (lib/motion). */
+   own transitions end at once too (lib/ui/motion). */
 :root[data-motion='off'] *,
 :root[data-motion='off'] *::before,
 :root[data-motion='off'] *::after {
@@ -282,7 +344,7 @@ button.solid[aria-busy='true']::after {
   display: none !important;
 }
 
-/* Focus rings for the keyboard only (lib/inputWay): after a touch or a click, none, whatever counted as focus. */
+/* Focus rings for the keyboard only (lib/core/inputWay): after a touch or a click, none, whatever counted as focus. */
 :root[data-input='pointer'] :focus-visible {
   outline: none !important;
 }

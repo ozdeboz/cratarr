@@ -1,0 +1,2 @@
+file	line	col	end_line	end_col	unit	how	why
+crates/listening/src/lib.rs	9	7	9	14	crates/store/src/userdata/words.rs#userdata/words/impl#[UserData]shouted().	use	the caller is the trait's crate

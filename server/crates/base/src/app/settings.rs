@@ -10,18 +10,23 @@ use anyhow::Result;
 use serde::Serialize;
 
 use super::incoming_base::{LidarrView, lidarr_pair, lidarr_view};
-use super::library::{Active, Library, derive_folders, epoch_now, label_of};
+use super::library::{Active, Library, derive_folders, label_of};
+use cratarr_core::app::library::epoch_now;
 use super::settings_base::{SettingsIncoming, SettingsPlaylists};
-use cratarr_store::app::error::ToggleError;
+use cratarr_core::app::error::ToggleError;
 use super::VERSION;
 use cratarr_store::placement;
-use cratarr_gate::ports::Files;
+use crate::ports::Files;
 use cratarr_store::{
-    settings, settings::ChangeError, settings::FETCHERS, settings::LibraryKind, settings::NAME_MOST, settings::Origin,
+    settings, settings::FETCHERS, settings::NAME_MOST, settings::Origin,
     settings::OWN_MUSIC, settings::OWN_MUSIC_OFF, settings::SourceConfig, settings::valid_colour,
 };
+use cratarr_core::settings::ChangeError;
+use cratarr_domain::settings::LibraryKind;
 use crate::source;
-use cratarr_store::{source::Choice, source::Field, source::FieldKind, source::Source, source::Status, source::Values};
+use cratarr_core::{source::Choice, source::Field, source::FieldKind, source::Source, source::Status, source::Values};
+use crate::app::base_catalogue::BaseCatalogue;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
 
 /// Set by the container, so shown but not editable.
 #[derive(Debug, Serialize)]
@@ -50,7 +55,7 @@ pub struct SourceView {
     pub enabled: bool,
     /// Secrets left out; see `secrets_set`.
     #[cfg_attr(any(test, feature = "test-utils"), ts(type = "Record<string, string | Array<string>>"))]
-    pub values: cratarr_store::source::Values,
+    pub values: cratarr_core::source::Values,
     pub secrets_set: Vec<String>,
     pub status: Status,
     pub choices: BTreeMap<String, Vec<Choice>>,
@@ -74,7 +79,7 @@ pub struct SourceView {
 #[cfg_attr(any(test, feature = "test-utils"), derive(ts_rs::TS))]
 #[cfg_attr(test, ts(export))]
 pub struct EffectivePolicy {
-    pub quality: settings::Quality,
+    pub quality: cratarr_domain::settings::Quality,
     /// Its dot (every library has one, 0101 point 1).
     pub colour: Option<String>,
 }
@@ -101,7 +106,7 @@ pub struct SettingsView {
     pub tag_rules: cratarr_domain::list_values::Rules,
     /// How long albums deleted from Incoming stay in the trash.
     pub trash_days: u32,
-    pub catalogue: Option<cratarr_store::catalogue::Status>,
+    pub catalogue: Option<cratarr_catalogue::catalogue_ext::folders::Status>,
     /// The saved naming template of Music; `None`: the one the library follows (see `NamingView`).
     pub naming: Option<String>,
     /// The libraries' colours to choose from (decision 0034), as a new one gets them.
@@ -115,8 +120,8 @@ pub struct SettingsView {
 pub struct NamingView {
     /// The one measured: the one asked about, else the saved one, else the one the library follows.
     pub template: String,
-    pub folders: cratarr_core::naming::Share,
-    pub files: cratarr_core::naming::Share,
+    pub folders: cratarr_domain::naming::Share,
+    pub files: cratarr_domain::naming::Share,
     /// An album of the library named by it: `folder/first file`.
     pub example: Option<String>,
 }
@@ -134,7 +139,7 @@ pub struct SettingsService {
     settings_path: Option<PathBuf>,
     started: i64,
     /// The Music library's albums as naming sees them, and when they were read (epoch seconds).
-    names: tokio::sync::Mutex<Option<(i64, Arc<Vec<cratarr_core::naming::Album>>)>>,
+    names: tokio::sync::Mutex<Option<(i64, Arc<Vec<cratarr_domain::naming::Album>>)>>,
     /// What each server and Lidarr said, by what was asked (their settings, the folders), for [ASKED_FOR] (decided
     /// 2026-10-23: a page that asked for the settings over and over asked Jellyfin as often).
     asked: std::sync::Mutex<HashMap<String, (std::time::Instant, Asked)>>,
@@ -175,7 +180,7 @@ impl SettingsService {
 
     /// Music's albums with the tags naming reads, from the catalogue, kept for `NAMES_SECS`.
     #[allow(clippy::await_holding_invalid_type, reason = "Music's names: one key, so waiting is sharing")]
-    async fn music_names(&self) -> Result<Arc<Vec<cratarr_core::naming::Album>>> {
+    async fn music_names(&self) -> Result<Arc<Vec<cratarr_domain::naming::Album>>> {
         let mut kept = self.names.lock().await;
         if let Some((at, albums)) = kept.as_ref().filter(|(at, _)| epoch_now() - at < NAMES_SECS) {
             let _ = at;
@@ -187,7 +192,7 @@ impl SettingsService {
     }
 
     /// The albums of the library at catalogue folder `folder`, with the tags naming reads, from the catalogue.
-    async fn names_in(&self, folder: FolderKey) -> Result<Vec<cratarr_core::naming::Album>> {
+    async fn names_in(&self, folder: FolderKey) -> Result<Vec<cratarr_domain::naming::Album>> {
         let lib = self.lib.clone();
         cratarr_core::run::spawn_blocking(move || lib.names_in(folder)).await.map_err(|e| anyhow::anyhow!("{e}"))?
     }
@@ -207,7 +212,7 @@ impl SettingsService {
                 continue;
             }
             let Ok(albums) = self.names_in(FolderKey::of_row(folder)).await else { continue };
-            let Ok(Some(found)) = cratarr_core::run::spawn_blocking(move || cratarr_core::naming::layout_of(&albums, read_done)).await else { continue };
+            let Ok(Some(found)) = cratarr_core::run::spawn_blocking(move || cratarr_domain::naming::layout_of(&albums, read_done)).await else { continue };
             match &found {
                 Some(t) => tracing::info!("naming: library {folder} follows {t}"),
                 None => tracing::info!("naming: library {folder} has no layout to infer"),
@@ -225,7 +230,7 @@ impl SettingsService {
         let draft = draft
             .map(str::trim)
             .filter(|d| !d.is_empty())
-            .map(|d| d.parse::<cratarr_core::naming::Template>().map_err(|e| ToggleError::BadSettings(e.to_string())))
+            .map(|d| d.parse::<cratarr_domain::naming::Template>().map_err(|e| ToggleError::BadSettings(e.to_string())))
             .transpose()?;
         let albums = self.music_names().await?;
         if draft.is_none() && self.lib.templates() == (None, None) {
@@ -233,12 +238,12 @@ impl SettingsService {
         }
         let template = draft.unwrap_or_else(|| self.lib.template());
         let view = cratarr_core::run::spawn_blocking(move || {
-            let measured = cratarr_core::naming::check(&template, &albums);
+            let measured = cratarr_domain::naming::check(&template, &albums);
             NamingView {
                 template: template.to_string(),
                 folders: measured.folders,
                 files: measured.files,
-                example: cratarr_core::naming::example(&template, &albums),
+                example: cratarr_domain::naming::example(&template, &albums),
             }
         })
         .await
@@ -298,7 +303,7 @@ impl SettingsService {
         };
         let Some(s) = source else { return view };
         let places = self.lib.place_folders();
-        let (status, choices, placed) = tokio::join!(s.status(), s.options(), placement::place(s, &places, &cfg.libraries));
+        let (status, choices, placed) = tokio::join!(s.status(), s.options(), crate::placement::place(s, &places, &cfg.libraries));
         view.status = status.unwrap_or_default();
         match choices {
             Ok(c) => view.choices = c,
@@ -333,7 +338,7 @@ impl SettingsService {
         view
     }
 
-    pub async fn view(&self, acting: &cratarr_core::serve::who::Acting) -> Result<SettingsView> {
+    pub async fn view(&self, acting: &cratarr_domain::serve::who::Acting) -> Result<SettingsView> {
         let mut sources = Vec::new();
         for a in self.lib.live().iter() {
             // A disabled source is shown with its choices too, so it can be checked before switching it on.
@@ -341,7 +346,7 @@ impl SettingsService {
             let s: Option<&dyn Source> = match (&a.source, a.cfg.enabled) {
                 (Some(s), _) => Some(&**s),
                 (None, false) => {
-                    probe = source::kind(&a.cfg.kind).and_then(|k| source::connect_handed(k, &a.cfg.values, true, self.lib.served().as_ref()).ok());
+                    probe = source::kind(&a.cfg.kind).and_then(|k| source::connect_handed(k, &a.cfg.values, true, self.lib.own_source()).ok());
                     probe.as_deref()
                 }
                 (None, true) => None,
@@ -402,7 +407,7 @@ impl SettingsService {
         let saved: Vec<SourceConfig> = self.lib.live().iter().map(|a| a.cfg.clone()).collect();
         let cfg = merge(&saved, vec![draft])?.remove(0);
         let kind = source::kind(&cfg.kind).ok_or_else(|| ToggleError::BadSettings("unknown kind of source".into()))?;
-        let s = source::connect_handed(kind, &cfg.values, true, self.lib.served().as_ref()).map_err(|e| ToggleError::BadSettings(format!("{e:#}")))?;
+        let s = source::connect_handed(kind, &cfg.values, true, self.lib.own_source()).map_err(|e| ToggleError::BadSettings(format!("{e:#}")))?;
         Ok(self.view_of(&cfg, Some(&*s), None).await)
     }
 
@@ -416,7 +421,7 @@ impl SettingsService {
     }
 
     /// The tag rules alone saved (the Catalogue sheet's genre aliases, 0.15): every source as it is.
-    pub async fn save_tag_rules(&self, rules: cratarr_domain::list_values::Rules, acting: &cratarr_core::serve::who::Acting) -> Result<SettingsView, ToggleError> {
+    pub async fn save_tag_rules(&self, rules: cratarr_domain::list_values::Rules, acting: &cratarr_domain::serve::who::Acting) -> Result<SettingsView, ToggleError> {
         let sources: Vec<SourceConfig> = self.lib.live().iter().map(|a| a.cfg.clone()).collect();
         self.save(sources, Some(rules), None, None, None, acting).await
     }
@@ -439,7 +444,7 @@ impl SettingsService {
         lidarr: Option<settings::LidarrConfig>,
         trash_days: Option<u32>,
         naming: Option<String>,
-        acting: &cratarr_core::serve::who::Acting,
+        acting: &cratarr_domain::serve::who::Acting,
     ) -> Result<SettingsView, ToggleError> {
         let Some(path) = self.settings_path.clone() else { return Err(ToggleError::SettingsReadOnly) };
         let _one_at_a_time = self.lib.changing.lock().await;
@@ -465,7 +470,7 @@ impl SettingsService {
         let naming = match naming.as_deref().map(str::trim) {
             None => self.lib.templates().0,
             Some("") => None,
-            Some(t) => Some(t.parse::<cratarr_core::naming::Template>().map_err(|e| ToggleError::BadSettings(format!("Naming: {e}")))?),
+            Some(t) => Some(t.parse::<cratarr_domain::naming::Template>().map_err(|e| ToggleError::BadSettings(format!("Naming: {e}")))?),
         };
         let saved: Vec<SourceConfig> = self.lib.live().iter().map(|a| a.cfg.clone()).collect();
         // Libraries of Cratarr's own by id before anything is checked (CU17): the moves this save asks for, a library added by its
@@ -492,14 +497,14 @@ impl SettingsService {
         // adds or changes is checked against the mounts (a genre merge saves the tag rules, never a folder).
         let chosen_before: Vec<String> = saved
             .iter()
-            .filter(|c| c.kind == crate::source::cratarr::KIND.id)
-            .flat_map(|c| cratarr_store::source::list(&c.values, "folders"))
+            .filter(|c| c.kind == cratarr_core::source::cratarr::KIND.id)
+            .flat_map(|c| cratarr_core::source::list(&c.values, "folders"))
             .collect();
         for cfg in merged.iter().cloned() {
-            if cfg.kind == crate::source::cratarr::KIND.id {
+            if cfg.kind == cratarr_core::source::cratarr::KIND.id {
                 chosen_folders_ok(&cfg, &chosen_before, self.lib.data_dir())?;
             }
-            let a = Active::start(cfg, &places, &ids, self.lib.served().as_ref()).await;
+            let a = Active::start(cfg, &places, &ids, self.lib.own_source()).await;
             if a.cfg.enabled {
                 let bad = |why: String| ToggleError::BadSettings(format!("{}: {why}", a.cfg.id));
                 let s = a.source.as_ref().ok_or_else(|| bad(a.error.clone().unwrap_or_else(|| "cannot connect".into())))?;
@@ -539,18 +544,14 @@ impl SettingsService {
             .map_err(|e| anyhow::anyhow!("saving settings: {e}"))??;
         // The folders follow their libraries (CU17, LI5), once the settings say so: a start replays what a stop cut off.
         let cat = self.lib.catalogue();
-        cratarr_core::run::spawn_blocking(move || cat.move_folders(&moves)).await.map_err(|e| anyhow::anyhow!("moving folders: {e}"))??;
+        cratarr_core::run::spawn_blocking(move || cat.file().write_blocking(|cat_tx| cat.move_folders(cat_tx, &moves))).await.map_err(|e| anyhow::anyhow!("moving folders: {e}"))??;
         self.lib.set_tag_rules(tag_rules);
         self.lib.set_saved_template(naming);
         self.incoming.apply_settings(lidarr, trash_days);
         self.lib.switch_to(next).await?;
         // Each folder's tag rules at once (OQ-GEN-22, GEN.7): the crates' next read and the served library's next check go by
         // them, a library's own and the default as just saved.
-        let rules = self.lib.folder_rules();
-        self.lib.catalogue().set_folder_rules(rules.clone());
-        if let Some(serve) = self.lib.served() {
-            serve.set_rules(rules);
-        }
+        self.lib.catalogue().set_folder_rules(self.lib.folder_rules());
         // Servers may have changed: link their tracks again soon.
         self.lib.catalogue().poke();
         *self.origin.write().unwrap_or_else(|p| p.into_inner()) = Origin::File;
@@ -571,7 +572,7 @@ fn libraries_by_id(saved: &[SourceConfig], drafts: &mut [SourceConfig], cat: &cr
     use cratarr_store::catalogue::library_ids::is_id;
     let trim = |p: &str| p.trim_end_matches('/').to_string();
     let mut moves: Vec<(i64, String)> = Vec::new();
-    for d in drafts.iter_mut().filter(|d| d.kind == cratarr_store::source::CRATARR) {
+    for d in drafts.iter_mut().filter(|d| d.kind == cratarr_core::source::CRATARR) {
         let prev = saved.iter().find(|s| s.id == d.id && s.kind == d.kind);
         let saved_path = |id: &str| prev.and_then(|p| p.libraries.get(id)).and_then(|l| l.path.clone());
         let taken: Vec<i64> = d.libraries.0.iter().filter_map(|l| l.id.parse().ok()).collect();
@@ -601,7 +602,7 @@ fn libraries_by_id(saved: &[SourceConfig], drafts: &mut [SourceConfig], cat: &cr
                 let id = match cat.moved_here(&at, &taken)? {
                     Some(h) => h,
                     None => {
-                        cat.give_ids(std::slice::from_ref(&at))?;
+                        cat.file().write_blocking(|cat_tx| cat.give_ids(cat_tx, std::slice::from_ref(&at)))?;
                         cat.ids_by_path()?.get(&at).copied().ok_or_else(|| ToggleError::BadSettings(format!("{}: {at} has no folder id", d.id)))?
                     }
                 };
@@ -622,7 +623,7 @@ fn libraries_by_id(saved: &[SourceConfig], drafts: &mut [SourceConfig], cat: &cr
         // library's path now (one stale on an older page, LI12; an exchange's two, LI15 (b), by what each was sent as first).
         if d.values.contains_key("folders") {
             let mut folders: Vec<String> = Vec::new();
-            for f in cratarr_store::source::list(&d.values, "folders") {
+            for f in cratarr_core::source::list(&d.values, "folders") {
                 let f = named
                     .iter()
                     .find(|(sent, _, _)| trim(sent) == trim(&f))
@@ -683,7 +684,7 @@ pub fn merge(saved: &[SourceConfig], draft: Vec<SourceConfig>) -> Result<Vec<Sou
         // Cratarr's own folders (decision 0044) are its values though no field of its form shows them (they are chosen in
         // the folder browser): kept, or every save dropped them and the source then had no library (2026-11-02, found
         // on the development instance: "a Music library is no longer on the server" for any change).
-        let own_folders = d.kind == cratarr_store::source::CRATARR;
+        let own_folders = d.kind == cratarr_core::source::CRATARR;
         d.values.retain(|k, v| {
             (own_folders && k == "folders" && v.is_array())
                 || (own_folders && k == OWN_MUSIC && v.is_string())
@@ -702,7 +703,7 @@ pub fn merge(saved: &[SourceConfig], draft: Vec<SourceConfig>) -> Result<Vec<Sou
             if !own.is_absolute() {
                 return Err(ChangeError::Invalid(format!("{}: the own-music folder must be a whole path", d.id)));
             }
-            if cratarr_store::source::list(&d.values, "folders").iter().any(|c| own.starts_with(c) || Path::new(c).starts_with(&own)) {
+            if cratarr_core::source::list(&d.values, "folders").iter().any(|c| own.starts_with(c) || Path::new(c).starts_with(&own)) {
                 return Err(ChangeError::Invalid(format!("{}: the own-music folder can't lie in a library's folder or hold one", d.id)));
             }
         }
@@ -768,13 +769,13 @@ pub fn merge(saved: &[SourceConfig], draft: Vec<SourceConfig>) -> Result<Vec<Sou
             }
         }
         for secret in fields.iter().filter(|f| f.kind == FieldKind::Secret) {
-            if cratarr_store::source::text(&d.values, secret.key).is_some() {
+            if cratarr_core::source::text(&d.values, secret.key).is_some() {
                 continue;
             }
             d.values.remove(secret.key);
             let Some(prev) = prev else { continue };
-            let Some(old) = cratarr_store::source::text(&prev.values, secret.key) else { continue };
-            if let Some(changed) = secret.bound_to.iter().find(|b| cratarr_store::source::text(&prev.values, b) != cratarr_store::source::text(&d.values, b)) {
+            let Some(old) = cratarr_core::source::text(&prev.values, secret.key) else { continue };
+            if let Some(changed) = secret.bound_to.iter().find(|b| cratarr_core::source::text(&prev.values, b) != cratarr_core::source::text(&d.values, b)) {
                 let field = fields.iter().find(|f| f.key == *changed).map_or(*changed, |f| f.label);
                 return Err(ChangeError::SecretNeeded {
                     name: d.id.clone(),
@@ -797,7 +798,7 @@ pub fn redact(cfg: &SourceConfig) -> (Values, Vec<String>) {
     let mut values = cfg.values.clone();
     let mut set = Vec::new();
     for s in secrets {
-        if cratarr_store::source::text(&values, s).is_some() {
+        if cratarr_core::source::text(&values, s).is_some() {
             set.push(s.to_string());
         }
         values.remove(s);
@@ -827,17 +828,14 @@ mod merge_tests {
     //! `merge` and `redact`'s tests, moved up with them from `settings` (SPLIT-PLAN P2).
     use cratarr_domain::ids::AccountId;
     use super::*;
+    use cratarr_store::settings::testing::{jf, list};
     use cratarr_store::{settings::Libraries, settings::LibrarySetting};
-
-    fn list(entries: &[(&str, LibraryKind)]) -> Libraries {
-        Libraries(entries.iter().map(|(id, k)| LibrarySetting::new(*id, *k)).collect())
-    }
 
     #[test]
     fn cratarrs_own_folders_are_kept_through_a_save() {
         let own = |folders: serde_json::Value| SourceConfig {
             id: "cratarr".into(),
-            kind: cratarr_store::source::CRATARR.into(),
+            kind: cratarr_core::source::CRATARR.into(),
             enabled: true,
             libraries: list(&[("/music", LibraryKind::Main), ("/incoming", LibraryKind::Incoming)]),
             values: [("folders".to_string(), folders)].into_iter().collect(),
@@ -851,24 +849,26 @@ mod merge_tests {
 
     #[test]
     fn the_own_music_folder_is_kept_and_checked() {
+        // Whole paths on the system the test runs on: Windows' begin with a drive.
+        let at = |p: &str| std::path::Path::new(if cfg!(windows) { "C:\\" } else { "/" }).join(p).display().to_string();
         let own = |folder: &str| SourceConfig {
             id: "cratarr".into(),
-            kind: cratarr_store::source::CRATARR.into(),
+            kind: cratarr_core::source::CRATARR.into(),
             enabled: true,
             libraries: Libraries::default(),
-            values: [("folders".to_string(), serde_json::json!(["/music", "/media/x"])), (OWN_MUSIC.to_string(), serde_json::json!(folder))].into_iter().collect(),
+            values: [("folders".to_string(), serde_json::json!([at("music"), at("media/x")])), (OWN_MUSIC.to_string(), serde_json::json!(folder))].into_iter().collect(),
         };
-        let out = merge(&[], vec![own("/own")]).unwrap();
-        assert_eq!(out[0].own_music(), Some(std::path::PathBuf::from("/own")));
+        let out = merge(&[], vec![own(&at("own"))]).unwrap();
+        assert_eq!(out[0].own_music(), Some(std::path::PathBuf::from(at("own"))));
         assert_eq!(merge(&[], vec![own(" ")]).unwrap()[0].own_music(), None, "blank: none");
         assert!(merge(&[], vec![own("own")]).is_err(), "a whole path");
-        assert!(merge(&[], vec![own("/music/own")]).is_err(), "not inside a library");
-        assert!(merge(&[], vec![own("/media")]).is_err(), "not around one");
+        assert!(merge(&[], vec![own(&at("music/own"))]).is_err(), "not inside a library");
+        assert!(merge(&[], vec![own(&at("media"))]).is_err(), "not around one");
         let mut other = jf("jf", "http://a", Some("k"));
-        other.values.insert(OWN_MUSIC.into(), "/own".into());
+        other.values.insert(OWN_MUSIC.into(), at("own").into());
         assert_eq!(merge(&[], vec![other]).unwrap()[0].own_music(), None, "Cratarr's own source's only");
         // 0.17: switched off for some accounts, kept as saved.
-        let mut off = own("/own");
+        let mut off = own(&at("own"));
         off.values.insert(OWN_MUSIC_OFF.into(), serde_json::json!(["bo"]));
         let kept = merge(&[], vec![off]).unwrap();
         assert!(kept[0].own_music_on(&AccountId::from_raw("ann")));
@@ -906,23 +906,13 @@ mod merge_tests {
         assert!(with(vec![main("m"), LibrarySetting { keep_to: Some("m".into()), ..main("n") }]).is_err());
     }
 
-    fn jf(id: &str, url: &str, key: Option<&str>) -> SourceConfig {
-        let mut values = Values::new();
-        values.insert("url".into(), url.into());
-        values.insert("player".into(), "Finamp".into());
-        if let Some(k) = key {
-            values.insert("api_key".into(), k.into());
-        }
-        SourceConfig { id: id.into(), kind: "jellyfin".into(), enabled: true, libraries: Libraries::default(), values }
-    }
-
     #[test]
     fn a_blank_secret_keeps_the_saved_one_while_the_address_stays() {
         let saved = vec![jf("jellyfin", "http://jf:8096", Some("secret"))];
         let out = merge(&saved, vec![jf("jellyfin", "http://jf:8096", None)]).unwrap();
-        assert_eq!(cratarr_store::source::text(&out[0].values, "api_key"), Some("secret"));
+        assert_eq!(cratarr_core::source::text(&out[0].values, "api_key"), Some("secret"));
         let out = merge(&saved, vec![jf("jellyfin", "http://jf:8096", Some("  "))]).unwrap();
-        assert_eq!(cratarr_store::source::text(&out[0].values, "api_key"), Some("secret"));
+        assert_eq!(cratarr_core::source::text(&out[0].values, "api_key"), Some("secret"));
     }
 
     #[test]
@@ -932,14 +922,14 @@ mod merge_tests {
         assert!(matches!(e, ChangeError::SecretNeeded { .. }), "{e}");
         assert!(e.to_string().contains("address"), "{e}");
         let out = merge(&saved, vec![jf("jellyfin", "http://new:8096", Some("k2"))]).unwrap();
-        assert_eq!(cratarr_store::source::text(&out[0].values, "api_key"), Some("k2"));
+        assert_eq!(cratarr_core::source::text(&out[0].values, "api_key"), Some("k2"));
     }
 
     #[test]
     fn a_secret_never_moves_to_another_source() {
         let saved = vec![jf("jellyfin", "http://jf:8096", Some("secret"))];
         let out = merge(&saved, vec![jf("other", "http://jf:8096", None)]).unwrap();
-        assert_eq!(cratarr_store::source::text(&out[0].values, "api_key"), None);
+        assert_eq!(cratarr_core::source::text(&out[0].values, "api_key"), None);
     }
 
     #[test]

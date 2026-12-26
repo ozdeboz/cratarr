@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 /// One ask and what answers it: the stand-ins' (`reach::stand_ins`), the one shape of every test fake of the outside (G4: one
 /// counting fake), so a test's answer is written once for either. An ask's body is the form or JSON as sent.
-pub use cratarr_store::app::reach::stand_ins::{Answer, Asked};
+pub use cratarr_core::app::reach::stand_ins::{Answer, Asked};
 
 /// The fake of one App's outside services.
 /// An answer a test makes whole (a stream's bytes and headers, as Bandcamp's media hosts answer a range): the request as sent, its
@@ -21,12 +21,31 @@ pub struct Fake {
     held: Mutex<Vec<&'static str>>,
     silent: Mutex<Vec<&'static str>>,
     let_go: tokio::sync::Notify,
+    /// Where an answer given was unlike the service's recorded answer (`recorded::unlike_answer`).
+    unlike: Mutex<Vec<String>>,
+}
+
+impl Drop for Fake {
+    /// Where an answer given was unlike the service's recorded answer to its form of question (`recorded`), the test holding the
+    /// fake to its end failed with where (unless it is failing already).
+    fn drop(&mut self) {
+        let unlike = std::mem::take(self.unlike.get_mut().unwrap_or_else(|p| p.into_inner()));
+        if !unlike.is_empty() && !std::thread::panicking() {
+            panic!("the fake answered unlike the services' recorded answers:\n{}", unlike.join("\n"));
+        }
+    }
 }
 
 impl Fake {
+    /// Where an answer given so far was unlike the service's answer recorded for its form of question (`recorded`), each place
+    /// with its question: none where every answer was shaped as the service's.
+    pub fn unlike_recorded(&self) -> Vec<String> {
+        self.unlike.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
     /// A fake answering every ask by `answer`.
     pub fn new(answer: Answer) -> Arc<Fake> {
-        Arc::new(Fake { answer, whole: Mutex::new(None), asked: Mutex::new(Vec::new()), held: Mutex::new(Vec::new()), silent: Mutex::new(Vec::new()), let_go: tokio::sync::Notify::new() })
+        Arc::new(Fake { answer, whole: Mutex::new(None), asked: Mutex::new(Vec::new()), held: Mutex::new(Vec::new()), silent: Mutex::new(Vec::new()), let_go: tokio::sync::Notify::new(), unlike: Mutex::new(Vec::new()) })
     }
 
     /// Every ask so far, in the order they came.
@@ -86,12 +105,12 @@ impl Fake {
 
     /// The answer to `req`, sent by a client whose timeout is `within`: a silenced source's ask, counted, ends as that timeout ends it.
     pub(crate) async fn answer_within(&self, req: reqwest::Request, within: std::time::Duration) -> reqwest::Result<reqwest::Response> {
-        let source = cratarr_store::app::reach::name_of(req.url()).unwrap_or("unknown");
+        let source = cratarr_core::app::reach::name_of(req.url()).unwrap_or("unknown");
         if !self.is_silent(source) {
             return Ok(self.answer(req).await);
         }
         let url = req.url().clone();
-        self.asked.lock().unwrap_or_else(|p| p.into_inner()).push(cratarr_store::app::reach::stand_ins::asked_of(&req, source));
+        self.asked.lock().unwrap_or_else(|p| p.into_inner()).push(cratarr_core::app::reach::stand_ins::asked_of(&req, source));
         tokio::time::sleep(within).await;
         Err(timed_out(url).await)
     }
@@ -102,7 +121,7 @@ impl Fake {
 
     /// The answer to `req`: counted now, answered once its source is not held.
     pub(crate) async fn answer(&self, req: reqwest::Request) -> reqwest::Response {
-        let asked = cratarr_store::app::reach::stand_ins::asked_of(&req, cratarr_store::app::reach::name_of(req.url()).unwrap_or("unknown"));
+        let asked = cratarr_core::app::reach::stand_ins::asked_of(&req, cratarr_core::app::reach::name_of(req.url()).unwrap_or("unknown"));
         self.asked.lock().unwrap_or_else(|p| p.into_inner()).push(asked.clone());
         loop {
             let let_go = self.let_go.notified();
@@ -116,7 +135,8 @@ impl Fake {
             return r;
         }
         let (status, body) = (self.answer)(&asked).unwrap_or((599, "no answer of the fake's".into()));
-        cratarr_store::app::reach::stand_ins::answered(status, body)
+        self.unlike.lock().unwrap_or_else(|p| p.into_inner()).extend(cratarr_core::app::recorded::unlike_answer(&asked, status, &body));
+        cratarr_core::app::reach::stand_ins::answered(status, body)
     }
 }
 

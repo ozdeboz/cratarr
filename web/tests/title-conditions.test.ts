@@ -4,10 +4,11 @@
 // row of its own, asking nothing while its text is empty.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readBack } from './harness/chipsBack.ts';
 await import('./with-matcher.ts');
 
-const { readLine, chipOf, conditionsOf, chipsOf, sentenceOf } = await import('../src/lib/quickCrate.ts');
-const { complete } = await import('../src/lib/filterRow.ts');
+const { readLine, chipOf, conditionsOf, sentenceOf } = await import('../src/lib/lists/quickCrate.ts');
+const { complete } = await import('../src/lib/lists/filterRow.ts');
 
 const nothing = async () => [];
 const read = async (line: string) => (await readLine(line, nothing, 2026)).map((r) => ({ term: r.term, reading: r.readings[0] }));
@@ -62,17 +63,12 @@ test("a title's chips are its own rows, the text as written; read back the same"
     { axis: 'track_title', not: false, value: { kind: 'text', how: 'contains', text: 'love' } },
     { axis: 'title', not: true, value: { kind: 'text', how: 'ends', text: 'Live' } },
   ]);
-  const back = chipsOf(rows);
-  assert.deepEqual(back.rest, []);
-  assert.deepEqual(
-    back.chips.map((c) => [c.reading.kind, c.reading.value, !!c.not]),
-    [
-      ['title', 'starts:Music For', false],
-      ['track_title', 'contains:love', false],
-      ['title', 'ends:Live', true],
-    ],
-  );
-  assert.equal(said(sentenceOf(back.chips)), 'Tracks whose title contains love from a record whose title starts with Music For, but not from a record whose title ends with Live');
+  const back = readBack(rows, [
+    ['title', 'starts:Music For', false],
+    ['track_title', 'contains:love', false],
+    ['title', 'ends:Live', true],
+  ]);
+  assert.equal(said(sentenceOf(back)), 'Tracks whose title contains love from a record whose title starts with Music For, but not from a record whose title ends with Live');
 });
 
 test('a title row asks nothing while its text is empty', () => {

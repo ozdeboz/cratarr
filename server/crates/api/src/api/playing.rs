@@ -12,11 +12,11 @@ use cratarr_app::app::App;
 use cratarr_playing::{app::playing::StateView, app::playon::QueueTracks as _};
 // The Play On answers' types (TYPED-CONTRACT-T1): the page's and the app's one shape of each.
 use cratarr_base::app::playon_base::{CommandAnswer, LogLast, NextAnswer, Now, PlayersAnswer, PlayersEvent};
-use cratarr_store::app::error::ToggleError;
+use cratarr_core::app::error::ToggleError;
 use crate::ctx::{ChangeAt, Ctx};
-use cratarr_store::serve::listener::Listener;
-use cratarr_library::change_log::{ChangeKind, Op, item_id};
-use cratarr_served::serve::form_urlencoded_segment;
+use cratarr_index::serve::listener::Listener;
+use cratarr_index::change_log::{ChangeKind, Op, item_id};
+use cratarr_domain::percent::encoded;
 use super::common::{ApiError, ChannelWriter, Favorite, Follow, LastWins, bandcamp_failed, bandcamp_relay, copy_gains, may_keep, own_group, plain_id, replay_gain_of, served_song, with_log, without_of};
 
 pub(crate) fn routes() -> Router<Arc<App>> {
@@ -66,9 +66,9 @@ struct LogOf {
 }
 
 /// The last line Cratarr holds of a player's own log (decision 0045 item 2): the player sends the lines after it.
-async fn player_log_last(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(name): Path<String>, Query(q): Query<LogOf>) -> Result<Json<LogLast>, ApiError> {
+async fn player_log_last(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(name): Path<String>, Query(q): Query<LogOf>) -> Result<Json<LogLast>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     own_player(&app, &name, acting)?;
     let last = with_log(move |d| d.last_line(&name, &q.log)).await?;
     Ok(Json(LogLast { last }))
@@ -81,9 +81,9 @@ struct LogLines {
 }
 
 /// Lines of a player's own log, their times on Cratarr's clock: added after the last one held, which is the answer.
-async fn player_log_add(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(name): Path<String>, Json(b): Json<LogLines>) -> Result<Json<LogLast>, ApiError> {
+async fn player_log_add(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(name): Path<String>, Json(b): Json<LogLines>) -> Result<Json<LogLast>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     own_player(&app, &name, acting)?;
     let last = with_log(move |d| d.add_lines(&name, &b.log, &b.lines)).await?;
     Ok(Json(LogLast { last }))
@@ -91,19 +91,19 @@ async fn player_log_add(State(app): State<Arc<App>>, who: Option<axum::Extension
 
 /// A player of the request's own, or one not known yet (decision 0051): another's is as if there were none; one shared
 /// with everyone (0.9.8) is played on but its log stays its owner's.
-fn own_player(app: &App, name: &str, acting: &cratarr_core::serve::who::Acting) -> Result<(), ApiError> {
+fn own_player(app: &App, name: &str, acting: &cratarr_domain::serve::who::Acting) -> Result<(), ApiError> {
     Ok(app.play_on.owned(name, acting)?)
 }
 
 /// The page's live channel (server-sent events, app/events.rs): `state`, `jobs` and `changed`, each when it changes.
 async fn events(
     State(app): State<Arc<App>>,
-    who: Option<axum::Extension<cratarr_core::serve::who::Who>>,
+    who: Option<axum::Extension<cratarr_domain::serve::who::Who>>,
     Query(f): Query<Follow>,
 ) -> axum::response::sse::Sse<impl tokio_stream::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>>> {
     use tokio_stream::StreamExt;
     // Who the page is signed in as (A2), else Cratarr's own work (an open route).
-    let acting = who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     let rx = cratarr_app::app::events(&app, f.source, &acting);
     let stream = tokio_stream::wrappers::ReceiverStream::new(rx)
         .map(|m| Ok(axum::response::sse::Event::default().event(m.name).data(m.data)));
@@ -114,10 +114,10 @@ async fn events(
 /// every change. Unlike `/api/events` it leaves the servers' players unwatched, so a client that stays connected for
 /// good (Home Assistant) costs nothing while nothing changes.
 async fn players_events(
-    State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>,
+    State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>,
 ) -> axum::response::sse::Sse<impl tokio_stream::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>>> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     use tokio::sync::broadcast::error::RecvError;
     use tokio_stream::StreamExt;
     let mut changed = app.play_on.subscribe();
@@ -163,9 +163,9 @@ async fn players_events(
     axum::response::sse::Sse::new(stream).keep_alive(axum::response::sse::KeepAlive::new().interval(std::time::Duration::from_secs(15)))
 }
 
-async fn state(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Query(f): Query<Follow>) -> Result<Json<StateView>, ApiError> {
+async fn state(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Query(f): Query<Follow>) -> Result<Json<StateView>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     Ok(Json(app.playing.state(f.source.as_deref(), acting).await.map_err(ToggleError::from)?))
 }
 
@@ -208,15 +208,15 @@ struct StreamFrom {
 /// phone), a lossless track as Opus in fragmented MP4 instead.
 // --- Play On (decision 0031; app/playon.rs) ---
 
-async fn players(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>) -> Json<PlayersAnswer> {
+async fn players(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>) -> Json<PlayersAnswer> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     Json(PlayersAnswer { players: app.play_on.list(acting) })
 }
 
-async fn player(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(name): Path<String>) -> Result<Response, ApiError> {
+async fn player(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(name): Path<String>) -> Result<Response, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     match app.play_on.get(&name, acting) {
         Some(p) => Ok(Json(p).into_response()),
         None => Ok(refused(StatusCode::NOT_FOUND, format!("No player is called {name}."))),
@@ -225,18 +225,18 @@ async fn player(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr
 
 /// A command to one of Cratarr's players: 204, or for a shuffle or a clear that changed what was to come, its Undo to
 /// send back as it is (`{"undo": {"command": "restore", "tracks": [...]}}`).
-async fn player_command(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(name): Path<String>, Json(c): Json<cratarr_base::app::playon_base::Command>) -> Result<Response, ApiError> {
+async fn player_command(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(name): Path<String>, Json(c): Json<cratarr_base::app::playon_base::Command>) -> Result<Response, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     Ok(match app.play_on.answer(&name, c, acting).await? {
         Some(undo) => Json(CommandAnswer { undo }).into_response(),
         None => StatusCode::NO_CONTENT.into_response(),
     })
 }
 
-async fn player_state(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(name): Path<String>, Json(r): Json<cratarr_playing::app::playon::Report>) -> Result<StatusCode, ApiError> {
+async fn player_state(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(name): Path<String>, Json(r): Json<cratarr_playing::app::playon::Report>) -> Result<StatusCode, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     app.play_on.report_off(name, r, acting).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -247,9 +247,9 @@ async fn time_now() -> Json<Now> {
 }
 
 /// A player's answer to a measurement (sync play, step 1).
-async fn player_sample(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(name): Path<String>, Json(s): Json<cratarr_playing::app::together::Sample>) -> Result<StatusCode, ApiError> {
+async fn player_sample(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(name): Path<String>, Json(s): Json<cratarr_playing::app::together::Sample>) -> Result<StatusCode, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     app.play_on.sample(&name, s, acting)?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -268,24 +268,24 @@ struct PlayerDelayAnswer {
 }
 
 /// A player's speaker delay (sync play, decision 0037): heard at once in a group.
-async fn player_delay(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(name): Path<String>, Json(b): Json<DelayBody>) -> Result<Json<PlayerDelayAnswer>, ApiError> {
+async fn player_delay(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(name): Path<String>, Json(b): Json<DelayBody>) -> Result<Json<PlayerDelayAnswer>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     let ms = app.play_on.set_delay(&name, b.ms, acting).await?;
     Ok(Json(PlayerDelayAnswer { ms }))
 }
 
 /// Every online player's place at one moment, and how far apart those on the same track are (sync play, step 1).
-async fn sync_measure(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>) -> Json<cratarr_playing::app::together::Measure> {
+async fn sync_measure(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>) -> Json<cratarr_playing::app::together::Measure> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     Json(app.play_on.measure(acting).await)
 }
 
 /// The radio's next tracks for the player that plays (decision 0036): already in the radio lane.
-async fn radio_next(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Json(r): Json<cratarr_playing::app::radio::NextRequest>) -> Result<Json<NextAnswer>, ApiError> {
+async fn radio_next(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Json(r): Json<cratarr_playing::app::radio::NextRequest>) -> Result<Json<NextAnswer>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     // SCENARIOS-RD1 RD1.5: an empty answer carries why (rules::radio::nothing_why), the player's to say in its one line.
     let next = cratarr_playing::app::radio::next(&app, r, acting, cratarr_outside::app::outside::By::listed_page(&app.outside())).await?;
     Ok(Json(NextAnswer { tracks: next.tracks, why: next.why.map(|why| why.word().to_string()) }))
@@ -303,13 +303,13 @@ struct ConnectAs {
 }
 
 async fn player_connect(
-    State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>,
+    State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>,
     Path(name): Path<String>,
     Query(q): Query<ConnectAs>,
     headers: HeaderMap,
 ) -> Result<axum::response::sse::Sse<impl tokio_stream::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>>>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     use tokio_stream::StreamExt;
     let commands = if q.kind.as_deref() == Some("browser") {
         app.play_on.connect_browser(&name, q.page.as_deref(), acting)?
@@ -326,9 +326,9 @@ async fn play_on_settings(State(app): State<Arc<App>>) -> Json<cratarr_playing::
     Json(app.play_on.settings_view())
 }
 
-async fn save_play_on_settings(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Json(s): Json<cratarr_playing::app::playon::PlayOnSettings>) -> Result<Json<cratarr_playing::app::playon::PlayOnSettingsView>, ApiError> {
+async fn save_play_on_settings(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Json(s): Json<cratarr_playing::app::playon::PlayOnSettings>) -> Result<Json<cratarr_playing::app::playon::PlayOnSettingsView>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     Ok(Json(app.play_on.save_settings(s, acting).await?))
 }
 
@@ -425,13 +425,13 @@ enum OfflineAnswer {
         /// `offline`'s facts: a library track's row (with the account's plays), its cover's, gains' and waveform's.
         #[serde(skip_serializing_if = "Option::is_none")]
         #[cfg_attr(test, ts(optional))]
-        track: Option<cratarr_store::serve::read::TrackRow>,
+        track: Option<cratarr_index::serve::read::TrackRow>,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[cfg_attr(test, ts(optional))]
         cover: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[cfg_attr(test, ts(optional))]
-        gain: Option<cratarr_store::serve::api::GainView>,
+        gain: Option<cratarr_index::serve::api::GainView>,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[cfg_attr(test, ts(optional))]
         waveform: Option<String>,
@@ -479,7 +479,7 @@ async fn offline_file(app: &App, who: &Listener, t: &TrackRefOf, form: OfflineAs
         OfflineAs::Unmade(why) => return OfflineAnswer::not(t, why),
         OfflineAs::File { opus } => opus,
         OfflineAs::Stream(wanted) => {
-            let url = format!("/api/stream/{}/{}?whole=1{}", form_urlencoded_segment(&t.source), form_urlencoded_segment(&t.id), wanted.query());
+            let url = format!("/api/stream/{}/{}?whole=1{}", encoded(&t.source), encoded(&t.id), wanted.query());
             let Some(sf) = stream_form(&path, kind, wanted).await else {
                 // An MP3 streams as it is.
                 let bytes = tokio::fs::metadata(&path).await.ok().map(|m| m.len());
@@ -501,7 +501,7 @@ async fn offline_file(app: &App, who: &Listener, t: &TrackRefOf, form: OfflineAs
             return OfflineAnswer::kept(t, OfflineFile { url, kind: kind.into(), form: OfflineForm::Stream, ready: kept.is_some(), bytes: kept });
         }
     };
-    let base = format!("/api/file/{}/{}", form_urlencoded_segment(&t.source), form_urlencoded_segment(&t.id));
+    let base = format!("/api/file/{}/{}", encoded(&t.source), encoded(&t.id));
     if opus && let Some(copies) = &app.opus_copies {
         // The copy the phone keeps carries the track's gains and shown title (one rule per shown fact).
         let (gain, title) = served_song(app, who, &t.source, &t.id).await.map_or((None, None), |s| (s.replay_gain, Some(s.title)));
@@ -525,7 +525,7 @@ async fn offline_file(app: &App, who: &Listener, t: &TrackRefOf, form: OfflineAs
 /// A track never kept on a device nor copied (a Bandcamp preview, decision 0071): its offline answer, before any file
 /// or Opus copy is looked for.
 fn never_offline(t: &TrackRefOf) -> Option<OfflineAnswer> {
-    (t.source == cratarr_store::bandcamp_ids::SOURCE).then(|| OfflineAnswer::not(t, cratarr_store::bandcamp_ids::NOT_KEPT))
+    (t.source == cratarr_outside::bandcamp_ids::SOURCE).then(|| OfflineAnswer::not(t, cratarr_outside::bandcamp_ids::NOT_KEPT))
 }
 
 /// What `GET /api/offline/crates/{id}` answers (SCENARIOS-S3 T1: a named answer, from which its TypeScript is generated).
@@ -542,7 +542,7 @@ struct OfflineCrateAnswer {
 /// that keeps music: "Download" first (T-DC1b-26).
 async fn offline_crate(ctx: Ctx, Path(id): Path<cratarr_domain::ids::CrateId>, Query(f): Query<Follow>, RawQuery(q): RawQuery) -> Result<Json<OfflineCrateAnswer>, ApiError> {
     may_keep(&ctx, &ctx.acting)?;
-    let source = f.source.as_deref().unwrap_or(cratarr_base::source::cratarr::KIND.id);
+    let source = f.source.as_deref().unwrap_or(cratarr_core::source::cratarr::KIND.id);
     ctx.app.crates.crate_def(&id, &ctx.acting).await?;
     let (source, tracks) = cratarr_app::app::kept::crate_tracks(&ctx.app, id.as_str(), source, &without_of(q.as_deref()), &ctx.acting).await.map_err(ToggleError::Refused)?;
     Ok(Json(OfflineCrateAnswer { source, tracks }))
@@ -574,7 +574,7 @@ async fn offline_facts(ctx: Ctx, Json(b): Json<OfflineTracks>) -> Result<Json<Of
         return Err(ToggleError::Refused(format!("At most {OFFLINE_MOST} tracks at once.")).into());
     }
     let form = b.form();
-    let own: Vec<String> = b.tracks.iter().filter(|t| t.source == cratarr_base::source::cratarr::KIND.id).map(|t| t.id.clone()).collect();
+    let own: Vec<String> = b.tracks.iter().filter(|t| t.source == cratarr_core::source::cratarr::KIND.id).map(|t| t.id.clone()).collect();
     // SCENARIOS-S3 A2: the account read here, on the request, and handed to the blocking work by name; read inside it (the task's
     // account, not carried there), a device's offline facts came without its account's own plays and stars.
     let account = ctx.account();
@@ -582,16 +582,16 @@ async fn offline_facts(ctx: Ctx, Json(b): Json<OfflineTracks>) -> Result<Json<Of
         Some(served) => cratarr_core::run::spawn_blocking(move || -> anyhow::Result<_> {
             let mut rows = served.library.track_rows_by_id(&own)?;
             if let Some(user) = account.as_ref().map(AccountId::as_str) {
-                cratarr_app::app::tracks::of_account(&served, user, &mut rows)?;
+                cratarr_listening::app::tracks::of_account(&served.userdata, user, &mut rows)?;
             }
-            Ok((rows, served.cover_stamps()))
+            Ok((rows, served.library.cover_stamps()))
         })
         .await
         .map_err(|e| ToggleError::Refused(format!("{e:#}")))?
         .map_err(|e| ToggleError::Refused(format!("{e:#}")))?,
         None => (Vec::new(), Arc::default()),
     };
-    let rows: std::collections::HashMap<String, cratarr_store::serve::read::TrackRow> = rows.into_iter().map(|r| (r.id.clone(), r)).collect();
+    let rows: std::collections::HashMap<String, cratarr_index::serve::read::TrackRow> = rows.into_iter().map(|r| (r.id.clone(), r)).collect();
     let mut out = Vec::with_capacity(b.tracks.len());
     for t in &b.tracks {
         let mut v = offline_file(&app, &who, t, form).await;
@@ -599,16 +599,16 @@ async fn offline_facts(ctx: Ctx, Json(b): Json<OfflineTracks>) -> Result<Json<Of
             out.push(v);
             continue;
         };
-        let (s, i) = (form_urlencoded_segment(&t.source), form_urlencoded_segment(&t.id));
-        let row = rows.get(&t.id).filter(|_| t.source == cratarr_base::source::cratarr::KIND.id);
+        let (s, i) = (encoded(&t.source), encoded(&t.id));
+        let row = rows.get(&t.id).filter(|_| t.source == cratarr_core::source::cratarr::KIND.id);
         if let Some(r) = row {
             *track = Some(r.clone());
             let stamp = stamps.get(&r.album_id).map(|p| format!("?v={p}")).unwrap_or_default();
-            *cover = Some(format!("/api/albums/{s}/{}/cover{stamp}", form_urlencoded_segment(&r.album_id)));
+            *cover = Some(format!("/api/albums/{s}/{}/cover{stamp}", encoded(&r.album_id)));
         } else {
             *cover = Some(format!("/api/cover/{s}/{i}"));
         }
-        *gain = Some(cratarr_store::serve::api::GainView::of(replay_gain_of(&app, &who, &t.source, &t.id).await.as_ref()));
+        *gain = Some(cratarr_index::serve::api::GainView::of(replay_gain_of(&app, &who, &t.source, &t.id).await.as_ref()));
         *waveform = Some(format!("/api/track/{s}/{i}/waveform"));
         out.push(v);
     }
@@ -618,13 +618,12 @@ async fn offline_facts(ctx: Ctx, Json(b): Json<OfflineTracks>) -> Result<Json<Of
 async fn stream(ctx: Ctx, Path((source, id)): Path<(String, String)>, Query(q): Query<StreamFrom>, headers: HeaderMap) -> Response {
     use cratarr_playing::{stream::FlacToMp4, stream::Kind};
     let app = ctx.app.clone();
-    if source == cratarr_store::bandcamp_ids::SOURCE {
+    if source == cratarr_outside::bandcamp_ids::SOURCE {
         // Its MP3 as it is, whatever form was asked (`as`, `whole`): it is lossy already. A moment to start at, as the
         // place in the file it is at; else the player's own range.
         return bandcamp_relay(ctx.served.as_deref(), &id, headers.get(header::RANGE).and_then(|v| v.to_str().ok()), q.from_ms, &ctx.acting).await;
     }
-    let (cat, mut who) = (app.library.catalogue(), ctx.listener());
-    who.from = q.from.as_deref().and_then(|l| ctx.served.as_ref()?.folder_of_library(l));
+    let (cat, who) = (app.library.catalogue(), ctx.listener_from(q.from.as_deref()).await);
     let found = cratarr_core::run::spawn_blocking(move || cratarr_playing::stream::locate(&cat, &who, &source, &id)).await.ok().flatten();
     let Some((path, kind, duration_ms)) = found else {
         return refused(StatusCode::NOT_FOUND, "That track is not in the library.");
@@ -772,8 +771,6 @@ impl Lossless {
 async fn stream_form(path: &std::path::Path, kind: Option<cratarr_playing::stream::Kind>, wanted: Lossless) -> Option<cratarr_playing::opus_copies::Form> {
     use cratarr_playing::opus_copies::Form;
     use cratarr_playing::stream::Kind;
-    let p = path.to_path_buf();
-    let lossless = || async move { cratarr_core::run::spawn_blocking(move || cratarr_media::convert::Source::open(&p).ok().flatten().is_some()).await.unwrap_or(false) };
     let made = match wanted {
         Lossless::Original => None,
         Lossless::Opus => Some(Form::Opus { lossy_too: false }),
@@ -781,7 +778,7 @@ async fn stream_form(path: &std::path::Path, kind: Option<cratarr_playing::strea
         Lossless::Mp3 => Some(Form::Mp3),
     };
     if let Some(form) = made
-        && lossless().await
+        && cratarr_media::convert::is_lossless(path).await
     {
         return Some(form);
     }
@@ -795,7 +792,7 @@ async fn stream_form(path: &std::path::Path, kind: Option<cratarr_playing::strea
 /// The stream kept whole (`?whole=1`): the kept form with its headers, length and ranges; an MP3 as its file.
 async fn whole_stream(app: &App, path: std::path::PathBuf, kind: Option<cratarr_playing::stream::Kind>, duration_ms: Option<u64>, wanted: Lossless, headers: &HeaderMap) -> Response {
     let Some(form) = stream_form(&path, kind, wanted).await else {
-        let mut r = cratarr_served::serve::files::serve_file(&path, headers, false).await;
+        let mut r = cratarr_playing::files::serve_file(&path, headers, false).await;
         r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("audio/mpeg"));
         if let Some(ms) = duration_ms {
             r.headers_mut().insert("x-duration-ms", HeaderValue::from(ms));
@@ -870,17 +867,16 @@ async fn stream_rewind(ctx: Ctx, Path((source, id)): Path<(String, String)>, Que
     let asked = std::time::Instant::now();
     let since = move || asked.elapsed().as_millis() as u64;
     let what = format!("{source}/{id}");
-    if source == cratarr_store::bandcamp_ids::SOURCE {
+    if source == cratarr_outside::bandcamp_ids::SOURCE {
         return refused(StatusCode::NOT_FOUND, cratarr_outside::bandcamp::NO_TAPE);
     }
-    let (cat, mut who) = (app.library.catalogue(), ctx.listener());
-    who.from = q.from.as_deref().and_then(|l| ctx.served.as_ref()?.folder_of_library(l));
+    let (cat, who) = (app.library.catalogue(), ctx.listener_from(q.from.as_deref()).await);
     let found = cratarr_core::run::spawn_blocking(move || cratarr_playing::stream::locate(&cat, &who, &source, &id)).await.ok().flatten();
     let Some((path, _, duration_ms)) = found else {
         return refused(StatusCode::NOT_FOUND, "That track is not in the library.");
     };
     let located = since();
-    let Some(turn) = cratarr_incoming::app::analysis_pass::wind_turn(REWIND_TURN).await else {
+    let Some(turn) = cratarr_analyses::app::analysis_pass::wind_turn(REWIND_TURN).await else {
         tracing::warn!(target: "rewind", track = %what, located, waited = since() - located, "the wind's turn did not come: not rendered");
         return refused(StatusCode::SERVICE_UNAVAILABLE, "Other winds hold the turns.");
     };
@@ -1029,7 +1025,7 @@ async fn stream_wind(ctx: Ctx, Path((source, id)): Path<(String, String)>, Query
     let what = format!("{source}/{id}");
     let bad_request = |why: &str| refused(StatusCode::BAD_REQUEST, why);
     // Not rendered, as any track Cratarr keeps no file of: the player jumps.
-    if source == cratarr_store::bandcamp_ids::SOURCE {
+    if source == cratarr_outside::bandcamp_ids::SOURCE {
         return refused(StatusCode::NOT_FOUND, cratarr_outside::bandcamp::NO_TAPE);
     }
     if q.as_.as_deref().is_some_and(|f| f != "wav") {
@@ -1053,12 +1049,7 @@ async fn stream_wind(ctx: Ctx, Path((source, id)): Path<(String, String)>, Query
         "forward" => Dir::Forward,
         _ => return bad_request("dir is back or forward."),
     };
-    let fit = match (q.fit_ms, q.attack_ms, q.release_ms, q.piece_ms) {
-        (Some(ms), attack, release, piece) => {
-            Some(Fit { ms, attack_ms: attack.unwrap_or(0), release_ms: release.unwrap_or(0), piece_ms: piece.unwrap_or(350), fly: q.fly == Some(1) })
-        }
-        (None, ..) => None,
-    };
+    let fit = q.fit_ms.map(|ms| Fit { ms, attack_ms: q.attack_ms.unwrap_or(0), release_ms: q.release_ms.unwrap_or(0), piece_ms: q.piece_ms.unwrap_or(350), fly: q.fly == Some(1) });
     // Flying past what is heard (0.9.14, `flight_max`): heard at most at `max`, the flight on to `flight_max` in pieces.
     let flight = q.flight_max.filter(|f| f.is_finite());
     let accel = q.accel_s.filter(|p| p.is_finite() && *p > 0.0).map(|p| {
@@ -1087,8 +1078,7 @@ async fn stream_wind(ctx: Ctx, Path((source, id)): Path<(String, String)>, Query
     let accel = brake.or(accel);
     let ask = Ask { dir, from_ms: q.from_ms, to_ms: q.to_ms, speed: q.speed.unwrap_or(6.0), gain_db: q.gain_db.unwrap_or(cratarr_media::wind::GAIN_DB_START), fit, accel };
     // One listener for all of it: the track and those it runs on into.
-    let (cat, mut who) = (app.library.catalogue(), ctx.listener());
-    who.from = q.from.as_deref().and_then(|l| ctx.served.as_ref()?.folder_of_library(l));
+    let (cat, who) = (app.library.catalogue(), ctx.listener_from(q.from.as_deref()).await);
     let listener = who.clone();
     let found = cratarr_core::run::spawn_blocking(move || cratarr_playing::stream::locate(&cat, &listener, &source, &id)).await.ok().flatten();
     let Some((path, _, duration_ms)) = found else {
@@ -1138,7 +1128,7 @@ async fn stream_wind(ctx: Ctx, Path((source, id)): Path<(String, String)>, Query
             Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         };
     }
-    let Some(turn) = cratarr_incoming::app::analysis_pass::wind_turn(REWIND_TURN).await else {
+    let Some(turn) = cratarr_analyses::app::analysis_pass::wind_turn(REWIND_TURN).await else {
         tracing::warn!(target: "rewind", track = %what, located, through = joins.len(), joined, waited = since() - joined, "wind: the wind's turn did not come");
         return refused(StatusCode::SERVICE_UNAVAILABLE, "Other winds hold the turns.");
     };
@@ -1289,18 +1279,18 @@ async fn opus_stream(path: std::path::PathBuf, from_ms: u64, lossy_too: bool) ->
 }
 
 /// What a playlist can be linked to (decision 0014).
-async fn sync_targets(State(app): State<Arc<App>>) -> Json<Vec<cratarr_base::app::sync::TargetChoice>> {
+async fn sync_targets(State(app): State<Arc<App>>) -> Json<Vec<cratarr_playlists::app::sync::TargetChoice>> {
     Json(app.playlists.targets().await)
 }
 
 async fn transport(
-    State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>,
+    State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>,
     Path(command): Path<String>,
     Query(f): Query<Follow>,
 ) -> Result<Json<super::common::PlayerCommandAnswer>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
-    let command: cratarr_store::source::Transport = serde_json::from_value(json!(command))
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
+    let command: cratarr_core::source::Transport = serde_json::from_value(json!(command))
         .map_err(|_| ToggleError::CannotPlay("unknown player command (previous, play-pause, next)".into()))?;
     Ok(Json(super::common::PlayerCommandAnswer { player: app.playing.transport(f.source.as_deref(), command, acting).await? }))
 }
@@ -1322,13 +1312,13 @@ enum QueueMode {
     Now,
 }
 
-async fn queue_add(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Query(f): Query<Follow>, Json(q): Json<QueueAdd>) -> Result<Json<super::common::PlayerCommandAnswer>, ApiError> {
+async fn queue_add(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Query(f): Query<Follow>, Json(q): Json<QueueAdd>) -> Result<Json<super::common::PlayerCommandAnswer>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     let how = match q.mode {
-        QueueMode::Next => cratarr_store::source::PlayHow::Next,
-        QueueMode::Last => cratarr_store::source::PlayHow::Last,
-        QueueMode::Now => cratarr_store::source::PlayHow::Now,
+        QueueMode::Next => cratarr_core::source::PlayHow::Next,
+        QueueMode::Last => cratarr_core::source::PlayHow::Last,
+        QueueMode::Now => cratarr_core::source::PlayHow::Now,
     };
     let ids: Vec<String> = q.id.into_iter().chain(q.ids).collect();
     if ids.is_empty() {
@@ -1342,21 +1332,21 @@ struct QueueJump {
     id: String,
 }
 
-async fn queue_jump(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Query(f): Query<Follow>, Json(q): Json<QueueJump>) -> Result<Json<super::common::PlayerCommandAnswer>, ApiError> {
+async fn queue_jump(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Query(f): Query<Follow>, Json(q): Json<QueueJump>) -> Result<Json<super::common::PlayerCommandAnswer>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     Ok(Json(super::common::PlayerCommandAnswer { player: app.playing.queue_jump(f.source.as_deref(), &q.id, acting).await? }))
 }
 
 /// Plays a crate, a playlist, an album, an artist or tracks: the server picks at most 500 of them (app/play.rs), answers
 /// with them, and queues them itself when asked (`on`).
 async fn play_collection(
-    State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>,
+    State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>,
     Query(f): Query<Follow>,
     Json(r): Json<cratarr_playing::app::play::Request>,
 ) -> Result<Json<cratarr_playing::app::play::Played>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     Ok(Json(cratarr_playing::app::play::play(&app, f.source.as_deref(), r, acting).await?))
 }
 
@@ -1371,12 +1361,12 @@ struct QueuePlaylist {
 }
 
 async fn queue_playlist(
-    State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>,
+    State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>,
     Query(f): Query<Follow>,
     Json(q): Json<QueuePlaylist>,
 ) -> Result<(StatusCode, Json<cratarr_playing::app::playing::FromQueue>), ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     let made = app.playing.playlist_from_queue(f.source.as_deref(), &q.name, q.ids, q.repeats, acting).await?;
     Ok((StatusCode::CREATED, Json(made)))
 }
@@ -1459,7 +1449,7 @@ async fn preview_bandcamp_artist(ctx: Ctx, Query(q): Query<BandcampArtistOf>) ->
             return Ok(Json(v.clone()));
         }
     }
-    let (page, releases) = cratarr_records::app::discover::bandcamp_artist(q.name.trim(), q.mbid.as_deref(), q.page.as_deref(), cratarr_outside::app::outside::By::listed_page(&ctx.app.outside()))
+    let (page, releases) = cratarr_discover::app::discover::bandcamp_artist(q.name.trim(), q.mbid.as_deref(), q.page.as_deref(), cratarr_outside::app::outside::By::listed_page(&ctx.app.outside()))
         .await
         .map_err(|e| ToggleError::Refused(bandcamp_failed(ctx.served.as_deref(), &e, &ctx.acting)))?;
     let bc = cratarr_outside::bandcamp::Bandcamp::get();
@@ -1487,9 +1477,9 @@ struct Handover {
     position_secs: f64,
 }
 
-async fn handover(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Query(f): Query<Follow>, Json(h): Json<Handover>) -> Response {
+async fn handover(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Query(f): Query<Follow>, Json(h): Json<Handover>) -> Response {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     let sources = app.library.connected_sources();
     let found = match f.source.as_deref() {
         Some(want) => sources.into_iter().find(|(s, _)| s == want),
@@ -1522,9 +1512,9 @@ struct PlayerSharedAnswer {
 }
 
 /// A device shared with everyone on this Cratarr, or not (0.9.8): its owner's, or an administrator's, to set.
-async fn player_shared(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(name): Path<String>, Json(b): Json<Shared>) -> Result<Json<PlayerSharedAnswer>, ApiError> {
+async fn player_shared(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(name): Path<String>, Json(b): Json<Shared>) -> Result<Json<PlayerSharedAnswer>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     Ok(Json(PlayerSharedAnswer { shared: app.play_on.set_shared(&name, b.shared, acting)? }))
 }
 
@@ -1534,8 +1524,8 @@ mod tests {
     #[test]
     fn a_preview_is_never_kept_offline_nor_copied() {
         let t = |source: &str| super::TrackRefOf { source: source.into(), id: "bc.x".into() };
-        let refused = serde_json::to_value(super::never_offline(&t(cratarr_store::bandcamp_ids::SOURCE)).unwrap()).unwrap();
-        assert_eq!((refused["offline"].as_bool(), refused["error"].as_str()), (Some(false), Some(cratarr_store::bandcamp_ids::NOT_KEPT)));
+        let refused = serde_json::to_value(super::never_offline(&t(cratarr_outside::bandcamp_ids::SOURCE)).unwrap()).unwrap();
+        assert_eq!((refused["offline"].as_bool(), refused["error"].as_str()), (Some(false), Some(cratarr_outside::bandcamp_ids::NOT_KEPT)));
         assert!(super::never_offline(&t("cratarr")).is_none(), "a library track goes on to its file or copy");
     }
 

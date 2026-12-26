@@ -5,16 +5,10 @@
 // kept; the crate list is read again on it, as every list is on its own area (lib/dataChanges), never on a timer.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { liveChannel } from './harness/liveChannel.ts';
 
-const { changesOn } = await import('../src/lib/dataChanges.ts');
-const handlers = new Map<string, Set<(d: unknown) => void>>();
-const on = <T>(name: string, h: (d: T) => void) => {
-  const set = handlers.get(name) ?? new Set();
-  handlers.set(name, set);
-  set.add(h as (d: unknown) => void);
-  return () => void set.delete(h as (d: unknown) => void);
-};
-const emit = (name: string, d: unknown) => handlers.get(name)?.forEach((h) => h(d));
+const { changesOn } = await import('../src/lib/core/dataChanges.ts');
+const { on, emit } = liveChannel();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 test('the server\'s "crates" area reads the crates again, and only them', async () => {

@@ -1,43 +1,11 @@
 // A crate deleted, in the panel (0.18.12), and a playlist by the same rule (the repository audit of 2026-12-10, item 8): the
-// real lib/panel on tests/harness/pageGlobals, with panel-back.test.ts' history.
+// real lib/panel on tests/harness/pageGlobals, with tests/harness/pageHistory.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
+import { history } from '../harness/pageHistory.ts';
 
-const g = globalThis as Record<string, unknown>;
-type Entry = { state: unknown; url: string };
-const entries: Entry[] = [{ state: null, url: 'http://cratarr.test/#/home' }];
-let at = 0;
-const heard: Record<string, (() => void)[]> = {};
-const fire = (type: string) => (heard[type] ?? []).forEach((f) => f());
-const go = (url?: string) => {
-  const href = url ? new URL(url, entries[at].url).href : entries[at].url;
-  g.location = new URL(href);
-  return href;
-};
-go();
-g.history = {
-  get state() {
-    return entries[at].state;
-  },
-  replaceState(state: unknown, _title: string, url?: string) {
-    entries[at] = { state: structuredClone(state), url: go(url) };
-  },
-  pushState(state: unknown, _title: string, url?: string) {
-    entries.splice(at + 1);
-    entries.push({ state: structuredClone(state), url: go(url) });
-    at += 1;
-  },
-  back() {
-    at -= 1;
-    go();
-    fire('popstate');
-  },
-};
-g.addEventListener = (type: string, f: () => void) => void (heard[type] ??= []).push(f);
-
-const { closePlaylist, crateDeleted, panel, playlistDeleted, viewOver, viewPlaylist, viewSelection } = await import('../../src/lib/panel.svelte.ts');
-const history = g.history as { back(): void };
+const { closePlaylist, crateDeleted, panel, playlistDeleted, viewOver, viewPlaylist, viewSelection } = await import('../../src/lib/core/panel.svelte.ts');
 
 // 0.18.12 (the owner's crate item, part 3): a crate deleted closes every view of it, as a playlist deleted does: its view and its
 // edit mode, wherever they are in the panel's trail, the panel back on what is left, or closed. Today the panel stayed on "That

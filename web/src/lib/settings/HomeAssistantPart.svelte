@@ -3,13 +3,14 @@
   // Authentication). In the list (`page` off), a row with when it last called; on its page, that and the weather it last
   // told, and its keys (lib/settings/KeyGroup): each acting for its owner, only reading or also in control. Acts at once,
   // not with the Save bar.
-  import { getHomeAssistant, getUsers, setHomeAssistantOn, type ApiKey, type Weather } from '../api';
-  import { openThing } from '../panel.svelte';
-  import Group from './Group.svelte';
-  import Item from './Item.svelte';
+  import { type ApiKey, type Weather } from '../core/api';
+import { getHomeAssistant, getUsers, setHomeAssistantOn } from './calls';
+  import { openThing } from '../core/panel.svelte';
+  import Group from '../ui/Group.svelte';
+  import Item from '../ui/Item.svelte';
   import KeyGroup from './KeyGroup.svelte';
-  import { when } from './when';
-  import { errorWords } from '../said';
+  import { when } from '../ui/when';
+  import { errorWords } from '../core/said';
 
   let { page = false }: { page?: boolean } = $props();
 

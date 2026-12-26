@@ -1,9 +1,9 @@
-// Who is told of a finished conversion (W13, X5; lib/jobsTold): an administrator of every one, a user only of those their own
+// Who is told of a finished conversion (W13, X5; lib/requests/jobsTold): an administrator of every one, a user only of those their own
 // page queued, each with its Undo, which is theirs to use.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { queuedHere, toldOf } = await import('../src/lib/jobsTold.ts');
+const { queuedHere, toldOf } = await import('../src/lib/requests/jobsTold.ts');
 
 const job = (album_id: string, from: string | null = 'incoming', undo = `u-${album_id}`) => ({ source: 'cratarr', album_id, from, undo, title: album_id });
 

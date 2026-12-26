@@ -3,9 +3,10 @@
   // set here: the operator writes ldap.json in the data folder (a page that could set the address or the password file
   // could send a file's contents anywhere, or sign anyone in). The service account's password: only whether it is set.
   // A group of rows, each value in its line (the settings' North Star, 2026-10-19).
-  import { getDirectory, type DirectorySettings } from '../api';
-  import Group from './Group.svelte';
-  import Item from './Item.svelte';
+  import { type DirectorySettings } from '../core/api';
+import { getDirectory } from './calls';
+  import Group from '../ui/Group.svelte';
+  import Item from '../ui/Item.svelte';
 
   let d = $state<DirectorySettings | null>(null);
   $effect(() => {

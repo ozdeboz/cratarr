@@ -1,0 +1,2 @@
+# a whole file	its path below the source folder of the crate it goes to (else its own)	why
+crates/a/src/ids.rs	ids/served.rs	b has its own ids.rs

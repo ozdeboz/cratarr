@@ -38,7 +38,7 @@ test("AQ1–AQ9: a track added by hand goes where the table says", () => {
 });
 
 test("the page's player keeps no copy of the rule", () => {
-  const p = read('lib/localPlayer.svelte.ts');
+  const p = read('lib/playing/localPlayer.svelte.ts');
   assert.doesNotMatch(p, /how === 'next' \? 0 : addedAhead/, "Add to queue's place is the rule's, not the run added before");
   assert.match(p, /addPlace\(/, 'enqueue places by the rule');
 });

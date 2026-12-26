@@ -19,7 +19,7 @@ and "Q Tip", "Loyle Carner" and "Loyle-Carner") and share no id are offered in H
 Why: on 2026-12-03, two artists were two rows each under one MusicBrainz id (Curren$y; YIN YIN and YĪN YĪN), and 14 pairs differed
 only in punctuation.
 
-Planned: 0.20.
+Planned: 0.22.
 
 - **Given:** Curren$y as two artists holding one MusicBrainz id, one of them on Home's Artists to explore.
 - **When:** the identity check runs ([REC-10](records-and-copies.md#rec-10-the-identity-rules-are-checked-every-day)).
@@ -40,7 +40,7 @@ to gather the other's records.
 Why: on 2026-12-03, four MusicBrainz ids were on two acts or more, most likely a member's id taken from the files' tags on a joint
 credit.
 
-Planned: 0.20.
+Planned: 0.22.
 
 - **Never:** an id moved by a rule; one act's records shown under the other through the id they share.
 
@@ -57,7 +57,7 @@ counter-tenor'. Link?" Link gives the artist that id, and with it its picture ca
 ([decision 0107](../../decisions/0107-pictures-are-facts-with-one-picker.md)), relations and Discover. Not this one is
 remembered. This is the one lookup by name in these rules, and it's only ever offered.
 
-Planned: 0.20.
+Planned: 0.22.
 
 - **Given:** Raphaël Pichon, an artist with no id, whose records aren't linked.
 - **When:** the job runs.
@@ -70,6 +70,31 @@ From: [decision 0110](../../decisions/0110-linked-by-id-is-named-by-it.md) (name
 "0.20 step 1, with name offer", offered only for a single exact match.
 
 Also: BR.3.
+
+### ART-4 Various Artists is one artist, however a source spells it
+
+"Various Artists", "Various", "VA" and "Verschiedene Interpreten" are one artist, Various Artists, wherever Cratarr compares
+artists: its one artist key gives them one key. This is the fixed list the rules already read as Various Artists, not a fold of
+names, so ART-1's "never joined by name" still holds for every other artist. An upgrade step joins any artist of another
+spelling into Various Artists, its credits following, with an Activity line. Records that are one album only through it join
+as [REC-13](records-and-copies.md#rec-13-an-outside-album-the-house-has-by-its-names-opens-as-that-record) says.
+
+Why: on 2026-12-11, Discogs credited "Outro Tempo" to "Various", and the library credits it to "Various Artists". Cratarr held two
+Various artists, "Various Artists" on 153 records and "Various" on 5. Opening Discogs' row made a second record, and Search's
+Beyond list and that record's page said "Not in your library" for an album the house has.
+
+Planned: 0.21.
+
+- **Given:** "Outro Tempo" held, credited to "Various Artists"; Discogs' master of it, credited to "Various".
+- **When:** Beyond lists Discogs' row, and the row is opened.
+- **Then:** the row says it's in the library, and opens the held record.
+- **Given:** the artist "Various" on 5 records, beside "Various Artists".
+- **When:** the upgrade step runs.
+- **Then:** one Various Artists, credited on all of those records.
+- **Never:** another name read as Various Artists by a fold, a prefix or a likeness; Various Artists' page asking a list of
+  any source (it has none).
+
+From: the owner, 2026-12-11: one artist by the artist key, with a data step; for 0.20.
 
 ## Credits
 
@@ -85,7 +110,7 @@ Why: Lidarr writes only the artist it follows into the album-artist tag, so "The
 showed as Larry June's alone. A sample of 375 of the 2,620 records naming a release (2026-12-03) put about 28 records library-wide
 in that case (95% range 11 to 71).
 
-Planned: 0.20.
+Planned: 0.22.
 
 - **Given:** "The Great Escape", whose files say "Larry June" and name a release MusicBrainz credits to "Larry June & The
   Alchemist".
@@ -93,6 +118,14 @@ Planned: 0.20.
 - **Then:** it's credited to both, each by id, and shows on both artists' pages and in their "More from" rows.
 - **Never:** a credit or a split set by hand overridden; a classical release's performers made its main artists (CRD-3); a
   credit taken from a release group alone, or from a name search's guess.
+- **Given:** "Transsektoral" (2012), whose files say "Barker & Baumecker" as album artist and "Barker" on every track, and
+  name a release MusicBrainz credits to "Barker" & "Baumecker" (Andreas Baumecker), each by id; Discogs knows the pair as one
+  act.
+- **When:** its record is read.
+- **Then:** it's credited to Barker and Andreas Baumecker, two artists by id joined by "&", shown "Barker & Baumecker"; Andreas
+  Baumecker has a page of his own.
+- **Never:** "Barker & Baumecker" made one artist from the files' text, nor the track tag's "Barker" shown a second time beside
+  it ("Barker & Baumecker & Barker", the owner, 2026-12-20: "These are two different artists. Not a bundle.").
 
 From: [decision 0110](../../decisions/0110-linked-by-id-is-named-by-it.md); the plan's "a release's artist credit gives each
 artist their id" (0.20); the owner, 2026-12-03 (night), on "an album that's missing an artist".
@@ -111,7 +144,7 @@ A track's composers are:
 A record's composers are its tracks'. Once MusicBrainz links a track's work, the work's composer wins and the files' spelling
 gives way, with an Activity line. This holds for every record, classical or not.
 
-Planned: 0.20.
+Planned: later (Classical by its works).
 
 - **Given:** "Tabula Rasa", not linked, every file saying `composer = Arvo Pärt`; "After Bach", whose tracks are linked to works
   by J.S. Bach and by Brad Mehldau.
@@ -134,7 +167,7 @@ written to the files. Finding a record by its performers is FIND-1 and FIND-2.
 
 Why: on 2026-12-03, 185 of 227 classical records would go from no performer shown to their performers.
 
-Planned: 0.20.
+Planned: later (Classical by its works).
 
 - **Never:** a performer taken from a name where MusicBrainz gives an id; a performer in the composer's place; a performer joined
   to a namesake by name; a name shown twice ("Johannes Brahms & Emil Gilels" in the album-artist tag, Gilels again as a
@@ -152,7 +185,7 @@ linked (REC-11, REC-12). Then its credit is the release's (CRD-1), its performer
 composer CRD-2's. The joined artist, crediting nothing any more, leaves the artist lists, and is kept for the record credit's
 Reset.
 
-Planned: 0.20.
+Planned: 0.22.
 
 - **Given:** a Matthäus-Passion whose album artist is its eight performers in one name.
 - **When:** it's linked.
@@ -163,6 +196,47 @@ From: [decision 0110](../../decisions/0110-linked-by-id-is-named-by-it.md); the 
 offer".
 
 Also: BR.4.
+
+### CRD-5 A credit shows its artist's one name; a record's credits show as one list
+
+A credit linked to an artist here, by id, shows that artist's one name wherever Cratarr names it: a record's line, a track's
+line, the player and its notification, cards, rows, search, About's credits, what the Subsonic connection answers other apps,
+and scrobbles. In a joint credit each linked artist shows their own name, the phrases between them ("&", "x", "feat.") as
+credited. The release's own spelling of a linked artist ("credited as brassica", Discogs' "anv") shows only in the record's
+About and its sources. A credit linked to no artist here keeps its stored name, without a source's namesake mark: Discogs'
+"(n)" is kept to tell people apart, never shown.
+
+A record's About section shows its credits as the server merges them (one role a line, every source's people merged by id, in
+the one order), never one source's raw list. There a linked person shows with Cratarr's own number where two artists here share
+the name, and a person not here as the source credits them on this record, else by the source's name without its mark. The
+server writes every name shown; the page never shortens or rewrites one.
+
+Why: on 2026-12-11, the About section of "Outro Tempo" printed Discogs' credits as Discogs keeps them, "Marco Bosco (4)" and
+"Maria Rita (4)": the server already merged every source's credits by role, but no page showed that list. The same day,
+"Brassica" played as "brassica", as two releases credit them, while the artist here is "Brassica".
+
+Planned: 0.20.x.
+
+- **Given:** the artist "Brassica" here, and a record whose files credit "brassica", linked to them.
+- **When:** the record is shown and one of its tracks plays.
+- **Then:** its line, its card, the player and its notification say "Brassica"; About's sources say it is credited as
+  "brassica".
+- **When:** a Subsonic app asks for the record, or a play of it is scrobbled.
+- **Then:** the artist is "Brassica".
+- **Given:** "Outro Tempo", whose Discogs release credits "Marco Bosco (4)" on tracks 2-6 and 2-8, with no other name for him on
+  this release, and no artist "Marco Bosco" here.
+- **When:** its About section opens.
+- **Then:** "Marco Bosco" under each role, with the tracks; no "(4)" anywhere on the page.
+- **Given:** two people both named "Marco Bosco" credited on one record, neither an artist here.
+- **Then:** both shown, as two people (by their ids), each "Marco Bosco".
+- **Never:** a linked artist shown by a release's spelling outside About and its sources; a source's namesake mark shown; one
+  source's list shown beside the merged one; the page shortening or rewriting a name itself.
+
+From: the owner, 2026-12-11, by question: the merged Credits in place of Discogs' raw list; then a credit linked to an artist
+shows that artist's one name everywhere, other apps and scrobbles included, the release's spelling only on About and its
+sources, every surface in the same point release.
+
+Also: T-CRED-16, CRED.2, CRED.15.
 
 ## Artist pages
 
@@ -184,7 +258,7 @@ Why: the page's two lists came from the files' artist and album-artist tags, so 
 Schumann work) sat on either side, and performers had no section: on 2026-12-03, 718 performers were credited by id on the
 classical records, 97 of them on two records or more.
 
-Planned: 0.20.
+Planned: later (Classical by its works).
 
 - **Given:** Robert Schumann; Wilhelm Kempff; Herbert von Karajan.
 - **Then:** Schumann has no Albums, and his Works lists Kreisleriana, the Piano Sonata no. 2, the Manfred overture and the rest,
@@ -202,7 +276,7 @@ A composer who is also a recording artist (Max Richter, Nils Frahm, Ólafur Arna
 concertos) keeps their own records in Albums, credited as album artist, whatever the Classical index says; other people's
 recordings of their music are under Works, and their own recording of their own work is in both.
 
-Planned: 0.20.
+Planned: later (Classical by its works).
 
 - **Never:** a recording artist's own album moved out of Albums because it's classical.
 
@@ -214,7 +288,7 @@ A jazz record of Chopin, or a soundtrack with a piece by Bach, whose tracks Musi
 under that composer's Works with the work, like any recording. The record isn't marked classical. Works lists only composers the
 Classical index holds, never anyone MusicBrainz lists works for: a pop songwriter's songs are never Works.
 
-Planned: 0.20.
+Planned: later (Classical by its works).
 
 Also: AR.3.
 
@@ -228,7 +302,7 @@ A record whose tracks MusicBrainz doesn't link to works, where the files name th
 "by the files", below the families. It moves into its family once MusicBrainz links it, and it may be offered for a join by
 catalog number (WRK-2), never joined by name.
 
-Planned: 0.20.
+Planned: later (Classical by its works).
 
 - **Never:** a record dropped from a composer's page because MusicBrainz lacks its works.
 
@@ -243,7 +317,7 @@ A composer's list is one rule in the core, read by their page's Works and by Lib
 The page's filter (whatever a record's line shows, its words find: FIND-2) and Out of an artist cover all four sections, and a
 section's count never counts a record twice.
 
-Planned: 0.20.
+Planned: later (Classical by its works).
 
 - **Never:** a second list built in the page.
 
@@ -257,7 +331,7 @@ Classical stays a list of composers, each a way in. A composer is found by Music
 key the catalog holds. An old address (`#/library?composer=<key>`) opens the same page, following a key that moved. For a
 composer, Works comes first, sectioned by forces over 12 families (WRK-3).
 
-Planned: 0.20.
+Planned: later (Classical by its works).
 
 - **Never:** a composer page apart from the artist's page; a key that's only a name resolved to an artist by a loose match; an
   old link that leads nowhere.
@@ -288,7 +362,7 @@ Why: ALC Records showed "Spiral Staircases" four times and "The Good Book III" t
 repeated an album on 2026-12-03; after these rules about 22 remain, most of them different records of one title (a single and
 its album, a reissue and its original).
 
-Planned: 0.20.
+Planned: 0.22.
 
 - **Given:** ALC Records' list; Smallville's "Thirtyfive Ways", credited "Various" by one source and "Various Artists" by
   another; Mo Wax's three "Headz 2 Sampler" parts.
@@ -309,7 +383,7 @@ A label's page takes the Library's own types picker and its sort, the same contr
 
 Why: on 0.18.8 a label's page could neither be narrowed by type nor sorted (Leaf: 22 records).
 
-Planned: 0.20.
+Planned: 0.22.
 
 - **Never:** a picker or sort of the label page's own; an artist's page with them.
 

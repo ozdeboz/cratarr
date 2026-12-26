@@ -7,41 +7,31 @@
   // the library by name; its password is asked for each run and kept nowhere. Acts at once; a server's import is
   // followed while it runs. ListenBrainz, Last.fm and files run as the server's tasks (lib/tasks): their row shows how
   // far they are, and what they brought, also when this page was left meanwhile.
-  import { toast } from '../toast.svelte';
+  import { toast } from '../core/toast.svelte';
   import {
-    getLastFm,
-    getListenBrainzKept,
-    importFile,
-    importLastFm,
     type LastFmWhat,
-    importListenBrainz,
-    previewLastFm,
-    previewListenBrainz,
-    undoFileImport,
     type ImportedFrom,
-    undoImport,
-    undoLastFm,
-    undoListenBrainz,
     undo as undoTokens,
     type FileBrought,
     type ImportTally,
     type ListenBrainzBrought,
     type LastFmImported,
     type Task,
-  } from '../api';
-  import { progressOf, tasks } from '../tasks.svelte';
-  import { copyText } from '../clipboard';
-  import { backFromThing, openThing } from '../panel.svelte';
-  import { nameThing } from '../settingsSections.svelte';
-  import ChoiceSheet from './ChoiceSheet.svelte';
-  import ConfirmSheet from './ConfirmSheet.svelte';
-  import FormSheet from './FormSheet.svelte';
-  import { me } from '../me.svelte';
-  import ValueSheet from './ValueSheet.svelte';
+  } from '../core/api';
+import { getLastFm, getListenBrainzKept, importFile, importLastFm, importListenBrainz, previewLastFm, previewListenBrainz, undoFileImport, undoImport, undoLastFm, undoListenBrainz } from './calls';
+  import { progressOf, tasks } from '../core/tasks.svelte';
+  import { copyText } from '../core/clipboard';
+  import { backFromThing, openThing } from '../core/panel.svelte';
+  import { nameThing } from './settingsSections.svelte';
+  import ChoiceSheet from '../ui/ChoiceSheet.svelte';
+  import ConfirmSheet from '../ui/ConfirmSheet.svelte';
+  import FormSheet from '../ui/FormSheet.svelte';
+  import { me } from '../core/me.svelte';
+  import ValueSheet from '../ui/ValueSheet.svelte';
   import { ed, IMPORT_WHAT } from './editor.svelte';
-  import Group from './Group.svelte';
-  import Item from './Item.svelte';
-  import { errorWords } from '../said';
+  import Group from '../ui/Group.svelte';
+  import Item from '../ui/Item.svelte';
+  import { errorWords } from '../core/said';
 
   // `own`: one's own imports (ListenBrainz, Last.fm, files) into one's own history, under Personal (the owner,
   // 2026-10-26: importing is a personal concern); else the administrators' Import from a server, into any account.

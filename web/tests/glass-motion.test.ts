@@ -1,11 +1,11 @@
-// One motion for the glass (lib/glassMotion; the owner, 2026-11-01: "a bottom up guarantee it will always animate
+// One motion for the glass (lib/ui/glassMotion; the owner, 2026-11-01: "a bottom up guarantee it will always animate
 // smoothly"): its shapes' arithmetic, and the guarantee itself, that no glass part animates a size or a place, so no
 // step of a motion lays the page out again.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { between, grownTo, insetOf, rectIn, sameRect, union } = await import('../src/lib/glassShape.ts');
+const { between, grownTo, insetOf, rectIn, sameRect, union } = await import('../src/lib/ui/glassShape.ts');
 
 const SRC = new URL('../src/', import.meta.url);
 const read = (f: string) => readFileSync(new URL(f, SRC), 'utf8');
@@ -41,8 +41,8 @@ const LAYOUT = /\b(top|bottom|left|right|inset|width|height|min-width|max-width|
 test('no glass part animates a size or a place: its rules transition only transform, translate, opacity and the like', () => {
   const files: [string, string[]][] = [
     ['App.svelte', ['.page-row', '.bar', '.right']],
-    ['lib/ContentControls.svelte', ['.pill', '.glass', '.shade', '.globe', 'button', '.field', '.work']],
-    ['lib/NavigationControls.svelte', ['.lead', '.glass', '.shade', '.navpill', '.page-name']],
+    ['lib/shell/ContentControls.svelte', ['.pill', '.glass', '.shade', '.globe', 'button', '.field', '.work']],
+    ['lib/playlists/NavigationControls.svelte', ['.lead', '.glass', '.shade', '.navpill', '.page-name']],
   ];
   for (const [file, parts] of files) {
     for (const { sel, body } of rulesOf(read(file), parts)) {
@@ -52,13 +52,13 @@ test('no glass part animates a size or a place: its rules transition only transf
           assert.ok(!LAYOUT.test(prop), `${file} ${sel}: transitions ${prop}`);
         }
       }
-      assert.ok(!/\banimation\s*:/.test(body), `${file} ${sel}: a CSS animation (lib/glassMotion moves the glass)`);
+      assert.ok(!/\banimation\s*:/.test(body), `${file} ${sel}: a CSS animation (lib/ui/glassMotion moves the glass)`);
     }
   }
 });
 
 test('the glass parts take no Svelte transition that sizes them, and their motion moves only what composites', () => {
-  for (const file of ['lib/ContentControls.svelte', 'lib/NavigationControls.svelte']) {
+  for (const file of ['lib/playlists/NavigationControls.svelte', 'lib/shell/ContentControls.svelte']) {
     const src = read(file);
     assert.ok(!/\b(slide|scale|draw|crossfade)\b[^\n]*from 'svelte\/transition'/.test(src), `${file}: a sizing transition imported`);
     assert.ok(!/transition:slide|in:slide|out:slide/.test(src), `${file}: slides a size`);
@@ -67,9 +67,9 @@ test('the glass parts take no Svelte transition that sizes them, and their motio
   const app = read('App.svelte');
   assert.match(app, /class="bar"[^>]*glassPart\(/, 'the bar is a glass part');
   assert.ok(!/class="more-tabs"[\s\S]{0,200}transition:slide/.test(app), "More's tabs slide a size");
-  // lib/glassMotion's keyframes: clip-path, opacity and translate, and the shade's own edges (`inset`, an empty layer
+  // lib/ui/glassMotion's keyframes: clip-path, opacity and translate, and the shade's own edges (`inset`, an empty layer
   // laid out alone: stretched by a scale its round ends went oval, the owner 2026-11-02).
-  const motion = read('lib/glassMotion.ts');
+  const motion = read('lib/ui/glassMotion.ts');
   const animated = [
     ...motion.matchAll(/\.animate\(\s*\[([\s\S]*?)\],/g),
     ...motion.matchAll(/\bbegin\(\s*[\w.]+,\s*\[([\s\S]*?)\],/g),

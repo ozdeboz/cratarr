@@ -1,0 +1,16 @@
+[package]
+name = "fix-b"
+version.workspace = true
+edition.workspace = true
+
+[features]
+test-utils = ["dep:fix-a", "fix-a/test-utils"]
+
+[dependencies]
+fix-a = { workspace = true, optional = true }
+
+[dev-dependencies]
+fix-a = { workspace = true, features = ["test-utils"] }
+
+[lints]
+workspace = true

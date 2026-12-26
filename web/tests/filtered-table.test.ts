@@ -1,13 +1,13 @@
 // A page's search shows its list as the table (0.13; the owner, 2026-10-31): whatever View chose, a phone's too, View's
-// choice itself unchanged (lib/layoutRules); and a page's own list matched by the crate's terms where the words read
-// as one, not the whole line (lib/quickCrate pageQueries).
+// choice itself unchanged (lib/lists/layoutRules); and a page's own list matched by the crate's terms where the words read
+// as one, not the whole line (lib/lists/quickCrate pageQueries).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 await import('./with-matcher.ts');
 
-const { libraryShownOf, playlistShownOf, layoutFits } = await import('../src/lib/layoutRules.ts');
-const { pageQueries, chipOf, leftOut } = await import('../src/lib/quickCrate.ts');
-const { matches } = await import('../src/lib/search.ts');
+const { libraryShownOf, playlistShownOf, layoutFits } = await import('../src/lib/lists/layoutRules.ts');
+const { pageQueries, chipOf, leftOut } = await import('../src/lib/lists/quickCrate.ts');
+const { matches } = await import('../src/lib/core/search.ts');
 
 test('searching: the table, whatever was chosen, on a phone too', () => {
   for (const chosen of ['rows', 'grid', 'table', 'flow'] as const) {

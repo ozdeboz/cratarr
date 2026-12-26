@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { aboutWords } = await import('../src/lib/recordPage.ts');
+const { aboutWords } = await import('../src/lib/records/recordPage.ts');
 
 const kind = (k: string, words: string[]) => ({ kind: k, hand: false, words: words.map((word) => ({ word, sources: [] })) });
 const rising = { kinds: [kind('genre', ['Dance', 'Electronic']), kind('style', ['Deep House', 'House']), kind('mood', ['Warm'])] };
@@ -28,9 +28,9 @@ test("no record's words: the list's genres, as before", () => {
 });
 
 test("the record page's Abouts pass the record's words", () => {
-  const page = readFileSync(new URL('../src/lib/PlaylistView.svelte', import.meta.url), 'utf8');
+  const page = readFileSync(new URL('../src/lib/playlists/PlaylistView.svelte', import.meta.url), 'utf8');
   assert.equal((page.match(/<AlbumAbout [^>]*words=\{albumHead\.words\}/g) ?? []).length, 2);
-  const about = readFileSync(new URL('../src/lib/AlbumAbout.svelte', import.meta.url), 'utf8');
+  const about = readFileSync(new URL('../src/lib/records/AlbumAbout.svelte', import.meta.url), 'utf8');
   assert.match(about, /aboutWords\(words, genres, discogs\?\.styles \?\? \[\]\)/);
   assert.match(about, /listRows\(\{ genre: shown\.genres, style: shown\.styles, tag: more\?\.tags \}\)/);
 });

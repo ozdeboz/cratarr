@@ -291,7 +291,7 @@ fn paced_row(id: u64, s: &cratarr_core::run::pace::Seen) -> Row {
 /// now, or its leaving, once.
 pub fn tell_paced(id: u64, s: &cratarr_core::run::pace::Seen, gone: bool) {
     let row = paced_row(id, s);
-    let row = if gone { Row { state: State::Done, waits: None, finished: Some(cratarr_store::app::moment::now_secs()), ..row } } else { row };
+    let row = if gone { Row { state: State::Done, waits: None, finished: Some(cratarr_core::app::moment::now_secs()), ..row } } else { row };
     crate::jobs::runner().told(row);
 }
 
@@ -417,31 +417,28 @@ mod tests {
     #[test]
     fn every_work_limit_is_the_runners_or_named() {
         const TURNS: &str = "a service's turn (TN): the runner's resource for its calls (C.8)";
-        let inventory: [(&str, &str, &str); 24] = [
-            ("crates/core/src/run/whole.rs", "TURN", "the whole-library turn: whole reads and the big builds one at a time (SCENARIOS-S4 S4.6)"),
-            ("crates/records/src/app/references.rs", "READING", "a few records' own reads at once, the others in turn (SCENARIOS-S4 S4.4)"),
-            ("crates/core/src/run/pace.rs", "one", "background reads of the music volume, one item at a time at their pace (SCENARIOS-AN1)"),
-            ("crates/requests/src/app/intake_card.rs", "ONE", "the row's Confirm one at a time: its look and its write one step (F53.7 (d))"),
-            ("crates/outside/src/acoustid.rs", "FAKE", "AcoustID's stand-in turn (test support)"),
-            ("crates/store/src/app/reach.rs", "ONE", "the outside stand-ins, one test's at a time (test support; LK.0's harness)"),
-            ("crates/outside/src/app/outside.rs", "turns", TURNS),
-            ("crates/outside/src/app/turn.rs", "at_once", "a service's turn's questions open at once (PC2): part of its turn (TN)"),
-            ("crates/base/src/opus_copy_base.rs", "COPIES", "Opus copies, two at once (the player's; not RN's)"),
-            ("crates/incoming/src/app/analysis_pass.rs", "WINDS", "tape winding's own turns (decision 0074; not RN's)"),
-            ("crates/incoming/src/app/file_runs.rs", "LOCK", "the file gate's one lock (GF)"),
-            ("crates/media/src/covers.rs", "EMBEDDED", "a file's own pictures read, two at once (media)"),
-            ("crates/sources/src/jellyfin.rs", "turns", "Jellyfin's questions in flight (its client)"),
-            ("crates/served/src/serve/ldap.rs", "hashing", "one password hashed at a time (sign-in)"),
-            ("crates/served/src/serve/mod.rs", "resizing", "one cover resized at a time (OpenSubsonic; S4.17 two, speed-10 one again)"),
-            ("crates/playing/src/app/radio.rs", "MAKING", "the radio's index made once for all who ask at once (2026-12-24)"),
-            ("crates/playing/src/app/device_covers.rs", "gate", "a device's covers sent at once (the player's)"),
-            ("crates/records/src/app/discover.rs", "TURNS", "Discover's fair turn per source"),
-            ("crates/playlists/src/app/playlists/ops.rs", "ONE_AT_A_TIME", "playlists' writes one at a time"),
-            ("crates/requests/src/app/retention.rs", "ONE", "retention's pass one at a time"),
-            ("crates/requests/src/app/room.rs", "ONE", "the disks' free space read one at a time (AL03)"),
-            ("crates/records/src/app/around_records.rs", "CHANGING", "around records' changes one at a time"),
-            ("crates/gate/src/moves.rs", "PROBING", "one mount probed at a time"),
-            ("crates/core/src/run/builds.rs", "turn", "a filter's builds one at a time per account (FB1.2)"),
+        // Each limit by the item holding it (`<file>::<item>`, which the 0.20 move carries where the item goes), its name, why.
+        let inventory: [(&str, &str, &str); 20] = [
+            ("crates/core/src/run/whole.rs::TURN", "TURN", "the whole-library turn: whole reads and the big builds one at a time (SCENARIOS-S4 S4.6)"),
+            ("crates/records/src/app/references.rs::read_due_of", "READING", "a few records' own reads at once, the others in turn (SCENARIOS-S4 S4.4)"),
+            ("crates/core/src/run/pace.rs::new", "one", "background reads of the music volume, one item at a time at their pace (SCENARIOS-AN1)"),
+            ("crates/incoming/src/app/intake_card.rs::confirm", "ONE", "the row's Confirm one at a time: its look and its write one step (F53.7 (d))"),
+            ("crates/outside/src/app/outside.rs::built", "turns", TURNS),
+            ("crates/outside/src/app/turn.rs::new", "at_once", "a service's turn's questions open at once (PC2): part of its turn (TN)"),
+            ("crates/media/src/opus_copy_base.rs::COPIES", "COPIES", "Opus copies, two at once (the player's; not RN's)"),
+            ("crates/analyses/src/app/analysis_pass.rs::WINDS", "WINDS", "tape winding's own turns (decision 0074; not RN's)"),
+            ("crates/media/src/covers.rs::EMBEDDED", "EMBEDDED", "a file's own pictures read, two at once (media)"),
+            ("crates/sources/src/jellyfin.rs::new", "turns", "Jellyfin's questions in flight (its client)"),
+            ("crates/accounts/src/serve/ldap.rs::open", "hashing", "one password hashed at a time (sign-in)"),
+            ("crates/index/src/serve/covers.rs::opened", "turn", "one cover resized at a time (OpenSubsonic; S4.17 two, speed-10 one again)"),
+            ("crates/playing/src/app/radio.rs::MAKING", "MAKING", "the radio's index made once for all who ask at once (2026-12-24)"),
+            ("crates/discover/src/app/discover.rs::turn_of", "TURNS", "Discover's fair turn per source"),
+            ("crates/playlists/src/app/playlists/ops.rs::ONE_AT_A_TIME", "ONE_AT_A_TIME", "playlists' writes one at a time"),
+            ("crates/app/src/app/retention.rs::reread", "ONE", "retention's pass one at a time"),
+            ("crates/requests/src/app/room.rs::space", "ONE", "the disks' free space read one at a time (AL03)"),
+            ("crates/discover/src/app/around_records.rs::CHANGING", "CHANGING", "around records' changes one at a time"),
+            ("crates/file-changes/src/moves.rs::shares", "PROBING", "one mount probed at a time"),
+            ("crates/core/src/run/builds.rs::default", "turn", "a filter's builds one at a time per account (FB1.2)"),
         ];
         let limit = |l: &str| {
             l.contains("Semaphore::new(") || l.contains("Semaphore::const_new(") || l.contains("Turn::new(") || (l.contains("static ") && l.contains("Mutex<()>"))
@@ -449,13 +446,15 @@ mod tests {
         let mut unnamed = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for (file, lines) in sources() {
+            let text = lines.join("\n");
             for (n, l) in lines.iter().enumerate() {
                 if !limit(l) || l.trim_start().starts_with("//") {
                     continue;
                 }
+                let at = cratarr_test_utils::code::enclosing(&text, n).map_or_else(|| file.clone(), |item| format!("{file}::{item}"));
                 // Its name: the static's, else the field's or the binding's it is made for, looked for on its line and the few above.
                 let near = lines[n.saturating_sub(3)..=n].join(" ");
-                match inventory.iter().find(|(f, name, _)| *f == file && near.contains(name)) {
+                match inventory.iter().find(|(f, name, _)| *f == at && near.contains(name)) {
                     Some(i) => {
                         seen.insert((i.0, i.1));
                     }
@@ -464,6 +463,8 @@ mod tests {
             }
         }
         assert!(unnamed.is_empty(), "a limit neither the runner's nor named: {unnamed:#?}");
+        let unseen: Vec<_> = inventory.iter().filter(|(f, name, _)| !seen.contains(&(*f, *name))).map(|(f, name, _)| format!("{f} {name}")).collect();
+        assert!(unseen.is_empty(), "named, but no limit there: take it off the inventory: {unseen:#?}");
         for (f, name, why) in &inventory {
             assert!(!why.contains("decod") && !why.contains("Discogs") || why == &TURNS, "{f} {name}: no private limit for decoding or Discogs");
         }

@@ -17,9 +17,9 @@ globalThis.fetch = (async (input: string) => {
   return new Response(JSON.stringify(said), { status: how === 'refused' ? 409 : 200, headers: { 'content-type': 'application/json' } });
 }) as typeof fetch;
 
-const { favoriteUnread, followTrack, localState } = await import('../../src/lib/player/localState.svelte.ts');
-const { reached } = await import('../../src/lib/reach.svelte.ts');
-const { heartEntry } = await import('../../src/lib/subjectSheet.ts');
+const { favoriteUnread, followTrack, localState } = await import('../../src/lib/playing/player/localState.svelte.ts');
+const { reached } = await import('../../src/lib/core/reach.svelte.ts');
+const { heartEntry } = await import('../../src/lib/ui/subjectSheet.ts');
 
 /** The playing track's Favourite in its menu, as the page draws it. */
 const entry = () => heartEntry(localState.view?.favorite, favoriteUnread());

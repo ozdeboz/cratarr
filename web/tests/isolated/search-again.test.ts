@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
 
-const { globalSearch } = await import('../../src/lib/globalSearch.svelte.ts');
-const { whenReadsMove } = await import('../../src/lib/deviceIndex.svelte.ts');
+const { globalSearch } = await import('../../src/lib/search/globalSearch.svelte.ts');
+const { whenReadsMove } = await import('../../src/lib/core/deviceIndex.svelte.ts');
 
 test('reads moving asks the words again, of where reads now come from', () => {
   const was = globalSearch.again;

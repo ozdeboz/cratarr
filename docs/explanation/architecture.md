@@ -6,7 +6,7 @@ the parts are and how they talk.
 ## The pieces
 
 ```text
-  web app (Svelte)  ──┐                       ┌── your music folders (.m3u playlists beside the music)
+  web app (Svelte)  ──┐                       ┌── your music folders (.m3u playlists exported beside it)
   Android app ────────┤                       │
   desktop app ────────┼── HTTP and SSE ─────> │  server (Rust, one binary) ── SQLite in the data folder
   Subsonic apps ──────┘     /api  /rest       └── optional: Jellyfin, Lidarr, slskd, Home Assistant, AudioMuse-AI
@@ -28,7 +28,7 @@ the parts are and how they talk.
 ## One source for what the server, the page and the app share
 
 - **The protocol**: the Play On messages (what a player is asked, what it reports, a player's view, a queue's tracks)
-  are the server's Rust types. `scripts/generated-types.sh` writes them out as TypeScript into `web/src/lib/generated/` (ts-rs), and
+  are the server's Rust types. `scripts/generated.sh` writes them out as TypeScript into `web/src/lib/generated/` (ts-rs), and
   the app's contract test reads the same files, so a field changed in Rust shows up as a difference everywhere.
 - **The rules**: `shared/rules.json` holds the players' rules in one table: Previous's restart, the wind's limits, the
   tape's ranges, the brake and its worked cases. The server's tests, the app's and the page's
@@ -60,8 +60,8 @@ domain-driven design, taken as far as they pay here and no further.
 7. **Areas are crates, not services.** One binary, built from a crate per domain (decision 0106); a crate is split further
    only when measured.
 8. **Owners by meaning; every call points down** (decision 0115). Data and code belong to the owner of what they mean, never
-   to whoever calls them. Each owner reaches its tables through its own typed handle; what spans owners (open steps, a write
-   over two) is put together at the top.
+   to whoever calls them. Each owner reaches its tables through its own methods, its trait on the shared store; what spans
+   owners (open steps, a write over two) is put together at the top.
 
 Left out on purpose: event sourcing, CQRS across the system, a repository for every table, layers of copied objects,
 interfaces with one implementation. The device's index reads a copy and writes through an outbox, which is as far as
@@ -135,40 +135,40 @@ below it; the runway's foundation release puts the domain crates side by side on
 - `src/App.svelte`: the shell: navigation, the page, the panel beside it, the player.
 - `src/*.svelte`: the pages (Home, Crates, Playlists, Library, Discover, Downloads, Insights, Health, Settings, Local
   mode's); `src/guest/`: the guest page, its own entry (`guest.html`).
-- `src/lib/api.ts`: every call to the server, typed; the Play On types are the generated ones.
+- `src/lib/core/api.ts`: every call to the server, typed; the Play On types are the generated ones.
 - The player:
-  - `src/lib/player/port.svelte.ts`: the one place that decides which player the page drives (this page's own, or the
+  - `src/lib/playing/player/port.svelte.ts`: the one place that decides which player the page drives (this page's own, or the
     server's for the app, a Play On player or Kodi), and what each side can do;
-  - `src/lib/player/clock.ts`: where another player's track is now, from its reports;
-  - `src/lib/player/tape.ts` and the slots beside it: the tape (winding, holding, braking) as one state, its passing
+  - `src/lib/playing/player/clock.ts`: where another player's track is now, from its reports;
+  - `src/lib/playing/player/tape.ts` and the slots beside it: the tape (winding, holding, braking) as one state, its passing
     states with their deadlines (`graces.ts`);
-  - `src/lib/localPlayer.svelte.ts`: this page's own player;
-  - `src/lib/playOn.svelte.ts`: the other players, and which one this page drives (`output.svelte.ts`: moving the
+  - `src/lib/playing/localPlayer.svelte.ts`: this page's own player;
+  - `src/lib/playing/playOn.svelte.ts`: the other players, and which one this page drives (`output.svelte.ts`: moving the
     music between them, the screen following the music when it moves).
-- `src/lib/navStep.svelte.ts`: going somewhere as one step: what a tap leaves (the search, the full player, a panel)
+- `src/lib/core/navStep.svelte.ts`: going somewhere as one step: what a tap leaves (the search, the full player, a panel)
   goes when the place it goes to shows, and back restores it (`searchKept.ts`).
-- `src/lib/panel.svelte.ts`: what the panel beside the page shows, kept in the address.
-- `src/lib/menuTable.ts`: every menu's entries, their groups and their order, as one table (`MenuTable.svelte` draws
+- `src/lib/core/panel.svelte.ts`: what the panel beside the page shows, kept in the address.
+- `src/lib/ui/menuTable.ts`: every menu's entries, their groups and their order, as one table (`MenuTable.svelte` draws
   it); each menu decides only what shows.
-- `src/lib/deviceSettings.ts`: this device's settings, each with one owner (the app, the browser or the server), and
+- `src/lib/core/deviceSettings.ts`: this device's settings, each with one owner (the app, the browser or the server), and
   `device.svelte.ts`, the one way to read and change the ones both kinds of device have.
-- `src/lib/app.svelte.ts`: the message port to the Android app (`window.CratarrApp`).
-- Search (0.12): `src/lib/matcher.ts` and `matcherLoad.ts` run the rules crate's matcher as its own WebAssembly file
+- `src/lib/core/app.svelte.ts`: the message port to the Android app (`window.CratarrApp`).
+- Search (0.12): `src/lib/core/matcher.ts` and `matcherLoad.ts` run the rules crate's matcher as its own WebAssembly file
   (`src/lib/wasm/matcher.wasm`, built with `scripts/rules-wasm.sh`; the brake stays in `rules.wasm`, inlined): every
   text is folded first (`normalize('NFKD')`, marks dropped, lower case) as the server folds it, and the file is fetched
-  at the page's first idle moment and precached for offline. `src/lib/search.ts` keeps its API over it; the server
+  at the page's first idle moment and precached for offline. `src/lib/core/search.ts` keeps its API over it; the server
   runs the same crate, so both find alike (the shared cases in `server/rules/tests/vectors/matcher.json`). With reads
   from the device, the global search is the index's (`index::find`, in `index.wasm`): the library's tier only, the
   others left out with no notice (decision 0101). It reads inside the module, so a library's tracks never come over to
   the page, and folds there too, as their names lie in its bytes: that file alone carries the NFKD tables. Each row is
   one line of folded text and every word of the query must meet it, as the server's `typos` has it, in the server's
   order (`matcher::rank`, which the server's search takes from the crate). What only trigrams find stays the server's.
-- Offline writes (0.12, decision 0087): `src/lib/later.svelte.ts` is the outbox: a write is kept on the device first
+- Offline writes (0.12, decision 0087): `src/lib/core/later.svelte.ts` is the outbox: a write is kept on the device first
   (`keptStore.ts`: IndexedDB, else localStorage), then sent in order with its `Idempotency-Key` and the change's time
   (`X-Cratarr-At`); `changes.svelte.ts` reads the server's change log (`GET /api/changes?since=`) and asks again what
   changed; `playlistOps.ts` turns playlist edits into operations (`POST /api/playlists/{id}/ops`).
-- Reads, server or device: `read(fromServer, fromDevice)` in `src/lib/api.ts` is the one door, and no page asks whether it is
-  offline. `src/lib/deviceIndex.svelte.ts` says where reads come from and why (`readsFrom`, in `deviceIndexRule.ts`, pure):
+- Reads, server or device: `read(fromServer, fromDevice)` in `src/lib/core/api.ts` is the one door, and no page asks whether it is
+  offline. `src/lib/core/deviceIndex.svelte.ts` says where reads come from and why (`readsFrom`, in `deviceIndexRule.ts`, pure):
   Cratarr
   out of reach, looked for twice, or no network. The index itself is the rules crate's, as `src/lib/wasm/index.wasm`
   (`indexEngine.ts`), its bytes in `indexStore.ts`, each account's apart; `deviceReads.ts` gives its rows the shapes Cratarr
@@ -188,13 +188,13 @@ below it; the runway's foundation release puts the domain crates side by side on
   small cover answers under its full cover's address (`public/sw.js`), so a page cannot tell: from the index in a browser, and
   from the
   app at `/__device/index/cover/{record}`, which holds them itself.
-- `src/lib/shelf.ts` and `shelfStore.svelte.ts` (0.12, decision 0085 step 2): Downloads' details and small covers in
+- `src/lib/downloads/shelf.ts` and `shelfStore.svelte.ts` (0.12, decision 0085 step 2): Downloads' details and small covers in
   the page's IndexedDB, filled from the album views while Cratarr answers; it moves into the Rust core's store with
   the whole library's index (0.13).
-- `src/lib/snippet.ts` and `snippetPlayer.svelte.ts` (0.12): a track's snippet, picked from its stored waveform and
+- `src/lib/playing/snippet.ts` and `snippetPlayer.svelte.ts` (0.12): a track's snippet, picked from its stored waveform and
   beats, played in its own audio element with this device's music ducked; in the Android app handed to the app
   (`{type:'snippet'}`), which plays it beside its own player.
-- `src/lib/columnHead.ts`: what a tap on a column's name orders, for every table.
+- `src/lib/lists/columnHead.ts`: what a tap on a column's name orders, for every table.
 - `src/lib/settings/`: Settings' parts, one file each.
 - `src/lib/visuals/`: the visuals' engine and its modules: one engine, each module's own values handed to the renderer,
   one macro resolver (`macro-map.ts`), one way to change a rack (`applyEdit` in `patch-edits.ts`).

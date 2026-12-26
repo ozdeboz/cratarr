@@ -10,10 +10,10 @@ use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 
 use cratarr_app::app::App;
-use cratarr_store::app::error::ToggleError;
+use cratarr_core::app::error::ToggleError;
 use cratarr_served::serve::Serve;
-use cratarr_store::serve::listener::Listener;
-use cratarr_core::{serve::who, serve::who::Who};
+use cratarr_index::serve::listener::Listener;
+use cratarr_domain::{serve::who, serve::who::Who};
 
 /// A handler's way to the app (`api::router`'s state), Cratarr's own library, sync play and who asks.
 #[derive(Clone)]
@@ -39,14 +39,45 @@ impl Ctx {
         self.served.clone().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))
     }
 
-    /// The account the request acts for (`Serve::user_for`): none without Cratarr's own library.
+    /// The stores of Cratarr's own library as one, or the same refusal.
+    pub fn own_stores(&self) -> Result<&cratarr_base::app::own_library::OwnStores, ToggleError> {
+        self.app.own_stores.as_ref().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))
+    }
+
+    /// What reads the records' sources, or the same refusal: it is Cratarr's own library's.
+    pub fn record_reader(&self) -> Result<&cratarr_records::app::reader::RecordReader, ToggleError> {
+        self.app.record_reader.as_ref().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))
+    }
+
+    /// Records' handle (OWN-1 S6), or the same refusal: it is made with Cratarr's own library.
+    pub fn records(&self) -> Result<Arc<cratarr_discography::app::discography_db::DiscographyDb>, ToggleError> {
+        self.app.records.clone().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))
+    }
+
+    /// What the library's changes are told to, its builder (Records' handle carries it), or the same refusal.
+    pub fn notices(&self) -> Result<Arc<dyn cratarr_core::serve::notices::Notices>, ToggleError> {
+        Ok(self.records()?.notices().clone())
+    }
+
+    /// The account the request acts for (`Accounts::user_for`): none without Cratarr's own library.
     pub fn account(&self) -> Option<AccountId> {
-        self.served.as_ref().and_then(|s| s.user_for(self.who.as_ref()))
+        self.served.as_ref().and_then(|s| s.accounts.user_for(self.who.as_ref()))
     }
 
     /// Who a stream is for: read here, before the blocking work, which has no request of its own.
     pub fn listener(&self) -> Listener {
-        self.served.as_ref().map_or_else(Listener::default, |s| s.listener(self.account().as_ref().map(AccountId::as_str)))
+        self.app.library.listener(self.account().as_ref().map(AccountId::as_str))
+    }
+
+    /// `listener`, for a request that may name the library whose copy it asks to hear (`from`: a queue's Play from, an intake card's
+    /// snippets). Which folder that is, the library reads: off the async workers.
+    pub async fn listener_from(&self, from: Option<&str>) -> Listener {
+        let mut who = self.listener();
+        if let (Some(from), Some(served)) = (from, self.served.as_ref()) {
+            let (library, from) = (served.library.clone(), from.to_string());
+            who.from = cratarr_core::run::spawn_blocking(move || library.folder_of_library(&from)).await.ok().flatten();
+        }
+        who
     }
 
     /// The sync play server, once it listens (`main`).

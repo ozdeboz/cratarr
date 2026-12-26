@@ -1,10 +1,11 @@
+// e2e: real server (the stand-in answers none of Bandcamp's routes)
 // A Bandcamp album's artist chip (SCENARIOS-BCA BCA.5, BCA.6, BCA.8; the owner, 2026-12-11, by question): the view sends its open
 // beside its GET; a shared name's chip offers its candidates, the one picked kept for every account, then opened by their
 // MusicBrainz id; a found artist's chip opens them at once; one being looked up is unable, saying so. Cratarr's answers are given
 // here (page.route; service workers blocked, so the page's asks reach them): the stand-in has no Bandcamp.
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
-import { device, PAGE, signIn } from './browser.mjs';
+import { test } from 'node:test';
+import { fileDevice, PAGE, signedInPage } from './browser.mjs';
 
 const PAGE_URL = 'https://quay.bandcamp.com/album/tidewater';
 const ID = `bc.${Buffer.from(`0|${PAGE_URL}`).toString('base64url')}`;
@@ -12,19 +13,11 @@ const DUTCH = '00000000-0000-4000-8000-000000000611';
 const IRISH = '00000000-0000-4000-8000-000000000612';
 const candidate = (mbid, disambiguation) => ({ mbid, name: 'Quay', disambiguation, kind: 'Group', country: null, years: null });
 
-let d;
-before(async () => (d = await device()));
-after(async () => {
-  assert.deepEqual(d.errors, [], 'the page threw nothing');
-  await d.browser.close();
-});
+const d = fileDevice();
 
 /** The view of the album, its credit as given; what the page sent, by path. */
 async function bandcampView(credit) {
-  const context = await d.browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' });
-  const page = await context.newPage();
-  page.on('pageerror', (e) => d.errors.push(String(e)));
-  await signIn(page, 'ann');
+  const { context, page } = await signedInPage(d, { viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' }, 'ann');
   const sent = [];
   const rows = ['Low Water', 'Slack Tide'].map((t, k) => ({ entry: `e-${k}`, file: `${t}.mp3`, id: `${ID}-${k}`, name: t, artist: 'Quay', album: 'Tidewater', duration_secs: 200, missing: false }));
   await page.route(new RegExp(`/api/albums/bandcamp/${ID}(\\?|$)`), (route) =>

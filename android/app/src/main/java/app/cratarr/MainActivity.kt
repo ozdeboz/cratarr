@@ -294,8 +294,6 @@ class MainActivity : AppCompatActivity() {
         Downloads.manager(this).addListener(downloadsChanged)
         // Kept on this device (decision 0038): in step now, and every few hours from here on.
         Kept.onChange = { runOnUiThread { tellKept() } }
-        // 0.16's one fresh start, where it is due, and what each account had fetched again (decision 0101 point 23).
-        FreshStart.look(this)
         Kept.schedule(this)
         Kept.sync(this)
         // The library on this device (PREVIEW2's D15): in step from here on, the page in view or not.
@@ -1078,7 +1076,7 @@ class MainActivity : AppCompatActivity() {
  * The device's Back (BACK; the owner, 2026-11-20: "sometimes using the phone back feature, it closes the app instead of following the
  * back button that is clearly present"). The WebView's history alone said nothing of the page's own Back: a visit opened on a page
  * (the Settings shortcut at a cold start) showed Back to Home, and the device's Back sent the app away. Now the page is asked
- * (`{type: "back", id}`) and runs exactly the Back it shows (lib/deviceBack), answering whether it had one (`done`); none, and the app
+ * (`{type: "back", id}`) and runs exactly the Back it shows (lib/ui/deviceBack), answering whether it had one (`done`); none, and the app
  * goes to the background. Each Back is asked by its number, so a late answer to an earlier one is never taken for this one's.
  * Unanswered within [WAIT_MS], the WebView's history as before: the bridge answers in milliseconds, so a page silent for a second is
  * not loaded or stuck, while a shorter wait could let a busy tablet's page and the history both go back for one press.

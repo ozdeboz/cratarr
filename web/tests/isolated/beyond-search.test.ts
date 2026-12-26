@@ -6,8 +6,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
 
-const { searchBeyond } = await import('../../src/lib/api.ts');
-const { emit } = await import('../../src/lib/events.svelte.ts');
+const { searchBeyond } = await import('../../src/lib/search/calls.ts');
+const { emit } = await import('../../src/lib/core/events.svelte.ts');
 
 const album = (title: string, source: 'musicbrainz' | 'discogs') => ({ title, artist: 'Warp', year: 1999, cover: null, sources: [source] });
 const rows = (...albums: ReturnType<typeof album>[]) => ({ albums, artists: [] });

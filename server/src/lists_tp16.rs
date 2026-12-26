@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::artists_dc3a2::{accounts, ask};
 use crate::whole_router::Whole;
+use cratarr_discover::discover_data::DiscoverData;
 
 fn cookie<'a>(who: &'a [(&'static str, (String, String))], name: &str) -> (&'static str, &'a str) {
     let (_, (_, v)) = who.iter().find(|(n, _)| *n == name).unwrap_or_else(|| panic!("{name}"));
@@ -40,11 +41,11 @@ async fn discovers_answer_leaves_out_by_the_engine() {
     let who = accounts(&w);
     let alice = cookie(&who, "alice");
     let found = json!({
-        "at": cratarr_store::app::moment::now_secs(),
+        "at": cratarr_core::app::moment::now_secs(),
         "albums": [suggestion("had", "Kelpe", false, &["ListenBrainz"]), suggestion("both", "Fresh", true, &["ListenBrainz", "Last.fm"]), suggestion("lb", "Newer", true, &["ListenBrainz"])],
         "notes": [],
     });
-    w.served.userdata.set_discover_found(&AccountId::from_raw("alice"), cratarr_store::app::moment::now_secs(), &found.to_string()).unwrap();
+    w.served.userdata.file().write_blocking(|ud_tx| w.served.userdata.set_discover_found(ud_tx, &AccountId::from_raw("alice"), cratarr_core::app::moment::now_secs(), &found.to_string())).unwrap();
     let (status, all, v) = cards(&w, alice, "").await;
     assert_eq!(status, StatusCode::OK, "{v}");
     assert_eq!(all, ["had", "both", "lb"], "Given: none on, every card");

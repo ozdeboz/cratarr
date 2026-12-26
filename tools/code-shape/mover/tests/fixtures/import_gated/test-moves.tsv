@@ -1,0 +1,3 @@
+test	file	how	crate	methods	why
+crates/a/src/dial.rs#dial/tests/a_level_of_nothing_is_none().	crates/a/src/dial.rs	stay			reads nothing moved
+crates/a/src/gauge.rs#gauge/tests/a_level_of_ten_is_full().	crates/a/src/gauge.rs	stay			reads nothing moved

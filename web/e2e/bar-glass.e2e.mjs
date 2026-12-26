@@ -1,25 +1,18 @@
+// e2e: both (the real server's run and the stand-in's)
 // The top bar's glass, one rule on every page (plans.md, 0.19's changes; decided 2026-12-04): on the right one glass, the
 // pill, every page's buttons in its slots in one order (search; Filter and View; the page's own, Select and Reset among
 // them; the mode, Basic or Advanced; the page's action last), none in a glass of its own beside it; on the left, never an
 // empty glass. With it, Basic or Advanced opens a sheet saying what each shows, and Diagnostics' Download is in the Log
 // group's header beside its Filter. On a phone, where a panel hands its glass to App's row (lib/glass).
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
-import { device, PAGE, signIn } from './browser.mjs';
+import { test } from 'node:test';
+import { fileDevice, PAGE, signedInPage } from './browser.mjs';
 
-let d;
-before(async () => (d = await device()));
-after(async () => {
-  assert.deepEqual(d.errors, [], 'the page threw nothing');
-  await d.browser.close();
-});
+const d = fileDevice();
 
 /** A phone's page, signed in as the administrator, on Settings' part `part` by its address, past every glass move. */
 async function phoneOn(part, width = 390) {
-  const context = await d.browser.newContext({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true });
-  const page = await context.newPage();
-  page.on('pageerror', (e) => d.errors.push(String(e)));
-  await signIn(page, 'ann');
+  const { context, page } = await signedInPage(d, { viewport: { width, height: 844 }, isMobile: true, hasTouch: true }, 'ann');
   await page.goto(`${PAGE}/#/settings?view=settings:${part}`);
   await page.locator('.page-row .lead').first().waitFor({ state: 'attached', timeout: 20_000 });
   await page.waitForTimeout(1500);
@@ -71,7 +64,7 @@ test("Diagnostics' Download is in the Log group's header beside its Filter, not 
 });
 
 test('the left glass is never empty: a crumb line with nothing shown in it is not laid out', async () => {
-  // At 260 px the part's name has no room even cut (its least and the spare: lib/rowLayout), so every level of the line
+  // At 260 px the part's name has no room even cut (its least and the spare: lib/ui/rowLayout), so every level of the line
   // goes: first that it truly is empty, then that the line is not laid out (no empty title's extension beside back and up).
   const { context, page } = await phoneOn('auth', 260);
   const seen = await page.evaluate(() => {

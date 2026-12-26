@@ -1,0 +1,40 @@
+# Red-Test pairs known not proven red, each its green's commit, its test and why (the owner, 2026-12-21, by question).
+# The plan tool's Python reds, merged before the red run judged them; the tool retires with the mover after 0.20.
+# Only shrinks: a new pair is proven red, its red failing by an assertion (a stub first where it names a new function).
+04d674a88f988aa862007bf5ba73bfb4c7606bfa tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
+b290790ba00c94bf65a14eaf40bec26070ee0561 tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
+409f3fd0be4923c453bb585e02f37afd3b7a42b8 tools/code-shape/test_steps.py the red fails by a TypeError, no assertion
+e7572ed8ce29d61cf9375c8875f0e0eb7b2e0637 tools/code-shape/test_steps.py the red fails by a TypeError, no assertion
+55faaab60838fffe6884181845da162ed19ed2e0 tools/code-shape/test_steps.py the green fails at its own commit: two pairs interleaved, a later red's test in its tree
+356dc07a249e588f1f2d48150d639e27595cd295 tools/code-shape/test_steps.py the red fails by a ModuleNotFoundError, no assertion
+4356078820852a27a3926541688a35c5326755ab tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
+d18094d956774907e2e486d2fe5606de37633e3e tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
+6d291bfe9d2a64657b971ff268d3f71ce1a4273f tools/code-shape/test_steps.py the red fails by a ModuleNotFoundError, no assertion
+3a3bc9915528aaaf46683da7e1b06e62c4489911 tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
+19ea7d0568e7f3c2f098f63312c4e60eb5359ff3 tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
+2726e015b27972857a026dfcb28da1942187542f tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
+835413f8e2950ee321ed9ee446a89c819e21293c tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
+038e74e1ee1464eac0596a35879126fd9d529e67 tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
+5c37d5db4cf211b0941915fd3508b881d035edba tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
+338b83338de30e787e4d1aa929b55f506da92aca tools/code-shape/test_steps.py the red fails by a SyntaxError, no assertion
+5bb85c6540d3c1037342d30f95d5bcab34d817c3 tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
+b106f1f40af6445311bb2b87256cff122f62c8fe tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
+b5f9718ddbd4ea3b12b0838efee6b122e615016e tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
+83894e9e6332489a48b1e497ef06d39b5b3f0c34 tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
+046c253d32afb1b53a66baa1877870ace8788183 tools/code-shape/test_steps.py the red fails by a ModuleNotFoundError, no assertion
+866ac019488eb53661b8092163515697404455d7 tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
+654f6eaada587788aee29f180e87074393d5338d tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
+3378ce35dbbe022e1d100c259859035f505f88a2 tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
+38859457f51657944e3b4213eed85d702a226e11 tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
+485bcc79a960e1a130ec861fd6d6c20c16bf23fd tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
+cd3b14d4bc74c56381d12031d2fe39bfee6f0d54 tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
+b3493b14f7d16f0c24fe297ec450e98327509500 tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
+0b2e51e675badfb7824914e6276e72480cd9ab21 tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
+b10a2151652fae5fcafd9b76b5e2527c6645fdc1 tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
+eac40224ae3f957ace7085cb84cc688f274228b4 tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
+c512a74599e2808f8f1a335aa4fef944c6384e79 tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
+0bdcd2e72e856b1dad2d1a97965d850595f6b3b6 tools/code-shape/test_steps.py the red fails by a TypeError, no assertion
+111ae0f2c3c81e45495e2de134e6723372e987e5 tools/code-shape/test_steps.py a red carrying a Red-Test trailer, read as a green
+f70574f18f26152e7c57c167eca9da679a90d5f7 tools/code-shape/mover/src/cut.rs a red carrying a Red-Test trailer, read as a green; its green names it
+114bff6667c407cda4b12766650cc2ba17dcdce2 scripts/gate/dry-run.test.mjs a red carrying a Red-Test trailer, read as a green; its green names it
+114bff6667c407cda4b12766650cc2ba17dcdce2 tools/code-shape/mover/tests/b1a.rs a red carrying a Red-Test trailer, read as a green; its green names it

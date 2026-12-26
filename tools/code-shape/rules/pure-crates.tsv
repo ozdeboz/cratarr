@@ -1,0 +1,4 @@
+# crate	the crates it may use (space apart)	why
+# A pure crate reads only what it is handed: no file, clock, network, environment or process, and no crate but these
+# (the workspace's crates are the tiers' to judge). An item placed in one that uses more is a finding (steps/cycles: impure_in).
+domain	cratarr_assign cratarr_rules md5 serde thiserror ts_rs	Pure (DOMAIN-CORE §14): no I/O, no clock, no async, no app or store crate; its manifest's dependencies, and md5 (an id's hash) and thiserror (a refusal's derive), pure as they are (the owner, 2026-12-22)

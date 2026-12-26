@@ -16,152 +16,62 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::{IncomingDir, IncomingService, KeepResult, Located};
-use cratarr_base::app::library::epoch_now;
+use cratarr_core::app::library::epoch_now;
 use cratarr_media::convert::STAGING_DIR;
 use cratarr_store::{journal::Converted, journal::EventId};
-use cratarr_gate::moves::Step;
-use cratarr_gate::turn::Turn;
+use cratarr_base::moves::Step;
+pub use cratarr_base::app::incoming_base::{Action, JobView, State};
+use crate::app::incoming_catalogue::IncomingCatalogue;
+use cratarr_base::turn::Turn;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
 /// How long a finished job is kept, for the page to say how it went.
 const KEEP_FINISHED_SECS: i64 = 600;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(rename = "JobAction"))]
-#[serde(rename_all = "snake_case")]
-pub enum Action {
-    Keep,
-    Replace,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(rename = "ConversionState"))]
-#[serde(rename_all = "snake_case")]
-pub enum State {
-    Waiting,
-    Converting,
-    Done,
-    Failed,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Job {
-    id: u64,
-    source: String,
-    album: cratarr_store::source::Album,
-    folder: FolderKey,
-    dir: String,
-    release_group: Option<String>,
-    action: Action,
-    year: Option<String>,
+pub struct Job {
+    pub id: u64,
+    pub source: String,
+    pub album: cratarr_core::source::Album,
+    pub folder: FolderKey,
+    pub dir: String,
+    pub release_group: Option<String>,
+    pub action: Action,
+    pub year: Option<String>,
     /// The music files to convert, inside the album folder.
-    files: Vec<String>,
+    pub files: Vec<String>,
     /// The quality limit they are converted to: the target library's; jobs from before the limit were to CD.
     #[serde(default = "cd")]
-    limit: cratarr_media::convert::Limit,
+    pub limit: cratarr_domain::convert::Limit,
     /// How many are converted.
-    done: usize,
+    pub done: usize,
     /// How far the one being converted is, 0 to 1 (not written down: it starts again from the file's beginning).
     #[serde(skip)]
-    part: f32,
-    state: State,
+    pub part: f32,
+    pub state: State,
     /// The album's new folder, as planned when it was queued.
-    to: String,
+    pub to: String,
     /// The catalogue folder it moves into (decision 0034); jobs from before moves were into Music (0).
     #[serde(default)]
-    target: i64,
+    pub target: i64,
     /// The swap's trash stamp, set before the swap (so a repeat uses the same paths).
-    swap: Option<i64>,
+    pub swap: Option<i64>,
     /// The action's event, set as soon as it is intended.
-    event: Option<EventId>,
-    undo: Option<String>,
-    why: Option<String>,
-    finished: Option<i64>,
+    pub event: Option<EventId>,
+    pub undo: Option<String>,
+    pub why: Option<String>,
+    pub finished: Option<i64>,
     /// Who queued it (decision 0051): the journal says who changed the library.
     #[serde(default)]
-    by: Option<String>,
+    pub by: Option<String>,
     /// The library it moves into, as the pages key libraries (`source/library`): a job of a library switched off is
     /// not counted where those switched on are (the owner, 2026-11-02).
     #[serde(default)]
-    library: Option<String>,
+    pub library: Option<String>,
     /// Waiting for its library's layout to be learnt (PL1): passed over until it is known (`wake_queue`), its words in `why`.
     #[serde(default)]
-    learning: bool,
-}
-
-/// A job as the page sees it.
-#[derive(Debug, Clone, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export, rename = "Job"))]
-pub struct JobView {
-    pub id: u64,
-    pub source: String,
-    pub album_id: String,
-    pub title: String,
-    pub action: Action,
-    pub state: State,
-    pub done: usize,
-    /// How far the file being converted is, 0 to 1.
-    pub part: f32,
-    pub total: usize,
-    /// The album's folder in Music.
-    pub folder: String,
-    /// The library it moves into (`source/library`), where known.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, ts(optional))]
-    pub library: Option<String>,
-    /// The library it comes from: which of a record's copies this is.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, ts(optional))]
-    pub from: Option<String>,
-    /// Its catalogue folder and its folder there, which tell two folders of one library apart. Not the page's.
-    #[serde(skip)]
-    pub place: (i64, String),
-    /// Once done: pass to undo.
-    pub undo: Option<String>,
-    /// Once failed: why.
-    pub why: Option<String>,
-    /// Who queued it (G8): the account; none for one the server queued. A user is sent their own alone (`incoming::shown_jobs`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, ts(optional))]
-    pub by: Option<String>,
-}
-
-impl JobView {
-    /// Whether it is yet to finish.
-    pub fn at_work(&self) -> bool {
-        matches!(self.state, State::Waiting | State::Converting)
-    }
-
-    /// A Keep of this copy being converted, for what reads the queue.
-    #[cfg(any(test, feature = "test-utils"))]
-    pub fn converting(id: u64, source: &str, album: &str, from: &str, folder: FolderKey, dir: &str) -> Self {
-        JobView {
-            id,
-            source: source.into(),
-            album_id: album.into(),
-            title: album.into(),
-            action: Action::Keep,
-            state: State::Converting,
-            done: 0,
-            part: 0.0,
-            total: 1,
-            folder: dir.into(),
-            library: None,
-            from: Some(from.into()),
-            place: (folder.number(), dir.into()),
-            undo: None,
-            why: None,
-            by: None,
-        }
-    }
-
-    /// That job, done.
-    #[cfg(any(test, feature = "test-utils"))]
-    pub fn done(self) -> Self {
-        JobView { state: State::Done, ..self }
-    }
+    pub learning: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -182,12 +92,12 @@ pub(super) struct Queue {
 }
 
 /// The limit of a job from before a library had one (0.13's Keep converted to CD).
-fn cd() -> cratarr_media::convert::Limit {
-    cratarr_media::convert::CD
+fn cd() -> cratarr_domain::convert::Limit {
+    cratarr_domain::convert::CD
 }
 
 /// Where a file is converted to: in the staging folder, named `.flac`.
-fn staged(dir: &str, rel: &str) -> String {
+pub fn staged(dir: &str, rel: &str) -> String {
     format!("{STAGING_DIR}/{dir}/{}", flac_name(rel))
 }
 
@@ -202,7 +112,7 @@ fn conversions(dir: &str, files: &[String], stamp: i64) -> Vec<Converted> {
         .iter()
         .map(|rel| Converted {
             original: format!("{dir}/{rel}"),
-            trashed: format!("{}/{stamp}/{dir}/{rel}", cratarr_store::catalogue::TRASH_DIR),
+            trashed: format!("{}/{stamp}/{dir}/{rel}", cratarr_catalogue::catalogue_ext::folders::TRASH_DIR),
             converted: format!("{dir}/{}", flac_name(rel)),
         })
         .collect()
@@ -219,10 +129,10 @@ fn swap_steps(root: &Path, dir: &str, files: &[String], converted: &[Converted])
 /// Where Undo puts a converted file (`c.converted`): the trash, under the swap's stamp plus one, so it never meets the
 /// original (which may have its name) and a repeated Undo uses the same path.
 pub(super) fn converted_trash(c: &Converted) -> Option<String> {
-    let rest = c.trashed.strip_prefix(&format!("{}/", cratarr_store::catalogue::TRASH_DIR))?;
+    let rest = c.trashed.strip_prefix(&format!("{}/", cratarr_catalogue::catalogue_ext::folders::TRASH_DIR))?;
     let (stamp, _) = rest.split_once('/')?;
     let dir_rel = c.converted.as_str();
-    Some(format!("{}/{}/{dir_rel}", cratarr_store::catalogue::TRASH_DIR, stamp.parse::<i64>().ok()? + 1))
+    Some(format!("{}/{}/{dir_rel}", cratarr_catalogue::catalogue_ext::folders::TRASH_DIR, stamp.parse::<i64>().ok()? + 1))
 }
 
 /// Remove an album's staging folder, and the staging root when that is left empty. Blocking.
@@ -377,7 +287,7 @@ fn views(jobs: &Jobs, now: i64) -> Vec<JobView> {
 }
 
 /// How a job ended.
-enum Outcome {
+pub enum Outcome {
     Done(Option<String>),
     Failed(String),
     /// Cancelled while converting: the job is gone already.
@@ -387,7 +297,7 @@ enum Outcome {
 impl IncomingService {
     /// Queue Keep or Replace of an album whose `files` need converting first. Returns at once.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn enqueue(&self, source_id: &str, at: Located, action: Action, year: Option<&str>, files: Vec<String>, limit: cratarr_media::convert::Limit, to: String, target: i64, acting: &cratarr_core::serve::who::Acting) -> KeepResult {
+    pub(super) fn enqueue(&self, source_id: &str, at: Located, action: Action, year: Option<&str>, files: Vec<String>, limit: cratarr_domain::convert::Limit, to: String, target: i64, acting: &cratarr_domain::serve::who::Acting) -> KeepResult {
         let title = at.album.title.clone();
         // The library its target folder is, as the pages key it.
         let into = self.lib.catalogue().folders().get(cratarr_domain::ids::FolderKey::of_row(target)).cloned();
@@ -429,8 +339,8 @@ impl IncomingService {
 
     /// Queue Keep or Replace into `target` while that library's layout is still being learnt (PL1): it waits there, saying so
     /// (`waits`), and is placed by the layout once it is known. Returns at once.
-    pub(super) fn enqueue_waiting(&self, source_id: &str, at: Located, action: Action, year: Option<&str>, target: i64, waits: String, acting: &cratarr_core::serve::who::Acting) -> KeepResult {
-        let queued = self.enqueue(source_id, at, action, year, Vec::new(), cratarr_media::convert::CD, String::new(), target, acting);
+    pub(super) fn enqueue_waiting(&self, source_id: &str, at: Located, action: Action, year: Option<&str>, target: i64, waits: String, acting: &cratarr_domain::serve::who::Acting) -> KeepResult {
+        let queued = self.enqueue(source_id, at, action, year, Vec::new(), cratarr_domain::convert::CD, String::new(), target, acting);
         self.queue.change(|jobs| {
             if let Some(j) = jobs.list.iter_mut().max_by_key(|j| j.id) {
                 (j.learning, j.why) = (true, Some(waits));
@@ -513,7 +423,7 @@ impl IncomingService {
         let Some(job) = self.queue.get(id) else { return };
         // A queued job runs on its own: its work is Cratarr's (no request's); its journal entries are its queuer's (`job.by`, handed
         // down by `run_job`).
-        let outcome = self.run_job(job, &cratarr_core::serve::who::Acting::Cratarr).await;
+        let outcome = self.run_job(job, &cratarr_domain::serve::who::Acting::Cratarr).await;
         let (state, undo, why) = match outcome {
             Outcome::Done(undo) => (State::Done, undo, None),
             Outcome::Failed(why) => (State::Failed, None, Some(why)),
@@ -531,7 +441,7 @@ impl IncomingService {
     }
 
     #[allow(clippy::await_holding_invalid_type, reason = "0092's one turn over the libraries' files: one change at a time by design")]
-    async fn run_job(&self, job: Job, acting: &cratarr_core::serve::who::Acting) -> Outcome {
+    pub async fn run_job(&self, job: Job, acting: &cratarr_domain::serve::who::Acting) -> Outcome {
         let Some(root) = self.lib.catalogue().folders().get(job.folder).cloned() else {
             return Outcome::Failed("that Incoming folder is not in use any more".into());
         };
@@ -558,7 +468,7 @@ impl IncomingService {
                     let mut work = cratarr_core::run::spawn_blocking(move || -> anyhow::Result<()> {
                         // Written whole or not at all, and the same input gives the same bytes: one already there is done.
                         if !output.is_file() {
-                            cratarr_gate::moves::create_dirs_like_parent(output.parent().unwrap_or(Path::new(".")))?;
+                            cratarr_file_changes::moves::create_dirs_like_parent(output.parent().unwrap_or(Path::new(".")))?;
                             cratarr_media::convert::to_flac_told(&input, &output, limit, |p| {
                                 let _ = tell.send(p);
                             })?;
@@ -619,10 +529,11 @@ impl IncomingService {
             root: root.clone(),
         };
         let by = job.by.clone().map(AccountId::from_raw) /* I2: incoming next */;
+        // Replace: the copy that was previewed, not whichever a match finds now.
+        let asked = super::MoveAsked { at: &at, into: job.target, year: job.year.as_deref(), converted: converted.clone(), job: Some(job.id), by: by.as_ref() };
         let done = match job.action {
-            Action::Keep => self.keep_in_turn(&turn, &at, job.target, job.year.as_deref(), converted.clone(), Some(job.id), by.as_ref(), acting).await,
-            // The copy that was previewed, not whichever a match finds now.
-            Action::Replace => self.replace_in_turn(&turn, &at, job.target, job.year.as_deref(), converted.clone(), Some(job.id), by.as_ref(), acting).await,
+            Action::Keep => self.keep_in_turn(&turn, asked, acting).await,
+            Action::Replace => self.replace_in_turn(&turn, asked, acting).await,
         };
         let outcome = match done {
             Ok(r) => Outcome::Done(r.undo),
@@ -686,33 +597,22 @@ impl IncomingService {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The fixture's store is what 0.15 left, or a move proved on it proves nothing: the queue reads it.
-    #[test]
-    fn the_jobs_of_0_15_are_read_as_the_queue_reads_them() {
-        let jobs: Jobs = serde_json::from_str(include_str!("../../../../../tests/fixtures/0.15/convert-queue.json")).unwrap();
-        assert_eq!((jobs.next, jobs.list[0].album.id.as_str(), jobs.list[0].state), (2, "al-5CBklbfbpDtbwWYNnJiHHl", State::Done));
-    }
+    use crate::app::incoming::testing::{folder, put};
 
     #[test]
     fn a_swap_moves_the_originals_out_before_the_converted_files_take_their_names() {
-        let root = std::env::temp_dir().join(format!("cratarr-queue-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let put = |rel: &str, body: &[u8]| {
-            std::fs::create_dir_all(root.join(rel).parent().unwrap()).unwrap();
-            std::fs::write(root.join(rel), body).unwrap();
-        };
-        put("X/A/01.flac", b"hi-res flac");
-        put("X/A/02.wav", b"hi-res wav");
+        let root = folder("queue-swap");
+        put(&root, "X/A/01.flac", b"hi-res flac");
+        put(&root, "X/A/02.wav", b"hi-res wav");
         let files = vec!["01.flac".to_string(), "02.wav".to_string()];
-        put(&staged("X/A", "01.flac"), b"cd flac 1");
-        put(&staged("X/A", "02.wav"), b"cd flac 2");
+        put(&root, &staged("X/A", "01.flac"), b"cd flac 1");
+        put(&root, &staged("X/A", "02.wav"), b"cd flac 2");
         let converted = conversions("X/A", &files, 100);
         assert_eq!(converted[1].converted, "X/A/02.flac");
         assert_eq!(converted[1].trashed, ".cratarr-trash/100/X/A/02.wav");
         let steps = swap_steps(&root, "X/A", &files, &converted);
-        cratarr_gate::moves::apply(&cratarr_gate::turn::Turn::for_tests(), &steps).unwrap();
-        cratarr_gate::moves::apply(&cratarr_gate::turn::Turn::for_tests(), &steps).unwrap();
+        cratarr_file_changes::moves::apply(&cratarr_base::turn::Turn::for_tests(), &steps).unwrap();
+        cratarr_file_changes::moves::apply(&cratarr_base::turn::Turn::for_tests(), &steps).unwrap();
         assert_eq!(std::fs::read(root.join("X/A/01.flac")).unwrap(), b"cd flac 1");
         assert_eq!(std::fs::read(root.join("X/A/02.flac")).unwrap(), b"cd flac 2");
         assert!(!root.join("X/A/02.wav").exists());
@@ -721,8 +621,8 @@ mod tests {
         let at = |rel: &str| (root.clone(), rel.to_string());
         let mut back: Vec<Step> = converted.iter().map(|c| Step { from: at(&c.converted), to: at(&converted_trash(c).unwrap()) }).collect();
         back.extend(converted.iter().map(|c| Step { from: at(&c.trashed), to: at(&c.original) }));
-        cratarr_gate::moves::apply(&cratarr_gate::turn::Turn::for_tests(), &back).unwrap();
-        cratarr_gate::moves::apply(&cratarr_gate::turn::Turn::for_tests(), &back).unwrap();
+        cratarr_file_changes::moves::apply(&cratarr_base::turn::Turn::for_tests(), &back).unwrap();
+        cratarr_file_changes::moves::apply(&cratarr_base::turn::Turn::for_tests(), &back).unwrap();
         assert_eq!(std::fs::read(root.join("X/A/01.flac")).unwrap(), b"hi-res flac");
         assert_eq!(std::fs::read(root.join("X/A/02.wav")).unwrap(), b"hi-res wav");
         assert_eq!(std::fs::read(root.join(".cratarr-trash/101/X/A/02.flac")).unwrap(), b"cd flac 2");
@@ -734,7 +634,7 @@ mod tests {
     /// Converting the Incoming copy must not block a Delete of the kept one beside it.
     #[test]
     fn a_job_keeps_only_its_own_copy_busy() {
-        let album = cratarr_store::source::Album {
+        let album = cratarr_core::source::Album {
             id: "al-1".into(),
             title: "A".into(),
             artist: None,
@@ -785,18 +685,6 @@ mod tests {
         assert_eq!(queue.views()[0].place, (2, "A/Album".to_string()), "the page's job says which copy");
     }
 
-    fn folder(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("cratarr-undo-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
-
-    fn put(root: &Path, rel: &str, body: &[u8]) {
-        std::fs::create_dir_all(root.join(rel).parent().unwrap()).unwrap();
-        std::fs::write(root.join(rel), body).unwrap();
-    }
-
     fn read(root: &Path, rel: &str) -> Vec<u8> {
         std::fs::read(root.join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
     }
@@ -815,7 +703,7 @@ mod tests {
         put(inc, &staged("X/A", "01.flac"), b"cd flac 1");
         put(inc, &staged("X/A", "02.wav"), b"cd flac 2");
         let converted = conversions("X/A", &files, 100);
-        cratarr_gate::moves::apply(&cratarr_gate::turn::Turn::for_tests(), &swap_steps(inc, "X/A", &files, &converted)).unwrap();
+        cratarr_file_changes::moves::apply(&cratarr_base::turn::Turn::for_tests(), &swap_steps(inc, "X/A", &files, &converted)).unwrap();
         clear_staging(inc, "X/A");
         let to = |n: &str| (0, format!("Y/{n}"));
         let moves = vec![
@@ -841,21 +729,21 @@ mod tests {
 
     /// Written down and moved by its own steps, as Keep and Replace do it: what an Undo finds. Its undo key.
     fn done(svc: &IncomingService, event: &cratarr_store::journal::Event) -> String {
-        let id = svc.journal.intend(100, event, None).unwrap();
-        cratarr_gate::moves::apply(&cratarr_gate::turn::Turn::for_tests(), &svc.steps(event).unwrap()).unwrap();
-        svc.journal.applied(id).unwrap();
+        let id = svc.journal.write_blocking(|tx| svc.journal.intend(tx, 100, event, None)).unwrap();
+        cratarr_file_changes::moves::apply(&cratarr_base::turn::Turn::for_tests(), &svc.steps(event).unwrap()).unwrap();
+        svc.journal.write_blocking(|tx| svc.journal.applied(tx, id)).unwrap();
         id.to_string()
     }
 
     #[tokio::test]
     async fn undo_of_a_keep_that_converted_puts_the_originals_back() {
-        let (music, inc) = (folder("keep-music"), folder("keep-inc"));
+        let (music, inc) = (folder("undo-keep-music"), folder("undo-keep-inc"));
         let svc = super::super::tests::on_disk(&music, &inc).await;
         let (converted, moves) = converted_album(&inc);
         let key = done(&svc, &adopted(converted, moves));
         assert_eq!(read(&music, "Y/01 One.flac"), b"cd flac 1");
 
-        svc.undo(&key, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
+        svc.undo(&key, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
         assert_eq!(read(&inc, "X/A/01.flac"), b"hi-res flac", "the original takes back the name its converted file had");
         assert_eq!(read(&inc, "X/A/02.wav"), b"hi-res wav");
         assert_eq!(read(&inc, "X/A/cover.jpg"), b"cover");
@@ -869,77 +757,9 @@ mod tests {
         }
     }
 
-    /// 0092's one lock, taken by every writer of library files (the audit of 2026-12-10): a conversion's swap takes the one turn
-    /// over the libraries' files and keeps it through its Keep, so nothing writes between the two; the conversion itself goes on
-    /// outside it. While a run holds the turn, an album converted already waits with its originals in place; once the run lets
-    /// go, the swap and its Keep go on. Red first: the swap took no turn, and moved the originals into the trash beside the run.
-    #[tokio::test]
-    #[allow(clippy::await_holding_invalid_type, reason = "the tests of a turn: one at a time by design")]
-    async fn a_conversions_swap_never_writes_beside_a_file_run() {
-        use super::super::adding_tests::{located, pass, placed_arrival, record_of_list, template, L, LOW_TIDE};
-        let (music, inc) = (folder("lock-swap-music"), folder("lock-swap-inc"));
-        let svc = std::sync::Arc::new(super::super::tests::on_disk(&music, &inc).await);
-        svc.lib.set_saved_template(Some(template()));
-        let cat = svc.lib.catalogue();
-        let r = record_of_list(&cat, "Low Tide", "Glass Harbour", "R305", &L, "2016");
-        placed_arrival(&cat, &inc, r, LOW_TIDE, &L, Some("www.flacsite.net"));
-        pass(&cat);
-        let at = located(r, "Low Tide", LOW_TIDE, &inc);
-        // Converted already: each file staged as its own copy, the swap next.
-        let files: Vec<String> = ["a", "b", "c", "d", "e"].iter().map(|n| format!("{n}.flac")).collect();
-        for rel in &files {
-            let to = inc.join(staged(LOW_TIDE, rel));
-            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-            std::fs::copy(inc.join(LOW_TIDE).join(rel), &to).unwrap();
-        }
-        let job = Job {
-            id: 1,
-            source: at.source.clone(),
-            album: at.album.clone(),
-            folder: at.dir.folder,
-            dir: at.dir.dir.clone(),
-            release_group: None,
-            action: Action::Keep,
-            year: None,
-            files: files.clone(),
-            limit: cratarr_media::convert::CD,
-            done: files.len(),
-            part: 0.0,
-            state: State::Converting,
-            to: String::new(),
-            target: 0,
-            swap: Some(100),
-            event: None,
-            undo: None,
-            why: None,
-            finished: None,
-            by: None,
-            library: None,
-            learning: false,
-        };
-        let run = svc.turn().await;
-        let s = svc.clone();
-        let converting = tokio::spawn(async move { s.run_job(job, &cratarr_core::serve::who::Acting::Cratarr).await });
-        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-        assert!(!inc.join(cratarr_store::catalogue::TRASH_DIR).join("100").exists(), "the originals stay in place while a run writes");
-        assert!(!converting.is_finished(), "the swap waits");
-        drop(run);
-        let outcome = tokio::time::timeout(std::time::Duration::from_secs(30), converting).await.expect("it goes on once the run lets go").unwrap();
-        let said = match &outcome {
-            Outcome::Done(undo) => format!("done, its Undo {undo:?}"),
-            Outcome::Failed(why) => format!("failed: {why}"),
-            Outcome::Cancelled => "cancelled".into(),
-        };
-        assert!(matches!(outcome, Outcome::Done(Some(_))), "{said}");
-        assert!(music.join("Glass Harbour/Low Tide (2016)").is_dir(), "kept");
-        for d in [music, inc] {
-            std::fs::remove_dir_all(d).ok();
-        }
-    }
-
     #[tokio::test]
     async fn undo_of_a_replace_that_converted_puts_both_albums_back() {
-        let (music, inc) = (folder("replace-music"), folder("replace-inc"));
+        let (music, inc) = (folder("undo-replace-music"), folder("undo-replace-inc"));
         let svc = super::super::tests::on_disk(&music, &inc).await;
         let (converted, moves) = converted_album(&inc);
         // The old album's first track has the name the new one takes.
@@ -961,7 +781,7 @@ mod tests {
         let key = done(&svc, &event);
         assert_eq!(read(&music, "Y/01 One.flac"), b"cd flac 1");
 
-        svc.undo(&key, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
+        svc.undo(&key, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
         assert_eq!(read(&music, "Y/01 One.flac"), b"old one");
         assert_eq!(read(&music, "Y/02 Two.mp3"), b"old two");
         assert_eq!(read(&inc, "X/A/01.flac"), b"hi-res flac");
@@ -975,16 +795,16 @@ mod tests {
     /// Why relaxing `apply`'s look alone would not do: a step that reached the trash must read as done.
     #[tokio::test]
     async fn an_undo_cut_short_after_a_converted_file_went_is_finished_by_another() {
-        let (music, inc) = (folder("cut-music"), folder("cut-inc"));
+        let (music, inc) = (folder("undo-cut-music"), folder("undo-cut-inc"));
         let svc = super::super::tests::on_disk(&music, &inc).await;
         let (converted, moves) = converted_album(&inc);
         let event = adopted(converted, moves);
         let key = done(&svc, &event);
         let steps = svc.undo_steps(&event).unwrap();
-        cratarr_gate::moves::apply(&cratarr_gate::turn::Turn::for_tests(), &steps[..2]).unwrap();
+        cratarr_file_changes::moves::apply(&cratarr_base::turn::Turn::for_tests(), &steps[..2]).unwrap();
         assert_eq!(read(&inc, ".cratarr-trash/101/X/A/02.flac"), b"cd flac 2");
 
-        svc.undo(&key, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
+        svc.undo(&key, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
         assert_eq!(read(&inc, "X/A/01.flac"), b"hi-res flac");
         assert_eq!(read(&inc, "X/A/02.wav"), b"hi-res wav");
         assert!(!music.join("Y").exists());
@@ -995,38 +815,19 @@ mod tests {
 
     #[tokio::test]
     async fn undo_after_the_trash_was_emptied_says_so_and_moves_nothing() {
-        let (music, inc) = (folder("gone-music"), folder("gone-inc"));
+        let (music, inc) = (folder("undo-gone-music"), folder("undo-gone-inc"));
         let svc = super::super::tests::on_disk(&music, &inc).await;
         let (converted, moves) = converted_album(&inc);
         let key = done(&svc, &adopted(converted, moves));
         std::fs::remove_dir_all(inc.join(".cratarr-trash/100")).unwrap();
 
-        assert!(svc.undo(&key, &cratarr_core::serve::who::Acting::Cratarr).await.is_err());
+        assert!(svc.undo(&key, &cratarr_domain::serve::who::Acting::Cratarr).await.is_err());
         assert_eq!(read(&music, "Y/01 One.flac"), b"cd flac 1");
         assert_eq!(read(&music, "Y/02 Two.flac"), b"cd flac 2");
         assert_eq!(read(&music, "Y/cover.jpg"), b"cover");
         for d in [music, inc] {
             std::fs::remove_dir_all(d).ok();
         }
-    }
-
-    /// What waits finds its album by its id when its turn comes, and a job's Undo finds the job by it.
-    #[test]
-    fn a_job_waiting_keeps_its_album_after_the_move() {
-        let d = std::env::temp_dir().join(format!("cratarr-queue-moved-job-{}", std::process::id()));
-        std::fs::remove_dir_all(&d).ok();
-        std::fs::create_dir_all(&d).unwrap();
-        let album = serde_json::json!({ "id": "al-old", "title": "T", "tracks": 1, "tags": [] });
-        let job = serde_json::json!({
-            "id": 1, "source": "cratarr", "album": album, "folder": 1, "dir": "X", "action": "keep", "files": ["01.flac"], "done": 0, "state": "waiting", "to": "X - T",
-        });
-        std::fs::write(d.join("convert-queue.json"), serde_json::json!({ "next": 2, "list": [job] }).to_string()).unwrap();
-        let moved = cratarr_store::moved::Moved { ids: [("al-old".to_string(), "al-7".to_string())].into(), ..Default::default() };
-        let report = moved.stores(&d).unwrap();
-        let q = Queue::open(Some(d.join("convert-queue.json")));
-        assert_eq!(q.lock().list.iter().map(|j| j.album.id.as_str()).collect::<Vec<_>>(), ["al-7"], "read as a server reads it");
-        assert_eq!(report.table_named("convert-queue.json").unwrap().before, 1);
-        std::fs::remove_dir_all(&d).ok();
     }
 
     #[test]
@@ -1037,7 +838,7 @@ mod tests {
         let job = |id, state, finished| Job {
             id,
             source: "jellyfin".into(),
-            album: cratarr_store::source::Album {
+            album: cratarr_core::source::Album {
                 id: format!("a{id}"),
                 title: "T".into(),
                 artist: None,
@@ -1061,7 +862,7 @@ mod tests {
             action: Action::Keep,
             year: None,
             files: vec!["01.flac".into()],
-            limit: cratarr_media::convert::CD,
+            limit: cratarr_domain::convert::CD,
             done: 0,
             part: 0.0,
             state,
@@ -1093,7 +894,7 @@ mod tests {
         assert_eq!(rx.try_recv().unwrap().iter().find(|v| v.id == 1).map(|v| v.done), Some(1), "every change is told, whole");
         let mut old = serde_json::to_value(job(4, State::Done, None)).unwrap();
         old.as_object_mut().unwrap().remove("limit");
-        assert_eq!(serde_json::from_value::<Job>(old).unwrap().limit, cratarr_media::convert::CD, "a job from 0.13, before the limit, was to CD");
+        assert_eq!(serde_json::from_value::<Job>(old).unwrap().limit, cratarr_domain::convert::CD, "a job from 0.13, before the limit, was to CD");
         std::fs::remove_dir_all(&d).ok();
     }
 
@@ -1101,11 +902,22 @@ mod tests {
     /// (A3: PlayOn's `cratarrs_own_sweep_lists_every_accounts_players`), and its journal entry is its queuer's (`job.by`), so their
     /// Undo list shows it. Read from the source: no fixture converts an album while another account's player follows one of its
     /// tracks. Passed when written; a guard against falling back.
+    /// Its two functions are read wherever they stand (a move changes their file, never them), and `Acting` by any path to it.
     fn queued_as_cratarrs_own_for_its_queuer(action: &str) {
-        let src = cratarr_test_utils::code::production(include_str!("queue.rs"));
-        assert!(src.contains("self.run_job(job, &cratarr_core::serve::who::Acting::Cratarr)"), "a queued job acts as Cratarr's own");
+        let crates = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+        let run = cratarr_test_utils::code::functions(crates, "fn run(&self, id: u64)").unwrap();
+        assert_eq!(run.len(), 1, "the queue's run");
+        let as_cratarr = |l: &str| l.contains("self.run_job(job, &") && l.contains("::serve::who::Acting::Cratarr)");
+        assert!(run[0].1.lines().any(as_cratarr), "a queued job acts as Cratarr's own");
+        let found = cratarr_test_utils::code::functions(crates, "fn run_job(&self, job: Job,").unwrap();
+        assert_eq!(found.len(), 1, "the queue's run_job");
+        let src = &found[0].1;
         assert!(src.contains("let by = job.by.clone().map(AccountId::from_raw)"), "its entry is its queuer's");
-        let call = format!("self.{action}(&turn, &at, job.target, job.year.as_deref(), converted.clone(), Some(job.id), by.as_ref(), acting)");
+        assert!(
+            src.contains("let asked = super::MoveAsked { at: &at, into: job.target, year: job.year.as_deref(), converted: converted.clone(), job: Some(job.id), by: by.as_ref() };"),
+            "what the job asked carries its queuer for the entry"
+        );
+        let call = format!("self.{action}(&turn, asked, acting)");
         assert!(src.contains(&call), "{action} gets the queuer for its entry and Cratarr's own for the players");
     }
 

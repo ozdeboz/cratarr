@@ -12,7 +12,7 @@ use std::path::Path;
 use anyhow::{Result, anyhow};
 
 use cratarr_media::convert;
-use cratarr_base::{stream_forms_base::open, stream_forms_base::to_i16};
+use cratarr_media::{stream_forms_base::open, stream_forms_base::to_i16};
 
 /// ALAC's frames a packet (the encoder's own default).
 const ALAC_PACKET: usize = alac_encoder::DEFAULT_FRAMES_PER_PACKET as usize;
@@ -182,13 +182,13 @@ fn lame_delay(rate: u32, channels: usize) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-        use cratarr_base::{stream_forms_base::mp3_file, stream_forms_base::Mp3Kind};
+        use cratarr_media::{stream_forms_base::mp3_file, stream_forms_base::Mp3Kind};
 
     fn wav(name: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("cratarr-forms-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let p = d.join("a.wav");
-        crate::opus_copy::tests::wav(&p, 44_100, 2.0);
+        crate::opus_copy::testing::wav(&p, 44_100, 2.0);
         p
     }
 

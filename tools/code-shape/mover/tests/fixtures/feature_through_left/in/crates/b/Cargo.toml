@@ -1,0 +1,20 @@
+[package]
+name = "fix-b"
+version.workspace = true
+edition.workspace = true
+
+[features]
+# The page's types' writer, for the tests of the crates above.
+test-utils = ["dep:ts-rs", "fix-l/test-utils"]
+
+[dependencies]
+fix-a.workspace = true
+fix-l.workspace = true
+ts-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
+fix-l = { workspace = true, features = ["test-utils"] }
+ts-rs.workspace = true
+
+[lints]
+workspace = true

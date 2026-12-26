@@ -1,10 +1,10 @@
-// The capability list's rule (lib/capabilityRule.ts, decision 0085): a name listed can, one not listed cannot; a
+// The capability list's rule (lib/core/capabilityRule.ts, decision 0085): a name listed can, one not listed cannot; a
 // server before 0.11 (a 404) or no answer yet decides nothing, so each place keeps its old check; a failed ask keeps
 // what was known; a kept copy reads back only as one of those.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { NO_CAPABILITIES, answered, canBy, keptState } = await import('../src/lib/capabilityRule.ts');
+const { NO_CAPABILITIES, answered, canBy, keptState } = await import('../src/lib/core/capabilityRule.ts');
 
 test('a listed name can, an unlisted one cannot', () => {
   const s = answered(NO_CAPABILITIES, { names: ['track_search', 'batches'] });

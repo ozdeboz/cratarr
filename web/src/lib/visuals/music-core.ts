@@ -2,12 +2,12 @@
 // visuals' loop (music.svelte.ts `musicNow`), the precheck and the engine's Music module (decision 0057) step it alike,
 // and Node's tests too. The whole track's signals and each band's, as `Music` gives them, from signals.ts's sections and
 // beats.ts's beats.
-import { beatAt, tempoAt, type Beat, type Beats } from './beats';
+import { beatAt, tempoAt, type Beat, type Beats } from '../playing/beats';
 import type { Strike } from './engine/modules';
 import { followEnvelopes } from './envelope';
 import { typicalOf, type Typical } from './normal';
 import { B, BAND_SIGNALS, T, TRACK_SIGNALS } from './routes';
-import { ID, lastOf, lufsAt, seriesAt, type Events, type Signals } from './signals';
+import { ID, lastOf, lufsAt, seriesAt, type Events, type Signals } from '../playing/signals';
 import { BANDS, visualSettings } from './settings.svelte';
 
 /** A band's last hit, for the steps the Continuity setting asks for: its place among the band's hits (-1 before the

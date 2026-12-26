@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import type { Paths } from '../src/lib/markMotion.ts';
+import type { Paths } from '../src/lib/ui/markMotion.ts';
 
-// The mark in motion over time (lib/markMotion's markClock, drawn by lib/MarkLoader), on frames given by hand: it moves
+// The mark in motion over time (lib/ui/markMotion's markClock, drawn by lib/ui/MarkLoader), on frames given by hand: it moves
 // only where it can be seen, and a crate's foot (more of the crate read as it comes into sight) only while a page of it is
 // read. 0.19.2: a long crate's foot, out of sight under its first page, drew the mark every frame while its panel was open.
-const { NOTHING, VARIANTS, WHOLE, markClock, paths } = await import('../src/lib/markMotion.ts');
+const { NOTHING, VARIANTS, WHOLE, markClock, paths } = await import('../src/lib/ui/markMotion.ts');
 
 /** Frames as the page asks for them (requestAnimationFrame), given by hand. */
 function frames() {
@@ -139,12 +139,12 @@ const lib = new URL('../src/lib/', import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, lib), 'utf8');
 
 test("every mark is drawn by the clock where it is seen; a crate's foot moves only while a page of it is read", () => {
-  const mark = read('MarkLoader.svelte');
+  const mark = read('ui/MarkLoader.svelte');
   assert.match(mark, /markClock\(/, 'MarkLoader plays the clock');
   assert.match(mark, /new IntersectionObserver\(/, 'told where it can be seen');
   assert.match(mark, /<svg bind:this=\{svg\}/);
-  assert.equal(read('Asking.svelte').match(/<MarkLoader size=\{Math\.min\(size, most\)\} \{moving\} \/>/g)?.length, 2, 'Asking hands its `moving` on');
-  for (const f of ['PlaylistView.svelte', 'CrateResults.svelte']) {
+  assert.equal(read('ui/Asking.svelte').match(/<MarkLoader size=\{Math\.min\(size, most\)\} \{moving\} \/>/g)?.length, 2, 'Asking hands its `moving` on');
+  for (const f of ['playlists/PlaylistView.svelte', 'crates/CrateResults.svelte']) {
     const s = read(f);
     assert.match(s, /let loadingMore = \$state\(false\);/, f);
     assert.match(s, /<Asking size=\{40\} now room="given" moving=\{loadingMore\}/, f);

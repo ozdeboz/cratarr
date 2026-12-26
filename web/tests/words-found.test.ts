@@ -1,13 +1,13 @@
 // One way to match words (plans.md, 0.19's changes): the three fields that matched on their own, each a lowercase `includes`
 // (Find a word in a crate's menu, the filter's words step, a module's search in the visuals), find as every search finds,
-// through the shared matcher (lib/search, lib/matcher: separators, aliases, typos, trigram likeness), and a genre by the
+// through the shared matcher (lib/core/search, lib/core/matcher: separators, aliases, typos, trigram likeness), and a genre by the
 // other names the server's search knows it by (the rules crate's built-in groups, from the matcher's module). Red first:
 // today's `includes` finds none of these.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 await import('./with-matcher.ts');
-const { wordsFound, genreAliases } = await import('../src/lib/search.ts');
+const { wordsFound, genreAliases } = await import('../src/lib/core/search.ts');
 
 const GENRES = ['Hip-Hop', 'Drum and Bass', 'Ambient', 'Jazz', 'Rhythm and Blues'];
 const found = (typed: string) => wordsFound(typed, GENRES, (g) => g, genreAliases);

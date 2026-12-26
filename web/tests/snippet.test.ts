@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { DUCK, EDGE, FADE_MS, FIXED_AT, NEAR, SHORT_S, SNAP_S, SNIPPET_S, duckGain, ease, pickSnippet, snapToBeat, snippetAsk, snippetGain, snippetOf, snippetStream } from '../src/lib/snippet.ts';
+import { DUCK, EDGE, FADE_MS, FIXED_AT, NEAR, SHORT_S, SNAP_S, SNIPPET_S, duckGain, ease, pickSnippet, snapToBeat, snippetAsk, snippetGain, snippetOf, snippetStream } from '../src/lib/playing/snippet.ts';
 
 /** 512 bins of a quiet track with a loud stretch from `a` to `b` (shares of the track). */
 function bins(a: number, b: number, loud = 240, quiet = 40): Uint8Array {
@@ -139,5 +139,5 @@ test('the app is told the same copy, and nothing where none is named', () => {
 });
 
 test("an intake card's snippets hear the copy it is about", () => {
-  assert.match(readFileSync(new URL('../src/lib/IntakeCard.svelte', import.meta.url), 'utf8'), /heard = \{ source: c\.source, id: t\.id, from: c\.library,/);
+  assert.match(readFileSync(new URL('../src/lib/incoming/IntakeCard.svelte', import.meta.url), 'utf8'), /heard = \{ source: c\.source, id: t\.id, from: c\.library,/);
 });

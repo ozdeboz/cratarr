@@ -4,16 +4,16 @@
 //! read from the store; asking it is `super::ask_musicbrainz`'s, in the background.
 
 use std::collections::HashMap;
-use std::path::Path;
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use super::{Album, Artist, Lists, Playlist, Track};
-use cratarr_store::{app::import::Matcher, app::import::Track as Wanted};
+use cratarr_listening::{app::import::Matcher, app::import::Track as Wanted};
 use cratarr_rules::names::key;
 use cratarr_domain::ids::AlbumKey;
 use cratarr_store::userdata::Request;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
 
 /// Where a Spotify item stands here: in the library, some of it, none, or asked for (0070).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -56,9 +56,8 @@ pub struct Library {
 }
 
 impl Library {
-    pub fn read(path: &Path, source: &str) -> Result<Self> {
-        let matcher = Matcher::read(path)?;
-        let db = cratarr_core::db::open_read_only(path)?;
+    pub fn read(db: &rusqlite::Connection, source: &str) -> Result<Self> {
+        let matcher = Matcher::read(db)?;
         let mut by_release = HashMap::new();
         let mut st = db.prepare("SELECT mbid, id FROM albums WHERE mbid IS NOT NULL AND mbid <> ''")?;
         for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
@@ -298,7 +297,7 @@ impl Marks<'_> {
             .as_ref()
             .and_then(|(r, _)| r.record)
             .or_else(|| self.catalogue.and_then(|c| c.record_named_by(release_group.as_deref(), None).ok().flatten()))
-            .map(cratarr_library::ids::record);
+            .map(cratarr_domain::ids::served::record);
         AlbumView {
             id: a.id.clone(),
             title: a.title.clone(),
@@ -394,6 +393,7 @@ pub fn questions(lists: &Lists) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
 
     fn library() -> Library {
         let mut matcher = Matcher::default();
@@ -447,16 +447,16 @@ mod tests {
     /// where it has no group of its own to make one by; none where neither says.
     #[test]
     fn an_album_row_names_its_record() {
-        let (lib, cat) = (library(), cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap());
+        let (lib, cat) = (library(), cratarr_store::catalogue::Catalogue::open(None).unwrap());
         let group = "00000000-0000-4000-8000-000000000391";
         let listed = cat.record_for_tests("Homogenic", 0);
-        assert!(cat.set_reference(&cratarr_library::ids::record(listed), &cratarr_store::catalogue::records::Ref::new("musicbrainz", "release-group", group), "link").unwrap());
+        assert!(cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &cratarr_domain::ids::served::record(listed), &cratarr_catalogue::catalogue::identity::Ref::new("musicbrainz", "release-group", group), "link")).unwrap());
         let answers = Answers(HashMap::from([(name_key("Björk", "Homogenic"), format!("\"{group}\"")), (name_key("Björk", "Vespertine"), r#""rg-vespertine""#.to_string())]));
         let asked = Request { record: Some(77), ..request(AlbumKey::named("Björk", "Post").as_str(), "pending") };
         let marks = Marks { library: &lib, answers: &answers, requests: requests_by_key(vec![asked], &[]), catalogue: Some(&cat) };
         let row = |title: &str| marks.album(&Album { id: format!("x.{title}"), title: title.into(), artist: "Björk".into(), ..Default::default() }, None).record;
-        assert_eq!(row("Homogenic"), Some(cratarr_library::ids::record(listed)), "its group's record");
-        assert_eq!(row("Post"), Some(cratarr_library::ids::record(77)), "its request's");
+        assert_eq!(row("Homogenic"), Some(cratarr_domain::ids::served::record(listed)), "its group's record");
+        assert_eq!(row("Post"), Some(cratarr_domain::ids::served::record(77)), "its request's");
         assert_eq!(row("Vespertine"), None, "no record names its group");
     }
 }

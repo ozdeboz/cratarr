@@ -1,40 +1,12 @@
 // A record's view with no record (0.19.2; seen on production 2026-12-10 00:32: `album:cratarr/undefined`, whose three reads the
 // server refused, and no page line to say who opened it): the real lib/panel on tests/harness/pageGlobals, with
-// crate-deleted-panel.test.ts' history, and the server's page log stood in for.
+// tests/harness/pageHistory, and the server's page log stood in for.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
+import '../harness/pageHistory.ts';
 
 const g = globalThis as Record<string, unknown>;
-type Entry = { state: unknown; url: string };
-const entries: Entry[] = [{ state: null, url: 'http://cratarr.test/#/home' }];
-let at = 0;
-const heard: Record<string, (() => void)[]> = {};
-const go = (url?: string) => {
-  const href = url ? new URL(url, entries[at].url).href : entries[at].url;
-  g.location = new URL(href);
-  return href;
-};
-go();
-g.history = {
-  get state() {
-    return entries[at].state;
-  },
-  replaceState(state: unknown, _title: string, url?: string) {
-    entries[at] = { state: structuredClone(state), url: go(url) };
-  },
-  pushState(state: unknown, _title: string, url?: string) {
-    entries.splice(at + 1);
-    entries.push({ state: structuredClone(state), url: go(url) });
-    at += 1;
-  },
-  back() {
-    at -= 1;
-    go();
-    (heard.popstate ?? []).forEach((f) => f());
-  },
-};
-g.addEventListener = (type: string, f: () => void) => void (heard[type] ??= []).push(f);
 
 type Sent = { words: string; where: string; at: number };
 const sent: Sent[] = [];
@@ -46,7 +18,7 @@ const settle = async () => {
   for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
 };
 
-const { albumOf, closePlaylist, panel, viewOver, viewPlaylist } = await import('../../src/lib/panel.svelte.ts');
+const { albumOf, closePlaylist, panel, viewOver, viewPlaylist } = await import('../../src/lib/core/panel.svelte.ts');
 
 test('a record named with no id is no record: none, "undefined" or "null"', () => {
   assert.deepEqual(albumOf('album:cratarr/al-2'), { source: 'cratarr', id: 'al-2' });

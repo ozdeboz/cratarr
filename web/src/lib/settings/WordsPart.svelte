@@ -4,14 +4,14 @@
   // the spellings that are one word (case, spaces and hyphens fold by themselves). `thing`: 'words', the kinds;
   // 'words:<kind>', one kind's page (LibrariesPart names them). What is written into the files is Catalogue's "Written
   // to files" sheet's (lib/settings/WrittenSheet).
-  import type { WordKind } from '../api';
-  import { openThing } from '../panel.svelte';
-  import { KIND_NAMES, kindOf, readWords, setSource, setSpellings, SPELLED, words } from '../words.svelte';
-  import Notice from '../Notice.svelte';
-  import PageLoading from '../PageLoading.svelte';
-  import Group from './Group.svelte';
-  import Item from './Item.svelte';
-  import ValueSheet from './ValueSheet.svelte';
+  import type { WordKind } from '../core/api';
+  import { openThing } from '../core/panel.svelte';
+  import { KIND_NAMES, kindOf, readWords, setSource, setSpellings, SPELLED, words } from '../library/words.svelte';
+  import Notice from '../ui/Notice.svelte';
+  import PageLoading from '../ui/PageLoading.svelte';
+  import Group from '../ui/Group.svelte';
+  import Item from '../ui/Item.svelte';
+  import ValueSheet from '../ui/ValueSheet.svelte';
 
   let { thing }: { thing: string } = $props();
   const kind = $derived(SPELLED.find((w) => thing === `words:${w}`) ?? null);

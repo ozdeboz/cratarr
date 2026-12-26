@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 (globalThis as Record<string, unknown>).$state = Object.assign(<T>(v: T) => v, { snapshot: <T>(v: T) => v });
-const { later, sendLater } = await import('../../src/lib/later.svelte.ts');
-const { accountLearnt } = await import('../../src/lib/account.ts');
+const { later, sendLater } = await import('../../src/lib/core/later.svelte.ts');
+const { accountLearnt } = await import('../../src/lib/core/account.ts');
 
 const change = (key: string) => ({ key, method: 'POST', path: `/api/x/${key}`, body: null, type: null, at: Date.now(), account: 'ann' });
 const DAY = 86_400_000;

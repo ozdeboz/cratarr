@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { dotLevel, LEVELS, STEP_MS } = await import('../src/lib/dotWave.ts');
+const { dotLevel, LEVELS, STEP_MS } = await import('../src/lib/ui/dotWave.ts');
 
 test('each dot goes low, half, high, half, the next a step behind: a wave', () => {
   assert.equal(LEVELS, 4);

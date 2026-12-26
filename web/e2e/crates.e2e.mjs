@@ -8,9 +8,9 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { device, inModule, signIn } from './browser.mjs';
 
-const PANEL = '/src/lib/panel.svelte.ts';
-const CRATES = '/src/lib/crates.svelte.ts';
-const QUICK = '/src/lib/quickCrates.svelte.ts';
+const PANEL = '/src/lib/core/panel.svelte.ts';
+const CRATES = '/src/lib/crates/crates.svelte.ts';
+const QUICK = '/src/lib/crates/quickCrates.svelte.ts';
 const viewed = (page) => inModule(page, PANEL, (m) => m.panel.viewed);
 /** The panel's view once `ok` says so of it, read in the page's own panel module (`inModule`): an `import` of the bare path is a
  *  second copy, whose view said `crate:new` at once (0.18.11's real-server run: the new crate's id read as `new`). */

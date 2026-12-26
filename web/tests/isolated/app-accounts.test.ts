@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
 import { effects } from '../harness/pageGlobals.ts';
 import { rowsOf } from '../harness/fakeIdb.ts';
+import '../harness/pageWindow.ts';
 
 const g = globalThis as Record<string, unknown>;
 /** Every message the page sent the app, and each list of covers it asked the worker to keep. */
@@ -13,11 +14,6 @@ const toTheApp: Record<string, unknown>[] = [];
 const coverLists: string[][] = [];
 const bridge: { postMessage(m: string): void; onmessage: ((e: { data: string }) => void) | null } = { postMessage: (m) => void toTheApp.push(JSON.parse(m)), onmessage: null };
 g.CratarrApp = bridge;
-g.window = globalThis;
-const every = setInterval;
-g.setInterval = (...args: Parameters<typeof setInterval>) => every(...args).unref();
-g.matchMedia = () => ({ matches: false, addEventListener() {} });
-g.screen = { width: 1000, height: 800 };
 const worker = { postMessage: (m: { type: string; urls?: string[] }) => void (m.type === 'keep-covers' && coverLists.push(m.urls!)) };
 Object.defineProperty(globalThis, 'navigator', { value: { onLine: true, serviceWorker: { ready: Promise.resolve({ active: worker }), controller: worker, addEventListener() {} } }, configurable: true });
 let goneTo: string | null = null;
@@ -35,15 +31,15 @@ globalThis.fetch = (async (input: string, init?: RequestInit) => {
   return json({});
 }) as typeof fetch;
 
-const { accountKey, accountLearnt, signOutBegun, signOutOwed, signOutTold } = await import('../../src/lib/account.ts');
-const { inApp } = await import('../../src/lib/app.svelte.ts');
-const { keepCoversAway } = await import('../../src/lib/coversAway.svelte.ts');
-const { shelf } = await import('../../src/lib/shelfStore.svelte.ts');
-const { signOut } = await import('../../src/lib/signOut.svelte.ts');
-const { loadMe, me: signedIn } = await import('../../src/lib/me.svelte.ts');
-const { prefs } = await import('../../src/lib/prefs.svelte.ts');
-const { keepDraft } = await import('../../src/lib/crates.svelte.ts');
-const { kept, sharesShow } = await import('../../src/lib/kept.svelte.ts');
+const { accountKey, accountLearnt, signOutBegun, signOutOwed, signOutTold } = await import('../../src/lib/core/account.ts');
+const { inApp } = await import('../../src/lib/core/app.svelte.ts');
+const { keepCoversAway } = await import('../../src/lib/library/coversAway.svelte.ts');
+const { shelf } = await import('../../src/lib/downloads/shelfStore.svelte.ts');
+const { signOut } = await import('../../src/lib/core/signOut.svelte.ts');
+const { loadMe, me: signedIn } = await import('../../src/lib/core/me.svelte.ts');
+const { prefs } = await import('../../src/lib/core/prefs.svelte.ts');
+const { keepDraft } = await import('../../src/lib/crates/crates.svelte.ts');
+const { kept, sharesShow } = await import('../../src/lib/core/kept.svelte.ts');
 
 /** The app telling the page something. */
 const fromApp = (m: Record<string, unknown>) => bridge.onmessage!({ data: JSON.stringify(m) });

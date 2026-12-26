@@ -7,9 +7,9 @@
 //
 // Read from the device's own settings: Quality, FPS, Brightness (`device`). Everything else is the patch's.
 
-import { coverUrl } from '../api';
-import { reducedMotion } from '../motion';
-import { playing } from '../remote.svelte';
+import { coverUrl } from '../listening/calls';
+import { reducedMotion } from '../ui/motion';
+import { playing } from '../playing/remote.svelte';
 import { newEngine, stepEngine, type EngineFrame } from './engine/graph';
 import { LivePatch } from './engine/live-patch';
 import { rollOf, type Roll, type Rolled } from './engine/dice';
@@ -88,7 +88,10 @@ export class VisualsLoop {
   #rollWanted: { scope: Roll; seed: number | null; edit: string } | null = null;
   #renderer: FlameRenderer | null = null;
 
-  constructor(private host: LoopHost) {}
+  private host: LoopHost;
+  constructor(host: LoopHost) {
+    this.host = host;
+  }
 
   /** A roll of the dice (the panel's): over `scope` (everything, a category, the cables; or these modules: a module's
    *  own Randomize), a fresh seed, checked against the track, an edit (one undo step). */

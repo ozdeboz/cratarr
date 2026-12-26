@@ -1,9 +1,9 @@
-// How fast a sound is heard going (lib/player/heard): measured on its own clock, never the rate set on it (the owner,
+// How fast a sound is heard going (lib/playing/player/heard): measured on its own clock, never the rate set on it (the owner,
 // 2026-11-03: "we need to measure the tape truthfully. No guessing anywhere").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { HeardPace, SPAN_MS } = await import('../src/lib/player/heard.ts');
+const { HeardPace, SPAN_MS } = await import('../src/lib/playing/player/heard.ts');
 
 test('its speed is what its clock moved over the last span, not before it has a span', () => {
   const p = new HeardPace();

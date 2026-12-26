@@ -1,5 +1,5 @@
 //! A test run leaves the page's generated types alone (TY2): every `ts(export)` a test run makes goes to a scratch folder,
-//! and `web/src/lib/generated` is written by one named step, `scripts/generated-types.sh`. The gates that compare the types
+//! and `web/src/lib/generated` is written by one named step, `scripts/generated.sh`. The gates that compare the types
 //! written afresh with the committed ones then read a folder no test of the same run can have written.
 
 use std::path::{Path, PathBuf};

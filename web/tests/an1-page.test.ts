@@ -6,8 +6,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { activityItem, lineOf } = await import('../src/lib/activityRows.ts');
-const rows = await import('../src/lib/runtimeRows.ts').catch(() => null);
+const { activityItem, lineOf } = await import('../src/lib/listening/activityRows.ts');
+const rows = await import('../src/lib/settings/runtimeRows.ts').catch(() => null);
 const read = (f: string) => readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const when = () => '14:05';
 
@@ -37,13 +37,13 @@ test("AN1.6: the gate's library row, the library's tag reads with no job of thei
 });
 
 test("AN1.2: Beat this! is off-limits where it can never fit, in the server's words", () => {
-  assert.ok(rows, 'lib/runtimeRows.ts: the Beat this! row, pure');
+  assert.ok(rows, 'lib/settings/runtimeRows.ts: the Beat this! row, pure');
   const { beatThisRow } = rows!;
   const never = 'Beat this! needs more memory than this server has.';
   assert.deepEqual(beatThisRow({ beat_this: false, beat_this_refused: never }), { line: never, disabled: true }, 'refused: off-limits, says why');
   assert.deepEqual(beatThisRow({ beat_this: true, beat_this_refused: never }), { line: never, disabled: false }, 'on from before: it may still be switched off');
   assert.deepEqual(beatThisRow({ beat_this: false }), { line: 'About 650 MB while it hears', disabled: false });
   assert.deepEqual(beatThisRow({ beat_this: true, from_env: { beat_this: true } }), { line: 'Set by the environment until changed here', disabled: false });
-  assert.match(read('lib/serverRuntime.svelte.ts'), /beat_this_refused\?: string/);
+  assert.match(read('lib/settings/serverRuntime.svelte.ts'), /beat_this_refused\?: string/);
   assert.match(read('lib/settings/LibrariesPart.svelte'), /beatThisRow\(r\)/);
 });

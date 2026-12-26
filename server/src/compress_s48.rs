@@ -56,10 +56,9 @@ const GZIP: (&str, &str) = ("accept-encoding", "gzip");
 async fn a_list_asked_with_gzip_comes_gzipped() {
     let l = world("s48-list").await;
     let me = l.w.session("me");
-    // The files' count made first (F27's `proposal`): an answer whose build has none counts in the background for the next answer,
+    // The files' count made first (F27's `Differ`): an answer whose build has none counts in the background for the next answer,
     // so the two compared read one count.
-    let served = l.w.served.clone();
-    crate::run::spawn_blocking(move || cratarr_incoming::app::file_facts::proposal(&served, None)).await.unwrap().unwrap();
+    cratarr_record_writes::app::file_facts::plan(Some(l.w.served.library.clone()), Some(l.w.served.catalogue.clone()), Some(l.w.served.userdata.clone()), l.w.app.differ.clone(), None).await.unwrap();
     let plain = raw(&l, Some(&me), Method::GET, "/api/albums", &[], Value::Null).await;
     assert_eq!(plain.status, StatusCode::OK);
     assert!(plain.bytes.len() > 512, "the list is over the 512 B floor: {} B", plain.bytes.len());

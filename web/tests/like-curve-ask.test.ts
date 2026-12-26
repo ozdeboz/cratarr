@@ -1,9 +1,9 @@
-// Sounds like's curve as asked (lib/likeCurveAsk, 0.11): within a crate's other conditions by POST, its Sounds like and
+// Sounds like's curve as asked (lib/lists/likeCurveAsk, 0.11): within a crate's other conditions by POST, its Sounds like and
 // those switched off passed over; without any, the GET as before; asked again only when what it counts changes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { withinOf, curveQuery, curveBody, asksWithin, curveKey } = await import('../src/lib/likeCurveAsk.ts');
+const { withinOf, curveQuery, curveBody, asksWithin, curveKey } = await import('../src/lib/lists/likeCurveAsk.ts');
 
 const genre = { axis: 'genre', not: false, value: { kind: 'any_of', values: ['Jazz'] } };
 const years = { axis: 'year', not: false, value: { kind: 'range', min: 1970, max: 1979 } };
@@ -69,7 +69,7 @@ test("SL1 (b): a Sounds like that leaves out its seeds' records asks the curve s
 });
 
 test("SL1 (b): every curve asked for a crate's Sounds like copies its records, as its fresh and own", () => {
-  assert.ok(source('lib/ConditionCard.svelte').includes('fresh: !!v.fresh, weights: v.weights, own: !!v.own, records: !!v.records, mode: v.mode'));
-  assert.ok(source('lib/PlaylistView.svelte').includes('fresh: v.fresh, weights: v.weights, own: v.own ?? undefined, records: v.records }'));
-  assert.ok(source('lib/CrateSentence.svelte').includes('without: hiddenLibraries(), own, records,'), "the head's curve, from its chips");
+  assert.ok(source('lib/lists/ConditionCard.svelte').includes('fresh: !!v.fresh, weights: v.weights, own: !!v.own, records: !!v.records, mode: v.mode'));
+  assert.ok(source('lib/playlists/PlaylistView.svelte').includes('fresh: v.fresh, weights: v.weights, own: v.own ?? undefined, records: v.records }'));
+  assert.ok(source('lib/crates/CrateSentence.svelte').includes('without: hiddenLibraries(), own, records,'), "the head's curve, from its chips");
 });

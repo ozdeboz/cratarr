@@ -1,25 +1,26 @@
 <script lang="ts">
   // Crates (decision 0024): the second step after Incoming. Dynamic cross-sections of the library (the built-in ones,
-  // Unlisted and Home's New for you, Sounds like your week and Grave digging, 0.9.3; and one's own), each a big card (lib/CrateCard, decided 2026-10-16) with its picture and what it holds;
+  // Unlisted and Home's New for you, Sounds like your week and Grave digging, 0.9.3; and one's own), each a big card (lib/crates/CrateCard, decided 2026-10-16) with its picture and what it holds;
   // a tap views it in the panel (decision 0023), where it plays and is sorted like a playlist, and can be saved as one.
-  import { panelBeside } from './lib/glass.svelte';
-  import { prefs } from './lib/prefs.svelte';
+  import { panelBeside } from './lib/ui/glass.svelte';
+  import { prefs } from './lib/core/prefs.svelte';
+  import { cratePrefs } from './lib/crates/cratePrefs';
   import type { CrateOrderKey } from './lib/generated/CrateOrderKey';
-  import type { Crate } from './lib/api';
-  import ListHead from './lib/ListHead.svelte';
-  import { CRATE_ORDERS, howMany, matchesSearch, pageView, searchNone, usePageAction } from './lib/pageView.svelte';
-  import { listShows } from './lib/search';
-  import { crates, CRATE, EDIT_CRATE, loadCrates, startCrate } from './lib/crates.svelte';
-  import CrateCard from './lib/CrateCard.svelte';
-  import CrateMenu from './lib/CrateMenu.svelte';
-  import { shownPlaylists } from './lib/output.svelte';
-  import { viewPlaylist, panel } from './lib/panel.svelte';
-  import { switchOn } from './lib/listFilter.svelte';
-  import Notice from './lib/Notice.svelte';
-  import PageLoading from './lib/PageLoading.svelte';
-  import Asking from './lib/Asking.svelte';
-  import { keepWhile } from './lib/keepWhile.svelte';
-  import { deepMatches } from './lib/deepSearch.svelte';
+  import type { Crate } from './lib/core/api';
+  import ListHead from './lib/lists/ListHead.svelte';
+  import { CRATE_ORDERS, howMany, matchesSearch, pageView, searchNone, usePageAction } from './lib/lists/pageView.svelte';
+  import { listShows } from './lib/core/search';
+  import { crates, EDIT_CRATE, loadCrates, startCrate } from './lib/crates/crates.svelte';
+  import CrateCard from './lib/crates/CrateCard.svelte';
+  import CrateMenu from './lib/crates/CrateMenu.svelte';
+  import { shownPlaylists } from './lib/playing/output.svelte';
+  import { CRATE, panel, viewPlaylist } from './lib/core/panel.svelte';
+  import { switchOn } from './lib/lists/listFilter.svelte';
+  import Notice from './lib/ui/Notice.svelte';
+  import PageLoading from './lib/ui/PageLoading.svelte';
+  import Asking from './lib/ui/Asking.svelte';
+  import { keepWhile } from './lib/core/keepWhile.svelte';
+  import { deepMatches } from './lib/search/deepSearch.svelte';
 
   // Asked for when the page shows, and again when the playlists change (sorting a track shrinks Unlisted).
   // And when a library is switched on or off: a crate fills from every library switched on.
@@ -42,21 +43,21 @@
     newWeek: (c) => c.stats?.new_week,
   };
   // The pill's search (the owner, 2026-10-25): a crate whose name holds every word, or one the server finds by its tracks.
-  // Words that make a crate lead with its card, as on every page (App, lib/SearchCrateCard).
+  // Words that make a crate lead with its card, as on every page (App, lib/search/SearchCrateCard).
   const deepOf = deepMatches('crate', 'crate:');
   const sorted = $derived.by(() => {
     // The filter's Hide built-in crates (0.9.3): only one's own.
     const noBuiltIn = switchOn('crates', 'no-built-in');
     const list = (crates.list ?? []).filter((c) => (matchesSearch(c.name) || !!deepOf(c.id)) && !(noBuiltIn && c.permanent));
-    const of = stat[prefs.crateOrder];
-    if (prefs.crateOrder === 'name') list.sort(byName);
+    const of = stat[cratePrefs.crateOrder];
+    if (cratePrefs.crateOrder === 'name') list.sort(byName);
     else if (of) list.sort((a, b) => (of(a) ?? -1) - (of(b) ?? -1) || byName(a, b));
-    return prefs.crateDown ? list.reverse() : list;
+    return cratePrefs.crateDown ? list.reverse() : list;
   });
   // A crate's menu (its card's long-press or right-click, decision 0058).
   let menuFor = $state<string | null>(null);
   const shows = $derived(listShows(sorted.length, pageView.query, deepOf.answeredFor(), deepOf.failedFor()));
-  // None by name and the server's finds not in (lib/loader, the one rule): the list as it was, then the loader.
+  // None by name and the server's finds not in (lib/core/loader, the one rule): the list as it was, then the loader.
   const kept = keepWhile(() => ({ shows, list: sorted }), () => shows === 'asking', () => pageView.query.trim());
   const listed = $derived(kept.loader ? { shows: 'asking' as const, list: [] } : kept.value);
   // Its words leave none: the pill says so, from its magnifier (pageView searchNone).
@@ -69,16 +70,16 @@
   {:else if !crates.list}
     <PageLoading />
   {:else if listed.shows === 'asking'}
-    <!-- None by name yet, the server's finds by their tracks not in: nothing said before the answer (lib/search listShows). -->
+    <!-- None by name yet, the server's finds by their tracks not in: nothing said before the answer (lib/core/search listShows). -->
     <Asking now={kept.loader} room="page" />
   {:else if listed.shows === 'failed'}
-    <!-- None by name, the server's search failed: said so, never "No crates match." (lib/search listShows). -->
+    <!-- None by name, the server's search failed: said so, never "No crates match." (lib/core/search listShows). -->
     <Notice text={deepOf.error() ?? "The crates couldn't be searched."} onretry={deepOf.again} away="Searching their tracks needs Cratarr." />
   {:else if listed.shows === 'empty'}
     <!-- None left (the search or the filter): no header over an empty list, as the Library (the owner, 2026-10-25). -->
     {#if !pageView.none}<p class="empty">No crates match.</p>{/if}
   {:else}
-    <ListHead fields={CRATE_ORDERS} bind:value={prefs.crateOrder} bind:down={prefs.crateDown} count={howMany(listed.list.length, 'crate')} />
+    <ListHead fields={CRATE_ORDERS} bind:value={cratePrefs.crateOrder} bind:down={cratePrefs.crateDown} count={howMany(listed.list.length, 'crate')} />
     <ul class="grid">
       {#each listed.list as c (c.id)}
         <li data-subject={CRATE + c.id}>

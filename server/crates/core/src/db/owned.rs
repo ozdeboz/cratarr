@@ -139,14 +139,6 @@ pub fn acting_for(table: &str) -> Option<Acting> {
 pub(crate) struct Planting;
 
 #[cfg(any(test, feature = "test-utils"))]
-impl Planting {
-    pub(crate) fn now() -> Self {
-        PLANTING.with(|p| p.set(p.get() + 1));
-        Planting
-    }
-}
-
-#[cfg(any(test, feature = "test-utils"))]
 impl Drop for Planting {
     fn drop(&mut self) {
         PLANTING.with(|p| p.set(p.get().saturating_sub(1)));
@@ -238,6 +230,20 @@ fn claims() -> cratarr_domain::owners::Claims<'static> {
 #[cfg(test)]
 std::thread_local! {
     static CLAIMS_FOR_TESTS: std::cell::Cell<Option<cratarr_domain::owners::Claims<'static>>> = const { std::cell::Cell::new(None) };
+}
+
+/// Test support, for the tests here and the crates' above (SPLIT-PLAN 5.4).
+#[cfg(any(test, feature = "test-utils"))]
+pub mod testing {
+    use super::*;
+
+    impl Planting {
+        pub fn now() -> Self {
+            PLANTING.with(|p| p.set(p.get() + 1));
+            Planting
+        }
+
+    }
 }
 
 #[cfg(test)]

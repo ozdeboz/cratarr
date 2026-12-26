@@ -34,13 +34,13 @@ globalThis.fetch = (async (input: string, init?: RequestInit) => {
   return new Response('{}', { headers: { 'content-type': 'application/json' } });
 }) as typeof fetch;
 
-const { accountLearnt, perAccount } = await import('../../src/lib/account.ts');
+const { accountLearnt, perAccount } = await import('../../src/lib/core/account.ts');
 accountLearnt('ann');
 const LIST = perAccount('cratarr-offline-index-2');
 localStorage.setItem(LIST, '{"cratarr/tr-1": {"source": "cratar');
 // Another account's list here, which holds the third.
 localStorage.setItem(LIST.replace('@ann', '@bob'), JSON.stringify({ 'cratarr/tr-3': { source: 'cratarr', id: 'tr-3' } }));
-const { forgetOffline, keepOffline, offline, startOfflineAgain } = await import('../../src/lib/offline.svelte.ts');
+const { forgetOffline, keepOffline, offline, startOfflineAgain } = await import('../../src/lib/core/offline.svelte.ts');
 
 test('a kept list that cannot be read says so', () => {
   assert.equal(offline.unreadable, true);
@@ -48,7 +48,7 @@ test('a kept list that cannot be read says so', () => {
 });
 
 test("Download… is not offered while it cannot be read: its entry says why, before anything that would count tracks coming", () => {
-  const entry = readFileSync(new URL('../../src/lib/DownloadEntry.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const entry = readFileSync(new URL('../../src/lib/records/DownloadEntry.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   const first = entry.indexOf('{#if pwa && offline.unreadable}');
   assert.ok(first > 0 && first < entry.indexOf('{:else if coming}'), 'the first thing the installed page is offered');
   assert.match(entry.slice(first), /^\{#if pwa && offline\.unreadable\}\s*(?:<!--[\s\S]*?-->\s*)?<MenuEntry icon="arrowDownToLine" label="Kept list can't be read" disabled /);

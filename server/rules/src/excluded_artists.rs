@@ -87,82 +87,13 @@ pub fn resolved<'a>(keys: &[String], artists: &'a [(String, String)]) -> HashMap
     out
 }
 
-/// Words that join two artists in one credit ("A feat. B", "A x B", "A vs. B", "A with B"), in 0.17's rule.
-const JOINING: [&str; 6] = ["feat", "ft", "featuring", "x", "vs", "with"];
-
-/// **0.17's rule, read once by 0.18's step** (NAMES.13, UPG.2: what an entry hid by the files' credit text, kept as it ran): the
-/// artists one credit names, each by their key and as written, the whole credit and each artist in it, split where a credit list
-/// joins them (at "&", ",", ";", " / ", brackets and the joining words). The whole credit is named as its first artist where they
-/// are one ("Air feat. Beck" is Air's). No pick, filter or Out reads it since 0.18 (F54.4 (3)).
-pub fn credit_names(credit: &str) -> Vec<(String, String)> {
-    let credit = credit.trim();
-    let mut parts: Vec<(String, String)> = Vec::new();
-    let marked: String = credit
-        .replace(" / ", "\u{1}")
-        .chars()
-        .map(|c| if matches!(c, '&' | ',' | ';' | '(' | ')' | '[' | ']') { '\u{1}' } else { c })
-        .collect();
-    for chunk in marked.split('\u{1}') {
-        let mut part: Vec<&str> = Vec::new();
-        for w in chunk.split_whitespace().chain(std::iter::once("ft")) {
-            let joining = JOINING.contains(&w.to_lowercase().trim_end_matches('.'));
-            if !joining {
-                part.push(w);
-            } else if !part.is_empty() {
-                let name = part.join(" ");
-                parts.push((key(&name), name));
-                part.clear();
-            }
-        }
-    }
-    let whole = key(credit);
-    let named = parts.iter().find(|(k, _)| *k == whole).map_or_else(|| credit.to_string(), |(_, n)| n.clone());
-    let mut out: Vec<(String, String)> = Vec::new();
-    for (k, n) in std::iter::once((whole, named)).chain(parts) {
-        if !k.is_empty() && !out.iter().any(|(x, _)| *x == k) {
-            out.push((k, n));
-        }
-    }
-    out
-}
-
-/// The keys one credit names in 0.17's rule (`credit_names`): what 0.18's step reads an entry's 0.17 hiding by.
-pub fn credit_keys(credit: &str) -> Vec<String> {
-    credit_names(credit).into_iter().map(|(k, _)| k).collect()
-}
-
-/// Whether a file of these credits (its artist, album artist and artists list as its tags write them) was hidden by an entry of
-/// `key` in 0.17 (0.17's rule, `credit_keys`): what 0.18's step reads (NAMES.13, UPG.2, F54.7).
-pub fn hid_in_017<S: AsRef<str>>(credits: &[S], key: &str) -> bool {
-    credits.iter().any(|c| credit_keys(c.as_ref()).iter().any(|k| k == key))
-}
-
-/// Whether one of an artist's names (its shown name, the files' spellings beside its id) is the name an entry of `key` names: whom
-/// 0.18's step resolves an entry to (T-NAMES-7).
-pub fn named_by<S: AsRef<str>>(names: &[S], key: &str) -> bool {
-    !key.is_empty() && names.iter().any(|n| self::key(n.as_ref()) == key)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// 0.17's rule, as 0.18's step reads it (the pins of 0.10, kept as it ran).
     #[test]
-    fn a_featured_artist_and_a_collaborator_were_credited_in_0_17() {
-        assert_eq!(credit_keys("Beyoncé feat. Jay-Z"), ["beyonce", "jayz"]);
-        assert_eq!(credit_keys("Daft Punk (ft. Pharrell Williams)"), ["daftpunk", "pharrellwilliams"]);
-        assert_eq!(credit_keys("Bonobo & Totally Enormous Extinct Dinosaurs"), ["bonoboandtotallyenormousextinctdinosaurs", "bonobo", "totallyenormousextinctdinosaurs"]);
-        assert_eq!(credit_keys("Skrillex x Four Tet, Flowdan"), ["skrillexxfourtetflowdan", "skrillex", "fourtet", "flowdan"]);
-        assert!(credit_keys("The Avalanches").contains(&key("avalanches")), "loosely: a leading the counts for nothing");
-        assert!(!credit_keys("Becky Hill").contains(&key("Beck")), "a whole name, not a part of one");
-        assert!(!credit_keys("AC/DC").contains(&key("DC")), "a slash inside a name is the name");
-        let names = |c: &str| credit_names(c).into_iter().map(|(_, n)| n).collect::<Vec<_>>();
-        assert_eq!(names("Air feat. Beck"), ["Air", "Beck"], "the whole credit is its first artist's");
-        assert_eq!(names("Beck & Air"), ["Beck & Air", "Beck", "Air"]);
-        assert_eq!(names("Daft Punk (FT. Pharrell Williams)"), ["Daft Punk", "Pharrell Williams"], "a joining word in any case");
-        assert_eq!(names("AC/DC"), ["AC/DC"]);
-        assert_eq!((key("!!!"), key("  ")), ("!!!".to_string(), String::new()), "a name of no letters is its own");
+    fn a_name_of_no_letters_is_its_own() {
+        assert_eq!((key("!!!"), key("  ")), ("!!!".to_string(), String::new()));
     }
 
     /// An entry by name resolves to every artist whose one name has its key (T-NAMES-8); a key none has stays by name; Out matches

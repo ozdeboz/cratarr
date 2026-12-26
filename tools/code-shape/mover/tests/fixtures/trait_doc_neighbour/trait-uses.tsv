@@ -1,0 +1,2 @@
+file	line	col	end_line	end_col	unit	how	why
+crates/listening/src/lib.rs	4	6	4	12	crates/store/src/journal.rs#journal/impl#[Journal]weight().	use	the caller is the trait's crate

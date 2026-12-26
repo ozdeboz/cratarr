@@ -1,0 +1,6 @@
+# settings' door: the files owners above it may import (APP-5; scripts/gate/fronts.mjs wrote it from the imports of the day).
+SyncPart.svelte
+VisualsAutoGroup.svelte
+calls.ts
+editor.svelte.ts
+resetItems.svelte.ts

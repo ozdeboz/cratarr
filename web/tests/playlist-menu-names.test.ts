@@ -4,8 +4,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { apiSource } from './api-source.ts';
 
-const menu = readFileSync(new URL('../src/lib/PlaylistMenu.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const menu = readFileSync(new URL('../src/lib/playlists/PlaylistMenu.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 test("Rename opens with the playlist's name, not its id", () => {
   const opens = menu.match(/label="Rename"\s+onclick=\{\(\) => \{\s*nameField = ([^;\n]+);/);
@@ -26,8 +27,8 @@ test("copy says the copy's own name (PK3)", () => {
   assert.ok(menu.includes('names.push(name);'), 'the name the server gave each copy');
   assert.ok(!menu.includes('names.push(p.name);'), 'never the name of the playlist copied');
   assert.ok(!menu.includes('${made[0]}'), 'never the id the server answers');
-  const api = readFileSync(new URL('../src/lib/api.ts', import.meta.url), 'utf8');
-  assert.ok(api.includes('post<CopyPlaylistAnswer>(`/api/playlists/${encodeURIComponent(id)}/copy`'), "the copy's answer");
+  const api = apiSource();
+  assert.ok(api.includes("post<CopyPlaylistAnswer>(route('/api/playlists/{id}/copy', id)"), "the copy's answer");
   const answer = readFileSync(new URL('../src/lib/generated/CopyPlaylistAnswer.ts', import.meta.url), 'utf8');
   assert.ok(answer.includes('export type CopyPlaylistAnswer = { playlist: string, name: string, undo: string | null, };'), "the copy's answer names it");
 });

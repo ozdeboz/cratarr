@@ -6,9 +6,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
 
-const { openArtistPage } = await import('../../src/lib/albums.svelte.ts');
-const { panel, artistSubject } = await import('../../src/lib/panel.svelte.ts');
-const { emit } = await import('../../src/lib/events.svelte.ts');
+const { openArtistPage } = await import('../../src/lib/library/albums.svelte.ts');
+const { panel, artistSubject } = await import('../../src/lib/core/panel.svelte.ts');
+const { emit } = await import('../../src/lib/core/events.svelte.ts');
 
 const task = (id: number, finished: number | null = null, result: unknown = null, error: string | null = null) => ({
   id,

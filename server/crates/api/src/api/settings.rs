@@ -10,13 +10,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use cratarr_app::{app::App, app::StatusView};
 use cratarr_base::{app::settings::SettingsView, app::settings::SourceView};
-use cratarr_store::app::error::ToggleError;
+use cratarr_core::app::error::ToggleError;
 use cratarr_base::app::commands::Answer;
 use cratarr_crates::app::crates::out::Outed;
 use crate::ctx::Ctx;
-use cratarr_store::serve::listener::Listener;
+use cratarr_index::serve::listener::Listener;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
 use cratarr_store::settings::SourceConfig;
 use super::common::{ApiError, ArtistNamed, SwitchedOn, form_decode, idempotency_key, may_keep, own_group, refused, with_log, words_refused};
+use cratarr_playing::app::playing_data::PlayingData;
+use cratarr_index::index_data::IndexData;
 
 pub(crate) fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -138,9 +141,9 @@ async fn diagnostics_rows(Query(q): Query<cratarr_core::diagnostics::Query>) -> 
 
 /// One file for a bug report (decision 0045 item 5): the log with client addresses masked, the players, and the settings
 /// without secrets; a webhook's address keeps only its scheme and host (its path is its secret).
-async fn diagnostics_download(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>) -> Result<Response, ApiError> {
+async fn diagnostics_download(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>) -> Result<Response, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     let log = with_log(|d| d.download()).await?;
     let settings = app.settings.view(acting).await.map_err(ToggleError::from)?;
     let mut play_on = app.play_on.settings_view();
@@ -229,10 +232,10 @@ async fn health(ctx: Ctx) -> Result<Json<cratarr_served::serve::Health>, ApiErro
     // SCENARIOS-ST1.3: health reads no store: the instance id was read at the start, whether it is short of space as the last read
     // of the disks kept it (2026-11-26). Its count of playlists went (no client read it; HA's contract reads
     // `status` only).
-    let instance = ctx.served.as_ref().map(|s| s.sessions.instance_id().to_string());
-    let short = ctx.served.as_ref().is_some_and(|s| s.short_of_space());
+    let instance = ctx.served.as_ref().map(|s| s.accounts.sessions.instance_id().to_string());
+    let short = ctx.served.as_ref().is_some_and(|s| s.userdata.short_kept());
     // Whether the crate facts are built yet (SCENARIOS-S3.1): a fresh server answers "being prepared" until they are.
-    let facts = ctx.served.as_ref().is_some_and(|s| s.facts_built());
+    let facts = ctx.served.as_ref().is_some_and(|s| s.catalogue().facts_ready());
     Ok(Json(cratarr_served::serve::Health { status: "ok", instance, web: cratarr_core::web::page_build(), short_of_space: short, facts }))
 }
 
@@ -254,11 +257,11 @@ async fn health_proof(
     // Not read as it came (no request_ids around it): as forwarded.
     let forwarded = came.is_none_or(|axum::Extension(c)| c.0);
     let named = peer.is_some_and(cratarr_core::serve::proxy::named);
-    if !cratarr_served::serve::access::proof_answered(peer, forwarded, named) {
+    if !cratarr_accounts::serve::access::proof_answered(peer, forwarded, named) {
         return refused(StatusCode::NOT_FOUND, "Not found.");
     }
     let Some(serve) = ctx.served.clone() else { return refused(StatusCode::NOT_FOUND, "No server here.") };
-    match cratarr_core::run::spawn_blocking(move || cratarr_served::serve::access::home_proof(&serve, &q.challenge)).await {
+    match cratarr_core::run::spawn_blocking(move || cratarr_accounts::serve::access::home_proof(&serve.accounts, &q.challenge)).await {
         Ok(Some(proof)) => Json(json!({ "proof": proof })).into_response(),
         _ => refused(StatusCode::BAD_REQUEST, "Give a fresh challenge: 32 to 128 hex digits."),
     }
@@ -268,10 +271,10 @@ async fn health_proof(
 /// session, which asks it over https), never a key or no one.
 async fn home_key(ctx: Ctx) -> Response {
     let Some(serve) = ctx.served.clone() else { return refused(StatusCode::NOT_FOUND, "No server here.") };
-    if !matches!(ctx.who, Some(ref w) if w.scope == cratarr_core::serve::who::Scope::Full) {
+    if !matches!(ctx.who, Some(ref w) if w.scope == cratarr_domain::serve::who::Scope::Full) {
         return refused(StatusCode::FORBIDDEN, "This takes a sign-in.");
     }
-    match cratarr_core::run::spawn_blocking(move || cratarr_served::serve::access::home_key(&serve)).await {
+    match cratarr_core::run::spawn_blocking(move || cratarr_accounts::serve::access::home_key(&serve.accounts)).await {
         Ok(Ok(key)) => Json(json!({ "key": key })).into_response(),
         _ => refused(StatusCode::SERVICE_UNAVAILABLE, "The key cannot be read now."),
     }
@@ -280,9 +283,9 @@ async fn home_key(ctx: Ctx) -> Response {
 /// The visuals shared by everything that shows one player's music (decision 0046, amended): a sync group's, by its
 /// leader, or a player's on its own, by its name (its own page and any page driving it, as the owner's phone drives
 /// the salon tablet). 404 until one of them has started them.
-async fn group_visuals(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(group): Path<String>) -> Response {
+async fn group_visuals(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(group): Path<String>) -> Response {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     if !own_group(&app, &group, acting) {
         return refused(StatusCode::NOT_FOUND, "That group has no visuals yet.");
     }
@@ -308,9 +311,9 @@ struct VisualsSaved {
     version: u64,
 }
 
-async fn put_group_visuals(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(group): Path<String>, Json(b): Json<GroupVisualsBody>) -> Response {
+async fn put_group_visuals(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(group): Path<String>, Json(b): Json<GroupVisualsBody>) -> Response {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     use cratarr_playing::app::visuals::Refused;
     if !own_group(&app, &group, acting) {
         return refused(StatusCode::NOT_FOUND, format!("No player or group is called {group}."));
@@ -341,7 +344,7 @@ async fn visual_snapshots(ctx: Ctx) -> Response {
         Err(r) => return r,
     };
     // The owner's snapshots are every account's library (the owner, 2026-10-22); each account's own beside them.
-    match served.userdata.blocking({ let me = me.to_owned(); let owner = served.users.owner(); move |ud| ud.snapshots(&me, owner.as_deref()) }).await {
+    match served.userdata.blocking({ let me = me.to_owned(); let owner = served.accounts.users.owner(); move |ud| ud.snapshots(&me, owner.as_deref()) }).await {
         Ok(all) => Json(all).into_response(),
         Err(e) => failed(e),
     }
@@ -399,7 +402,7 @@ async fn add_visual_snapshot(ctx: Ctx, Json(b): Json<NewSnapshot>) -> Response {
         Ok(p) => p,
         Err(r) => return r,
     };
-    match served.userdata.blocking({ let me = me.to_owned(); let name = name.to_owned(); let settings = b.settings.to_owned(); let picture = picture.map(str::to_owned); move |ud| ud.add_snapshot(&me, &name, &settings, picture.as_deref()) }).await {
+    match served.userdata.blocking({ let me = me.to_owned(); let name = name.to_owned(); let settings = b.settings.to_owned(); let picture = picture.map(str::to_owned); move |ud| ud.file().write_blocking(|ud_tx| ud.add_snapshot(ud_tx, &me, &name, &settings, picture.as_deref())) }).await {
         Ok(snapshot) => Json(snapshot).into_response(),
         Err(e) => failed(e),
     }
@@ -433,7 +436,7 @@ async fn rename_visual_snapshot(ctx: Ctx, Path(id): Path<String>, Json(b): Json<
     if b.settings.as_ref().is_some_and(|s| s.to_string().len() > cratarr_playing::app::visuals::MOST_BYTES) {
         return refused(StatusCode::PAYLOAD_TOO_LARGE, "That snapshot is too large to keep.");
     }
-    match served.userdata.blocking({ let me = me.to_owned(); let id = id.to_owned(); let name = name.clone(); let picture = picture.map(|p| p.to_owned()); let settings = b.settings.clone(); move |ud| ud.change_snapshot(&me, &id, name.as_deref(), picture.as_deref(), settings.as_ref()) }).await {
+    match served.userdata.blocking({ let me = me.to_owned(); let id = id.to_owned(); let name = name.clone(); let picture = picture.map(|p| p.to_owned()); let settings = b.settings.clone(); move |ud| ud.file().write_blocking(|ud_tx| ud.change_snapshot(ud_tx, &me, &id, name.as_deref(), picture.as_deref(), settings.as_ref())) }).await {
         Ok(Some(snapshot)) => Json(snapshot).into_response(),
         Ok(None) => refused(StatusCode::NOT_FOUND, "There is no such snapshot."),
         Err(e) => failed(e),
@@ -479,8 +482,8 @@ async fn add_visual_rating(ctx: Ctx, Json(b): Json<NewRating>) -> Response {
         return refused(StatusCode::PAYLOAD_TOO_LARGE, "That rating is too large to keep.");
     }
     let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
-    let rating = cratarr_store::userdata::Rating { at, a: b.a, b: b.b, choice: b.choice, track: b.track, context: b.context };
-    match served.userdata.blocking({ let me = me.to_owned(); let rating = rating.to_owned(); move |ud| ud.add_rating(&me, &rating) }).await {
+    let rating = cratarr_playing::app::playing_data::visuals::Rating { at, a: b.a, b: b.b, choice: b.choice, track: b.track, context: b.context };
+    match served.userdata.blocking({ let me = me.to_owned(); let rating = rating.to_owned(); move |ud| ud.file().write_blocking(|ud_tx| ud.add_rating(ud_tx, &me, &rating)) }).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => failed(e),
     }
@@ -505,7 +508,7 @@ async fn delete_visual_snapshot(ctx: Ctx, Path(id): Path<String>) -> Response {
         Ok(k) => k,
         Err(r) => return r,
     };
-    match served.userdata.blocking({ let me = me.to_owned(); let id = id.to_owned(); move |ud| ud.delete_snapshot(&me, &id) }).await {
+    match served.userdata.blocking({ let me = me.to_owned(); let id = id.to_owned(); move |ud| ud.file().write_blocking(|ud_tx| ud.delete_snapshot(ud_tx, &me, &id)) }).await {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => refused(StatusCode::NOT_FOUND, "There is no such snapshot."),
         Err(e) => failed(e),
@@ -545,12 +548,12 @@ impl ExportRequest {
         r
     }
 
-    pub(crate) fn options(&self) -> Result<cratarr_base::export::Options, ApiError> {
+    pub(crate) fn options(&self) -> Result<cratarr_playlists::export::Options, ApiError> {
         if self.playlists.is_empty() {
             return Err(ToggleError::Refused("Choose at least one playlist.".into()).into());
         }
-        let arrange = if self.tracks && self.flat { cratarr_base::export::Arrange::Flat } else { cratarr_base::export::Arrange::Library };
-        Ok(cratarr_base::export::Options { tracks: self.tracks, arrange, combine: combined(self.combine.as_deref())?, ..Default::default() })
+        let arrange = if self.tracks && self.flat { cratarr_playlists::export::Arrange::Flat } else { cratarr_playlists::export::Arrange::Library };
+        Ok(cratarr_playlists::export::Options { tracks: self.tracks, arrange, combine: combined(self.combine.as_deref())?, ..Default::default() })
     }
 }
 
@@ -638,8 +641,8 @@ enum ExportLayout {
 }
 
 impl Export {
-    fn options(&self) -> Result<cratarr_base::export::Options, ApiError> {
-        use cratarr_base::{export::Arrange, export::Format, export::Options, export::OPUS_RATES};
+    fn options(&self) -> Result<cratarr_playlists::export::Options, ApiError> {
+        use cratarr_playlists::{export::Arrange, export::Format, export::Options, export::OPUS_RATES};
         let format = match self.format {
             ExportFormat::Original => Format::Original,
             ExportFormat::FlacCd => Format::FlacCd,
@@ -672,21 +675,28 @@ impl Export {
         })
     }
 
-    async fn plan(&self, app: &App, who: &Listener, acting: &cratarr_core::serve::who::Acting) -> Result<cratarr_base::export::Plan, ApiError> {
+    async fn plan(&self, app: &App, who: &Listener, acting: &cratarr_domain::serve::who::Acting) -> Result<cratarr_playlists::export::Plan, ApiError> {
         Ok(match &self.what {
             ExportWhat::Playlists { names } => app.playlists.export_plan(names, who, acting).await?,
             ExportWhat::Tracks { name, tracks } => {
                 let name = if name.trim().is_empty() { "Tracks" } else { name.trim() };
-                app.playlists.export_tracks(name, tracks.iter().map(|t| (t.source.clone(), t.id.clone())).collect(), who).await?
+                app.playlists.export_tracks(name, tracks.iter().map(|t| (t.source.clone(), t.id.clone())).collect(), who.library.clone(), places_for(who)).await?
             }
             ExportWhat::Crate { id, source, without } => {
                 let name = app.crates.crate_def(&cratarr_domain::ids::CrateId::from_raw(id.as_str()), acting).await?.name;
-                let source = source.as_deref().unwrap_or(cratarr_base::source::cratarr::KIND.id);
+                let source = source.as_deref().unwrap_or(cratarr_core::source::cratarr::KIND.id);
                 let (_, tracks) = cratarr_app::app::kept::crate_tracks(app, id, source, without, acting).await.map_err(ToggleError::Refused)?;
-                app.playlists.export_tracks(&name, tracks.into_iter().map(|t| (t.source, t.id)).collect(), who).await?
+                app.playlists.export_tracks(&name, tracks.into_iter().map(|t| (t.source, t.id)).collect(), who.library.clone(), places_for(who)).await?
             }
         })
     }
+}
+
+/// Where an export finds each track for `who`, as Served answers it (`Listener::place`): handed to the playlists' export through
+/// base (OWN-1 S5).
+fn places_for(who: &Listener) -> cratarr_base::app::playlists_base::PlaceOf {
+    let who = who.clone();
+    Arc::new(move |cat: &cratarr_store::catalogue::Catalogue, source: &str, item: &str| cratarr_discography::serve::listener::place(&who, cat, source, item))
 }
 
 /// The preview's body: an export of decision 0058, or the Export tab's playlists (decision 0007).
@@ -698,8 +708,8 @@ enum PreviewOf {
 }
 
 /// The exports prepared for a download, by token.
-static EXPORTS: std::sync::LazyLock<std::sync::Mutex<cratarr_base::export::Tokens<Export>>> =
-    std::sync::LazyLock::new(|| std::sync::Mutex::new(cratarr_base::export::Tokens::new()));
+static EXPORTS: std::sync::LazyLock<std::sync::Mutex<cratarr_playlists::export::Tokens<Export>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(cratarr_playlists::export::Tokens::new()));
 
 fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
@@ -723,10 +733,10 @@ async fn export_prepare(ctx: Ctx, Json(e): Json<Export>) -> Result<Json<PrepareE
     let app = ctx.app.clone();
     let o = e.options()?;
     let plan = e.plan(&app, &ctx.listener(), &ctx.acting).await?;
-    let name = cratarr_core::run::spawn_blocking(move || cratarr_base::export::download(&plan, &o, |t| cratarr_base::export::kind_of(&t.path)).name().to_string())
+    let name = cratarr_core::run::spawn_blocking(move || cratarr_playlists::export::download(&plan, &o, |t| cratarr_playlists::export::kind_of(&t.path)).name().to_string())
         .await
         .map_err(|e| ToggleError::Upstream(anyhow::anyhow!("{e}")))?;
-    let token = cratarr_base::export::new_token();
+    let token = cratarr_playlists::export::new_token();
     let answer = PrepareExportAnswer { token: token.clone(), name };
     EXPORTS.lock().unwrap_or_else(|p| p.into_inner()).put(token, unix_now(), e);
     Ok(Json(answer))
@@ -746,7 +756,7 @@ async fn export_token(ctx: Ctx, Path(token): Path<String>) -> Result<Response, A
 
 /// An export's size before starting: its tracks, the missing ones left out, and with tracks its bytes (about, for a
 /// format that converts: `estimate`).
-async fn export_preview(ctx: Ctx, Json(body): Json<PreviewOf>) -> Result<Json<cratarr_base::export::Preview>, ApiError> {
+async fn export_preview(ctx: Ctx, Json(body): Json<PreviewOf>) -> Result<Json<cratarr_playlists::export::Preview>, ApiError> {
     may_keep(&ctx, &ctx.acting)?;
     let (app, who) = (ctx.app.clone(), ctx.listener());
     let (plan, o) = match body {
@@ -759,7 +769,7 @@ async fn export_preview(ctx: Ctx, Json(body): Json<PreviewOf>) -> Result<Json<cr
             (app.playlists.export_plan(&r.playlists, &who, &ctx.acting).await?, o)
         }
     };
-    Ok(Json(cratarr_base::export::preview(&plan, &o)))
+    Ok(Json(cratarr_playlists::export::preview(&plan, &o)))
 }
 
 /// The Export tab's download (decision 0007), its playlists and options in the address.
@@ -777,11 +787,11 @@ async fn export_download(ctx: Ctx, axum::extract::RawQuery(q): axum::extract::Ra
 /// itself, under its own name and type: a playlist file or the report from memory, a track as it is or converted first
 /// (made in the work folder, then sent with its length and removed). A lone track that cannot be converted is refused:
 /// its name already says the format asked for, and a file alone has no report to say why it went as it was.
-async fn export_response(app: &App, plan: cratarr_base::export::Plan, o: cratarr_base::export::Options) -> Result<Response, ApiError> {
-    use cratarr_base::export::Download;
+async fn export_response(app: &App, plan: cratarr_playlists::export::Plan, o: cratarr_playlists::export::Options) -> Result<Response, ApiError> {
+    use cratarr_playlists::export::Download;
     let joined = |e: tokio::task::JoinError| ToggleError::Upstream(anyhow::anyhow!("{e}"));
     let (plan, o, download) = cratarr_core::run::spawn_blocking(move || {
-        let d = cratarr_base::export::download(&plan, &o, |t| cratarr_base::export::kind_of(&t.path));
+        let d = cratarr_playlists::export::download(&plan, &o, |t| cratarr_playlists::export::kind_of(&t.path));
         (plan, o, d)
     })
     .await
@@ -789,13 +799,13 @@ async fn export_response(app: &App, plan: cratarr_base::export::Plan, o: cratarr
     let work = app.playlists.export_work();
     Ok(match download {
         Download::Zip { name } => {
-            let (len, rx) = cratarr_base::export::stream(plan, o, work, unix_now());
+            let (len, rx) = cratarr_playlists::export::stream(plan, o, work, unix_now());
             (download_headers(&name, len), axum::body::Body::from_stream(tokio_stream::wrappers::ReceiverStream::new(rx))).into_response()
         }
         Download::Text { name, body } => (download_headers(&name, Some(body.len() as u64)), body).into_response(),
         Download::Track { at, how, name } => {
             let (t, rt) = (plan.tracks[at].clone(), tokio::runtime::Handle::current());
-            match cratarr_core::run::spawn_blocking(move || cratarr_base::export::send_track(&t, how, &work, &rt)).await.map_err(joined)? {
+            match cratarr_core::run::spawn_blocking(move || cratarr_playlists::export::send_track(&t, how, &work, &rt)).await.map_err(joined)? {
                 Ok((len, rx)) => {
                     (download_headers(&name, Some(len)), axum::body::Body::from_stream(tokio_stream::wrappers::ReceiverStream::new(rx))).into_response()
                 }
@@ -809,8 +819,8 @@ async fn export_response(app: &App, plan: cratarr_base::export::Plan, o: cratarr
 }
 
 /// Why a lone track was not sent: it could not be converted to the format asked for, or (as it is) not read.
-fn not_sent(how: cratarr_base::export::Treatment) -> &'static str {
-    use cratarr_base::export::Treatment;
+fn not_sent(how: cratarr_playlists::export::Treatment) -> &'static str {
+    use cratarr_playlists::export::Treatment;
     match how {
         Treatment::AsIs => "That track's file could not be read.",
         Treatment::CdFlac => "That track could not be converted to CD quality.",
@@ -826,7 +836,7 @@ fn download_headers(name: &str, len: Option<u64>) -> HeaderMap {
     if let Ok(v) = HeaderValue::from_str(&attachment(name)) {
         headers.insert(header::CONTENT_DISPOSITION, v);
     }
-    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(cratarr_base::export::content_type(name)));
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(cratarr_playlists::export::content_type(name)));
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     if let Some(len) = len {
         headers.insert(header::CONTENT_LENGTH, HeaderValue::from(len));
@@ -851,9 +861,9 @@ struct FitsAsked {
 
 /// How well these tracks fit the account's taste (decision 0094: Best match on every list the page orders itself):
 /// `{id: fit}` for those whose fit is known, the higher the better.
-async fn taste_fits(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Json(b): Json<FitsAsked>) -> Result<Json<std::collections::HashMap<String, f64>>, ApiError> {
+async fn taste_fits(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Json(b): Json<FitsAsked>) -> Result<Json<std::collections::HashMap<String, f64>>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     Ok(Json(app.crates.fits_of(&b.ids, acting).await?))
 }
 
@@ -875,7 +885,7 @@ async fn excluded_labels(ctx: Ctx) -> Result<Json<Vec<cratarr_app::app::core::la
 async fn exclude_label(ctx: Ctx, headers: HeaderMap, Path(label): Path<String>) -> Result<Json<Answer<cratarr_app::app::core::labels::LabelOuted>>, ApiError> {
     let serve = ctx.serve()?;
     let out = cratarr_app::app::core::labels::LabelOut { serve: serve.clone(), label, out: true };
-    Ok(Json(ctx.app.commands.run(&cratarr_base::app::requests_base::viewer(&serve, &ctx.acting), idempotency_key(&headers), &out).await?))
+    Ok(Json(ctx.app.commands.run(&cratarr_base::app::requests_base::viewer(&serve.accounts, &ctx.acting), idempotency_key(&headers), &out).await?))
 }
 
 /// A label taken back off the account's everywhere list (LBL.8 (b)), a command on the one path with its own Undo. `{ result: {label},
@@ -883,13 +893,13 @@ async fn exclude_label(ctx: Ctx, headers: HeaderMap, Path(label): Path<String>) 
 async fn include_label(ctx: Ctx, headers: HeaderMap, Path(label): Path<String>) -> Result<Json<Answer<cratarr_app::app::core::labels::LabelOuted>>, ApiError> {
     let serve = ctx.serve()?;
     let out = cratarr_app::app::core::labels::LabelOut { serve: serve.clone(), label, out: false };
-    Ok(Json(ctx.app.commands.run(&cratarr_base::app::requests_base::viewer(&serve, &ctx.acting), idempotency_key(&headers), &out).await?))
+    Ok(Json(ctx.app.commands.run(&cratarr_base::app::requests_base::viewer(&serve.accounts, &ctx.acting), idempotency_key(&headers), &out).await?))
 }
 
 /// The artists the account excluded everywhere (decision 0083), the newest first: `[{key, name, at}]`.
-async fn excluded_artists(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>) -> Result<Json<Vec<cratarr_store::userdata::ExcludedArtist>>, ApiError> {
+async fn excluded_artists(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>) -> Result<Json<Vec<cratarr_store::userdata::ExcludedArtist>>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     Ok(Json(app.crates.excluded_artist_list(acting).await?))
 }
 
@@ -900,16 +910,16 @@ async fn excluded_artists(State(app): State<Arc<App>>, who: Option<axum::Extensi
 async fn exclude_artist(ctx: Ctx, headers: HeaderMap, Path(key): Path<String>, Json(b): Json<ArtistNamed>) -> Result<Json<Answer<Outed>>, ApiError> {
     let name = b.name.filter(|n| !n.trim().is_empty()).unwrap_or_default();
     let serve = ctx.serve()?;
-    let out = cratarr_crates::app::crates::out::Out::on(serve.clone(), &key, &name);
-    Ok(Json(ctx.app.commands.run(&cratarr_base::app::requests_base::viewer(&serve, &ctx.acting), idempotency_key(&headers), &out).await?))
+    let out = cratarr_crates::app::crates::out::Out::on(serve.catalogue.clone(), serve.userdata.clone(), &key, &name);
+    Ok(Json(ctx.app.commands.run(&cratarr_base::app::requests_base::viewer(&serve.accounts, &ctx.acting), idempotency_key(&headers), &out).await?))
 }
 
 /// An artist taken back off the account's everywhere list, a command on the one path (GF): picked again. `{ result: {key},
 /// undo, rev }`, no `undo` when they were not on it.
 async fn include_artist(ctx: Ctx, headers: HeaderMap, Path(key): Path<String>) -> Result<Json<Answer<Outed>>, ApiError> {
     let serve = ctx.serve()?;
-    let out = cratarr_crates::app::crates::out::Out::off(serve.clone(), &key);
-    Ok(Json(ctx.app.commands.run(&cratarr_base::app::requests_base::viewer(&serve, &ctx.acting), idempotency_key(&headers), &out).await?))
+    let out = cratarr_crates::app::crates::out::Out::off(serve.catalogue.clone(), serve.userdata.clone(), &key);
+    Ok(Json(ctx.app.commands.run(&cratarr_base::app::requests_base::viewer(&serve.accounts, &ctx.acting), idempotency_key(&headers), &out).await?))
 }
 
 #[derive(Deserialize)]
@@ -947,9 +957,9 @@ async fn group_frames(ctx: Ctx, Path(leader): Path<String>, Query(q): Query<List
 }
 
 /// Every domain's findings (decision 0063): the Health page's, and Home's System status's most critical and most recent.
-async fn health_report(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>) -> Json<cratarr_health::app::health::Report> {
+async fn health_report(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>) -> Json<cratarr_health::app::health::Report> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     Json(app.health_report(acting).await)
 }
 
@@ -963,9 +973,9 @@ struct IssueQuery {
     q: Option<String>,
 }
 
-async fn health_issue(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(key): Path<String>, Query(q): Query<IssueQuery>) -> Response {
+async fn health_issue(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(key): Path<String>, Query(q): Query<IssueQuery>) -> Response {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     let limit = q.limit.unwrap_or(100).clamp(1, 500);
     match app.health_issue(&key, q.offset, limit, q.q.as_deref(), acting).await {
         Some(page) => Json(page).into_response(),
@@ -1004,17 +1014,17 @@ pub struct AboutAnswer {
 }
 
 /// The version and when this run started, for everyone (About).
-async fn about(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>) -> Result<Json<AboutAnswer>, ApiError> {
+async fn about(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>) -> Result<Json<AboutAnswer>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     let v = app.settings.view(acting).await.map_err(ToggleError::from)?;
     // Its licence and where its source is (the AGPL offers the source to whoever uses it over the network, 0029).
     Ok(Json(AboutAnswer { version: v.version, started: v.started, licence: env!("CARGO_PKG_LICENSE"), source: env!("CARGO_PKG_REPOSITORY") }))
 }
 
-async fn get_settings(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>) -> Result<Json<SettingsView>, ApiError> {
+async fn get_settings(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>) -> Result<Json<SettingsView>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     Ok(Json(app.settings.view(acting).await.map_err(ToggleError::from)?))
 }
 
@@ -1035,9 +1045,9 @@ struct SaveBody {
     naming: Option<String>,
 }
 
-async fn save_settings(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Json(b): Json<SaveBody>) -> Result<Json<SettingsView>, ApiError> {
+async fn save_settings(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Json(b): Json<SaveBody>) -> Result<Json<SettingsView>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     Ok(Json(app.settings.save(b.sources, b.tag_rules, b.lidarr, b.trash_days, b.naming, acting).await?))
 }
 
@@ -1063,7 +1073,7 @@ fn preferrer(ctx: &Ctx) -> Result<(Arc<cratarr_served::serve::Serve>, AccountId)
     let serve = ctx.serve()?;
     let account = match ctx.account() {
         Some(a) => a,
-        None if !serve.sign_in_required() => AccountId::from_raw("") /* I2: '' = the first administrator */,
+        None if !serve.accounts.sign_in_required() => AccountId::from_raw("") /* I2: '' = the first administrator */,
         None => return Err(ToggleError::Refused("Sign in first: preferences are an account's own.".into()).into()),
     };
     Ok((serve, account))
@@ -1071,13 +1081,13 @@ fn preferrer(ctx: &Ctx) -> Result<(Arc<cratarr_served::serve::Serve>, AccountId)
 
 /// The person's preferences on their account (decision 0101 point 14): `{values: {<key>: {value, changed}}}`, the keys
 /// it holds.
-async fn my_preferences(ctx: Ctx) -> Result<Json<cratarr_store::userdata::preferences::PreferencesView>, ApiError> {
+async fn my_preferences(ctx: Ctx) -> Result<Json<cratarr_index::index_data::preferences::PreferencesView>, ApiError> {
     let (serve, account) = preferrer(&ctx)?;
     let values = cratarr_core::run::spawn_blocking(move || serve.userdata.preferences(&account))
         .await
         .map_err(|e| ToggleError::from(anyhow::anyhow!("{e}")))?
         .map_err(ToggleError::from)?;
-    Ok(Json(cratarr_store::userdata::preferences::PreferencesView { values }))
+    Ok(Json(cratarr_index::index_data::preferences::PreferencesView { values }))
 }
 
 /// A preference as a device changed it: its whole value and when (epoch ms, the device's clock).
@@ -1089,13 +1099,13 @@ struct PreferenceBody {
 
 /// A preference changed on a device: kept when that change is later than the kept one (the latest wins, the whole
 /// value). Answers what is kept afterwards, `{value, changed}`; an unknown key or a value of the wrong shape: 400.
-async fn set_my_preference(ctx: Ctx, Path(key): Path<String>, Json(b): Json<PreferenceBody>) -> Result<Json<cratarr_store::userdata::preferences::Preference>, ApiError> {
-    if let Some(why) = cratarr_store::userdata::preferences::refusal(&key, &b.value) {
+async fn set_my_preference(ctx: Ctx, Path(key): Path<String>, Json(b): Json<PreferenceBody>) -> Result<Json<cratarr_index::index_data::preferences::Preference>, ApiError> {
+    if let Some(why) = cratarr_index::index_data::preferences::refusal(&key, &b.value) {
         return Err(ToggleError::BadSettings(why).into());
     }
     let (serve, account) = preferrer(&ctx)?;
     // The libraries switched off, each checked (CU17, LI9): an unknown one the PUT adds refuses it whole.
-    if key == cratarr_store::userdata::preferences::HIDDEN_LIBRARIES {
+    if key == cratarr_index::index_data::preferences::HIDDEN_LIBRARIES {
         let sent: Vec<String> = b.value.as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect();
         let library = ctx.app.library.clone();
         let kept = cratarr_core::run::spawn_blocking(move || library.set_hidden_libraries(account.as_str(), &sent, b.changed))
@@ -1103,7 +1113,7 @@ async fn set_my_preference(ctx: Ctx, Path(key): Path<String>, Json(b): Json<Pref
             .map_err(|e| ToggleError::from(anyhow::anyhow!("{e}")))??;
         return Ok(Json(kept));
     }
-    let kept = cratarr_core::run::spawn_blocking(move || serve.userdata.set_preference(&account, &key, &b.value, b.changed))
+    let kept = cratarr_core::run::spawn_blocking(move || serve.userdata.file().write_blocking(|ud_tx| serve.userdata.set_preference(ud_tx, &account, &key, &b.value, b.changed)))
         .await
         .map_err(|e| ToggleError::from(anyhow::anyhow!("{e}")))?
         .map_err(ToggleError::from)?;
@@ -1112,7 +1122,7 @@ async fn set_my_preference(ctx: Ctx, Path(key): Path<String>, Json(b): Json<Pref
 
 /// The running release's What's New page, bundled (RELEASING.md step 1): its minor's. A test holds it to the running version's minor,
 /// so a release of a new minor bundles its own page.
-const WHATS_NEW: &str = include_str!("../../../../../docs/whats-new-0.19.md");
+const WHATS_NEW: &str = include_str!("../../../../../docs/whats-new-0.20.md");
 
 /// What's New (UC02, UC-Q2 (a), UC-Q3 (a)): the running release's notes, unread until this account has marked this version seen.
 async fn whats_new(ctx: Ctx) -> Result<Json<cratarr_domain::whats_new::WhatsNew>, ApiError> {
@@ -1121,7 +1131,7 @@ async fn whats_new(ctx: Ctx) -> Result<Json<cratarr_domain::whats_new::WhatsNew>
         .await
         .map_err(|e| ToggleError::from(anyhow::anyhow!("{e}")))?
         .map_err(ToggleError::from)?;
-    let seen = kept.get(cratarr_store::userdata::preferences::WHATS_NEW_SEEN).and_then(|p| p.value.as_str().map(str::to_string));
+    let seen = kept.get(cratarr_index::index_data::preferences::WHATS_NEW_SEEN).and_then(|p| p.value.as_str().map(str::to_string));
     Ok(Json(cratarr_domain::whats_new::answer(env!("CARGO_PKG_VERSION"), WHATS_NEW, seen.as_deref())))
 }
 
@@ -1148,7 +1158,7 @@ async fn whats_new_seen(ctx: Ctx, Json(b): Json<WhatsNewSeen>) -> Result<Json<Wh
     let (serve, account) = preferrer(&ctx)?;
     let value = json!(version);
     // Changed now: set_preference takes a change dated ahead of its clock as now.
-    cratarr_core::run::spawn_blocking(move || serve.userdata.set_preference(&account, cratarr_store::userdata::preferences::WHATS_NEW_SEEN, &value, i64::MAX))
+    cratarr_core::run::spawn_blocking(move || serve.userdata.file().write_blocking(|ud_tx| serve.userdata.set_preference(ud_tx, &account, cratarr_index::index_data::preferences::WHATS_NEW_SEEN, &value, i64::MAX)))
         .await
         .map_err(|e| ToggleError::from(anyhow::anyhow!("{e}")))?
         .map_err(ToggleError::from)?;
@@ -1186,8 +1196,8 @@ async fn get_lastfm_key(ctx: Ctx) -> Result<Json<LastfmServerKeyAnswer>, ApiErro
     let serve = ctx.serve()?;
     let ud = serve.userdata.clone();
     let (saved, used) = cratarr_core::run::spawn_blocking(move || -> anyhow::Result<(bool, bool)> {
-        let saved = ud.import_choice(cratarr_records::app::discover::SERVER_LASTFM)?.is_some_and(|k| !k.trim().is_empty());
-        Ok((saved, cratarr_records::app::discover::server_lastfm_key(&ud)?.is_some()))
+        let saved = ud.import_choice(cratarr_outside::app::discover::SERVER_LASTFM)?.is_some_and(|k| !k.trim().is_empty());
+        Ok((saved, cratarr_outside::app::discover::server_lastfm_key(&ud)?.is_some()))
     })
     .await
     .map_err(|e| ToggleError::Refused(format!("{e:#}")))?
@@ -1198,14 +1208,14 @@ async fn get_lastfm_key(ctx: Ctx) -> Result<Json<LastfmServerKeyAnswer>, ApiErro
 /// The server's own Last.fm key saved; an empty one takes it away.
 async fn put_lastfm_key(ctx: Ctx, Json(b): Json<LastfmKey>) -> Result<Json<LastfmServerKeyAnswer>, ApiError> {
     let key = b.key.map(|k| k.trim().to_string());
-    if key.as_deref().is_some_and(|k| !k.is_empty() && !cratarr_records::app::discover::lastfm_key_ok(k)) {
+    if key.as_deref().is_some_and(|k| !k.is_empty() && !cratarr_discover::app::discover::lastfm_key_ok(k)) {
         return Err(ToggleError::Refused("A Last.fm API key is 32 letters and digits.".into()).into());
     }
     let serve = ctx.serve()?;
     let ud = serve.userdata.clone();
     cratarr_core::run::spawn_blocking(move || -> anyhow::Result<()> {
         if let Some(key) = key {
-            ud.set_import_choice(cratarr_records::app::discover::SERVER_LASTFM, &key)?;
+            ud.file().write_blocking(|ud_tx| ud.set_import_choice(ud_tx, cratarr_outside::app::discover::SERVER_LASTFM, &key))?;
         }
         if let Some(on) = b.enabled {
             cratarr_store::app::switches::set_on(cratarr_store::app::switches::LASTFM, on)?;
@@ -1270,8 +1280,8 @@ async fn put_discogs_keys(ctx: Ctx, Json(b): Json<DiscogsKeys>) -> Result<Json<D
     let enabled = b.enabled;
     cratarr_core::run::spawn_blocking(move || -> anyhow::Result<()> {
         if let Some((key, secret)) = keys {
-            ud.set_import_choice(cratarr_records::app::discogs::KEY, &key)?;
-            ud.set_import_choice(cratarr_records::app::discogs::SECRET, &secret)?;
+            ud.file().write_blocking(|ud_tx| ud.set_import_choice(ud_tx, cratarr_records::app::discogs::KEY, &key))?;
+            ud.file().write_blocking(|ud_tx| ud.set_import_choice(ud_tx, cratarr_records::app::discogs::SECRET, &secret))?;
         }
         if let Some(on) = enabled {
             cratarr_store::app::switches::set_on(cratarr_store::app::switches::DISCOGS, on)?;
@@ -1287,11 +1297,11 @@ async fn put_discogs_keys(ctx: Ctx, Json(b): Json<DiscogsKeys>) -> Result<Json<D
 // ---- Server settings that were the environment's only (0.9.8)
 
 /// The proxies believed, the analysis pass, Beat this! and sync play's host, with what the environment set.
-async fn get_runtime(ctx: Ctx) -> Result<Json<cratarr_app::app::runtime::View>, ApiError> {
+async fn get_runtime(ctx: Ctx) -> Result<Json<cratarr_base::app::runtime::View>, ApiError> {
     let serve = ctx.serve()?;
     let ud = serve.userdata.clone();
     Ok(Json(
-        cratarr_core::run::spawn_blocking(move || cratarr_app::app::runtime::view(&ud))
+        cratarr_core::run::spawn_blocking(move || cratarr_base::app::runtime::view(&ud))
             .await
             .map_err(|e| ToggleError::Refused(format!("{e:#}")))?
             .map_err(|e| ToggleError::Refused(format!("{e:#}")))?,
@@ -1299,18 +1309,18 @@ async fn get_runtime(ctx: Ctx) -> Result<Json<cratarr_app::app::runtime::View>, 
 }
 
 /// Saved and in force at once (sync play's host for the players asking from now on).
-async fn put_runtime(ctx: Ctx, Json(c): Json<cratarr_app::app::runtime::Change>) -> Result<Json<cratarr_app::app::runtime::View>, ApiError> {
+async fn put_runtime(ctx: Ctx, Json(c): Json<cratarr_base::app::runtime::Change>) -> Result<Json<cratarr_base::app::runtime::View>, ApiError> {
     let app = ctx.app.clone();
     let serve = ctx.serve()?;
     let ud = serve.userdata.clone();
     let host_changed = c.snapcast_host.is_some();
-    let r = cratarr_core::run::spawn_blocking(move || cratarr_app::app::runtime::save(&ud, &c))
+    let r = cratarr_core::run::spawn_blocking(move || cratarr_base::app::runtime::save(&ud, &c))
         .await
         .map_err(|e| ToggleError::Refused(format!("{e:#}")))?
         .map_err(ToggleError::Refused)?;
     if host_changed {
         app.play_on.set_sync_host(r.snapcast_host.clone());
-        app.play_on.set_lan_base(cratarr_app::app::runtime::lan_base(&r));
+        app.play_on.set_lan_base(cratarr_base::app::runtime::lan_base(&r));
     }
     get_runtime(ctx).await
 }
@@ -1321,7 +1331,7 @@ async fn put_runtime(ctx: Ctx, Json(c): Json<cratarr_app::app::runtime::Change>)
 /// bytes (none where it cannot be read), and whether the server is short of space.
 async fn get_floor(ctx: Ctx) -> Result<Json<serde_json::Value>, ApiError> {
     let serve = ctx.serve()?;
-    let space = cratarr_core::run::spawn_blocking(move || cratarr_requests::app::room::space_on(&serve, &cratarr_requests::app::room::TheDisks)).await.map_err(|e| ToggleError::Refused(format!("{e}")))?;
+    let space = cratarr_core::run::spawn_blocking(move || cratarr_requests::app::room::Floor { data_dir: serve.data_dir.as_deref(), disks: &cratarr_requests::app::room::TheDisks }.space(&serve.library, &serve.catalogue, &serve.userdata)).await.map_err(|e| ToggleError::Refused(format!("{e}")))?;
     let mut said = json!({ "gb": space.floor as f64 / cratarr_requests::app::room::GB as f64, "free": space.free, "short": space.short, "default": space.default });
     if space.default {
         said["why"] = json!(cratarr_requests::app::room::DEFAULT_WHY);
@@ -1415,7 +1425,7 @@ async fn put_slskd(ctx: Ctx, Json(b): Json<SlskdChoices>) -> Result<Json<SlskdSe
         use cratarr_requests::{app::track_fetch::SLSKD_FOLDER, app::track_fetch::SLSKD_KEY, app::track_fetch::SLSKD_URL};
         for (k, v) in [(SLSKD_URL, b.url), (SLSKD_KEY, b.key), (SLSKD_FOLDER, b.folder)] {
             if let Some(v) = v {
-                ud.set_import_choice(k, v.trim())?;
+                ud.file().write_blocking(|ud_tx| ud.set_import_choice(ud_tx, k, v.trim()))?;
             }
         }
         if let Some(on) = b.enabled {
@@ -1467,7 +1477,7 @@ async fn put_acoustid(ctx: Ctx, Json(b): Json<AcoustidKey>) -> Result<Json<Acous
     }
     let serve = ctx.serve()?;
     let ud = serve.userdata.clone();
-    cratarr_core::run::spawn_blocking(move || ud.set_import_choice(cratarr_records::app::references_door::ACOUSTID_KEY, &key))
+    cratarr_core::run::spawn_blocking(move || ud.file().write_blocking(|ud_tx| ud.set_import_choice(ud_tx, cratarr_records::app::references_door::ACOUSTID_KEY, &key)))
         .await
         .map_err(|e| ToggleError::Refused(format!("{e:#}")))?
         .map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
@@ -1481,8 +1491,8 @@ async fn musicbrainz_status(State(app): State<Arc<App>>) -> Result<Json<cratarr_
 
 /// [`musicbrainz_status`] of `app`'s server: the route's answer, and its switch's.
 async fn musicbrainz_status_of(app: &App) -> Result<Json<cratarr_outside::app::musicbrainz::Status>, ApiError> {
-    let served = app.served.as_deref().map(|s| s as &dyn cratarr_store::serve::view::ServeView);
-    Ok(Json(cratarr_outside::app::musicbrainz::status(served, cratarr_runner::runner().schedule_now(cratarr_records::app::originals::KIND), &app.outside()).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?))
+    let counts = app.served.as_ref().map(|s| std::sync::Arc::new(cratarr_discography::facts::AskedOfReleases { library: s.library.clone(), userdata: s.userdata.clone() }) as std::sync::Arc<dyn cratarr_outside::app::musicbrainz::ReleasesAsked>);
+    Ok(Json(cratarr_outside::app::musicbrainz::status(counts, cratarr_runner::runner().schedule_now(cratarr_records::app::originals::KIND), &app.outside()).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?))
 }
 
 /// Every outside connection Settings › Connections names, as it stands since the server started (0.9.6): when it last answered, its
@@ -1494,15 +1504,15 @@ async fn connections_state(State(app): State<Arc<App>>) -> Result<Json<serde_jso
 
 /// [`connections_state`], its turns' holds `outside`'s.
 async fn connections_state_of(outside: Arc<cratarr_outside::app::outside::Outside>) -> Result<Json<serde_json::Value>, ApiError> {
-    let now = cratarr_store::app::moment::now_secs();
-    let states = cratarr_core::run::spawn_blocking(move || cratarr_health::app::health::connection_states(&outside, now)).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
+    let now = cratarr_core::app::moment::now_secs();
+    let states = cratarr_core::run::spawn_blocking(move || cratarr_health::app::health::connection_states(&outside, &cratarr_requests::app::requests::fetchers_down(now), now)).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
     let all: Vec<serde_json::Value> = states
         .into_iter()
         .map(|(name, state)| {
-            let s = cratarr_store::app::reach::state(name);
+            let s = cratarr_core::app::reach::state(name);
             json!({
                 "name": name,
-                "label": cratarr_store::app::reach::label(name),
+                "label": cratarr_core::app::reach::label(name),
                 "last_ok": Some(s.last_ok).filter(|t| *t > 0),
                 "last_error": s.last_error.map(|(at, message)| json!({ "at": at, "message": message })),
                 "state": state,
@@ -1554,7 +1564,7 @@ fn sources_of(outside: &cratarr_outside::app::outside::Outside) -> Json<SourcesA
         .filter(|p| !p.source.is_account())
         .map(|p| SourceSetting {
             name: p.source.name().to_string(),
-            label: cratarr_store::app::reach::label(p.source.name()).to_string(),
+            label: cratarr_core::app::reach::label(p.source.name()).to_string(),
             on: p.switch.map(cratarr_store::app::switches::is_on),
             apart_ms: Some(outside.turn(p.source).apart_now().as_millis() as u64),
             at_once: Some(outside.turn(p.source).policy().at_once),
@@ -1625,7 +1635,7 @@ struct BandcampSetting {
 
 /// Bandcamp's switch (O4: off, Cratarr asks it nothing), and until when it is left alone after its bot check (epoch s), where it is.
 async fn bandcamp_status(State(app): State<Arc<App>>) -> Json<BandcampSetting> {
-    Json(BandcampSetting { enabled: cratarr_store::app::switches::is_on(cratarr_store::app::switches::BANDCAMP), held_until: cratarr_outside::bandcamp::held_until(&app.outside(), cratarr_store::app::moment::now_secs()) })
+    Json(BandcampSetting { enabled: cratarr_store::app::switches::is_on(cratarr_store::app::switches::BANDCAMP), held_until: cratarr_outside::bandcamp::held_until(&app.outside(), cratarr_core::app::moment::now_secs()) })
 }
 
 /// What `GET /api/settings/background` answers (SCENARIOS-S3 T1: a named answer, from which its TypeScript is generated).
@@ -1657,19 +1667,19 @@ async fn bandcamp_switch(State(app): State<Arc<App>>, Json(b): Json<Switched>) -
 }
 
 /// Writing types, years and Classical into the files: whether it is on, how many records' files differ, its last run.
-async fn file_facts(State(app): State<Arc<App>>) -> Result<Json<cratarr_incoming::app::file_facts::View>, ApiError> {
+async fn file_facts(State(app): State<Arc<App>>) -> Result<Json<cratarr_record_writes::app::file_facts::View>, ApiError> {
     file_facts_of(&app).await
 }
 
 /// [`file_facts`] of `app`'s server: the route's answer, and its switch's.
-async fn file_facts_of(app: &App) -> Result<Json<cratarr_incoming::app::file_facts::View>, ApiError> {
-    Ok(Json(cratarr_incoming::app::file_facts::view(app.served.clone()).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?))
+async fn file_facts_of(app: &App) -> Result<Json<cratarr_record_writes::app::file_facts::View>, ApiError> {
+    Ok(Json(cratarr_record_writes::app::file_facts::view(app.served.as_ref().map(|s| s.library.clone()), app.served.as_ref().map(|s| s.catalogue.clone()), app.served.as_ref().map(|s| s.userdata.clone()), app.differ.clone()).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?))
 }
 
 /// The Catalogue sheet: every kind of word, whether it is written to the files, its sources on or off, its aliases.
-async fn words_catalogue(ctx: Ctx) -> Result<Json<cratarr_base::app::words::catalogue::Catalogue>, ApiError> {
+async fn words_catalogue(ctx: Ctx) -> Result<Json<cratarr_records::app::words::catalogue::Catalogue>, ApiError> {
     let s = ctx.serve()?;
-    let out = cratarr_core::run::spawn_blocking(move || cratarr_base::app::words::catalogue::view(&s)).await.map_err(|e| words_refused(e.into()))?.map_err(words_refused)?;
+    let out = cratarr_core::run::spawn_blocking(move || cratarr_records::app::words::catalogue::view(&s.catalogue, &s.userdata)).await.map_err(|e| words_refused(e.into()))?.map_err(words_refused)?;
     Ok(Json(out))
 }
 
@@ -1680,11 +1690,11 @@ struct KindSet {
 }
 
 /// A kind's writing and sources set: the kind as it is now (type and year are one switch). The store is built again.
-async fn words_catalogue_set(ctx: Ctx, Path(kind): Path<String>, Json(b): Json<KindSet>) -> Result<Json<cratarr_base::app::words::catalogue::KindRow>, ApiError> {
+async fn words_catalogue_set(ctx: Ctx, Path(kind): Path<String>, Json(b): Json<KindSet>) -> Result<Json<cratarr_records::app::words::catalogue::KindRow>, ApiError> {
     let s = ctx.serve()?;
-    let out = cratarr_core::run::spawn_blocking(move || cratarr_base::app::words::catalogue::set_kind(&s, &kind, b.write, b.sources.as_ref())).await.map_err(|e| words_refused(e.into()))?.map_err(words_refused)?;
+    let out = cratarr_core::run::spawn_blocking(move || cratarr_records::app::words::catalogue::set_kind(&s.catalogue, &s.userdata, &kind, b.write, b.sources.as_ref())).await.map_err(|e| words_refused(e.into()))?.map_err(words_refused)?;
     ctx.app.collection.tell_changed();
-    cratarr_base::app::words::tell_changed();
+    cratarr_records::app::words::tell_changed();
     Ok(Json(out))
 }
 
@@ -1695,11 +1705,11 @@ struct AliasSet {
 }
 
 /// A word's spellings in its kind's alias list (none: its entry goes): the kind's list.
-async fn words_aliases_set(ctx: Ctx, Path(kind): Path<String>, Json(b): Json<AliasSet>) -> Result<Json<Vec<cratarr_base::app::words::catalogue::AliasRow>>, ApiError> {
+async fn words_aliases_set(ctx: Ctx, Path(kind): Path<String>, Json(b): Json<AliasSet>) -> Result<Json<Vec<cratarr_records::app::words::catalogue::AliasRow>>, ApiError> {
     let s = ctx.serve()?;
-    let out = cratarr_base::app::words::catalogue::set_alias(&ctx.app, &s, &kind, &b.word, &b.aliases, &ctx.acting).await.map_err(words_refused)?;
+    let out = cratarr_records::app::words::catalogue::set_alias(&ctx.app, &s.catalogue, &s.userdata, &kind, &b.word, &b.aliases, &ctx.acting).await.map_err(words_refused)?;
     ctx.app.collection.tell_changed();
-    cratarr_base::app::words::tell_changed();
+    cratarr_records::app::words::tell_changed();
     Ok(Json(out))
 }
 
@@ -1710,18 +1720,18 @@ struct MergeWords {
 }
 
 /// A word merged into another, or renamed everywhere (into a new spelling): the kind's alias list.
-async fn words_merge(ctx: Ctx, Path(kind): Path<String>, Json(b): Json<MergeWords>) -> Result<Json<Vec<cratarr_base::app::words::catalogue::AliasRow>>, ApiError> {
+async fn words_merge(ctx: Ctx, Path(kind): Path<String>, Json(b): Json<MergeWords>) -> Result<Json<Vec<cratarr_records::app::words::catalogue::AliasRow>>, ApiError> {
     let s = ctx.serve()?;
-    let out = cratarr_base::app::words::catalogue::merge(&ctx.app, &s, &kind, &b.from, &b.into, &ctx.acting).await.map_err(words_refused)?;
+    let out = cratarr_records::app::words::catalogue::merge(&ctx.app, &s.catalogue, &s.userdata, &kind, &b.from, &b.into, &ctx.acting).await.map_err(words_refused)?;
     ctx.app.collection.tell_changed();
-    cratarr_base::app::words::tell_changed();
+    cratarr_records::app::words::tell_changed();
     Ok(Json(out))
 }
 
 /// Switched on or off: it only decides what Health offers (decision 0092: nothing is written by itself).
-async fn file_facts_switch(State(app): State<Arc<App>>, Json(b): Json<SwitchedOn>) -> Result<Json<cratarr_incoming::app::file_facts::View>, ApiError> {
+async fn file_facts_switch(State(app): State<Arc<App>>, Json(b): Json<SwitchedOn>) -> Result<Json<cratarr_record_writes::app::file_facts::View>, ApiError> {
     let served = app.served.clone().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
-    cratarr_core::run::spawn_blocking(move || cratarr_base::app::file_facts_base::set_on(&served, b.on))
+    cratarr_core::run::spawn_blocking(move || cratarr_base::app::file_facts_base::set_on(&served.userdata, b.on))
         .await
         .map_err(|e| ToggleError::Refused(format!("{e:#}")))?
         .map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
@@ -1730,7 +1740,7 @@ async fn file_facts_switch(State(app): State<Arc<App>>, Json(b): Json<SwitchedOn
 
 /// Lidarr's quality and metadata profiles and root folders (its page's choices for Want), of the saved Lidarr.
 async fn lidarr_options(State(app): State<Arc<App>>) -> Result<Json<cratarr_fetchers::lidarr::Options>, ApiError> {
-    let l = cratarr_records::app::discover::lidarr(&app).ok_or_else(|| ToggleError::Refused("Lidarr is not connected, or is switched off.".into()))?;
+    let l = cratarr_discover::app::discover::lidarr(&*app).ok_or_else(|| ToggleError::Refused("Lidarr is not connected, or is switched off.".into()))?;
     Ok(Json(l.options().await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?))
 }
 
@@ -1785,12 +1795,13 @@ mod tests {
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn settings_connections_say_healths_state_for_every_service() {
         let _one = cratarr_store::app::switches::TEST_STATE.write().await;
-        cratarr_store::app::reach::failed("acoustid", "AcoustID did not answer in time".into());
-        cratarr_store::app::reach::failed("spotify", "Spotify could not be reached".into());
+        cratarr_core::app::reach::failed("acoustid", "AcoustID did not answer in time".into());
+        cratarr_core::app::reach::failed("spotify", "Spotify could not be reached".into());
         let Ok(axum::Json(said)) = super::connections_state_of(cratarr_outside::app::outside::Outside::for_tests()).await else { panic!("answered") };
-        let health = cratarr_health::app::health::check_connections(&cratarr_outside::app::outside::Outside::for_tests(), cratarr_store::app::moment::now_secs());
+        let now = cratarr_core::app::moment::now_secs();
+        let health = cratarr_health::app::health::check_connections(&cratarr_outside::app::outside::Outside::for_tests(), &cratarr_requests::app::requests::fetchers_down(now), now);
         for name in ["acoustid", "spotify"] {
-            cratarr_store::app::reach::answered_for_tests(name);
+            cratarr_core::app::reach::answered_for_tests(name);
         }
         let listed: Vec<(String, Option<String>)> = said["connections"]
             .as_array()
@@ -1812,7 +1823,7 @@ mod tests {
 
     #[test]
     fn an_export_names_what_its_format_and_its_layout() {
-        use cratarr_base::{export::Arrange, export::Format};
+        use cratarr_playlists::{export::Arrange, export::Format};
         let parse = |s: &str| match serde_json::from_str::<PreviewOf>(s).unwrap() {
             PreviewOf::Export(e) => e.options(),
             PreviewOf::Playlists(_) => panic!("read as the Export tab's"),
@@ -1847,7 +1858,7 @@ mod tests {
         assert_eq!(value(&h, CONTENT_TYPE).as_deref(), Some("application/zip"));
         assert_eq!(value(&h, CONTENT_LENGTH), None, "a converted file's size is known only once it is made");
         assert_eq!(value(&super::download_headers("Chill.m3u", Some(3)), CONTENT_TYPE).as_deref(), Some("audio/x-mpegurl"));
-        assert_eq!(super::not_sent(cratarr_base::export::Treatment::Mp3(cratarr_base::export::Mp3Kind::V0)), "That track could not be converted to MP3.");
+        assert_eq!(super::not_sent(cratarr_playlists::export::Treatment::Mp3(cratarr_media::stream_forms_base::Mp3Kind::V0)), "That track could not be converted to MP3.");
         let old = r#"{"what":{"kind":"playlists","names":["A"]},"package":"files"}"#;
         assert!(serde_json::from_str::<super::Export>(old).is_ok(), "an older page's packaging is let be: one file or a zip all the same");
     }

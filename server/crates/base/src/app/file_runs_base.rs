@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use cratarr_store::{journal::FileWrite, journal::RunFailed, journal::RunRecord};
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
 /// What a writer proposes: its kind and title, its records, each file's change.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -24,7 +26,7 @@ pub struct Proposal {
 /// change itself, under the same turn.
 pub struct Planned {
     pub proposal: Proposal,
-    pub write: Box<dyn FnOnce(&cratarr_gate::turn::Turn) -> anyhow::Result<()> + Send>,
+    pub write: Box<dyn FnOnce(&crate::turn::Turn) -> anyhow::Result<()> + Send>,
 }
 
 /// A field's values as compared: each item split where several are kept in one (ID3v2's NUL, a "; "), trimmed, a
@@ -209,9 +211,15 @@ fn by_track(rows: Vec<(FieldView, Option<String>)>) -> Vec<FieldView> {
     kept.into_iter().zip(told).map(|((row, library), told)| FieldView { library: library.filter(|_| told), ..row }).collect()
 }
 
-/// The review sheet of a proposal (or of a run, `written` per record), its files named under the roots of `served`'s catalogue.
-pub fn view(served: Option<&cratarr_served::serve::Serve>, kind: &str, title: &str, records: &[RunRecord], files: &[FileWrite], written: bool) -> PlanView {
-    let roots: Vec<PathBuf> = served.filter(|s| s.has_catalogue()).map_or_else(Vec::new, |s| s.catalogue().folders().iter().map(|(_, root)| root.to_path_buf()).collect());
+/// The review sheet of a proposal (or of a run, `written` per record), its files named under the roots of `catalogue`.
+pub fn view(catalogue: Option<&std::sync::Arc<cratarr_store::catalogue::Catalogue>>, kind: &str, title: &str, records: &[RunRecord], files: &[FileWrite], written: bool) -> PlanView {
+    view_of(catalogue.map(|catalogue| &**catalogue), kind, title, records, files, written)
+}
+
+/// `view`, its files named under the roots of `catalogue` (Cratarr's own library's, where it is open and has one): what a
+/// run asks its host for (OWN-1 S3).
+pub fn view_of(catalogue: Option<&cratarr_store::catalogue::Catalogue>, kind: &str, title: &str, records: &[RunRecord], files: &[FileWrite], written: bool) -> PlanView {
+    let roots: Vec<PathBuf> = catalogue.map_or_else(Vec::new, |c| c.folders().iter().map(|(_, root)| root.to_path_buf()).collect());
     view_in(kind, title, records, files, written, &roots)
 }
 

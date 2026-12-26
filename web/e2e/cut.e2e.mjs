@@ -7,7 +7,10 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { device, inModule, signIn, signOut } from './browser.mjs';
 
-const API = '/src/lib/api.ts';
+const API = '/src/lib/core/api.ts';
+const LISTS = '/src/lib/lists/calls.ts';
+const CRATES = '/src/lib/crates/calls.ts';
+const PLAYING = '/src/lib/playing/calls.ts';
 
 /** `ask` again until `ok` says so of its answer. */
 async function until(ask, ok, what, ms = 45_000) {
@@ -74,22 +77,25 @@ const downloads = (page, who) =>
 
 /** index.wasm compiled while there is a network, as a built page's service worker keeps the copy its first sync fetched: Vite's dev
  *  server has none to give with the browser offline. */
-const warm = (page) => inModule(page, '/src/lib/deviceIndex.svelte.ts', (m) => m.newEngine().then(() => true));
+const warm = (page) => inModule(page, '/src/lib/core/deviceIndex.svelte.ts', (m) => m.newEngine().then(() => true));
 
 /** What the page is answered with the network cut: a search, the Crates page, a crate, and Radio after a track. */
 const answers = (page) =>
-  inModule(page, API, async (m) => {
-    const found = await m.search('noon');
-    const crates = await m.getCrates();
-    const hearted = await m.crateRows('hearted', 0, 10);
-    const picked = await m.radioNext({ mode: 'similar', seed: ['tr-100'], exclude: ['tr-100'], last: 'tr-100', count: 5 });
+  (async () => {
+    // Each call from its owner's module (APP-5), every one the page's live copy.
+    const found = await inModule(page, LISTS, (m) => m.search('noon'));
+    const crates = await inModule(page, CRATES, (m) => m.getCrates());
+    const hearted = await inModule(page, API, (m) => m.crateRows('hearted', 0, 10));
+    const picked = await inModule(page, PLAYING, (m) =>
+      m.radioNext({ mode: 'similar', seed: ['tr-100'], exclude: ['tr-100'], last: 'tr-100', count: 5 }),
+    );
     return {
       found: Object.fromEntries(Object.entries(found.groups).map(([kind, g]) => [kind, g.items.map((i) => i.track ?? i.id)])),
       crates: crates.map((c) => [c.id, c.counts]),
       hearted: hearted.rows.map((r) => r.id),
       picked: picked.tracks.map((t) => t.id).sort(),
     };
-  });
+  })();
 const answered = (a) => !(a instanceof Error) && Array.isArray(a?.crates);
 
 /** Hers, as first answered. */
@@ -130,7 +136,7 @@ test('a second account on the same device: his own index and crates, none of her
   assert.deepEqual(his.found, hers.found, 'the same library');
   assert.deepEqual(his.hearted, ['tr-100'], 'his crate, by what he hearted');
   assert.deepEqual(his.picked, [], 'none of hers plays for him');
-  assert.deepEqual(await inModule(page, '/src/lib/offline.svelte.ts', (m) => Object.keys(m.offline.kept)), [], 'her downloads are not listed for him');
+  assert.deepEqual(await inModule(page, '/src/lib/core/offline.svelte.ts', (m) => Object.keys(m.offline.kept)), [], 'her downloads are not listed for him');
   await cut(page, false);
   assert.deepEqual(await kept(page, 'ann'), was, 'hers as she left it');
   await signOut(page);

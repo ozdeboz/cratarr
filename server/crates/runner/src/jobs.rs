@@ -151,12 +151,13 @@ impl Row {
     /// Its words, through the one table (`words`): what it does, what to, then how far or what it waits for. `when` says a time
     /// as the page does.
     pub fn words(&self, when: &dyn Fn(i64) -> String) -> String {
-        use crate::words::{number, say};
+        use crate::words::say;
+        use cratarr_domain::count::thousands;
         let mut parts = vec![self.what.clone()];
         parts.extend(self.detail.clone());
         let far = match (self.done, self.of) {
             (Some(done), Some(of)) => {
-                let (d, o) = (number(done), number(of));
+                let (d, o) = (thousands(done), thousands(of));
                 say(if self.unit.as_deref() == Some("files") { "files" } else { "count" }, &[("done", &d), ("of", &o)])
             }
             _ => None,
@@ -221,8 +222,8 @@ const CRATARR: &str = "Cratarr";
 /// Whether a job's error is a refusal, its words a 4xx's: an address Cratarr does not fetch from (`reach::address::Refused`, but
 /// for an address that did not answer), or a refusal of the app's (`ToggleError`, but an upstream failure). Anything else failed.
 fn refusal(e: &anyhow::Error) -> bool {
-    use cratarr_store::app::error::ToggleError;
-    use cratarr_store::app::reach::address::Refused;
+    use cratarr_core::app::error::ToggleError;
+    use cratarr_core::app::reach::address::Refused;
     e.chain().any(|c| {
         c.downcast_ref::<Refused>().is_some_and(|r| !matches!(r, Refused::Answered(_) | Refused::Slow | Refused::Unreached))
             || c.downcast_ref::<ToggleError>().is_some_and(|t| !matches!(t, ToggleError::Upstream(_)))
@@ -288,6 +289,8 @@ pub struct Runner {
     providers: Mutex<Vec<(&'static str, Provider)>>,
     /// Each schedule, with what holds it, whether its loop still lives (a test's runtime ended takes it) and what its loop last said.
     schedules: Mutex<Vec<Scheduled>>,
+    /// The time it was handed (PRF-2), else the server's (`now`).
+    clock: Option<cratarr_core::run::clock::Clock>,
 }
 
 /// A schedule as the runner holds it (LK.S1; SCENARIOS-RN2 RN2.3).
@@ -373,12 +376,6 @@ fn schedule_row(kind: &str, state: State, at: Option<i64>, last: Option<i64>, wa
         started: 0,
         finished: None,
     }
-}
-
-/// An instant of the runtime's clock as epoch seconds, rounded up: a schedule's next round as Activity shows it.
-fn epoch_at(at: tokio::time::Instant) -> i64 {
-    let left = at.saturating_duration_since(tokio::time::Instant::now());
-    now() + left.as_secs() as i64 + i64::from(left.subsec_nanos() > 0)
 }
 
 /// When a schedule's rounds come (SCENARIOS-RN2 RN2.1): its first this long after it begins, then one every `period`, and one at once
@@ -490,7 +487,7 @@ pub fn runner() -> &'static Runner {
 }
 
 fn now() -> i64 {
-    cratarr_store::app::moment::now_secs()
+    cratarr_core::app::moment::now_secs()
 }
 
 impl Default for Runner {
@@ -509,7 +506,24 @@ impl Runner {
             journal: Mutex::new(None),
             providers: Mutex::new(Vec::new()),
             schedules: Mutex::new(Vec::new()),
+            clock: None,
         }
+    }
+
+    /// A runner on `clock` (PRF-2): its schedules' rounds and its jobs' times are that clock's, so a test steps them.
+    pub fn with_clock(clock: cratarr_core::run::clock::Clock) -> Self {
+        Runner { clock: Some(clock), ..Self::new() }
+    }
+
+    /// Now, in epoch seconds, on its clock: the one it was handed, else the server's.
+    fn secs(&self) -> i64 {
+        self.clock.map_or_else(now, |c| c.now_secs())
+    }
+
+    /// An instant of the runtime's clock as epoch seconds on its clock, rounded up: a schedule's next round as Activity shows it.
+    fn epoch_at(&self, at: tokio::time::Instant) -> i64 {
+        let left = at.saturating_duration_since(tokio::time::Instant::now());
+        self.secs() + left.as_secs() as i64 + i64::from(left.subsec_nanos() > 0)
     }
 
     /// A schedule (LK.S1): every `period` (the first a period after now, for as long as the server runs), unless `paused` says
@@ -526,18 +540,6 @@ impl Runner {
         T: Send + 'static,
     {
         self.every_with(kind, When::every(period).paused(paused), due, move |item, _| work(item))
-    }
-
-    /// [`every`], its tick also come at once when `wake` is told (Soulseek's round: a Search now, an approval, taken in at once, LK.B4).
-    pub fn every_woken<D, DF, W, WF, T>(&'static self, kind: &str, period: Duration, paused: fn() -> bool, wake: &'static tokio::sync::Notify, due: D, work: W) -> Result<(), String>
-    where
-        D: Fn() -> DF + Send + Sync + 'static,
-        DF: std::future::Future<Output = Option<(String, T)>> + Send + 'static,
-        W: Fn(T) -> WF + Send + Sync + 'static,
-        WF: std::future::Future<Output = anyhow::Result<()>> + Send + 'static,
-        T: Send + 'static,
-    {
-        self.every_with(kind, When::every(period).paused(paused).woken(wake), due, move |item, _| work(item))
     }
 
     /// A schedule (SCENARIOS-RN2 RN2.1: every repeating lookup or background pass is one): its rounds come as `when` says; each asks
@@ -559,7 +561,7 @@ impl Runner {
         let alive = Arc::new(AtomicBool::new(true));
         let late = if when.spread { offset(kind, when.period) } else { Duration::ZERO };
         let mut next = tokio::time::Instant::now() + when.first + late;
-        let said = Arc::new(Mutex::new(Said { next: epoch_at(next), ..Said::default() }));
+        let said = Arc::new(Mutex::new(Said { next: self.epoch_at(next), ..Said::default() }));
         {
             let mut schedules = self.schedules.lock().unwrap_or_else(|e| e.into_inner());
             if schedules.iter().any(|s| s.shape.kind == kind && s.live()) {
@@ -587,7 +589,7 @@ impl Runner {
                     while next <= at {
                         next += when.period;
                     }
-                    said.lock().unwrap_or_else(|e| e.into_inner()).next = epoch_at(next);
+                    said.lock().unwrap_or_else(|e| e.into_inner()).next = self.epoch_at(next);
                 }
                 if held_now(paused, when.background) != Held::No || busy.load(Ordering::SeqCst) {
                     self.tell_schedule(&kind);
@@ -596,7 +598,7 @@ impl Runner {
                 let Some((key, item)) = due().await else {
                     // It looked, and found nothing due.
                     let mut s = said.lock().unwrap_or_else(|e| e.into_inner());
-                    (s.holds, s.last) = (Some(false), Some(now()));
+                    (s.holds, s.last) = (Some(false), Some(self.secs()));
                     drop(s);
                     self.tell_schedule(&kind);
                     continue;
@@ -615,7 +617,7 @@ impl Runner {
                     // the store, as each tick's); else nothing known until its next round asks.
                     let holds = if when.asks_again { Some(due().await.is_some()) } else { None };
                     let mut s = said.lock().unwrap_or_else(|e| e.into_inner());
-                    (s.holds, s.last) = (holds, Some(now()));
+                    (s.holds, s.last) = (holds, Some(self.secs()));
                     drop(s);
                     done.store(false, Ordering::SeqCst);
                     result
@@ -664,7 +666,7 @@ impl Runner {
             let was = said.told.replace(shows);
             match (shows, was) {
                 // It showed a row (its round's, or what waits): its leaving, once.
-                (Shows::Nothing, Some(was)) if was != Shows::Nothing => Some(Row { finished: Some(now()), ..schedule_row(kind, State::Done, None, None, None) }),
+                (Shows::Nothing, Some(was)) if was != Shows::Nothing => Some(Row { finished: Some(self.secs()), ..schedule_row(kind, State::Done, None, None, None) }),
                 _ => waiting_row(kind, shows),
             }
         };
@@ -704,12 +706,12 @@ impl Runner {
     /// Its jobs kept in the journal's file from now on, those kept before a restart read back first (at the start, before any job
     /// begins): what ran is cut off, each finished job kept for its hour, the rest pruned.
     pub fn attach(&self, journal: Arc<Journal>) -> anyhow::Result<()> {
-        self.attach_at(journal, now())
+        self.attach_at(journal, self.secs())
     }
 
     /// `attach` at `now` (epoch s).
     pub fn attach_at(&self, journal: Arc<Journal>, now: i64) -> anyhow::Result<()> {
-        journal.prune_jobs(now - KEPT_SECS)?;
+        journal.write_blocking(|tx| journal.prune_jobs(tx, now - KEPT_SECS))?;
         let rows = journal.jobs()?;
         let mut list = self.list();
         for mut row in rows {
@@ -724,7 +726,7 @@ impl Runner {
                     // Its pages say so: its line (LOG.3), who began it as the row keeps it.
                     ended_in_error(row.id as u64, &row.kind, row.account.as_ref().map_or(CRATARR, AccountId::as_str), CUT_OFF, false);
                 }
-                journal.end_job(&row)?;
+                journal.write_blocking(|tx| journal.end_job(tx, &row))?;
             }
             if list.iter().any(|k| k.task.id == row.id as u64) {
                 continue;
@@ -774,7 +776,7 @@ impl Runner {
 
     /// `account`'s tasks: running, or ended within the hour.
     pub fn of(&self, account: &str) -> Vec<Task> {
-        self.of_at(account, now())
+        self.of_at(account, self.secs())
     }
 
     /// `of` at `now` (epoch s).
@@ -819,7 +821,7 @@ impl Runner {
     /// Who begins a job now (LOG.3): `by` where given; else the request's asker (an account, "key <name>"); else its account; else
     /// Cratarr.
     fn begun_by(account: Option<&str>, by: Option<&str>) -> String {
-        let asker = cratarr_core::serve::who::asker().map(|a| a.who).filter(|w| w != cratarr_core::serve::who::NOT_SIGNED_IN);
+        let asker = cratarr_core::serve::who::asker().map(|a| a.who).filter(|w| w != cratarr_domain::serve::who::NOT_SIGNED_IN);
         by.map(str::to_string).or(asker).or_else(|| account.map(str::to_string)).unwrap_or_else(|| CRATARR.into())
     }
 
@@ -835,7 +837,7 @@ impl Runner {
             list.retain(|k| !(!k.own && k.task.kind == kind && k.task.account == account));
         }
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
-        let task = Task { id, kind: kind.into(), account: account.unwrap_or_default().into(), preview, started: now(), finished: None, step: None, error: None, result: None, followers: Vec::new() };
+        let task = Task { id, kind: kind.into(), account: account.unwrap_or_default().into(), preview, started: self.secs(), finished: None, step: None, error: None, result: None, followers: Vec::new() };
         let stop = Arc::new(AtomicBool::new(false));
         let kept = Kept {
             task: task.clone(),
@@ -853,7 +855,7 @@ impl Runner {
             round: by == Some(SCHEDULE),
         };
         if let Some(j) = self.journal()
-            && let Err(e) = j.begin_job(&kept.job_row())
+            && let Err(e) = j.write_blocking(|tx| j.begin_job(tx, &kept.job_row()))
         {
             tracing::warn!(target: "runner", kind, "a job's row not kept: {e:#}");
         }
@@ -926,7 +928,7 @@ impl Runner {
     pub fn prune(&self, now: i64) -> anyhow::Result<usize> {
         self.list().retain(|k| k.ended.is_none_or(|e| now - e < KEPT_SECS));
         match self.journal() {
-            Some(j) => j.prune_jobs(now - KEPT_SECS),
+            Some(j) => j.write_blocking(|tx| j.prune_jobs(tx, now - KEPT_SECS)),
             None => Ok(0),
         }
     }
@@ -937,7 +939,7 @@ impl Runner {
             let mut tick = tokio::time::interval(Duration::from_secs(3600));
             loop {
                 tick.tick().await;
-                if let Err(e) = self.prune(now()) {
+                if let Err(e) = self.prune(self.secs()) {
                     tracing::warn!(target: "runner", "finished jobs not pruned: {e:#}");
                 }
             }
@@ -957,7 +959,7 @@ impl Runner {
                 ended_in_error(k.task.id, &k.task.kind, &k.by, words, k.refused);
             }
             if let Some(j) = self.journal()
-                && let Err(e) = j.end_job(&k.job_row())
+                && let Err(e) = j.write_blocking(|tx| j.end_job(tx, &k.job_row()))
             {
                 tracing::warn!(target: "runner", kind = %k.task.kind, "a job's end not kept: {e:#}");
             }
@@ -1121,7 +1123,7 @@ impl Handle {
             self.id,
             |k| {
                 if k.task.finished.is_none() {
-                    k.task.finished = Some(now());
+                    k.task.finished = Some(self.runner.secs());
                     k.task.step = None;
                     k.task.result = result;
                     k.state = if error.is_some() { State::Failed } else if stopped && k.own { State::Cancelled } else { State::Done };
@@ -1179,9 +1181,24 @@ where
     Ok(task)
 }
 
+/// Test support, for the tests here and the crates' above (SPLIT-PLAN 5.4).
+#[cfg(any(test, feature = "test-utils"))]
+pub mod testing {
+    use super::*;
+
+    /// A runner of the test's own (a restart is a new one on the same journal), living as long as the tests.
+    pub fn fresh() -> &'static Runner {
+        Box::leak(Box::new(Runner::new()))
+    }
+
+    pub const T0: i64 = 1_800_000_000;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::testing::fresh;
+    use super::testing::T0;
 
     /// PC4 (AWS: jitter on every timer): a spread schedule's rounds sit a fixed offset of its kind's own on, under a tenth of its
     /// period and a minute; the same kind, the same offset; a schedule is not spread unless it says so.
@@ -1197,9 +1214,18 @@ mod tests {
         assert!(When::every(hour).spread().spread && !When::every(hour).spread);
     }
 
-    /// A runner of the test's own (a restart is a new one on the same journal), living as long as the tests.
-    fn fresh() -> &'static Runner {
-        Box::leak(Box::new(Runner::new()))
+    /// PRF-2: a runner handed a clock times its jobs by it: begun at the clock's moment, ended as many seconds on as the test
+    /// moved it.
+    #[tokio::test(start_paused = true)]
+    async fn a_runner_times_its_jobs_by_the_clock_it_is_given() {
+        const T0: i64 = 1_800_000_000;
+        let r: &'static Runner = Box::leak(Box::new(Runner::with_clock(cratarr_core::run::clock::Clock::at(T0))));
+        let job = r.begin("release", "root", false).unwrap();
+        let id = job.id();
+        tokio::time::advance(Duration::from_secs(7)).await;
+        job.finish(Ok(()));
+        let task = r.of_at("root", T0 + 7).into_iter().find(|t| t.id == id);
+        assert_eq!(task.map(|t| (t.started, t.finished)), Some((T0, Some(T0 + 7))), "kept its hour, timed by its clock");
     }
 
     /// LK.S1's shape (RV12 (d)): a schedule names its kind, period and pause in the runner's list, a second of one kind is refused;
@@ -1416,8 +1442,6 @@ mod tests {
 
     // ---- JR2–JR5
 
-    const T0: i64 = 1_800_000_000;
-
     fn folder(name: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("cratarr-runner-{name}-{}", std::process::id()));
         std::fs::remove_dir_all(&d).ok();
@@ -1494,7 +1518,7 @@ mod tests {
         let d = folder("jr4");
         let file = d.join("journal.sqlite");
         let journal = Arc::new(Journal::open(Some(&file)).unwrap());
-        journal.begin_job(&JobRow { id: 7, kind: "import:lastfm".into(), key: None, account: Some(AccountId::from_raw("alice")), preview: false, state: "done".into(), started: T0 - 300, finished: Some(T0), error: None, result: Some("{\"read\":400}".into()) }).unwrap();
+        journal.write_blocking(|tx| journal.begin_job(tx, &JobRow { id: 7, kind: "import:lastfm".into(), key: None, account: Some(AccountId::from_raw("alice")), preview: false, state: "done".into(), started: T0 - 300, finished: Some(T0), error: None, result: Some("{\"read\":400}".into()) })).unwrap();
         drop(journal);
         let r = fresh();
         r.attach_at(Arc::new(Journal::open(Some(&file)).unwrap()), T0 + 600).unwrap();
@@ -1515,25 +1539,25 @@ mod tests {
     fn finished_jobs_are_pruned_and_nothing_else() {
         let journal = Arc::new(Journal::open(None).unwrap());
         journal
-            .write(|tx| {
+            .write_blocking(|tx| {
                 for n in 0..10_000i64 {
                     let at = T0 - 30 * 86_400 + n * 259;
-                    tx.begin_job(&JobRow { id: n + 1, kind: "import:file".into(), key: None, account: Some(AccountId::from_raw("alice")), preview: false, state: "done".into(), started: at - 10, finished: Some(at), error: None, result: None })?;
+                    journal.begin_job(tx, &JobRow { id: n + 1, kind: "import:file".into(), key: None, account: Some(AccountId::from_raw("alice")), preview: false, state: "done".into(), started: at - 10, finished: Some(at), error: None, result: None })?;
                 }
                 for n in 0..4i64 {
-                    tx.begin_job(&JobRow { id: 20_000 + n, kind: "renumber:al-1".into(), key: None, account: Some(AccountId::from_raw("root")), preview: false, state: "running".into(), started: T0 - 86_400, finished: None, error: None, result: None })?;
+                    journal.begin_job(tx, &JobRow { id: 20_000 + n, kind: "renumber:al-1".into(), key: None, account: Some(AccountId::from_raw("root")), preview: false, state: "running".into(), started: T0 - 86_400, finished: None, error: None, result: None })?;
                 }
                 let item = cratarr_store::intake::ItemRow { id: "ti-1".into(), kind: "bulk".into(), seq: 1, state: "queued".into(), asked_by: None, fields: serde_json::json!({}) };
-                tx.keep_items("bulk", Some(1), &[(item, Vec::new())], &[])?;
+                journal.keep_items(tx, "bulk", Some(1), &[(item, Vec::new())], &[])?;
                 Ok(())
             })
             .unwrap();
         let run = cratarr_store::journal::FileRun { what: "types".into(), title: "T".into(), records: Vec::new(), files: Vec::new(), failed: Vec::new(), planned: Vec::new() };
         for n in 0..8 {
-            journal.record_run(T0 - 20 * 86_400 + n, &run, None, 365 * 86_400).unwrap();
+            journal.write_blocking(|tx| journal.record_run(tx, T0 - 20 * 86_400 + n, &run, None, 365 * 86_400)).unwrap();
         }
         for n in 0..30 {
-            journal.record_change(T0 - 3_600 + n, &cratarr_store::journal::Change::Renamed { from: "a".into(), to: "b".into(), playlist: None }, None).unwrap();
+            journal.write_blocking(|tx| journal.record_change(tx, T0 - 3_600 + n, &cratarr_store::journal::Change::Renamed { from: "a".into(), to: "b".into(), playlist: None }, None)).unwrap();
         }
         let r = fresh();
         *r.journal.lock().unwrap() = Some(journal.clone());
@@ -1553,7 +1577,7 @@ mod tests {
     /// end adds no second line.
     #[tokio::test(start_paused = true)]
     async fn a_jobs_error_is_logged_once_by_the_runner() {
-        use cratarr_store::app::reach::address::Refused;
+        use cratarr_core::app::reach::address::Refused;
         use cratarr_core::{serve::who::asked_by, serve::who::Asker};
         fn never() -> bool {
             false

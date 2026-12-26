@@ -5,7 +5,7 @@
   // mirrored about the zero line as a sound's envelope is (the owner: "this gives us the best way to tune the curve to
   // the signal"); on it, where the signal is now. Below: whether it walks with the behaviour, its pin, its column's pin.
   // Drawn at the panel's own pixels, so the handles stay round.
-  import Icon from '../Icon.svelte';
+  import Icon from '../ui/Icon.svelte';
   import { held } from './held.svelte';
   import { isStraight, straight, withEnd, type Curve } from './curves';
 

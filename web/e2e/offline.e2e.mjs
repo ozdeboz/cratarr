@@ -3,10 +3,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
-import { device, inModule, PAGE, signIn } from './browser.mjs';
+import { device, inModule, PAGE, signIn, signedInPage } from './browser.mjs';
 
-const PREFS = '/src/lib/prefs.svelte.ts';
-const PLAYER = '/src/lib/localPlayer.svelte.ts';
+const PREFS = '/src/lib/core/prefs.svelte.ts';
+const PLAYER = '/src/lib/playing/localPlayer.svelte.ts';
 const standin = (page, what) => page.evaluate((w) => fetch(`/api/standin/${w}`).then((r) => r.json()), what);
 
 /** A track as the page lists what it keeps (lib/offline), its stream in the cache the service worker reads. */
@@ -76,7 +76,7 @@ test('Cratarr gone, what is not here is dimmed, Available offline shows what pla
   const page = d.page;
   await signIn(page, 'ann');
   // Where the stand-in's library stands, which index.e2e moves: the index and its covers in step.
-  await until(() => inModule(page, '/src/lib/deviceSync.svelte.ts', (m) => [m.indexSync.rev, m.indexSync.covers]), ([index, covers]) => index !== null && index === covers, 'the index', 60_000);
+  await until(() => inModule(page, '/src/lib/core/deviceSync.svelte.ts', (m) => [m.indexSync.rev, m.indexSync.covers]), ([index, covers]) => index !== null && index === covers, 'the index', 60_000);
   await keepStream(page, 'ann', 'tr-kept', 'al-10');
   await page.goto(`${PAGE}/#/library`);
   await page.reload();
@@ -102,8 +102,8 @@ test('Cratarr gone, what is not here is dimmed, Available offline shows what pla
 
   await page.evaluate(() => caches.open('cratarr-offline-2').then((c) => c.delete('/api/stream/cratarr/tr-kept')));
   await page.reload();
-  await until(() => inModule(page, '/src/lib/offline.svelte.ts', (m) => Object.keys(m.offline.kept).length), (n) => n === 0, 'the list held to the cache');
-  await inModule(page, '/src/lib/listFilter.svelte.ts', (m) => m.setSwitch('library', 'here', false));
+  await until(() => inModule(page, '/src/lib/core/offline.svelte.ts', (m) => Object.keys(m.offline.kept).length), (n) => n === 0, 'the list held to the cache');
+  await inModule(page, '/src/lib/lists/listFilter.svelte.ts', (m) => m.setSwitch('library', 'here', false));
   await until(() => records(page), (r) => r['First Light']?.off && r['Second Wind']?.off, 'a dropped stream reads as not here');
 });
 
@@ -130,7 +130,7 @@ test('the full player closed over a record opened from a search leaves the recor
   const page = d.page;
   // A phone's width: the player is over the page there, with a step of its own in the history.
   await page.setViewportSize({ width: 412, height: 915 });
-  const words = () => inModule(page, '/src/lib/pageView.svelte.ts', (m) => m.pageView.query);
+  const words = () => inModule(page, '/src/lib/lists/pageView.svelte.ts', (m) => m.pageView.query);
   // From the Library alone: the artist the test before opened is a panel over the page at this width, with a search's results of
   // its own over the page's.
   await page.evaluate(() => (location.hash = '#/library'));
@@ -140,9 +140,9 @@ test('the full player closed over a record opened from a search leaves the recor
   await page.locator('button.globe').click({ timeout: 20_000 });
   await page.getByRole('button', { name: 'Open First Light' }).first().click({ timeout: 20_000 });
   await until(words, (q) => q === '', 'the words gone once the record opened');
-  await inModule(page, '/src/lib/live.svelte.ts', (m) => void (m.player.full = true));
+  await inModule(page, '/src/lib/core/live.svelte.ts', (m) => void (m.player.full = true));
   await until(() => page.evaluate(() => history.state?.player === true), (on) => on, "the player's step");
-  await inModule(page, '/src/lib/live.svelte.ts', (m) => void (m.player.full = false));
+  await inModule(page, '/src/lib/core/live.svelte.ts', (m) => void (m.player.full = false));
   await until(() => page.evaluate(() => !history.state?.player), (off) => off, "its step gone");
   await page.waitForTimeout(1_000);
   assert.equal(await words(), '', 'the search not back over the record');
@@ -156,7 +156,7 @@ test("a list's covers are asked at the size they are drawn, never whole, and a r
   const context = await d.browser.newContext({ deviceScaleFactor: 2 });
   const page = await context.newPage();
   await signIn(page, 'ann');
-  await until(() => inModule(page, '/src/lib/deviceSync.svelte.ts', (m) => [m.indexSync.rev, m.indexSync.covers]), ([index, covers]) => index !== null && index === covers, 'the index', 60_000);
+  await until(() => inModule(page, '/src/lib/core/deviceSync.svelte.ts', (m) => [m.indexSync.rev, m.indexSync.covers]), ([index, covers]) => index !== null && index === covers, 'the index', 60_000);
   await standin(page, 'down');
   const asked = [];
   page.on('request', (r) => {
@@ -220,7 +220,7 @@ test('the network cut, the player names the track that plays, though its cover n
   await inModule(page, PLAYER, (m, q) => void ((m.local.queue = q), (m.local.index = 0), (m.local.paused = true)), queue);
   const named = () => page.evaluate(() => document.querySelector('[aria-label^="Open the player: "]')?.getAttribute('aria-label').slice('Open the player: '.length) ?? null);
   await until(named, (n) => n === 'Little Krishna & The Girls', 'the first track named');
-  await until(() => inModule(page, '/src/lib/remote.svelte.ts', (m) => m.shownCover()), (src) => src?.includes('tr-krishna'), 'its cover');
+  await until(() => inModule(page, '/src/lib/playing/remote.svelte.ts', (m) => m.shownCover()), (src) => src?.includes('tr-krishna'), 'its cover');
   // The next plays, its place told five times a second, as the app tells it.
   await inModule(page, PLAYER, (m) => {
     m.local.index = 1;
@@ -238,18 +238,15 @@ test('the network cut, the player names the track that plays, though its cover n
 // second look, LOOK_AGAIN_MS after the first failure; the list follows them then, not at the shell's next poll.
 test('opened with Cratarr gone, Playlists lists the playlists the device keeps as soon as reads move to it', async () => {
   // A context of its own: signed in afresh, whatever the tests before it left.
-  const context = await d.browser.newContext();
-  const page = await context.newPage();
-  page.on('pageerror', (e) => d.errors.push(String(e)));
-  await signIn(page, 'ann');
-  await until(() => inModule(page, '/src/lib/deviceSync.svelte.ts', (m) => [m.indexSync.rev, m.indexSync.covers]), ([index, covers]) => index !== null && index === covers, 'the index', 60_000);
-  const kept = await inModule(page, '/src/lib/deviceAnswers.svelte.ts', (m) => m.devicePlaylists().then((r) => (r ?? []).map((p) => p.name)));
+  const { context, page } = await signedInPage(d, {}, 'ann');
+  await until(() => inModule(page, '/src/lib/core/deviceSync.svelte.ts', (m) => [m.indexSync.rev, m.indexSync.covers]), ([index, covers]) => index !== null && index === covers, 'the index', 60_000);
+  const kept = await inModule(page, '/src/lib/core/deviceAnswers.svelte.ts', (m) => m.devicePlaylists().then((r) => (r ?? []).map((p) => p.name)));
   assert.ok(kept.length > 0, 'the device keeps a playlist, or this proves nothing');
   await standin(page, 'down');
   try {
     await page.goto(`${PAGE}/#/playlists`);
     await page.reload();
-    await until(() => inModule(page, '/src/lib/deviceIndex.svelte.ts', (m) => m.readsNow().from), (f) => f === 'device', 'reads on the device', 20_000);
+    await until(() => inModule(page, '/src/lib/core/deviceIndex.svelte.ts', (m) => m.readsNow().from), (f) => f === 'device', 'reads on the device', 20_000);
     const shown = () =>
       page.evaluate(() => ({ away: [...document.querySelectorAll('main p.away')].map((p) => p.textContent.trim()), text: document.querySelector('main')?.textContent ?? '' }));
     // Three seconds after reads moved: well under the shell's poll away (30 s).

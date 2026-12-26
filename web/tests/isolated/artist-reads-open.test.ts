@@ -8,15 +8,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { apiSource } from '../api-source.ts';
 import '../harness/pageGlobals.ts';
 
-const albums = (await import('../../src/lib/albums.svelte.ts')) as Record<string, any>;
-const api = (await import('../../src/lib/api.ts')) as Record<string, any>;
-const { panel, artistSubject } = await import('../../src/lib/panel.svelte.ts');
-const { emit } = await import('../../src/lib/events.svelte.ts');
-const { artists } = await import('../../src/lib/cache.svelte.ts');
-const { sectionPlace } = await import('../../src/lib/recordPage.ts');
-const page = (await import('../../src/lib/artistSections.ts').catch(() => ({}))) as Record<string, any>;
+const albums = (await import('../../src/lib/library/albums.svelte.ts')) as Record<string, any>;
+const { goToArtist } = await import('../../src/lib/core/goToArtist.ts');
+const api = (await import('../../src/lib/core/api.ts')) as Record<string, any>;
+const { panel, artistSubject } = await import('../../src/lib/core/panel.svelte.ts');
+const { emit } = await import('../../src/lib/core/events.svelte.ts');
+const { artists } = await import('../../src/lib/core/cache.svelte.ts');
+const { sectionPlace } = await import('../../src/lib/records/recordPage.ts');
+const page = (await import('../../src/lib/records/artistSections.ts').catch(() => ({}))) as Record<string, any>;
 const src = (path: string) => readFileSync(new URL(`../../src/${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 const task = (id: number, kind: string, finished: number | null = null, result: unknown = null, error: string | null = null) => ({
@@ -63,7 +65,7 @@ test("REL.8, LK.D3: the artist's open sends `{ artist }`, follows its reads' job
 test('REL.8, LVA.3: an open answering another artist (one joined into another) moves the page there; one that fails stays', async () => {
   panel.viewed = null;
   server({ 'POST /api/artists/open': [() => json(200, { artist: 'ar-261' })] });
-  albums.goToArtist?.('cratarr', 'ar-262');
+  goToArtist('cratarr', 'ar-262');
   await albums.openArtistHere?.('ar-262');
   assert.equal(panel.viewed, artistSubject('cratarr', 'ar-261'));
   server({ 'POST /api/artists/open': [() => json(500, { error: 'no' })] });
@@ -82,12 +84,12 @@ test('ENT.14, LK.D4: a list never read says so in F1\'s words; a name no artist 
   assert.deepEqual(page.missingRefused(unknown, true), { line: 'No artist of that name here' }, 'by a name: the 404 `{ known: false }`');
   assert.equal(page.missingRefused(unknown, false), null, 'by an id: the tombstone or the gone words are the page\'s own');
   assert.equal(page.missingRefused(new api.ApiError('Cratarr is busy', false, 503), true), null);
-  const body = src('lib/ArtistBody.svelte');
+  const body = src('lib/records/ArtistBody.svelte');
   assert.match(body, /\(e\) => !gone && \(refused = missingRefused\(e, !id\)\)/);
 });
 
 test('LK.D5: Discover sends its open as it opens and follows the look it began; its re-reads are GETs', () => {
-  assert.match(src('lib/api.ts'), /export const openDiscover = \(\) => post<DiscoverOpened>\('\/api\/discover\/open', \{\}\);/);
+  assert.match(apiSource(), /export const openDiscover = \(\) => post<DiscoverOpened>\(route\('\/api\/discover\/open'\), \{\}\);/);
   // The open's answer: the look's task beside the view, as the server sends it.
   assert.match(src('lib/generated/DiscoverOpened.ts'), /export type DiscoverOpened = \{ task: Task \| null, found: DiscoverFound \| null,/);
   const d = src('Discover.svelte');
@@ -118,13 +120,13 @@ test("LK.D5: a new artist's albums: the read sent (`POST /api/discover/artist/al
 });
 
 test("ENT.15, ENT.16, LK.D1 (f): Bandcamp's find sends only the release group", () => {
-  const a = src('lib/api.ts');
-  assert.match(a, /export const findOnBandcamp = \(release_group: string\) =>\s*request<FindOnBandcampAnswer>\(`\/api\/bandcamp\/find\?\$\{new URLSearchParams\(\{ release_group \}\)\}`\);/);
+  const a = apiSource();
+  assert.match(a, /export const findOnBandcamp = \(release_group: string\) =>\s*request<FindOnBandcampAnswer>\(withQuery\(route\('\/api\/bandcamp\/find'\), `\?\$\{new URLSearchParams\(\{ release_group \}\)\}`\)\);/);
   assert.match(src('lib/generated/FindOnBandcampAnswer.ts'), /export type FindOnBandcampAnswer = \{ page: string \| null, \};/);
 });
 
 test('LK.D8: global search (Find more music folded into it, 0.19) reads first, send the search on a 404, and follow its task (on trunk since page run 4)', () => {
-  assert.match(src('lib/globalSearch.svelte.ts'), /searchBeyond\(q, BEYOND_PAGE, 0,/);
-  assert.match(src('lib/globalSearch.svelte.ts'), /searchBeyond\(q, BEYOND_PAGE, have\)/);
-  assert.doesNotMatch(src('lib/api.ts'), /\/api\/musicbrainz\/search/, 'the pre-0.9.13 fallback gone');
+  assert.match(src('lib/search/globalSearch.svelte.ts'), /searchBeyond\(q, BEYOND_PAGE, 0,/);
+  assert.match(src('lib/search/globalSearch.svelte.ts'), /searchBeyond\(q, BEYOND_PAGE, have\)/);
+  assert.doesNotMatch(apiSource(), /\/api\/musicbrainz\/search/, 'the pre-0.9.13 fallback gone');
 });

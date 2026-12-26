@@ -22,10 +22,9 @@ use serde::{Deserialize, Serialize};
 
 use super::playing_host::PlayingHost;
 use cratarr_base::app::playon_base::QueueTrack;
-use cratarr_store::app::error::ToggleError;
+use cratarr_core::app::error::ToggleError;
 use cratarr_rules::crates::Favourites;
-use cratarr_base::source;
-use cratarr_store::source::PlayHow;
+use cratarr_core::source::PlayHow;
 
 /// What is played.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -102,6 +101,10 @@ pub enum Collection {
 }
 
 use cratarr_rules::{How, QUEUE_MOST, Rng};
+use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use crate::app::playing_catalogue::PlayingCatalogue;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
 
 /// Where the server queues them itself: the server's player (the one that plays, or the one followed), or one of
 /// Cratarr's players by its name.
@@ -209,7 +212,7 @@ pub async fn choose<H: PlayingHost>(
     start: Option<Start>,
     most: usize,
     owner: Option<&str>,
-    acting: &cratarr_core::serve::who::Acting,
+    acting: &cratarr_domain::serve::who::Acting,
 ) -> Result<Chosen, ToggleError> {
     choose_with(&**app, want, what, how, start, most, owner, acting).await
 }
@@ -223,7 +226,7 @@ pub async fn choose_with(
     start: Option<Start>,
     most: usize,
     owner: Option<&str>,
-    acting: &cratarr_core::serve::who::Acting,
+    acting: &cratarr_domain::serve::who::Acting,
 ) -> Result<Chosen, ToggleError> {
     let c = candidates(app, want, what, owner, acting).await?;
     let total = c.ids.len();
@@ -252,13 +255,13 @@ pub async fn choose_with(
 }
 
 /// Plays a collection (see the module's notes). `want`: the server to use (the page's), else the first connected.
-pub async fn play<H: PlayingHost>(app: &Arc<H>, want: Option<&str>, r: Request, acting: &cratarr_core::serve::who::Acting) -> Result<Played, ToggleError> {
+pub async fn play<H: PlayingHost>(app: &Arc<H>, want: Option<&str>, r: Request, acting: &cratarr_domain::serve::who::Acting) -> Result<Played, ToggleError> {
     play_with(&**app, want, r, acting).await
 }
 
 /// `play`, on its host.
-async fn play_with(app: &dyn PlayingHost, want: Option<&str>, r: Request, acting: &cratarr_core::serve::who::Acting) -> Result<Played, ToggleError> {
-    let owner = app.served().as_ref().and_then(|s| s.account_for(acting));
+async fn play_with(app: &dyn PlayingHost, want: Option<&str>, r: Request, acting: &cratarr_domain::serve::who::Acting) -> Result<Played, ToggleError> {
+    let owner = acting.account().cloned();
     let most = r.limit.unwrap_or(QUEUE_MOST);
     let c = choose_with(app, want, &r.what, r.how, r.from.map(Start::Track), most, owner.as_ref().map(AccountId::as_str), acting).await?;
     let how = one_now(r.how, c.total);
@@ -279,32 +282,15 @@ pub fn one_now(how: How, total: usize) -> How {
     if total == 1 && matches!(how, How::Play | How::Shuffle) { How::Now } else { how }
 }
 
-/// A playlist played on the server's player (`POST /api/playlists/{id}/play`), through [`choose`] as every play.
-pub async fn play_playlist<H: PlayingHost>(app: &Arc<H>, id: &str, how: How, want: Option<&str>, acting: &cratarr_core::serve::who::Acting) -> Result<cratarr_playlists::app::playlists::PlayResult, ToggleError> {
-    play_playlist_with(&**app, id, how, want, acting).await
-}
-
-/// `play_playlist`, on its host.
-async fn play_playlist_with(app: &dyn PlayingHost, id: &str, how: How, want: Option<&str>, acting: &cratarr_core::serve::who::Acting) -> Result<cratarr_playlists::app::playlists::PlayResult, ToggleError> {
-    let c = match choose_with(app, want, &Collection::Playlist { id: id.to_string() }, how, None, QUEUE_MOST, None, acting).await {
-        Ok(c) => c,
-        // Usually the catalogue is still matching files to the server (a first fill takes minutes): say so.
-        Err(ToggleError::CannotPlay(_)) => return Err(ToggleError::CannotPlay(app.playlists().why_none(want).await?)),
-        Err(e) => return Err(e),
-    };
-    let (player, sent) = on_server(app, &c.source, &c.tracks, c.index, one_now(how, c.total), acting).await?;
-    Ok(cratarr_playlists::app::playlists::PlayResult { player, sent, total: c.total, unknown: c.unknown })
-}
-
 /// The playlist meant by what was said, as its tracks' ids on a server (decision 0015; `GET /api/playlists/by-name`):
 /// the voice assistant plays them itself. At most `limit` (1 to [`cratarr_playlists::app::playlists::PLAY_MAX`]: a Jellyfin player holds
 /// no more), through [`choose`].
-pub async fn by_name<H: PlayingHost>(app: &Arc<H>, said: &str, shuffled: bool, limit: usize, want: Option<&str>, acting: &cratarr_core::serve::who::Acting) -> Result<cratarr_playlists::app::playlists::ByName, ToggleError> {
+pub async fn by_name<H: PlayingHost>(app: &Arc<H>, said: &str, shuffled: bool, limit: usize, want: Option<&str>, acting: &cratarr_domain::serve::who::Acting) -> Result<cratarr_playlists::app::playlists::ByName, ToggleError> {
     by_name_with(&**app, said, shuffled, limit, want, acting).await
 }
 
 /// `by_name`, on its host.
-async fn by_name_with(app: &dyn PlayingHost, said: &str, shuffled: bool, limit: usize, want: Option<&str>, acting: &cratarr_core::serve::who::Acting) -> Result<cratarr_playlists::app::playlists::ByName, ToggleError> {
+async fn by_name_with(app: &dyn PlayingHost, said: &str, shuffled: bool, limit: usize, want: Option<&str>, acting: &cratarr_domain::serve::who::Acting) -> Result<cratarr_playlists::app::playlists::ByName, ToggleError> {
     let Some(found) = app.playlists().spoken(said, acting).await? else { return Ok(cratarr_playlists::app::playlists::ByName::of(None, Vec::new())) };
     let id = found.id.clone();
     let how = if shuffled { How::Shuffle } else { How::Play };
@@ -318,17 +304,19 @@ async fn by_name_with(app: &dyn PlayingHost, said: &str, shuffled: bool, limit: 
 }
 
 /// A song of Cratarr's own library as players hold it.
-pub(super) fn own_track(served: Option<&cratarr_served::serve::Serve>, s: cratarr_store::serve::api::Song) -> QueueTrack {
+pub(super) fn own_track(library: Option<&Arc<cratarr_index::serve::library::Library>>, catalogue: Option<&Arc<cratarr_store::catalogue::Catalogue>>, s: cratarr_index::serve::api::Song) -> QueueTrack {
     let named = |s: String| Some(s).filter(|s| !s.is_empty());
     // Its record's type (GOTO.S1), read as the track is described, in the caller's server.
-    let (album_type, album_secondary) = served
-        .zip(named(s.album_id.clone()))
-        .and_then(|(serve, a)| serve.record_types(std::slice::from_ref(&a)).remove(&a))
+    let (album_type, album_secondary) = library.zip(catalogue)
+        .and_then(|(library, catalogue)| {
+            let a = named(s.album_id.clone())?;
+            cratarr_discography::facts::record_types(library, catalogue, std::slice::from_ref(&a)).remove(&a)
+        })
         .unwrap_or_default();
     QueueTrack {
         album_type,
         album_secondary,
-        source: source::cratarr::KIND.id.to_string(),
+        source: cratarr_core::source::cratarr::KIND.id.to_string(),
         id: s.id,
         name: s.title,
         artist: named(s.artist),
@@ -341,36 +329,36 @@ pub(super) fn own_track(served: Option<&cratarr_served::serve::Serve>, s: cratar
 
 /// The songs of Cratarr's own library a collection holds, in its order, read as a play reads them: what Radio and
 /// Autoplay stay inside (decision 0094). `owner`: whose favourites and exclusions.
-pub async fn own_songs<H: PlayingHost>(app: &Arc<H>, what: &Collection, owner: Option<&str>, acting: &cratarr_core::serve::who::Acting) -> Result<Vec<String>, ToggleError> {
+pub async fn own_songs<H: PlayingHost>(app: &Arc<H>, what: &Collection, owner: Option<&str>, acting: &cratarr_domain::serve::who::Acting) -> Result<Vec<String>, ToggleError> {
     own_songs_with(&**app, what, owner, acting).await
 }
 
 /// `own_songs`, on its host.
-pub async fn own_songs_with(app: &dyn PlayingHost, what: &Collection, owner: Option<&str>, acting: &cratarr_core::serve::who::Acting) -> Result<Vec<String>, ToggleError> {
-    Ok(candidates(app, Some(source::cratarr::KIND.id), what, owner, acting).await?.ids)
+pub async fn own_songs_with(app: &dyn PlayingHost, what: &Collection, owner: Option<&str>, acting: &cratarr_domain::serve::who::Acting) -> Result<Vec<String>, ToggleError> {
+    Ok(candidates(app, Some(cratarr_core::source::cratarr::KIND.id), what, owner, acting).await?.ids)
 }
 
 /// The favourites of `owner`, or all of Cratarr's own library, less what `owner` excluded from automatic picks.
 async fn own_candidates(app: &dyn PlayingHost, what: &Collection, owner: Option<&str>) -> Result<Candidates, ToggleError> {
-    let Some(served) = app.served().clone() else { return Err(ToggleError::Refused("Cratarr's own library is not open.".into())) };
+    let Some((library, userdata)) = app.index().cloned().zip(app.userdata().cloned()) else { return Err(ToggleError::Refused("Cratarr's own library is not open.".into())) };
     let excluded = app.crates().excluded_songs_of(owner).await?;
     let favourites = matches!(what, Collection::Favourites);
     let owner = owner.map(str::to_string);
     let mut ids = blocking(move || {
         if favourites {
             let owner = owner.ok_or_else(|| anyhow::anyhow!("there is no account yet: make one in Settings"))?;
-            served.userdata.starred(&AccountId::from_raw(owner.clone()) /* I2: playing next */, cratarr_store::userdata::Kind::Song)
+            userdata.starred(&AccountId::from_raw(owner.clone()) /* I2: playing next */, cratarr_store::userdata::Kind::Song)
         } else {
-            served.library.all_song_ids()
+            library.all_song_ids()
         }
     })
     .await?;
     ids.retain(|id| !excluded.contains(id));
     let name = Some(if favourites { "Favourites" } else { "Library" }.to_string());
-    Ok(Candidates { own: true, ..Candidates::of(source::cratarr::KIND.id.to_string(), ids, name) })
+    Ok(Candidates { own: true, ..Candidates::of(cratarr_core::source::cratarr::KIND.id.to_string(), ids, name) })
 }
 
-async fn candidates(app: &dyn PlayingHost, want: Option<&str>, what: &Collection, owner: Option<&str>, acting: &cratarr_core::serve::who::Acting) -> Result<Candidates, ToggleError> {
+async fn candidates(app: &dyn PlayingHost, want: Option<&str>, what: &Collection, owner: Option<&str>, acting: &cratarr_domain::serve::who::Acting) -> Result<Candidates, ToggleError> {
     let cat = app.library().catalogue();
     match what {
         Collection::Favourites | Collection::Library => own_candidates(app, what, owner).await,
@@ -414,7 +402,7 @@ async fn candidates(app: &dyn PlayingHost, want: Option<&str>, what: &Collection
                 Ok(entries
                     .into_iter()
                     .zip(found)
-                    .filter(|(l, _)| cratarr_store::playlists::line_exists(&cat, l))
+                    .filter(|(l, _)| cratarr_playlists::playlists::line_exists(&cat, l))
                     .filter_map(|(l, id)| Some((id?, l)))
                     .unzip())
             })
@@ -473,8 +461,8 @@ async fn candidates(app: &dyn PlayingHost, want: Option<&str>, what: &Collection
         // By the label's id alone (a name never stands for it): the tracks of every record the catalogue ties to it, of the records on
         // in the libraries the viewer has on (the one record-on rule, as an artist's).
         Collection::Label { id, without } => {
-            let own = source::cratarr::KIND.id.to_string();
-            let (Some(label), Some(served)) = (cratarr_library::ids::label_number(id), app.served().clone()) else {
+            let own = cratarr_core::source::cratarr::KIND.id.to_string();
+            let (Some(label), Some(library)) = (cratarr_domain::ids::served::label_number(id), app.index().cloned()) else {
                 return Ok(Candidates { own: true, ..Candidates::of(own, Vec::new(), None) });
             };
             let off: std::collections::HashSet<i64> = app.library().folders_off(without).into_iter().collect();
@@ -486,10 +474,10 @@ async fn candidates(app: &dyn PlayingHost, want: Option<&str>, what: &Collection
                     _ => label,
                 };
                 let name = cat.label(label)?.map(|l| l.name);
-                let records: Vec<String> = cat.label_records(label)?.into_iter().map(|(r, _)| cratarr_library::ids::record(r)).collect();
-                let held = served.library.album_folders()?;
+                let records: Vec<String> = cat.label_records(label)?.into_iter().map(|(r, _)| cratarr_domain::ids::served::record(r)).collect();
+                let held = library.album_folders()?;
                 let on: Vec<String> = records.into_iter().filter(|r| held.get(r).is_some_and(|folders| cratarr_rules::crates::on_for(folders, &off))).collect();
-                Ok((name, served.library.songs_of_albums(&on)?.into_iter().map(|s| s.id).collect::<Vec<String>>()))
+                Ok((name, library.songs_of_albums(&on)?.into_iter().map(|s| s.id).collect::<Vec<String>>()))
             })
             .await?;
             Ok(Candidates { own: true, ..Candidates::of(own, ids, name) })
@@ -498,7 +486,7 @@ async fn candidates(app: &dyn PlayingHost, want: Option<&str>, what: &Collection
 }
 
 /// An album's view, following one that left Incoming to where it is now (as the album panel does).
-async fn album_view(app: &dyn PlayingHost, source: &str, id: &str, acting: &cratarr_core::serve::who::Acting) -> Result<super::AlbumView, ToggleError> {
+async fn album_view(app: &dyn PlayingHost, source: &str, id: &str, acting: &cratarr_domain::serve::who::Acting) -> Result<super::AlbumView, ToggleError> {
     let failed = match app.playing().album_view(source, id, acting).await {
         Ok(v) if !v.rows.is_empty() => return Ok(v),
         Ok(v) => Ok(v),
@@ -520,11 +508,11 @@ async fn tracks_of(app: &dyn PlayingHost, c: &Candidates, chosen: &[usize], inde
     let found: Vec<Option<QueueTrack>> = if let Some(named) = &c.named {
         chosen.iter().map(|&i| Some(numbered(named[i].clone(), i))).collect()
     } else if c.own {
-        let Some(served) = app.served().clone() else { return Err(ToggleError::Refused("Cratarr's own library is not open.".into())) };
+        let Some(library) = app.index().cloned() else { return Err(ToggleError::Refused("Cratarr's own library is not open.".into())) };
         let ids: Vec<String> = chosen.iter().map(|&i| c.ids[i].clone()).collect();
-        let mut songs: std::collections::HashMap<String, cratarr_store::serve::api::Song> =
-            blocking(move || served.library.songs_by_id(&ids)).await?.into_iter().map(|s| (s.id.clone(), s)).collect();
-        chosen.iter().map(|&i| songs.remove(&c.ids[i]).map(|s| numbered(own_track(app.served().as_deref(), s), i))).collect()
+        let mut songs: std::collections::HashMap<String, cratarr_index::serve::api::Song> =
+            blocking(move || library.songs_by_id(&ids)).await?.into_iter().map(|s| (s.id.clone(), s)).collect();
+        chosen.iter().map(|&i| songs.remove(&c.ids[i]).map(|s| numbered(own_track(app.index(), app.cat(), s), i))).collect()
     } else if let Some(lines) = &c.lines {
         let rows = app.playlists().rows_of(chosen.iter().map(|&i| lines[i].clone()).collect(), &c.source).await?;
         rows.into_iter()
@@ -579,7 +567,7 @@ async fn tracks_of(app: &dyn PlayingHost, c: &Candidates, chosen: &[usize], inde
 /// Queues them on the server's player: Play and Shuffle replace what it plays (from the first to play), Play next, Add
 /// to queue and Now go to the player that plays (Now with nothing playing: plays them, as Play). A Jellyfin player (Finamp) holds fewer than a queue here: it gets what it
 /// holds. Answers with the player's label and how many it was sent.
-async fn on_server(app: &dyn PlayingHost, source_id: &str, tracks: &[QueueTrack], index: usize, how: How, acting: &cratarr_core::serve::who::Acting) -> Result<(String, usize), ToggleError> {
+async fn on_server(app: &dyn PlayingHost, source_id: &str, tracks: &[QueueTrack], index: usize, how: How, acting: &cratarr_domain::serve::who::Acting) -> Result<(String, usize), ToggleError> {
     let (active, s) = app
         .library()
         .connected()
@@ -603,7 +591,7 @@ async fn on_server(app: &dyn PlayingHost, source_id: &str, tracks: &[QueueTrack]
 }
 
 /// Queues them on one of Cratarr's players (Play On): a new queue under the collection's name, or added by hand.
-async fn on_player(app: &dyn PlayingHost, name: &str, tracks: Vec<QueueTrack>, index: usize, how: How, queue_name: Option<String>, acting: &cratarr_core::serve::who::Acting) -> Result<(), ToggleError> {
+async fn on_player(app: &dyn PlayingHost, name: &str, tracks: Vec<QueueTrack>, index: usize, how: How, queue_name: Option<String>, acting: &cratarr_domain::serve::who::Acting) -> Result<(), ToggleError> {
     use cratarr_base::app::playon_base::Command as Command;
     let command = match how {
         How::Play | How::Shuffle => Command::Play {
@@ -639,8 +627,7 @@ mod tests {
     /// SCENARIOS-S3 T2: how a play is asked (the rules crate's, `PlayHow`), written for the page.
     #[test]
     fn how_a_play_is_asked_is_written() {
-        use ts_rs::TS;
-        cratarr_rules::How::export_all(&ts_rs::Config::from_env()).unwrap();
+        cratarr_test_utils::generated::current::<cratarr_rules::How>("play-how");
     }
             use cratarr_rules::How;
 

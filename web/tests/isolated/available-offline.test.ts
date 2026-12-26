@@ -4,7 +4,7 @@ import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { effects } from '../harness/pageGlobals.ts';
 
-const { accountLearnt, perAccount } = await import('../../src/lib/account.ts');
+const { accountLearnt, perAccount } = await import('../../src/lib/core/account.ts');
 accountLearnt('ann');
 const kept = (id: string, album: string) => ({ source: 'cratarr', id, name: id, artist: null, album: null, album_id: album, duration_secs: 1, bytes: 1, at: 1 });
 localStorage.setItem(perAccount('cratarr-offline-index-2'), JSON.stringify({ 'cratarr/tr-1': kept('tr-1', 'al-1'), 'cratarr/tr-2': kept('tr-2', 'al-2') }));
@@ -17,9 +17,9 @@ globalThis.fetch = (async (_: string, init?: RequestInit) => {
   return answer();
 }) as typeof fetch;
 
-const { askAtOnce, filterBlocked, filtersOn, passing, switchesOn } = await import('../../src/lib/listFilter.svelte.ts');
-const { HERE, SWITCHES } = await import('../../src/lib/pageView.svelte.ts');
-const { prefs } = await import('../../src/lib/prefs.svelte.ts');
+const { askAtOnce, filterBlocked, filtersOn, passing, switchesOn } = await import('../../src/lib/lists/listFilter.svelte.ts');
+const { HERE, SWITCHES } = await import('../../src/lib/lists/pageView.svelte.ts');
+const { prefs } = await import('../../src/lib/core/prefs.svelte.ts');
 
 const library = { list: { kind: 'library' as const } };
 const on = (...keys: string[]) => (prefs.filters.library = { conditions: [], on: keys });

@@ -5,14 +5,12 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fromRest, player, settle, track } from '../harness/fakeStream.ts';
+import { album, ids, playing } from '../harness/queueView.ts';
 
 const { enqueue, jump, local, playNow, playQueue, previous } = player;
 const tapQueue = (player as unknown as { tapQueue?: (index: number) => void }).tapQueue;
 beforeEach(fromRest);
 
-const ids = () => local.queue.map((t) => t.id);
-const playing = () => local.queue[local.index]?.id;
-const album = (name: string, n: number) => Array.from({ length: n }, (_, i) => track(`${name}${i + 1}`, 100));
 const A = (...n: number[]) => n.map((i) => `a${i}`);
 
 /** Record A of ten, its third track playing: A1 and A2 played. */

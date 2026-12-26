@@ -1,48 +1,33 @@
 //! Each library's own tag rules (GEN-DESIGN §4, OQ-GEN-22; the owner, 2026-11-20, "Per library in 0.18"), on the settings
 //! store, the folder rules every reader picks from, and the readers: GEN.7 (one split, given each value's rule; readers by
-//! the row's folder), GEN.62 (the upgrade's copy) and GEN.63 (a library's own rules, the default, "&" refused).
+//! the row's folder) and GEN.63 (a library's own rules, the default, "&" refused).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use cratarr_base::app::library::folder_rules_of;
 use cratarr_domain::{list_values::Alias, list_values::AMPERSAND, list_values::ARTIST_PHRASE, list_values::FEATURING};
-use cratarr_store::{catalogue::Catalogue, catalogue::FolderRules, catalogue::InUse};
+use cratarr_store::{catalogue::FolderRules, catalogue::InUse};
 use cratarr_domain::{list_values::Encoding, list_values::Rules};
 use cratarr_served::serve::Serve;
-use cratarr_store::serve::copies::Kind;
-use cratarr_store::{serve::library::FolderRows, serve::library::Library as Served};
-use cratarr_store::{settings, settings::LibraryKind, settings::LibrarySetting, settings::SourceConfig};
-
-fn s(v: &[&str]) -> Vec<String> {
-    v.iter().map(|x| x.to_string()).collect()
-}
-
-fn path(p: &Path) -> String {
-    p.display().to_string()
-}
+use cratarr_domain::settings::LibraryKind as Kind;
+use cratarr_store::{settings, settings::LibrarySetting, settings::SourceConfig};
+use cratarr_domain::settings::LibraryKind;
+use super::testing::{folders, path, s};
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
+use cratarr_catalogue::catalogue_folder_rules::CatalogueFolderRules;
+use crate::app::app_serve::AppServe;
 
 /// The install's alias of GEN.7 and GEN.62: Hip-Hop is Hip Hop.
 fn hip_hop() -> Vec<Alias> {
     vec![Alias { from: s(&["Hip-Hop"]), to: "Hip Hop".into() }]
 }
 
-/// GEN.62's install, as 0.17 kept its one set.
-fn install_017() -> Encoding {
+/// The install's encoding, which each library's tag rules start as here.
+fn install_rules() -> Encoding {
     Encoding { genre_separators: s(&["/", ";", ","]), genre_keep: s(&["Drum & Bass/Jungle"]), artist_separators: s(&["/", ";"]), artist_keep: s(&["AC/DC", "30/70"]) }
-}
-
-/// Three libraries (MUSIC, IN, ARCHIVE), an account's own music, and a library since removed whose folder the catalogue
-/// still holds, each a folder with one file: (root, the folders in that order).
-fn folders(name: &str) -> (PathBuf, [PathBuf; 5]) {
-    let root = cratarr_catalogue::tags::fixtures::dir(name);
-    let all = [root.join("music"), root.join("in"), root.join("archive"), root.join("own").join("ann"), root.join("gone")];
-    for d in &all {
-        std::fs::create_dir_all(d.join("A")).unwrap();
-        std::fs::write(d.join("A/01.flac"), "a").unwrap();
-    }
-    (root, all)
 }
 
 /// The settings' libraries with their folders, as the folder rules take them (each library one folder of its own here).
@@ -50,14 +35,17 @@ fn listed<'a>(sources: &'a [SourceConfig], paths: &'a [Vec<String>]) -> Vec<(&'a
     sources[0].libraries.0.iter().zip(paths).map(|(l, p)| (l.tag_rules.as_ref().expect("every library its own"), p.as_slice())).collect()
 }
 
-/// A 0.17 settings file (version 4): MUSIC, IN and ARCHIVE in Cratarr's own source, own music, and GEN.62's one set of tag
-/// rules with its alias.
-fn settings_017(file: &Path, libraries: &[PathBuf], own: &Path) {
+/// A settings file as 0.18 writes it (`settings::VERSION`): MUSIC, IN and ARCHIVE in Cratarr's own source, each with its own
+/// copy of the install's tag rules (here named by their paths, as these tests look them up), own music, and the install's
+/// one set with its alias as the default.
+fn settings_018(file: &Path, libraries: &[PathBuf], own: &Path) {
+    let rules = serde_json::to_value(install_rules()).unwrap();
+    let library = |p: &PathBuf, kind: &str| serde_json::json!({ "id": path(p), "path": path(p), "kind": kind, "tag_rules": rules });
     let body = serde_json::json!({
-        "version": 4,
+        "version": settings::VERSION,
         "sources": [{
             "id": "cratarr", "kind": "cratarr", "enabled": true,
-            "libraries": [{ "id": path(&libraries[0]), "kind": "main" }, { "id": path(&libraries[1]), "kind": "incoming" }, { "id": path(&libraries[2]), "kind": "main" }],
+            "libraries": [library(&libraries[0], "main"), library(&libraries[1], "incoming"), library(&libraries[2], "main")],
             "values": { "folders": [path(&libraries[0]), path(&libraries[1]), path(&libraries[2])], "own_music": path(own) },
         }],
         "tag_rules": {
@@ -68,94 +56,13 @@ fn settings_017(file: &Path, libraries: &[PathBuf], own: &Path) {
     std::fs::write(file, serde_json::to_vec_pretty(&body).unwrap()).unwrap();
 }
 
-/// The served library built from each folder's rows by `rules`: (its genres, its artists).
-fn served_by(cat: &Catalogue, rules: &FolderRules) -> (Vec<(String, u32, u32)>, Vec<String>) {
-    let lib = Served::open(None).unwrap();
-    let rows: Vec<FolderRows> = cat.folders().iter().map(|(folder, root)| FolderRows { folder, root: path(root), rows: cat.served_rows(folder).unwrap() }).collect();
-    lib.refresh(&rows, rules).unwrap();
-    let mut artists: Vec<String> = lib.artist_names().unwrap().into_iter().map(|(n, _)| n).collect();
-    artists.sort();
-    (lib.genres().unwrap(), artists)
-}
-
-/// Each track's genres in the crates' facts (what the words store reads a file's words from), by `rules`.
-fn facts_by(cat: &Catalogue, rules: &FolderRules) -> BTreeMap<i64, Vec<String>> {
-    cat.set_folder_rules(rules.clone());
-    cat.crate_facts_for_request().unwrap().iter().map(|f| (f.track.unwrap(), f.genres.iter().map(|g| g.to_string()).collect())).collect()
-}
-
-/// Insights' figures of every folder's tracks, by `rules`.
-fn insights_by(cat: &Catalogue, rules: &FolderRules) -> cratarr_store::insights::LibraryStats {
-    let rows: Vec<cratarr_store::catalogue::TrackRow> = cat.folders().ids().flat_map(|f| cat.track_rows(f).unwrap()).map(|mut r| {
-        r.rel = format!("{}:{}", r.folder.number(), r.rel);
-        r
-    }).collect();
-    cratarr_store::insights::library_stats(&rows, rules, &HashSet::new())
-}
-
-/// GEN.62: the upgrade copies the install's one set of tag rules into every library and keeps it as the default; the aliases
-/// stay the install's; nothing splits differently by it, in any reader; the second run changes nothing.
-#[test]
-fn the_step_copies_the_installs_tag_rules_into_every_library() {
-    let (root, all) = folders("gen62-step");
-    let file = root.join("settings.json");
-    settings_017(&file, &all[..3], &root.join("own"));
-    let report = settings::tag_rules_migration(&file).unwrap().expect("a 0.17 file has a part to report");
-    assert_eq!(report["tables"][0]["after"].as_u64(), Some(3), "{report}");
-
-    let saved = settings::load(&file, &|_| None).unwrap().unwrap();
-    for l in &saved.sources[0].libraries.0 {
-        assert_eq!(l.tag_rules.as_ref(), Some(&install_017()), "{}: a copy of the install's encoding, never the default's nor empty", l.id);
-    }
-    assert_eq!(saved.tag_rules.encoding, install_017(), "the same as the default for new libraries and own music");
-    assert_eq!((saved.tag_rules.genre_aliases.clone(), saved.tag_rules.artist_aliases.clone()), (hip_hop(), vec![]), "the aliases the install's, unchanged");
-
-    // The second run: written as 0.18's, nothing left to copy, read the same; no library holds an alias.
-    settings::save(&file, &saved).unwrap();
-    assert_eq!(settings::tag_rules_migration(&file).unwrap(), None);
-    assert_eq!(settings::load(&file, &|_| None).unwrap().unwrap(), saved);
-    let written: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-    assert_eq!(written["version"].as_u64(), Some(u64::from(settings::VERSION)));
-    for l in written["sources"][0]["libraries"].as_array().unwrap() {
-        assert!(l["tag_rules"].is_object() && l["tag_rules"].get("genre_aliases").is_none() && l["tag_rules"].get("artist_aliases").is_none(), "{l}");
-    }
-
-    // In each library, the own music and the removed library's folder, a file with these values.
-    let cat = Catalogue::open(None, all.to_vec()).unwrap();
-    cratarr_store::serve::view::StandInForTests::held_by(&cat);
-    cat.walk_all();
-    cat.pretend_read_for_tests();
-    for folder in 0..5 {
-        cat.writer_for_tests().execute("INSERT INTO tracks (id, born) VALUES (?1, 5)", [folder + 1]).unwrap();
-        cat.give_track_for_tests(cratarr_domain::ids::FolderKey::of_row(folder), "A/01.flac", folder + 1);
-        cat.tag_for_tests(cratarr_domain::ids::FolderKey::of_row(folder), "A/01.flac", &[("genre", "Drum & Bass/Jungle; Hip-Hop"), ("genre", "Funk / Soul, Jazz"), ("artist", "AC/DC; 30/70"), ("album", "Shore")]);
-    }
-    let paths: Vec<Vec<String>> = all[..3].iter().map(|p| vec![path(p)]).collect();
-    let copies = folder_rules_of(saved.tag_rules.clone(), listed(&saved.sources, &paths), &cat.folders());
-    let one = FolderRules::from(saved.tag_rules.clone());
-    assert_ne!(copies, one, "the copies are each library's own");
-
-    // The served library's genres and artists (the device index and OpenSubsonic read it): the same with the copies.
-    let (genres, artists) = served_by(&cat, &copies);
-    assert_eq!((genres.clone(), artists.clone()), served_by(&cat, &one));
-    let names: Vec<&str> = genres.iter().map(|(g, _, _)| g.as_str()).collect();
-    assert_eq!(names, ["Drum & Bass/Jungle", "Funk", "Hip Hop", "Jazz", "Soul"], "the alias after the split");
-    assert!(["30/70", "AC/DC"].iter().all(|a| artists.iter().any(|x| x == a)), "{artists:?}");
-    // The words store's files' words, and Insights.
-    let facts = facts_by(&cat, &copies);
-    assert_eq!(facts, facts_by(&cat, &one));
-    assert!(facts.values().all(|g| g == &s(&["Drum & Bass/Jungle", "Hip-Hop", "Funk", "Soul", "Jazz"])), "{facts:?}");
-    assert_eq!(insights_by(&cat, &copies), insights_by(&cat, &one));
-    std::fs::remove_dir_all(&root).ok();
-}
-
 /// GEN.7: each reader finds a row's rules by its folder, through the one folder rules: a library's folder its encoding,
 /// own music and a library since removed the default, a value of no file the default; the aliases the install's for all.
 /// Serve holds them, and a change of one library's rules changes that library's reading alone.
 #[test]
 fn folder_rules_pick_each_rows_library_and_the_default_for_the_rest() {
     let (root, all) = folders("gen7-folder-rules");
-    let cat = Arc::new(Catalogue::open(None, all.to_vec()).unwrap());
+    let cat = Arc::new(cratarr_catalogue::catalogue::testing::open_with_folders(None, all.to_vec()).unwrap());
     cat.walk_all();
     let in_use: InUse = cat.folders();
     let id = |p: &Path| in_use.id_of(p).unwrap();
@@ -196,19 +103,16 @@ fn folder_rules_pick_each_rows_library_and_the_default_for_the_rest() {
         let album = format!("Record {n}");
         cat.tag_for_tests(id(p), "A/01.flac", &[("title", "One"), ("artist", "The Band"), ("album", album.as_str()), ("genre", value[0].as_str())]);
     }
-    let serve = Serve::open(None, install.clone(), &|_| None).unwrap();
+    let serve = Serve::open_on(None, &|_| None, cat.clone()).unwrap();
     let kinds = [Kind::Main, Kind::Incoming, Kind::Main, Kind::Own, Kind::Main];
     serve.library.set_kinds(all.iter().zip(kinds).map(|(p, k)| (id(p).number(), k)).collect());
-    serve.attach_catalogue(cat.clone());
-    serve.set_rules(rules.clone());
-    assert_eq!(serve.rules(), rules);
-    assert_eq!(cat.folder_rules(), rules, "the crates' facts read by them too");
+    cat.set_folder_rules(rules);
     let in_folder = |genre: &str, p: &Path| serve.library.songs_by_genre(genre, 10, 0, Some(id(p))).unwrap().len();
     assert!(serve.refresh(cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests())).unwrap());
     assert_eq!((in_folder("Drum", &all[0]), in_folder("Funk / Soul", &all[1]), in_folder("Drum/Bass", &all[2]), in_folder("Drum", &all[2])), (1, 1, 1, 0));
     assert_eq!(in_folder("Bass; Hip-Hop, Funk", &all[3]), 1, "own music by the default");
     let archive_slash = Encoding { genre_separators: s(&[";", "/"]), ..Encoding::default() };
-    serve.set_rules(folder_rules_of(install, [(&music, paths[0].as_slice()), (&incoming, paths[1].as_slice()), (&archive_slash, paths[2].as_slice())], &in_use));
+    cat.set_folder_rules(folder_rules_of(install, [(&music, paths[0].as_slice()), (&incoming, paths[1].as_slice()), (&archive_slash, paths[2].as_slice())], &in_use));
     assert!(serve.refresh(cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests())).unwrap(), "other rules: built again");
     assert_eq!((in_folder("Drum", &all[0]), in_folder("Funk / Soul", &all[1]), in_folder("Drum/Bass", &all[2]), in_folder("Drum", &all[2])), (1, 1, 0, 1), "ARCHIVE's alone changed");
     assert_eq!(in_folder("Bass; Hip-Hop, Funk", &all[3]), 1);
@@ -218,15 +122,8 @@ fn folder_rules_pick_each_rows_library_and_the_default_for_the_rest() {
 /// A FLAC in `dir` with one track's tags, its genre `genre`, in album `album`.
 fn tagged(dir: &Path, album: &str, genre: &str) -> PathBuf {
     use lofty::tag::ItemKey;
-    std::fs::create_dir_all(dir).unwrap();
-    let path = cratarr_catalogue::tags::fixtures::flac(dir, "01 One");
-    let set = |t: &mut lofty::tag::Tag| {
-        for (key, value) in [(ItemKey::AlbumTitle, album), (ItemKey::AlbumArtist, "The Band"), (ItemKey::TrackArtist, "The Band"), (ItemKey::TrackTitle, "One"), (ItemKey::TrackNumber, "1"), (ItemKey::Genre, genre)] {
-            t.insert_text(key, value.to_string());
-        }
-    };
-    cratarr_gate::retag::rewrite(&cratarr_gate::turn::Turn::for_tests(), &path, set, |_| Ok(())).unwrap();
-    path
+    let tags = [(ItemKey::AlbumTitle, album), (ItemKey::AlbumArtist, "The Band"), (ItemKey::TrackArtist, "The Band"), (ItemKey::TrackTitle, "One"), (ItemKey::TrackNumber, "1"), (ItemKey::Genre, genre)];
+    super::testing::tagged(dir, "01 One", &tags)
 }
 
 /// GEN.7 (app): Health's rule fix splits each file by its library's rules: with the install's alias Hip-Hop → Hip Hop, a
@@ -238,28 +135,27 @@ fn the_rule_fix_splits_by_its_librarys_rules() {
     let (music, archive) = (root.join("music"), root.join("archive"));
     let value = "Hip-Hop/Folk, World, & Country";
     let (in_music, in_archive) = (tagged(&music.join("Shore"), "Shore", value), tagged(&archive.join("Dock"), "Dock", value));
-    let cat = Arc::new(Catalogue::open(None, vec![music, archive]).unwrap());
+    let cat = Arc::new(cratarr_catalogue::catalogue::testing::open_with_folders(None, vec![music, archive]).unwrap());
     cat.walk_all();
     cat.reread(&[in_music.clone(), in_archive.clone()]).unwrap();
-    cat.identify().unwrap();
+    cat.file().write_blocking(|cat_tx| cat.identify(cat_tx)).unwrap();
     let data = root.join("data");
     std::fs::create_dir_all(&data).unwrap();
     let install = Rules { genre_aliases: hip_hop(), ..Rules::default() };
-    let serve = Serve::open(Some(&data), install.clone(), &|_| None).unwrap();
+    let serve = Serve::open_on(Some(&data), &|_| None, cat).unwrap();
     serve.library.set_kinds(vec![(0, Kind::Main), (1, Kind::Main)]);
-    serve.attach_catalogue(cat);
     let archive_rules = Encoding { genre_separators: s(&[";"]), ..Encoding::default() };
-    serve.set_rules(FolderRules::new(install, BTreeMap::from([(0, Encoding::default()), (1, archive_rules)])));
+    serve.catalogue().set_folder_rules(FolderRules::new(install, BTreeMap::from([(0, Encoding::default()), (1, archive_rules)])));
     serve.refresh(cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests())).unwrap();
     let (shore, dock) = (serve.library.album_in(cratarr_domain::ids::FolderKey::of_row(0), "Shore").unwrap().unwrap(), serve.library.album_in(cratarr_domain::ids::FolderKey::of_row(1), "Dock").unwrap().unwrap());
 
-    let fix = cratarr_incoming::app::fixes::rule_fix(&serve, &shore, None).unwrap().expect("MUSIC's file: the alias names its Hip-Hop");
+    let fix = cratarr_health::app::fixes::rule_fix(&serve.library, &serve.catalogue, &shore, None).unwrap().expect("MUSIC's file: the alias names its Hip-Hop");
     let genre: Vec<(&Path, Option<&str>)> =
         fix.writes.iter().flat_map(|(p, set)| set.iter().filter(|(n, _)| *n == "genre").map(move |(_, v)| (p.as_path(), v.as_deref()))).collect();
     assert_eq!(genre, [(in_music.as_path(), Some("Hip Hop; Folk; World; Country"))]);
     assert!(fix.writes.iter().all(|(p, _)| p == &in_music), "never ARCHIVE's file");
-    assert!(cratarr_incoming::app::fixes::rule_fix(&serve, &dock, None).unwrap().is_none(), "ARCHIVE's file: one word, which no alias names");
-    let listed = cratarr_incoming::app::fixes::ruled_albums(&serve).unwrap();
+    assert!(cratarr_health::app::fixes::rule_fix(&serve.library, &serve.catalogue, &dock, None).unwrap().is_none(), "ARCHIVE's file: one word, which no alias names");
+    let listed = cratarr_health::app::fixes::ruled_albums(&serve.library, &serve.catalogue).unwrap();
     assert!(listed.contains(&shore) && !listed.contains(&dock), "{listed:?}");
     // Never "& Country" in any proposal.
     assert!(!format!("{:?}{:?}", fix.writes, fix.why).contains("& Country"));
@@ -299,53 +195,61 @@ fn words_fields_have_one_splitter_given_its_rule() {
     let genres = cratarr_test_utils::code::file(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rules/src/genres.rs")).unwrap();
     assert!(genres.contains("pub fn split(value: &str, separators: &[String], keep: &[String]) -> Vec<String>"));
     assert!(!genres.contains("SEPARATORS"));
-    let of = |file: &str| code.iter().find(|(f, _)| f == file).unwrap_or_else(|| panic!("{file}")).1.clone();
+    // Each found by its function wherever it stands: a move changes files, never the functions (0.20's one landing).
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
+    // The server's sources walked once (what `code::functions` walks), each head then found among them.
+    let all: Vec<(PathBuf, String)> = cratarr_test_utils::code::server_sources(&crates).unwrap().iter().flat_map(|src| cratarr_test_utils::code::walk(src).unwrap()).collect();
+    let function = |head: &str| {
+        let found: Vec<(&PathBuf, String)> = all.iter().flat_map(|(f, text)| cratarr_test_utils::code::functions_in(text, head).into_iter().map(move |t| (f, t))).collect();
+        assert_eq!(found.len(), 1, "{head}: {:?}", found.iter().map(|(f, _)| f).collect::<Vec<_>>());
+        found.into_iter().next().unwrap().1
+    };
     // A words field's words: the one split, by the library's encoding (the rule in the core since 0.19's "List values split").
-    assert!(of("domain/src/list_values.rs").contains("cratarr_rules::genres::split(value, &self.genre_separators, &self.genre_keep)"));
+    assert!(function("fn words(&self, value: &str)").contains("cratarr_rules::genres::split(value, &self.genre_separators, &self.genre_keep)"));
     // The services' stored words (GEN.4): the one split, by each service's shipped rule, as the store reads them; a typed word
     // (GEN.25): the one split with no separators, the owner's exceptions alone.
-    let store = of("base/src/app/words/store.rs");
-    assert!(store.contains("genres::split(&s.word, &genres::rules::separators(s.source.rule()), &[])"), "the services' words");
-    assert!(store.contains("genres::split(w, &genres::rules::separators(genres::rules::TYPED), &[])"), "a typed word");
-    for (source, rule) in [("Discogs", "DISCOGS"), ("Musicbrainz", "MUSICBRAINZ"), ("Lastfm", "LASTFM"), ("Bandcamp", "BANDCAMP"), ("Audiomuse", "AUDIOMUSE")] {
-        assert!(store.contains(&format!("Source::{source} => genres::rules::{rule},")), "{source}'s rule");
+    assert!(function("fn said_words(s: &Said)").contains("genres::split(&s.word, &genres::rules::separators(s.source.rule()), &[])"), "the services' words");
+    assert!(function("fn typed_words(w: &str)").contains("genres::split(w, &genres::rules::separators(genres::rules::TYPED), &[])"), "a typed word");
+    let rule = function("fn rule(self) -> &'static [&'static str]");
+    for (source, name) in [("Discogs", "DISCOGS"), ("Musicbrainz", "MUSICBRAINZ"), ("Lastfm", "LASTFM"), ("Bandcamp", "BANDCAMP"), ("Audiomuse", "AUDIOMUSE")] {
+        assert!(rule.contains(&format!("Source::{source} => genres::rules::{name},")), "{source}'s rule");
     }
-    // Each reader of a file's tags takes the folder rules and picks by the row's folder.
-    for (file, takes) in [
-        ("store/src/catalogue/parts/record_glue.rs", "fn read_crate_facts(db: &Connection, folders: &InUse, rules: &FolderRules,"),
-        ("store/src/catalogue/parts/record_glue.rs", "let encoding = rules.encoding(FolderKey::of_row(place.0));"),
-        ("store/src/catalogue/parts/served.rs", "pub fn artists(&self, rules: &FolderRules, field: &str)"),
-        ("store/src/serve/library.rs", "fn song<'a>(row: &'a ServedRow, folder: FolderKey, rules: &FolderRules) -> Song<'a>"),
-        ("store/src/serve/library.rs", "rules.values(folder, \"genre\""),
-        ("store/src/insights.rs", "pub fn library_stats(rows: &[TrackRow], rules: &FolderRules,"),
-        ("store/src/insights.rs", "pub fn proximity(rows: &[TrackRow], rules: &FolderRules,"),
-        ("requests/src/app/retention.rs", "rules.values(FolderKey::of_row(*folder), from,"),
-        ("incoming/src/app/fixes.rs", "parts_of(rules.encoding(FolderKey::of_row(folder)), rules.install(),"),
-        ("incoming/src/app/fixes.rs", "let encoding = rules.encoding(FolderKey::of_row(track.place.0));"),
-        ("records/src/app/insights.rs", "self.lib.folder_rules()"),
-        ("served/src/serve/mod.rs", "rules: RwLock<FolderRules>,"),
+    // Each reader of a file's tags takes the folder rules and picks by the row's folder: (its item, what it holds).
+    for (head, takes) in [
+        ("fn read_crate_facts(db: &Connection, folders: &InUse, rules: &FolderRules,", "rules: &FolderRules,"),
+        ("fn read_crate_facts(db: &Connection,", "let encoding = rules.encoding(FolderKey::of_row(place.0));"),
+        ("fn artists(&self, rules: &FolderRules, field: &str)", "rules: &FolderRules,"),
+        ("fn song<'a>(row: &'a ServedRow, folder: FolderKey, rules: &FolderRules) -> Song<'a>", "rules: &FolderRules)"),
+        ("fn song<'a>(row: &'a ServedRow,", "rules.values(folder, \"genre\""),
+        ("fn library_stats(rows: &[TrackRow], rules: &FolderRules,", "rules: &FolderRules,"),
+        ("fn proximity(rows: &[TrackRow], rules: &FolderRules,", "rules: &FolderRules,"),
+        ("fn credited_aside(catalogue:", "rules.values(FolderKey::of_row(*folder), from,"),
+        ("fn ruled_albums(library:", "parts_of(rules.encoding(FolderKey::of_row(folder)), rules.install(),"),
+        ("fn rule_fix(library:", "let encoding = rules.encoding(FolderKey::of_row(track.place.0));"),
+        ("fn build(&self, want: Option<&str>, without: &[String], period: Period,", "self.lib.folder_rules()"),
         // A value of no file: the default.
-        ("requests/src/app/requests.rs", "serve.rules().install().values(\"albumartist\""),
+        ("fn record_of_album_in(catalogue:", "folder_rules().install().values(\"albumartist\""),
     ] {
-        assert!(of(file).contains(takes), "{file}: {takes}");
+        assert!(function(head).contains(takes), "{head}: {takes}");
     }
-    // None takes the one set: a reader's `rules: &Rules`.
-    for file in ["store/src/catalogue/mod.rs", "store/src/catalogue/parts/analyses.rs", "store/src/catalogue/parts/folders.rs", "store/src/catalogue/parts/identify.rs", "store/src/catalogue/parts/opening.rs", "store/src/catalogue/parts/record_glue.rs", "store/src/catalogue/parts/served.rs", "store/src/serve/library.rs", "store/src/insights.rs", "requests/src/app/retention.rs", "incoming/src/app/fixes.rs", "requests/src/app/step_017.rs", "base/src/app/first_start.rs"] {
-        assert!(!of(file).contains("rules: &Rules") && !of(file).contains("rules: &crate::catalogue::Rules"), "{file} reads by the one set");
+    // None takes the one set, a reader's `rules: &Rules`, wherever it stands (the privacy check's own `Rules<'_>` is no set).
+    for (file, text) in &code {
+        let one_set = text.match_indices("rules: &Rules").any(|(at, m)| !text[at + m.len()..].starts_with('<'));
+        assert!(!one_set && !text.contains("rules: &crate::catalogue::Rules"), "{file} reads by the one set");
     }
 }
 
-/// The settings after the upgrade (GEN.62), and the folders' paths: (root, the folders, the settings as read).
-fn upgraded(name: &str) -> (PathBuf, [PathBuf; 5], settings::Saved) {
+/// The settings as 0.18 left them, and the folders' paths: (root, the folders, the settings as read).
+fn as_018(name: &str) -> (PathBuf, [PathBuf; 5], settings::Saved) {
     let (root, all) = folders(name);
     let file = root.join("settings.json");
-    settings_017(&file, &all[..3], &root.join("own"));
-    let saved = settings::load(&file, &|_| None).unwrap().unwrap();
+    settings_018(&file, &all[..3], &root.join("own"));
+    let saved = settings::load(&file).unwrap().unwrap();
     (root, all, saved)
 }
 
 /// A save of `drafts` as Settings makes it: checked (`merge`), each library its tag rules (`fill_tag_rules`).
-fn saved_as(before: &[SourceConfig], drafts: Vec<SourceConfig>, default: &Encoding) -> Result<Vec<SourceConfig>, settings::ChangeError> {
+fn saved_as(before: &[SourceConfig], drafts: Vec<SourceConfig>, default: &Encoding) -> Result<Vec<SourceConfig>, cratarr_core::settings::ChangeError> {
     let mut merged = cratarr_base::app::settings::merge(before, drafts)?;
     settings::fill_tag_rules(&mut merged, before, default);
     Ok(merged)
@@ -356,10 +260,10 @@ fn saved_as(before: &[SourceConfig], drafts: Vec<SourceConfig>, default: &Encodi
 /// with the genres'; the aliases stay the install's.
 #[test]
 fn a_librarys_tag_rules_are_its_own_and_the_default_is_for_new_libraries_and_own_music() {
-    let (root, all, saved) = upgraded("gen63-own-rules");
+    let (root, all, saved) = as_018("gen63-own-rules");
     let before = saved.sources.clone();
     let library = |sources: &[SourceConfig], p: &Path| sources[0].libraries.get(&path(p)).unwrap().tag_rules.clone().unwrap();
-    let cat = Catalogue::open(None, all.to_vec()).unwrap();
+    let cat = cratarr_catalogue::catalogue::testing::open_with_folders(None, all.to_vec()).unwrap();
     let id = |p: &Path| cat.folders().id_of(p).unwrap();
     let rules_of = |install: &Rules, sources: &[SourceConfig]| {
         let paths: Vec<Vec<String>> = sources[0].libraries.0.iter().map(|l| vec![l.id.clone()]).collect();
@@ -369,11 +273,11 @@ fn a_librarys_tag_rules_are_its_own_and_the_default_is_for_new_libraries_and_own
     // (1) ARCHIVE's genre separators ";" alone, its artists' its own too.
     let mut drafts = before.clone();
     let archive = drafts[0].libraries.0.iter_mut().find(|l| l.id == path(&all[2])).unwrap();
-    archive.tag_rules = Some(Encoding { genre_separators: s(&[";"]), artist_separators: s(&[";"]), artist_keep: s(&["Cos/Mes"]), ..install_017() });
+    archive.tag_rules = Some(Encoding { genre_separators: s(&[";"]), artist_separators: s(&[";"]), artist_keep: s(&["Cos/Mes"]), ..install_rules() });
     let after = saved_as(&before, drafts, &saved.tag_rules.encoding).unwrap();
     assert_eq!(library(&after, &all[2]).genre_separators, [";"]);
     assert_eq!((library(&after, &all[2]).artist_separators, library(&after, &all[2]).artist_keep), (s(&[";"]), s(&["Cos/Mes"])));
-    assert_eq!((library(&after, &all[0]), library(&after, &all[1])), (install_017(), install_017()), "MUSIC's and IN's unchanged");
+    assert_eq!((library(&after, &all[0]), library(&after, &all[1])), (install_rules(), install_rules()), "MUSIC's and IN's unchanged");
     let rules = rules_of(&saved.tag_rules, &after);
     let rows = [
         ("Funk / Soul; Electronic", &["Funk / Soul", "Electronic"][..]),
@@ -386,10 +290,10 @@ fn a_librarys_tag_rules_are_its_own_and_the_default_is_for_new_libraries_and_own
         assert_eq!(rules.values(id(&all[0]), "genre", &s(&[value])), rules.values(id(&all[1]), "genre", &s(&[value])));
         assert_eq!(rules.values(id(&all[0]), "genre", &s(&[value])), FolderRules::from(saved.tag_rules.clone()).values(id(&all[0]), "genre", &s(&[value])), "MUSIC reads as before");
     }
-    assert_eq!(rules.encoding(id(&all[3])), &install_017(), "the default unchanged");
+    assert_eq!(rules.encoding(id(&all[3])), &install_rules(), "the default unchanged");
 
     // (2) The default "/" alone: own music and a library since removed read by it; no library's own changes.
-    let default = Encoding { genre_separators: s(&["/"]), ..install_017() };
+    let default = Encoding { genre_separators: s(&["/"]), ..install_rules() };
     assert_eq!(default.check(), Ok(()));
     let install = Rules { encoding: default.clone(), ..saved.tag_rules.clone() };
     let again = saved_as(&after, after.clone(), &default).unwrap();
@@ -425,11 +329,11 @@ fn a_librarys_tag_rules_are_its_own_and_the_default_is_for_new_libraries_and_own
 /// refused with the reason, by the settings' check and by a save, and nothing is saved.
 #[tokio::test]
 async fn ampersand_is_no_genre_separator() {
-    let (root, all, saved) = upgraded("gen63-ampersand");
+    let (root, all, saved) = as_018("gen63-ampersand");
     for separators in [&["&"][..], &["/", "&"], &[" & ", ";"], &["&;"]] {
         assert_eq!(Encoding { genre_separators: s(separators), ..Encoding::default() }.check(), Err(AMPERSAND), "{separators:?}");
         let mut drafts = saved.sources.clone();
-        drafts[0].libraries.0[2].tag_rules = Some(Encoding { genre_separators: s(separators), ..install_017() });
+        drafts[0].libraries.0[2].tag_rules = Some(Encoding { genre_separators: s(separators), ..install_rules() });
         let refused = saved_as(&saved.sources, drafts, &saved.tag_rules.encoding).unwrap_err();
         assert!(refused.to_string().contains(AMPERSAND), "{refused}");
     }
@@ -441,15 +345,15 @@ async fn ampersand_is_no_genre_separator() {
     std::fs::create_dir_all(&data).unwrap();
     let dir = data.to_string_lossy().into_owned();
     let cfg = cratarr_core::config::Config::from_lookup(|k| (k == "CRATARR_DATA_DIR").then(|| dir.clone())).unwrap();
-    std::fs::create_dir_all(all[0].join(cratarr_store::playlists::PLAYLIST_DIR)).unwrap();
-    let app = crate::app::App::new(cfg, settings::Saved { music_folder: Some(path(&all[0])), ..Default::default() }, settings::Origin::Env, None).await.unwrap();
+    std::fs::create_dir_all(all[0].join(cratarr_playlists::playlists::PLAYLIST_DIR)).unwrap();
+    let app = crate::app::App::new(cfg, settings::Saved { music_folder: Some(path(&all[0])), ..Default::default() }, settings::Origin::Env, None, cratarr_discography::discography_catalogue::open_steps::testing::open_as_top(Some(&data.join("catalogue.sqlite"))), cratarr_store::userdata::open_steps::testing::for_tests()).await.unwrap();
     let before = app.settings.tag_rules();
     let with = Rules { encoding: Encoding { genre_separators: s(&["/", "&"]), ..Encoding::default() }, ..Rules::default() };
-    let refused = app.settings.save(Vec::new(), Some(with), None, None, None, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap_err();
+    let refused = app.settings.save(Vec::new(), Some(with), None, None, None, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap_err();
     assert!(refused.to_string().contains(AMPERSAND), "{refused}");
     let mut draft = saved.sources[0].clone();
     draft.libraries.0[0].tag_rules = Some(Encoding { genre_separators: s(&["&"]), ..Encoding::default() });
-    let refused = app.settings.save(vec![draft], None, None, None, None, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap_err();
+    let refused = app.settings.save(vec![draft], None, None, None, None, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap_err();
     assert!(refused.to_string().contains(AMPERSAND), "{refused}");
     assert_eq!(app.settings.tag_rules(), before);
     assert!(!data.join("settings.json").exists(), "nothing saved");
@@ -462,7 +366,7 @@ async fn ampersand_is_no_genre_separator() {
 /// "/" and ";" are.
 #[tokio::test]
 async fn artist_separators_are_list_separators_only() {
-    let (root, all, saved) = upgraded("gen63-artist-separators");
+    let (root, all, saved) = as_018("gen63-artist-separators");
     let refused_as = [
         (&["&"][..], ARTIST_PHRASE),
         (&["and"], ARTIST_PHRASE),
@@ -479,7 +383,7 @@ async fn artist_separators_are_list_separators_only() {
     for (separators, why) in refused_as {
         assert_eq!(Encoding { artist_separators: s(separators), ..Encoding::default() }.check(), Err(why), "{separators:?}");
         let mut drafts = saved.sources.clone();
-        drafts[0].libraries.0[2].tag_rules = Some(Encoding { artist_separators: s(separators), ..install_017() });
+        drafts[0].libraries.0[2].tag_rules = Some(Encoding { artist_separators: s(separators), ..install_rules() });
         let refused = saved_as(&saved.sources, drafts, &saved.tag_rules.encoding).unwrap_err();
         assert!(refused.to_string().contains(why), "{refused}");
     }
@@ -492,20 +396,20 @@ async fn artist_separators_are_list_separators_only() {
     std::fs::create_dir_all(&data).unwrap();
     let dir = data.to_string_lossy().into_owned();
     let cfg = cratarr_core::config::Config::from_lookup(|k| (k == "CRATARR_DATA_DIR").then(|| dir.clone())).unwrap();
-    std::fs::create_dir_all(all[0].join(cratarr_store::playlists::PLAYLIST_DIR)).unwrap();
-    let app = crate::app::App::new(cfg, settings::Saved { music_folder: Some(path(&all[0])), ..Default::default() }, settings::Origin::Env, None).await.unwrap();
+    std::fs::create_dir_all(all[0].join(cratarr_playlists::playlists::PLAYLIST_DIR)).unwrap();
+    let app = crate::app::App::new(cfg, settings::Saved { music_folder: Some(path(&all[0])), ..Default::default() }, settings::Origin::Env, None, cratarr_discography::discography_catalogue::open_steps::testing::open_as_top(Some(&data.join("catalogue.sqlite"))), cratarr_store::userdata::open_steps::testing::for_tests()).await.unwrap();
     let before = app.settings.tag_rules();
     let with = Rules { encoding: Encoding { artist_separators: s(&["/", "x"]), ..Encoding::default() }, ..Rules::default() };
-    let refused = app.settings.save(Vec::new(), Some(with), None, None, None, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap_err();
+    let refused = app.settings.save(Vec::new(), Some(with), None, None, None, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap_err();
     assert!(refused.to_string().contains(ARTIST_PHRASE), "{refused}");
     let mut draft = saved.sources[0].clone();
     draft.libraries.0[0].tag_rules = Some(Encoding { artist_separators: s(&["feat."]), ..Encoding::default() });
-    let refused = app.settings.save(vec![draft], None, None, None, None, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap_err();
+    let refused = app.settings.save(vec![draft], None, None, None, None, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap_err();
     assert!(refused.to_string().contains(FEATURING), "{refused}");
     assert_eq!(app.settings.tag_rules(), before);
     assert!(!data.join("settings.json").exists(), "nothing saved");
     let with = Rules { encoding: Encoding { artist_separators: s(&["/", ";"]), ..Encoding::default() }, ..Rules::default() };
-    app.settings.save(Vec::new(), Some(with), None, None, None, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
+    app.settings.save(Vec::new(), Some(with), None, None, None, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
     assert_eq!(app.settings.tag_rules().encoding.artist_separators, s(&["/", ";"]), "the list separators are saved");
     std::fs::remove_dir_all(&root).ok();
 }

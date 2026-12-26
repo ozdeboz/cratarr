@@ -3,12 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
-
-// `window`: lib/account reads the name kept only in a page, and with it what else a page finds.
-const g = globalThis as Record<string, unknown>;
-g.window = globalThis;
-g.matchMedia = () => ({ matches: false, addEventListener() {} });
-g.screen = { width: 1000, height: 800 };
+import '../harness/pageScreen.ts';
 
 const copy = 'cratarr//incoming';
 const song = (id: string, from?: string) => ({ source: 'cratarr', id, name: id, artist: null, album: null, album_id: null, duration_secs: 200, ...(from ? { from } : {}) });

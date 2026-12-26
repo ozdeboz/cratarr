@@ -1,10 +1,10 @@
-// An account's room in words (AL04.1, lib/room): what counts against it of its GB, at or over it exactly when the server says
+// An account's room in words (AL04.1, lib/requests/room): what counts against it of its GB, at or over it exactly when the server says
 // full; none for an administrator. Out of reach (AL04.5) no room line and no floor, and a Want says it needs Cratarr.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { floorRow, gbOfRoom, lineOfRoom, roomLine } = await import('../src/lib/room.ts');
-const { wantFailed } = await import('../src/lib/wantPath.ts');
+const { floorRow, gbOfRoom, lineOfRoom, roomLine } = await import('../src/lib/requests/room.ts');
+const { wantFailed } = await import('../src/lib/requests/wantPath.ts');
 
 /** The line's two numbers. */
 function numbers(line: string | null): [number, number] {

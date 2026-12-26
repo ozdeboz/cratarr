@@ -1,0 +1,758 @@
+# prefix	target	why (0.20's code shape, decision 0115: tiers of peers; `re:` a pattern on an item's own name)
+crates/library/src/ids.rs	domain	rule 4: identity is an id
+crates/catalogue/src/lib.rs#dir_of().	domain	pure path helper
+crates/catalogue/src/lib.rs#now().	core	the clock
+crates/store/src/app/error.rs	core	the one error type, infrastructure
+crates/store/src/app/reach.rs	core	outside calls' reach, infrastructure (0115 point 5)
+crates/store/src/app/recorded.rs	core	the services' recorded answers, with reach's stand-ins, which are checked against them
+crates/store/src/source/	core	the Sources door
+crates/served/src/serve/mod.rs#serve/Serve#	served	a hub keeps its data whole: Serve stays in served through B1a, B1b takes it apart (the owner, 2026-12-21, by question)
+crates/base/src/app/sync.rs	playlists	0.20 list: the playlist sync engine to playlists
+crates/base/src/export.rs	playlists	Export writes playlists and records out; its users are playlists and api	playlists,api
+crates/base/src/app/playon_base.rs	base	Play On's shapes (a queued track, a player's view, a command): used by Playing, by the analyses' look-ahead, by Health (peers) and by Incoming, and at the top	playing,analyses,health,incoming,api,app
+crates/base/src/opus_copy_base.rs	media	a lossless track as Opus: an encoder, media's
+crates/base/src/stream_forms_base.rs	media	a lossless track as MP3: an encoder, media's
+crates/base/src/app/file_runs_base.rs	base	reads Serve; it stays in base, which uses served today, through B1a (the owner, 2026-12-21, by question); B1b: file-changes
+crates/base/src/app/renumber_base.rs	base	a track's file name and a Discogs release read: shared by requests and incoming
+crates/base/src/app/fixes_base.rs	base	a finding's fix: data below Health and the runs, using only domain, catalogue and base
+crates/base/src/app/search_base.rs	domain	a split leftover: one search result's shape, shared by search and records (peers): a pure type
+crates/base/src/app/health_findings.rs	domain	Health's finding as every check makes it: a shape shared by every area's checks
+crates/base/src/app/health_base.rs	incoming	Health's words for fixes and lengths, which are Incoming's; reads a file's tags
+crates/base/src/app/radio_base.rs	domain	Radio's modes as commands and views hold them: shared shapes
+crates/base/src/app/albums_base.rs	base	a Want's copy and the album actions' rules: reads the store's copies and settings; base sits below both readers (requests, incoming)
+crates/base/src/app/listening_base.rs	listening	a split leftover: the listening event channel, its owner's
+crates/base/src/app/listening_base.rs#app/listening_base/AccountPlays#	base	a port the playlists read an account's plays through, Listening implementing it: below both (S5)
+crates/base/src/app/history.rs	listening	the listening history, Listening's
+crates/base/src/app/taste.rs	listening	a listener's taste, from what they heard
+crates/base/src/app/words.rs	records	a record's words (decision 0097): the record's facts
+crates/base/src/app/words/	records	the words' store and the Catalogue sheet: the record's facts
+crates/base/src/source/cratarr.rs	app	0115 point 5: Cratarr's server face for apps is an outer adapter, above what it serves (the library and Play On)
+crates/base/src/app/device_index_base.rs	base	reads base's Library and Serve; it stays in base, which uses served today, through B1a (the owner, 2026-12-21, by question); B1b: served
+crates/base/src/app/changes.rs	base	reads base's host and Serve; it stays in base, which uses served today, through B1a (the owner, 2026-12-21, by question); B1b: served
+crates/base/src/app/follow.rs	playlists	playlists follow album actions: the journal's playlists handler
+crates/base/src/voice.rs	playlists	a playlist found by what was said
+crates/base/src/app/describe.rs	playing	Cratarr describes the tracks players hold (QueueTrack, PlayerView)
+crates/core/src/serve/who.rs#serve/who/	domain	who a request is for and who acts: pure shapes (0051, S3 A2)
+crates/core/src/serve/who.rs#serve/who/Asker	core	the log's asker rides the task: infrastructure
+crates/core/src/serve/who.rs#serve/who/asked_by().	core	the log's asker
+crates/core/src/serve/who.rs#serve/who/asker().	core	the log's asker
+crates/served/src/serve/users.rs#serve/users/Permissions#	domain	an account's permissions: plain data
+crates/served/src/serve/users.rs#serve/users/impl#[Permissions]	domain	an account's permissions: plain data
+crates/served/src/serve/mod.rs#serve/impl#[Serve]catalogue().	served	Serve's accessor, with Serve through B1a (the owner, 2026-12-21, by question)
+crates/served/src/serve/classical_works.rs	domain	a track's work as a playlist's rows carry it: a shape shared by records and served
+crates/base/src/app/library.rs#app/library/epoch_now().	core	the clock
+crates/store/src/catalogue/labels.rs	discography	the labels' data is Records' (556 of its lines)
+crates/store/src/catalogue/parts/analyses.rs	analyses	Media's analyses (AudioMuse, Beat this!, band waves): Media's data, above the catalogue it reads files from
+crates/store/src/catalogue/parts/analyses.rs#catalogue/parts/analyses/meter_of().	store	what a pinned open step calls stays with it through 0.20, to analyses with the steps in 0.21 (the owner, 2026-12-19, by question): METERS' run calls it
+crates/store/src/catalogue/parts/analyses.rs#catalogue/parts/analyses/blocks_from().	store	what a pinned open step calls stays with it through 0.20, to analyses with the steps in 0.21 (the owner, 2026-12-19, by question): ANALYSIS_SHAPES' run calls it
+crates/store/src/catalogue/parts/analyses.rs#catalogue/parts/analyses/blocks_bytes().	store	what a pinned open step calls stays with it through 0.20, to analyses with the steps in 0.21 (the owner, 2026-12-19, by question): ANALYSIS_SHAPES' run calls it
+crates/store/src/catalogue/parts/analyses.rs#catalogue/parts/analyses/BLOCKS_FORMAT.	store	what a pinned open step calls stays with it through 0.20 (the owner, 2026-12-19, by question): blocks_from and blocks_bytes read it
+crates/store/src/catalogue/parts/analyses.rs#catalogue/parts/analyses/impl#[Catalogue]attach_signals().	store	what a pinned open step calls stays with it through 0.20, to analyses with the steps in 0.21 (the owner, 2026-12-19, by question): the signals' open step's run calls it
+crates/store/src/app/audiomuse.rs	analyses	AudioMuse's analyses: Media's data
+crates/store/src/settings.rs#settings/Quality#	domain	a copy's quality setting: plain data
+crates/store/src/settings.rs#settings/impl#[Quality]	domain	a copy's quality setting: plain data
+crates/store/src/catalogue/parts/record_glue.rs	app^	0115 point 3: build parts (a record's facts built across owners), at the top
+crates/records/src/app/insights.rs	app^	insights read every owner; a derived-data job in 0.20 (S4.2)
+crates/store/src/playlists.rs#playlists/StoreError#	core	an error the one error type converts: infrastructure
+crates/store/src/settings.rs#settings/ChangeError#	core	an error the one error type converts: infrastructure
+crates/store/src/playlists.rs	playlists	the .m3u store (the Files door's playlists::Store): Playlists' (the owner, 2026-12-11, A: with Library's store functions)
+crates/store/src/catalogue/records.rs	~discography	Records' file: its helpers go with Records' handle; a function owning other tables keeps its verdict
+crates/store/src/catalogue/artists.rs	~discography	Records' file: its helpers go with Records' handle; a function owning other tables keeps its verdict
+crates/store/src/catalogue/lists.rs	~discography	Records' file: its helpers go with Records' handle; a function owning other tables keeps its verdict
+crates/store/src/catalogue/editions.rs	~discography	Records' file: its helpers go with Records' handle; a function owning other tables keeps its verdict
+crates/store/src/catalogue/covers.rs	~discography	Records' file: its helpers go with Records' handle; a function owning other tables keeps its verdict
+crates/store/src/catalogue/facts.rs	~discography	Records' file: its helpers go with Records' handle; a function owning other tables keeps its verdict
+crates/store/src/insights.rs	app	the figures' one user is at the top: there, not Records' by adoption (the owner, 2026-12-14, by question; the audit)
+crates/store/src/userdata/works.rs	~discography	Records' file: its helpers go with Records' handle; a function owning other tables keeps its verdict
+crates/store/src/catalogue/artist_rows.rs	~discography	Records' file: its helpers go with Records' handle; a function owning other tables keeps its verdict
+crates/store/src/catalogue/label_join.rs	~discography	Records' file: its helpers go with Records' handle; a function owning other tables keeps its verdict
+crates/store/src/userdata/overrides.rs	~discography	Records' file: its helpers go with Records' handle; a function owning other tables keeps its verdict
+crates/store/src/catalogue/provenance.rs	~catalogue	the catalogue's file: its helpers go with the catalogue's handle; a function owning other tables keeps its verdict
+crates/store/src/catalogue/identity.rs	~catalogue	the catalogue's file: its helpers go with the catalogue's handle; a function owning other tables keeps its verdict
+crates/store/src/catalogue/adding.rs	~catalogue	the catalogue's file: its helpers go with the catalogue's handle; a function owning other tables keeps its verdict
+crates/store/src/catalogue/parts/folders.rs	~catalogue	the catalogue's file: its helpers go with the catalogue's handle; a function owning other tables keeps its verdict
+crates/store/src/catalogue/credits.rs	~catalogue	the catalogue's file: its helpers go with the catalogue's handle; a function owning other tables keeps its verdict
+crates/store/src/catalogue/changed_files.rs	~catalogue	the catalogue's file: its helpers go with the catalogue's handle; a function owning other tables keeps its verdict
+crates/store/src/catalogue/index_log.rs	~catalogue	the catalogue's file: its helpers go with the catalogue's handle; a function owning other tables keeps its verdict
+crates/store/src/catalogue/normalise.rs	~catalogue	the catalogue's file: its helpers go with the catalogue's handle; a function owning other tables keeps its verdict
+crates/store/src/userdata/tags.rs	~catalogue	the catalogue's file: its helpers go with the catalogue's handle; a function owning other tables keeps its verdict
+crates/store/src/userdata/playlists.rs	~playlists	Playlists' rows: helpers with Playlists
+crates/store/src/sync_state.rs	~playlists	the playlist sync's state: Playlists'
+crates/playing/src/stream.rs#stream/mp3_walk().	media	an MP3's frames walked: decoding, media's
+crates/store/src/catalogue/parts/opening.rs	store	the shared file's connection and its counters: infrastructure (0115 point 2)
+crates/store/src/catalogue/parts/opening.rs#catalogue/parts/opening/count_facts_writes().	store	what a pinned open step calls stays with it through 0.20, to analyses with the steps in 0.21 (the owner, 2026-12-19, by question): FACTS_COUNTED's run calls it
+crates/store/src/catalogue/parts/opening.rs#catalogue/parts/opening/impl#[Catalogue]readers_for_tests().	store	test support on its hub, no owner's: the tests of every owner build their state with it (the owner, 2026-12-18)
+crates/store/src/catalogue/parts/opening.rs#catalogue/parts/opening/impl#[Catalogue]missing_makings_for_tests().	store	test support on its hub, no owner's: the tests of every owner build their state with it (the owner, 2026-12-18)
+crates/store/src/catalogue/parts/opening.rs#catalogue/parts/opening/impl#[Catalogue]hold_missing_for_tests().	store	test support on its hub, no owner's: the tests of every owner build their state with it (the owner, 2026-12-18)
+crates/store/src/catalogue/library_ids.rs	store	whole, its test and test support with it: what every start reads of the settings to place its libraries and give their folders ids (CU17), no upgrade step
+crates/store/src/catalogue/library_ids.rs#catalogue/library_ids/chosen_for_tests().	app	a fixture only app's tests call, which gives ids through the catalogue (the owner, 2026-12-21, by question)
+crates/store/src/catalogue/holding.rs#catalogue/holding/held_in().	discography	reads Records' lists: Records' (rule 8)
+crates/store/src/catalogue/holding.rs#catalogue/holding/RecordRead#	discography	a record's read: Records'
+crates/store/src/catalogue/holding.rs#catalogue/holding/impl#[RecordRead]	discography	a record's read: Records'
+crates/store/src/catalogue/holding.rs#catalogue/holding/impl#[Catalogue]record_read().	discography	a record's read: Records'
+crates/store/src/catalogue/credits.rs#catalogue/credits/credits_read_in().	discography	reads Records' credits and lists: Records'
+crates/store/src/catalogue/credits.rs#catalogue/credits/impl#[Catalogue]credits_kept().	discography	Records' credits
+crates/store/src/catalogue/credits.rs#catalogue/credits/impl#[Catalogue]credits_read().	discography	Records' credits
+crates/store/src/catalogue/adding.rs#catalogue/adding/impl#[Catalogue]record_names().	discography	a record's names: Records'
+crates/store/src/catalogue/issues_known.rs	discography	a record's known issues: Records'
+crates/store/src/catalogue/records.rs#catalogue/records/release_credits().	discography	Records' credits
+crates/store/src/catalogue/records.rs#catalogue/records/record_places().	app^	0115 point 4: a record's places written to the catalogue from Records' lists: one unit of work at the top
+crates/store/src/catalogue/records.rs#catalogue/records/request_record_in().	discography	ruling A
+crates/store/src/catalogue/records.rs#catalogue/records/join_master_in().	discography	the joins write the records' tables: Records', with the merge; reverses 2026-12-20's place (the owner, 2026-12-21, by question)
+crates/store/src/catalogue/records.rs#catalogue/records/page_held_in().	discography	the joins write the records' tables: Records', with the merge; reverses 2026-12-20's place (the owner, 2026-12-21, by question)
+crates/store/src/catalogue/records.rs#catalogue/records/page_holder_in().	discography	the joins write the records' tables: Records', with the merge; reverses 2026-12-20's place (the owner, 2026-12-21, by question)
+crates/store/src/catalogue/records.rs#catalogue/records/page_read_in().	discography	the joins write the records' tables: Records', with the merge; reverses 2026-12-20's place (the owner, 2026-12-21, by question)
+crates/store/src/catalogue/records.rs#catalogue/records/release_read_in().	discography	the joins write the records' tables: Records', with the merge; reverses 2026-12-20's place (the owner, 2026-12-21, by question)
+crates/store/src/catalogue/records.rs#catalogue/records/master_record_in().	discography	the joins write the records' tables: Records', with the merge; reverses 2026-12-20's place (the owner, 2026-12-21, by question)
+crates/store/src/catalogue/records.rs#catalogue/records/put_reference().	discography	the joins write the records' tables: Records', with the merge; reverses 2026-12-20's place (the owner, 2026-12-21, by question)
+crates/store/src/catalogue/records.rs#catalogue/records/refs_in().	discography	the joins write the records' tables: Records', with the merge; reverses 2026-12-20's place (the owner, 2026-12-21, by question)
+crates/store/src/catalogue/records.rs#catalogue/records/albums_differ().	discography	the joins write the records' tables: Records', with the merge; reverses 2026-12-20's place (the owner, 2026-12-21, by question)
+crates/store/src/catalogue/records.rs#catalogue/records/Put#	discography	the joins write the records' tables: Records', with the merge; reverses 2026-12-20's place (the owner, 2026-12-21, by question)
+crates/store/src/catalogue/records.rs#catalogue/records/impl#[Put]kept().	discography	the joins write the records' tables: Records', with the merge; reverses 2026-12-20's place (the owner, 2026-12-21, by question)
+crates/store/src/catalogue/records.rs#catalogue/records/retired().	discography	the joins write the records' tables: Records', with the merge; reverses 2026-12-20's place (the owner, 2026-12-21, by question)
+crates/store/src/catalogue/records.rs#catalogue/records/credited_on_none_had().	discography	the joins write the records' tables: Records', with the merge; reverses 2026-12-20's place (the owner, 2026-12-21, by question)
+crates/store/src/catalogue/records.rs#catalogue/records/subjects_in().	discography	the joins write the records' tables: Records', with the merge; reverses 2026-12-20's place (the owner, 2026-12-21, by question)
+crates/store/src/catalogue/records.rs#catalogue/records/ONE_SUBJECT.	discography	the joins write the records' tables: Records', with the merge; reverses 2026-12-20's place (the owner, 2026-12-21, by question)
+crates/store/src/catalogue/records.rs#catalogue/records/LAST_CREDIT_WENT.	discography	the joins write the records' tables: Records', with the merge; reverses 2026-12-20's place (the owner, 2026-12-21, by question)
+crates/store/src/catalogue/records.rs#catalogue/records/MASTER_RECORD.	discography	the joins write the records' tables: Records', with the merge; reverses 2026-12-20's place (the owner, 2026-12-21, by question)
+crates/served/src/serve/users.rs	accounts	accounts: sign-in, access, LDAP and users, an owner of their own (the owner, 2026-12-14, by question)
+crates/served/src/serve/access.rs	accounts	who a request comes from and who administers: the accounts' own; the routes and the check around them go up to api (B1b, decision 0115)
+crates/served/src/serve/signin.rs	accounts	who a request comes from and who administers: the accounts' own; the routes and the check around them go up to api (B1b, decision 0115)
+crates/served/src/serve/ldap.rs	accounts	the accounts' own, read by who asks who is who; its state is one part (B1b, decision 0115)
+crates/served/src/serve/requests_kept.rs	served	a field of Serve's holds it, and types stay with their hub (the owner, 2026-12-21, by question); B1b: base
+crates/served/src/serve/mod.rs#serve/impl#[Serve]account_for().	served	stays with Serve, which stays whole in served through B1a (the owner, 2026-12-21, by question); B1b: accounts
+crates/served/src/serve/mod.rs#serve/impl#[Serve]rules().	served	stays with Serve, which stays whole in served through B1a (the owner, 2026-12-21, by question); B1b: base
+crates/served/src/serve/mod.rs#serve/impl#[Serve]set_rules().	served	stays with Serve, which stays whole in served through B1a (the owner, 2026-12-21, by question); B1b: base
+crates/served/src/serve/mod.rs#serve/impl#[Serve]built_at().	served	stays with Serve, which stays whole in served through B1a (the owner, 2026-12-21, by question); B1b: index
+crates/served/src/serve/mod.rs#serve/impl#[Serve]record_types().	served	stays with Serve, which stays whole in served through B1a (the owner, 2026-12-21, by question); B1b: discography
+crates/served/src/serve/mod.rs#serve/impl#[Serve]refresh().	app	the composition root's own work
+crates/served/src/serve/mod.rs#serve/impl#[Serve]types_built().	app	the composition root's own work
+crates/served/src/serve/mod.rs#serve/impl#[Serve]others_own_off().	app	the composition root's own work
+crates/served/src/serve/mod.rs#serve/impl#[Serve]check().	app	the composition root's own work
+crates/served/src/serve/mod.rs#serve/impl#[Serve]out_resolved().	app	the composition root's own work
+crates/media/src/convert.rs#convert/Limit#	domain	a conversion's limit: plain data
+crates/media/src/convert.rs#convert/impl#[Limit]exceeded_by().	domain	with its type (the owner): a pure rule on the pure core's type, media calls down to it
+crates/media/src/convert.rs#convert/CD.	domain	plain data
+crates/base/src/app/requests_base.rs	base	a request's mark and rights: read by Requests, Search, Playing, Playlists, Health and Incoming, and at the top; reads accounts	requests,search,playing,playlists,health,incoming,api,app
+crates/gate/src/ports.rs	base	the doors' traits (Files, Fetcher): shared; their implementations stay with their owners
+crates/store/src/app/switches.rs	store	connections switched off: read from the settings the store keeps, used by clients
+crates/base/src/source/cratarr.rs#source/cratarr/KIND.	core	a source kind's name, beside the Sources door
+crates/base/src/source/cratarr.rs#source/cratarr/fields().	core	KIND's own: Cratarr's kind names no fields and refuses to connect, as the app connects its own source through connect_handed's own (the Studio's code step, 2026-12-22)
+crates/base/src/source/cratarr.rs#source/cratarr/connect().	core	KIND's own: Cratarr's kind names no fields and refuses to connect, as the app connects its own source through connect_handed's own (the Studio's code step, 2026-12-22)
+crates/store/src/serve/read.rs	~index	the served library's reads: Served's handle
+crates/store/src/userdata/moved.rs#userdata/moved/move_tracks().	app^	moving tracks writes the change log and the queues: one unit of work at the top
+crates/records/src/app/around_records.rs	discover	Around's stored suggestions: kept in Discover's state, read by Discover and by Playing's Around from above	discover,playing
+crates/store/src/playlists.rs#playlists/relative_to().	domain	a path relative to another: pure
+crates/store/src/playlists.rs#playlists/Lines#	domain	a playlist's lines in one reading, as kept and as they play: a pure value its store, Served and the API share (the owner, 2026-12-21, by question)
+crates/catalogue/src/tags.rs#tags/mp3_	media	an MP3's frames and header read: decoding
+crates/store/src/catalogue/parts/opening.rs#catalogue/parts/opening/SCHEMA.	store	what a pinned open step calls stays with it in store until 0.21 (the owner, 2026-12-21, by question)
+crates/store/src/catalogue/parts/opening.rs#catalogue/parts/opening/ADDED_COLUMNS.	store	what a pinned open step calls stays with it in store until 0.21 (the owner, 2026-12-21, by question)
+crates/catalogue/src/schema.rs	store	what a pinned open step calls stays with it in store until 0.21 (the owner, 2026-12-21, by question)
+crates/catalogue/src/files.rs#files/read_again().	store	what a pinned open step calls stays with it in store until 0.21 (the owner, 2026-12-21, by question)
+crates/catalogue/src/files.rs#files/PENDING.	store	what a pinned open step calls stays with it in store until 0.21 (the owner, 2026-12-21, by question)
+crates/catalogue/src/files.rs#files/READ.	store	what a pinned open step calls stays with it in store until 0.21 (the owner, 2026-12-21, by question)
+crates/catalogue/src/files.rs#files/FAILED.	store	what a pinned open step calls stays with it in store until 0.21 (the owner, 2026-12-21, by question)
+crates/catalogue/src/tags.rs#tags/READER_VERSION.	store	what a pinned open step calls stays with it in store until 0.21 (the owner, 2026-12-21, by question)
+crates/store/src/catalogue/lists.rs#catalogue/lists/reshape_before().	store	what a pinned open step calls stays with it in store until 0.21 (the owner, 2026-12-21, by question)
+crates/store/src/catalogue/lists.rs#catalogue/lists/reshape_after().	store	what a pinned open step calls stays with it in store until 0.21 (the owner, 2026-12-21, by question)
+crates/discography/src/artists.rs#artists/number().	store	what a pinned open step calls stays with it in store until 0.21 (the owner, 2026-12-21, by question)
+crates/discography/src/artists.rs#artists/next_number().	store	what a pinned open step calls stays with it in store until 0.21 (the owner, 2026-12-21, by question)
+crates/store/src/userdata/offline.rs#userdata/offline/migrate().	store	what a pinned open step calls stays with it in store until 0.21 (the owner, 2026-12-21, by question)
+crates/store/src/userdata/offline.rs#userdata/offline/record_logged().	store	what a pinned open step calls stays with it in store until 0.21 (the owner, 2026-12-21, by question)
+crates/store/src/catalogue/parts/opening.rs#catalogue/parts/opening/impl#[Catalogue]open_as_is_with().	store	opening the catalogue file: its own; makes its own type: it stays with it, as a method (the owner, 2026-12-17, C-CTOR)
+crates/store/src/catalogue/parts/opening.rs#catalogue/parts/opening/impl#[Catalogue]give_ids().	catalogue	ids for the libraries: the catalogue's write, used by settings at runtime too
+crates/served/src/serve/mod.rs#serve/now().	core	the clock
+crates/served/src/serve/mod.rs#serve/impl#[Serve]built_now().	app	the composition root's own work
+crates/served/src/serve/mod.rs#serve/impl#[Serve]sign_in().	accounts	the accounts' own, read by who asks who is who; its state is one part (B1b, decision 0115)
+crates/served/src/serve/mod.rs#serve/impl#[Serve]directory_account().	accounts	the accounts' own, read by who asks who is who; its state is one part (B1b, decision 0115)
+crates/served/src/serve/opus_copy_crc.rs	media	an Ogg page's CRC: encoding
+crates/served/src/serve/playlists_row.rs	served	a playlist's row, filled by Serve::with_types, which stays in served through B1a (the owner, 2026-12-21, by question); B1b: playlists
+crates/gate/src/moves.rs#moves/Step#	base	a file move's step: the Files door's data, with its trait
+crates/catalogue/src/tags.rs#tags/Mp3Info#	media	an MP3's header: decoding
+crates/catalogue/src/tags.rs#tags/impl#[Mp3Info]length_ms().	media	with its type (the owner): a decoding fact, catalogue calls down to it
+crates/catalogue/src/tags.rs#tags/V1.	media	decoding
+crates/catalogue/src/tags.rs#tags/V2.	media	decoding
+crates/store/src/intake.rs	~store	the journal is infrastructure (its pauses and jobs' rows ride on it); rows with an owner go to it
+crates/store/src/catalogue/parts/served.rs	~catalogue	the catalogue's served rows: the catalogue's, unless an owner verdict says otherwise
+crates/store/src/serve/	~index	the served library's reads: Served's handle
+crates/store/src/userdata/labels.rs#userdata/labels/impl#[UserData]unjoin_labels().	app^	unjoining labels writes crates and the store: one unit of work at the top
+crates/store/src/userdata/moved.rs#userdata/moved/tracks_reported().	app^	with the move
+crates/store/src/userdata/offline.rs#userdata/offline/impl#[UserData]label_changed_for().	index	the change log: Served's
+crates/store/src/userdata/offline.rs#userdata/offline/testing/changes().	index	test support of the change log, which reads its Since and kinds: the index's, with change_log; the tests using it all go to index or above
+crates/base/src/source/cratarr.rs#source/cratarr/IDS.	core	a source value's name, beside the Sources door
+crates/base/src/source/cratarr.rs#source/cratarr/card().	index	a served album as a card: Served's adapter
+crates/base/src/source/cratarr.rs#source/cratarr/connect_served().	app	wiring the served source: the composition root
+crates/store/src/catalogue/holding.rs	discography	the copies held for a record: Records' read of the catalogue
+crates/store/src/catalogue/credit_hand.rs	discography	a credit by hand: Records'
+crates/base/src/app/requests_base.rs#app/requests_base/Mark#	domain	a request's mark: plain data
+crates/core/src/serve/who.rs#serve/who/ASKER.	core	with Asker
+crates/base/src/app/health_base.rs#app/health_base/name_of().	domain	a finding's name: pure
+crates/media/src/convert.rs#convert/CD_BITS.	domain	plain data
+crates/media/src/convert.rs#convert/CD_RATE.	domain	plain data
+crates/store/src/userdata/parts/requests.rs#userdata/parts/requests/impl#[UserData]answered().	base	0.20 answers apart from conclusions: an account's answers, read by Records and by Incoming's intake card	records,incoming
+crates/store/src/userdata/parts/requests.rs#userdata/parts/requests/impl#[UserData]refused().	base	answers: shared
+crates/store/src/userdata/parts/requests.rs#userdata/parts/requests/impl#[UserData]refusal().	base	answers: shared
+crates/store/src/userdata/parts/requests.rs#userdata/parts/requests/impl#[UserData]refusals_under().	base	answers: shared, beside refused and refusal; read by Incoming's arrival job
+crates/store/src/userdata/parts/discover.rs	discover	Discover's answers, exclusions, finds and Around's stored state: Discover's
+crates/crates/src/app/crates_from_radio.rs#app/crates_from_radio/similar_by_of().	base	an account's settings: base
+crates/crates/src/app/crates_from_radio.rs#app/crates_from_radio/more_music_of().	base	an account's settings: base
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/impl#[Catalogue]numbers_under().	catalogue	a folder's track numbers from files and tags: the catalogue's read
+crates/base/src/app/words.rs#app/words/search_index().	records	(back) the words' search index: Records'; crate facts through base
+crates/base/src/app/words.rs#app/words/stored().	records	(back) with search_index
+crates/store/src/catalogue/records.rs#catalogue/records/impl#[Catalogue]artist_records_seen().	discography	writes only Records' tables (its SE2 mark says so)
+crates/store/src/catalogue/records.rs#catalogue/records/merge_records_in().	discography	the merge writes the records' tables and calls their merge_in; it names nothing above; the work that moves tracks stays in app (the owner, 2026-12-21, by question)
+crates/store/src/catalogue/records.rs#catalogue/records/pages_read_in().	discography	the joins write the records' tables: Records', with the merge; reverses 2026-12-20's place (the owner, 2026-12-21, by question)
+crates/store/src/catalogue/records.rs#catalogue/records/join_had_in().	app^	moves the tracks of two copies, then merges: one unit of work at the top
+crates/store/src/catalogue/parts/identify.rs#catalogue/parts/identify/taken_for_good().	app^	a track taken for another: catalogue and media rows in one unit of work, at the top
+crates/served/src/serve/mod.rs#serve/impl#[Serve]password_of().	accounts	the accounts' own, read by who asks who is who; its state is one part (B1b, decision 0115)
+crates/served/src/serve/mod.rs#serve/impl#[Serve]sign_in_required().	accounts	the accounts' own, read by who asks who is who; its state is one part (B1b, decision 0115)
+crates/served/src/serve/mod.rs#serve/impl#[Serve]has_catalogue().	served	stays with Serve, which stays whole in served through B1a (the owner, 2026-12-21, by question); B1b: catalogue
+crates/served/src/serve/mod.rs#serve/impl#[Serve]reread().	app	the composition root's own work
+crates/served/src/serve/words_stamp.rs	served	the served words' stamp reads Serve, which stays in served through B1a (the owner, 2026-12-21, by question); B1b: index
+crates/store/src/userdata/words.rs#userdata/words/impl#[UserData]words_stamp().	index	the words' stamp the served index checks
+crates/base/src/source/cratarr.rs#source/cratarr/chips().	index	with card
+crates/crates/src/app/crates_from_radio.rs#app/crates_from_radio/similar_by_in().	base	an account's settings: base
+crates/crates/src/app/crates_from_radio.rs#app/crates_from_radio/more_music_in().	base	an account's settings: base
+crates/requests/src/app/soulseek.rs#app/soulseek/Soulseek#	requests	(kept) Soulseek's handle; the bulk queue goes with it
+crates/store/src/userdata/moved.rs#userdata/moved/impl#[UserData]move_tracks().	app^	with move_tracks
+crates/store/src/source/mod.rs#source/ComposerRef#	domain	a composer reference: plain data
+crates/store/src/albums.rs#albums/Known#	domain	plain data
+crates/store/src/userdata/playlists.rs#userdata/playlists/is_id().	domain	whether a key is an id: pure
+crates/store/src/userdata/parts/discover.rs#userdata/parts/discover/impl#[UserData]related_artists().	records	related artists: Records' (Around's own state stays with Playing)
+crates/store/src/userdata/parts/discover.rs#userdata/parts/discover/impl#[UserData]set_related_artists().	records	with related_artists
+crates/store/src/playlists.rs#playlists/import().	app^	importing playlists writes across owners (its mixed verdict): at the top
+crates/store/src/catalogue/record_log.rs	~discography	the records' log: Records'
+crates/store/src/intake.rs#intake/impl#[Journal]check_count().	store	the intake rows stay in store until 0.21, moving with their tables (the owner, 2026-12-18, by question): they read through Rows, a private safety type, and the private Journal::read, neither made public
+crates/store/src/intake.rs#intake/impl#[Journal]intake().	store	the intake rows stay in store until 0.21, moving with their tables (the owner, 2026-12-18, by question): they read through Rows, a private safety type, and the private Journal::read, neither made public
+crates/store/src/intake.rs#intake/impl#[Journal]intake_item().	store	the intake rows stay in store until 0.21, moving with their tables (the owner, 2026-12-18, by question): they read through Rows, a private safety type, and the private Journal::read, neither made public
+crates/store/src/intake.rs#intake/impl#[Journal]intake_item_in().	store	the intake rows stay in store until 0.21, moving with their tables (the owner, 2026-12-18, by question): they read through Rows, a private safety type, and the private Journal::read, neither made public
+crates/store/src/intake.rs#intake/impl#[Journal]keep_items().	store	the intake rows stay in store until 0.21, moving with their tables (the owner, 2026-12-18, by question): they read through Rows, a private safety type, and the private Journal::read, neither made public
+crates/store/src/intake.rs#intake/impl#[Journal]mark().	store	the intake rows stay in store until 0.21, moving with their tables (the owner, 2026-12-18, by question): they read through Rows, a private safety type, and the private Journal::read, neither made public
+crates/store/src/intake.rs#intake/impl#[Journal]set_mark().	store	the intake rows stay in store until 0.21, moving with their tables (the owner, 2026-12-18, by question): they read through Rows, a private safety type, and the private Journal::read, neither made public
+crates/store/src/intake.rs#intake/impl#[`Rows<'_>`]check_count().	store	the intake rows stay in store until 0.21, moving with their tables (the owner, 2026-12-18, by question): they read through Rows, a private safety type, and the private Journal::read, neither made public
+crates/store/src/intake.rs#intake/impl#[`Rows<'_>`]intake().	store	the intake rows stay in store until 0.21, moving with their tables (the owner, 2026-12-18, by question): they read through Rows, a private safety type, and the private Journal::read, neither made public
+crates/store/src/intake.rs#intake/impl#[`Rows<'_>`]intake_item().	store	the intake rows stay in store until 0.21, moving with their tables (the owner, 2026-12-18, by question): they read through Rows, a private safety type, and the private Journal::read, neither made public
+crates/store/src/intake.rs#intake/impl#[`Rows<'_>`]mark().	store	the intake rows stay in store until 0.21, moving with their tables (the owner, 2026-12-18, by question): they read through Rows, a private safety type, and the private Journal::read, neither made public
+crates/store/src/intake.rs#intake/impl#[Journal]lift_pause().	store	pauses ride on the journal
+crates/store/src/intake.rs#intake/impl#[`Rows<'_>`]pause().	store	pauses ride on the journal
+crates/store/src/intake.rs#intake/impl#[Journal]set_pause().	store	pauses ride on the journal
+crates/store/src/intake.rs#intake/impl#[Journal]keep_pause().	store	pauses ride on the journal
+crates/gate/src/ports.rs#ports/impl#[Disk]	file-changes	the disk's Files: the gate's implementation of base's trait
+crates/base/src/source/mod.rs#source/connect_handed().	base	(back) a source connected: base; the served one through a factory from the top
+re:((?<!round)_01[678]\(\)|step_01[678]|carry_references\(|references_carried\(|references_to_carry\(|_017$)	-	upgrade steps from 0.16-0.18: in the open steps' list at the top (or deleted: ruling B); the names round runs in the loops too, so not it -> deleted: 0.20 opens 0.18.x data only
+crates/served/src/serve/mod.rs#serve/impl#[Serve]log_owed	served	Served's change log built from Records' owed log: above Records
+crates/served/src/serve/mod.rs#serve/impl#[Serve]log_records_now().	served	with log_owed
+crates/base/src/app/device_index_base.rs#app/device_index_base/stands_for().	base	with its file (the owner, 2026-12-21, by question)
+crates/base/src/app/device_index_base.rs#app/device_index_base/stands().	base	with stands_for (the owner, 2026-12-21, by question)
+crates/store/src/catalogue/parts/served.rs#catalogue/parts/served/impl#[Catalogue]row_line().	catalogue	(back) a row's line: the file's path handed in by the caller (cut)
+crates/store/src/catalogue/parts/served.rs#catalogue/parts/served/served_fingerprint().	catalogue	the served files' summary: the catalogue's
+crates/store/src/catalogue/provenance.rs#catalogue/provenance/placed_for().	discography	the record a placement names: Records'
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/impl#[Catalogue]crate_facts_for_	catalogue	the facts a reader takes: the catalogue's kept read, below every reader, no interface (the owner, 2026-12-14, by question)
+crates/store/src/catalogue/records.rs#catalogue/records/impl#[Catalogue]learn_from_read().	app^	learning from a read merges records: across owners, at the top
+crates/store/src/catalogue/records.rs#catalogue/records/impl#[Catalogue]merge_records().	app^	with merge_records_in
+crates/store/src/catalogue/records.rs#catalogue/records/join_not_had_in().	app^	called by app's own reads alone; it moves no track and names nothing above discography, not named by the 2026-12-21 ruling
+crates/store/src/catalogue/records.rs#catalogue/records/impl#[Catalogue]join_copies().	app^	with join_had_in
+crates/library/src/preferences.rs	index	(back) the served's preference tables: Served's
+crates/store/src/userdata/preferences.rs	~index	an account's preferences: Served's tables
+crates/store/src/userdata/parts/account.rs#userdata/parts/account/impl#[UserData]settin	index	an account's settings: Served's tables
+crates/store/src/userdata/parts/account.rs#userdata/parts/account/settings_in().	index	an account's settings as a connection reads them: with library::preferences, whose read it is
+crates/store/src/userdata/parts/annotations.rs#userdata/parts/annotations/tracking_in().	index	whether an account keeps a play history: a setting, read with settings_in
+crates/store/src/userdata/parts/annotations.rs#userdata/parts/annotations/impl#[UserData]tracking().	index	whether an account keeps a play history: a setting, read with settings_in
+crates/store/src/intake.rs#intake/impl#[`Rows<'_>`]pauses().	store	pauses ride on the journal
+crates/store/src/catalogue/parts/served.rs#catalogue/parts/served/impl#[Catalogue]track_of_source().	catalogue	(back) a source's track: the catalogue's read; Served reads it from above
+crates/store/src/catalogue/parts/served.rs#catalogue/parts/served/track_of_source().	catalogue	(back) with it
+crates/served/src/serve/mod.rs#serve/impl#[Serve]join_paired_copies().	app	the composition root's own work: joins copies across owners
+crates/served/src/serve/mod.rs#serve/impl#[Serve]label_list_ended().	served	(on a notice) Served logs the owed labels
+crates/store/src/catalogue/records.rs#catalogue/records/files_references().	app^	files' references join records: across owners, at the top
+crates/store/src/userdata/preferences.rs#userdata/preferences/PreferenceChanged#	domain	a preference's change: plain event data
+crates/store/src/serve/listener.rs#serve/listener/impl#[Listener]song().	served	a listener's song, as served: reads the catalogue from above (the Listener itself stays with Served's handle)
+crates/store/src/serve/listener.rs#serve/listener/impl#[Listener]place().	served	a listener's place, as served: with song
+crates/served/src/serve/mod.rs#serve/impl#[Serve][SongsNow]songs_now().	served	the song now: Served's, reads the catalogue
+crates/requests/src/app/requests.rs#app/requests/APPROVED.	domain	a request's state words: one set in the core (the typed contract's RequestState), not a crate's consts
+crates/requests/src/app/requests.rs#app/requests/PENDING.	domain	as APPROVED
+crates/records/src/app/discover.rs	discover	the owner: Discover a crate of its own, a tier below Playing's
+crates/records/src/app/discover.rs#app/discover/FoundAlbum#	records	a found album's shape: Records' (beyond builds on it), below Discover
+crates/records/src/app/discover.rs#app/discover/FoundArtist#	records	a found artist's shape: Records' (beyond builds on it), below Discover
+crates/records/src/app/discover.rs#app/discover/mb_artist_by_name().	records	a MusicBrainz lookup Records' beyond uses too: Records'
+crates/records/src/app/discover.rs#app/discover/mb_ws().	records	MusicBrainz's web service, the seam Records' lookups ask (bandcamp credits, references, track fetch): Records', with mb_ws_own
+crates/records/src/app/discover.rs#app/discover/mb_ws_own().	records	the MusicBrainz address Records' references use too: Records'
+crates/records/src/app/discover.rs#app/discover/LIST_RETRY_SECS.	records	a list's retry, Records' related uses too: Records'
+crates/records/src/app/discover.rs#app/discover/VARIOUS_ARTISTS.	records	Various Artists' id, Records' track fetch uses too: Records'
+crates/records/src/app/labels.rs#app/labels/impl#[	records	labels' impls stand with their types and trait, in Records
+crates/records/src/app/discover.rs#app/discover/MbArtist#	records	MusicBrainz's artist answer, read by the lookup Records keeps: Records'	records
+crates/records/src/app/discover.rs#app/discover/Search#	records	MusicBrainz's search answer, with MbArtist
+crates/records/src/app/discover.rs#app/discover/mb_artist_search().	records	with mb_artist_by_name, its one caller
+crates/records/src/app/discover.rs#app/discover/mb_name_match().	records	with mb_artist_by_name, its one caller
+crates/records/src/app/discover.rs#app/discover/mb_label_by_name().	records	a label's MusicBrainz lookup: labels' alone, Records'
+crates/records/src/app/discover.rs#app/discover/mb_label_releases().	records	a label's releases on MusicBrainz: labels' alone, Records'
+crates/records/src/app/discover.rs#app/discover/list_read_ended().	records	a list read's end, Records' labels use too: Records'
+crates/records/src/app/discover.rs#app/discover/Group#	records	MusicBrainz's group answer, read by Records' search and by Discover's discographies	records,discover
+crates/records/src/app/discover.rs#app/discover/quoted().	records	a MusicBrainz query quoted, for the lookups Records keeps
+crates/records/src/app/discover.rs#app/discover/label_named().	records	with mb_label_by_name, its one caller
+crates/records/src/app/discover.rs#app/discover/mb_page().	records	MusicBrainz's paging, for the label lookups Records keeps
+crates/records/src/app/discover.rs#app/discover/label_listings().	records	with mb_label_releases, its one caller
+crates/records/src/app/discover.rs#app/discover/next_offset().	records	MusicBrainz's paging, with mb_page
+crates/records/src/app/discover.rs#app/discover/MB_BUSY_PAUSE.	records	MusicBrainz's busy pause, with mb_page
+crates/served/src/serve/error_body.rs	domain	what every refusal answers: a shape, domain's (the owner, 2026-12-14, by question)
+crates/base/src/app/words/store.rs#app/words/store/Kind#	base	the words' kinds: read by base's words, Records, Crates, Playing, Health and the file writers; the enum below them all	base,records,crates,playing,health,file-changes,record-writes,api
+crates/store/src/catalogue/credits.rs#catalogue/credits/impl#[Catalogue]join_backing().	discography	the handle's door to join_backing_in, with it (no caller but its tests)
+crates/store/src/serve/copies.rs#serve/copies/copy_opened().	index	which copy opens: pure, beside copy_for and in_order it reads (library's); incoming and app read it from above
+crates/store/src/serve/copies.rs#serve/copies/replaces().	index	which copy replaces which: pure, beside Copy and copy_opened; the Library's list, Requests and the top read it, Incoming none (a peer's S2 question)
+crates/store/src/serve/copies.rs#serve/copies/replacing_copy().	index	which copy replaces which: pure, beside Copy and copy_opened; the Library's list, Requests and the top read it, Incoming none (a peer's S2 question)
+crates/store/src/serve/copies.rs#serve/copies/replace_offers().	index	which copy replaces which: pure, beside Copy and copy_opened; the Library's list, Requests and the top read it, Incoming none (a peer's S2 question)
+crates/base/src/app/words/store.rs#app/words/store/impl#[Kind]	base	with Kind (most, name, of)
+crates/base/src/app/words/store.rs#app/words/store/KINDS.	base	the kinds' list, with Kind
+crates/requests/src/app/matching.rs	records	a record's MusicBrainz match, a reference: Records' (its users moved; the owner, 2026-12-14, by question; the audit)
+crates/requests/src/app/matching.rs#app/matching/KIND.	runner	the job kind "matching": one name in the runner's kinds, read by Records' matching and Incoming's arrival job	records,incoming
+crates/base/src/app/health_base.rs#app/health_base/SHORT_SLACK_MS.	catalogue	a peer, accepted 2026-12-11: how short a record may be, the catalogue's
+crates/base/src/app/health_base.rs#app/health_base/short_cause().	catalogue	the same: why a record is short
+crates/base/src/app/health_base.rs#app/health_base/clock().	catalogue	the same: a length as a clock
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/impl#[Catalogue]facts_failing().	catalogue	a peer, accepted: the facts' failures stay with Catalogue's handle
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/impl#[Catalogue]facts_failed().	catalogue	the same
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/impl#[Catalogue]facts_succeeded().	catalogue	the same
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/impl#[Catalogue]on_facts_swapped().	catalogue	a peer, accepted (D): stays with Catalogue's handle
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/impl#[Catalogue]crate_facts().	catalogue	the facts kept, read and woken: the catalogue's, beside the kept version (the owner, 2026-12-14, by question)
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/impl#[Catalogue]crate_facts_kept().	catalogue	the facts kept, read and woken: the catalogue's, beside the kept version (the owner, 2026-12-14, by question)
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/impl#[Catalogue]facts_watched().	catalogue	the facts kept, read and woken: the catalogue's, beside the kept version (the owner, 2026-12-14, by question)
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/impl#[Catalogue]facts_stamp().	catalogue	the facts kept, read and woken: the catalogue's, beside the kept version (the owner, 2026-12-14, by question)
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/impl#[Catalogue]crate_core_of().	catalogue	the facts kept, read and woken: the catalogue's, beside the kept version (the owner, 2026-12-14, by question)
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/impl#[Catalogue]facts_ready().	catalogue	the facts kept, read and woken: the catalogue's, beside the kept version (the owner, 2026-12-14, by question)
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/impl#[Catalogue]facts_need_mb().	catalogue	the facts kept, read and woken: the catalogue's, beside the kept version (the owner, 2026-12-14, by question)
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/impl#[Catalogue]set_facts_hook().	catalogue	the facts kept, read and woken: the catalogue's, beside the kept version (the owner, 2026-12-14, by question)
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/impl#[Catalogue]library_checked().	catalogue	the facts kept, read and woken: the catalogue's, beside the kept version (the owner, 2026-12-14, by question)
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/impl#[Catalogue]wake_facts().	catalogue	the facts kept, read and woken: the catalogue's, beside the kept version (the owner, 2026-12-14, by question)
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/impl#[Catalogue]tell_facts_swapped().	catalogue	the facts kept, read and woken: the catalogue's, beside the kept version (the owner, 2026-12-14, by question)
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/KeptFacts#	store	a hub's field's type: the hub's data (the owner, 2026-12-18, by question: types stay, traits move; 12-14/12-15's placement holds for the behaviour)
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/FactsWrites#	store	a hub's field's type: the hub's data (the owner, 2026-12-18, by question: types stay, traits move; 12-14/12-15's placement holds for the behaviour)
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/impl#[FactsWrites]wrote().	store	what a pinned open step calls stays with it through 0.20 (the owner, 2026-12-19, by question): FACTS_COUNTED's count_facts_writes calls it
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/FACTS_TABLES.	store	what a pinned open step calls stays with it through 0.20 (the owner, 2026-12-19, by question): FACTS_COUNTED's count_facts_writes reads it
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/impl#[Catalogue]read_crate_facts().	analyses	reads the catalogue's tables with AudioMuse's rows and moods and the meter's name: the lowest crate that sees all it reads, apart from the build across owners (the owner, 2026-12-19, by question)
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/impl#[Catalogue]facts_read_alone_for_tests().	analyses	test support beside the read it makes (read_crate_facts): the mover takes its impl where that goes
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/impl#[Catalogue]facts_given_for_tests().	analyses	one impl of test support with facts_read_alone_for_tests: the mover takes it whole
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/FactsPreparing#	catalogue	what a read answers before the first build, with the read
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/impl#[FactsPreparing][Display]	catalogue	how the type is said, with it: Rust allows the impl nowhere else
+crates/crates/src/app/facts_job.rs	app^	the facts' watcher beside its build, at the top: a move, no port (the owner, 2026-12-14, by question; the catalogue and the runner are peers)
+crates/crates/src/app/facts_job.rs#app/facts_job/facts_for_request().	catalogue	with the catalogue's kept read (the owner, 2026-12-14, by question)
+crates/store/src/settings.rs#settings/impl#[Libraries]fetched_by().	store	a Libraries method, with its type (the owner, 2026-12-21, by question)
+crates/records/src/app/discover.rs#app/discover/mb_artist_urls().	records	a peer, accepted (E): an artist's MusicBrainz links, Records'
+crates/store/src/app/moment.rs#app/moment/now_secs().	core	the clock reach reads: infrastructure, with reach
+crates/store/src/app/moment.rs#app/moment/PINNED.	core	the time a test pins the clock at, with the clock
+crates/store/src/app/switches.rs#app/switches/PAUSED.	core	reach's paused text, with reach
+crates/base/src/app/library.rs#app/library/impl#[Library]new().	base	opening the library: makes its own type: it stays with it, as a method (the owner, 2026-12-17, C-CTOR)
+crates/store/src/userdata/mod.rs#userdata/impl#[UserData]open_with().	store	opening the user data file: makes its own type: it stays with it, as a method (the owner, 2026-12-17, C-CTOR)
+crates/store/src/userdata/parts/exclusions.rs#userdata/parts/exclusions/impl#[UserData]excluded_artists().	listening	what an account left out everywhere is its taste, Listening's: every pick reads it, Crates among them (the owner, 2026-12-11, by question)
+crates/store/src/userdata/labels.rs#userdata/labels/impl#[UserData]excluded_label_list().	listening	the same
+crates/store/src/userdata/labels.rs#userdata/labels/impl#[UserData]excluded_labels().	listening	the same
+crates/served/src/serve/mod.rs#serve/impl#[Serve]out_everywhere().	listening	named exception to "Serve stays whole in served through B1a" (the owner, 2026-12-21, by question): what an account left out is Listening's
+crates/store/src/playlists.rs#playlists/music_opening().	app^	the Music folder's playlists opened (in_music, the open fallback): with in_music, at the top
+crates/served/src/serve/mod.rs#serve/playlist_hook().	playlists	the owner, 2026-12-11 (A): the store's hook, Playlists' news logged by Playlists (as playlist_named)
+crates/base/src/app/library.rs#app/library/impl#[Library]switch_to().	base	the owner, 2026-12-11 (A): Library's own, sending "the folders changed" through core
+crates/base/src/source/cratarr.rs#source/cratarr/artist_works_of().	playing	a peer's C, adjusted: an artist's works for a player, from Served's library and Listening's marks, so above both (Play On and the app's served source its users)
+crates/base/src/source/cratarr.rs#source/cratarr/artist_favorite_of().	playing	the same
+crates/base/src/source/cratarr.rs#source/cratarr/blocking().	core	a blocking call run off the async threads: one line over core::run
+crates/records/src/app/discover.rs#app/discover/Artist#	records	with mb_artist_urls (E): MusicBrainz's artist answer
+crates/records/src/app/discover.rs#app/discover/MbRelation#	records	the same
+crates/records/src/app/discover.rs#app/discover/MbUrl#	records	the same
+crates/store/src/catalogue/signals.rs	analyses	the signals' store: analyses' (the owner, 2026-12-14, by question)
+crates/served/src/serve/mod.rs#serve/impl#[Serve]playlist_named().	playlists	named exception to "Serve stays whole in served through B1a" (the owner, 2026-12-21, by question): a playlist's coming and going is Playlists' own news
+crates/served/src/serve/mod.rs#serve/impl#[Serve]playlist_gone_for_others().	playlists	named exception to "Serve stays whole in served through B1a" (the owner, 2026-12-21, by question): a playlist's coming and going is Playlists' own news
+crates/store/src/userdata/playlists.rs#userdata/playlists/impl#[UserData]playlist_changed().	playlists	the owner, 2026-12-11 (A), followed through: a playlist's coming and going is Playlists' own news, logged by Playlists, so the store's hook into Served goes
+crates/store/src/userdata/playlists.rs#userdata/playlists/log_playlist().	playlists	the owner, 2026-12-11 (A), followed through: a playlist's coming and going is Playlists' own news, logged by Playlists, so the store's hook into Served goes
+crates/base/src/source/cratarr.rs#source/cratarr/set_artist_favorite_of().	playing	with artist_favorite_of: it writes the same heart (a peer, 2026-12-11)
+crates/incoming/src/app/file_runs.rs	file-changes	0092's runs, their sheet and Undo: file-changes' own (the owner, 2026-12-14, by question)
+crates/incoming/src/app/fix_plans.rs	app^	the sheet putting Health's fixes and Incoming's intake together: owners wired at the top (the owner, 2026-12-14, by question)
+crates/incoming/src/app/fixes.rs	health	Health's fixes: Health's (the owner, 2026-12-14, by question)
+crates/incoming/src/app/length_fixes.rs	health	Health's fixes: Health's (the owner, 2026-12-14, by question)
+crates/incoming/src/app/analysis_pass.rs	analyses	the analysis passes: analyses', with the code and results they make (the owner, 2026-12-14, by question)
+crates/incoming/src/app/beat_this.rs	analyses	Beat this!'s beats: analyses' (the owner, 2026-12-14, by question)
+crates/incoming/src/app/analysis_again.rs	analyses	the analysis passes: analyses', with the code and results they make (the owner, 2026-12-14, by question)
+crates/incoming/src/app/analysis_import.rs	analyses	the analysis passes: analyses', with the code and results they make (the owner, 2026-12-14, by question)
+crates/incoming/src/analysis/	analyses	the analysis batch: analyses' (the owner, 2026-12-14, by question)
+crates/store/src/catalogue/parts/analyses.rs#catalogue/parts/analyses/Gains#	analyses	analyses' own reader of the album gains, handed over by the top (the owner, 2026-12-14, by question)
+crates/incoming/src/app/albums.rs	libraries	the Library page's one list across libraries and its moves between them: Libraries' (the owner, 2026-12-14, by question)
+crates/incoming/src/app/covers.rs	records	Change cover keeps a record's chosen cover in the store, no file written: Records' (the owner, 2026-12-14, by question; the audit)
+crates/incoming/src/app/renumber.rs	record-writes	Renumber writes a record's numbers into its files: record-writes' (the owner, 2026-12-14, by question)
+crates/incoming/src/app/file_facts.rs	record-writes	types, years and Classical into a record's files: record-writes' (the owner, 2026-12-14, by question)
+crates/incoming/src/app/file_words.rs	record-writes	a record's words into its files: record-writes' (the owner, 2026-12-14, by question; the audit)
+crates/incoming/src/app/harvest.rs	records	the words' harvest feeds Records' words; it writes no file (the owner, 2026-12-14, by question; the audit)
+crates/store/src/journal.rs	store	the store's journal, read by every writer: the store's
+crates/store/src/journal.rs#journal/impl#[Journal]move_changes().	base	a journal's file moves, beside Moved (base)
+crates/incoming/src/app/incomplete.rs	records	0.20's list: the missing-tracks check from incoming to records
+crates/store/src/userdata/words.rs#userdata/words/impl#[UserData]album_complete_now().	discography	the missing-tracks check's table, claimed by Records (0.20's list)
+crates/store/src/userdata/words.rs#userdata/words/impl#[UserData]albums_incomplete().	discography	the missing-tracks check's table, claimed by Records (0.20's list)
+crates/store/src/userdata/words.rs#userdata/words/impl#[UserData]set_album_complete().	discography	the missing-tracks check's table, claimed by Records (0.20's list)
+crates/store/src/userdata/words.rs#userdata/words/impl#[UserData]album_complete	discography	the missing-tracks check's table, claimed by Records (0.20's list)
+crates/requests/src/app/refind.rs	playlists	a missing playlist line found again: Playlists' (the owner, 2026-12-14, by question; the audit)
+crates/requests/src/app/retention.rs	app^	retention writes Records' data and reads Discover's, Soulseek's and Requests': work over owners, at the top (the owner, 2026-12-14, by question; the audit)
+crates/records/src/app/discover.rs#app/discover/fm().	outside	Last.fm's request helpers: an outside service's interface (0115 point 5; the owner, 2026-12-14, by question; the audit)
+crates/records/src/app/discover.rs#app/discover/server_lastfm_key().	outside	Last.fm's request helpers: an outside service's interface (0115 point 5; the owner, 2026-12-14, by question; the audit)
+crates/records/src/app/discover.rs#app/discover/SERVER_LASTFM.	outside	Last.fm's request helpers: an outside service's interface (0115 point 5; the owner, 2026-12-14, by question; the audit)
+crates/records/src/app/discover.rs#app/discover/SERVER_LASTFM_ENV.	outside	Last.fm's request helpers: an outside service's interface (0115 point 5; the owner, 2026-12-14, by question; the audit)
+crates/records/src/app/discover.rs#app/discover/FM_API.	outside	Last.fm's request helpers: an outside service's interface (0115 point 5; the owner, 2026-12-14, by question; the audit)
+crates/listening/src/app/lastfm.rs#app/lastfm/gate().	outside	Last.fm's request helpers: an outside service's interface (0115 point 5; the owner, 2026-12-14, by question; the audit)
+crates/listening/src/app/lastfm.rs#app/lastfm/Auth#	outside	Last.fm's request helpers: an outside service's interface (0115 point 5; the owner, 2026-12-14, by question; the audit)
+crates/listening/src/app/lastfm.rs#app/lastfm/heard().	outside	Last.fm's request helpers: an outside service's interface (0115 point 5; the owner, 2026-12-14, by question; the audit)
+crates/listening/src/app/lastfm.rs#app/lastfm/refused().	outside	Last.fm's request helpers: an outside service's interface (0115 point 5; the owner, 2026-12-14, by question; the audit)
+crates/listening/src/app/lastfm.rs#app/lastfm/ProRequired#	outside	Last.fm's request helpers: an outside service's interface (0115 point 5; the owner, 2026-12-14, by question; the audit)
+crates/listening/src/app/lastfm.rs#app/lastfm/is_read().	outside	Last.fm's request helpers: an outside service's interface (0115 point 5; the owner, 2026-12-14, by question; the audit)
+crates/listening/src/app/lastfm.rs#app/lastfm/pro_required().	outside	Last.fm's request helpers: an outside service's interface (0115 point 5; the owner, 2026-12-14, by question; the audit)
+crates/listening/src/app/lastfm.rs#app/lastfm/REFUSED.	outside	Last.fm's request helpers: an outside service's interface (0115 point 5; the owner, 2026-12-14, by question; the audit)
+crates/listening/src/app/lastfm.rs#app/lastfm/limited().	outside	Last.fm's request helpers: an outside service's interface (0115 point 5; the owner, 2026-12-14, by question; the audit)
+crates/listening/src/app/lastfm.rs#app/lastfm/said_limit().	outside	Last.fm's request helpers: an outside service's interface (0115 point 5; the owner, 2026-12-14, by question; the audit)
+crates/listening/src/app/lastfm.rs#app/lastfm/RATE_LIMITED.	outside	Last.fm's request helpers: an outside service's interface (0115 point 5; the owner, 2026-12-14, by question; the audit)
+crates/listening/src/app/scrobble.rs#app/scrobble/signature().	outside	Last.fm's request signature: an outside service's interface (the owner, 2026-12-14, by question; the audit)
+crates/playing/src/app/device_index.rs	app	the library on a device, made of crates', Records', Served's and Playing's: a composition at the top (the owner, 2026-12-14, by question; the audit)
+crates/playing/src/app/device_covers.rs	app	the library on a device, made of crates', Records', Served's and Playing's: a composition at the top (the owner, 2026-12-14, by question; the audit)
+crates/playing/src/app/home.rs	app	Home's sections: a composition at the top (the owner, 2026-12-14, by question; the audit)
+crates/core/src/naming.rs	domain	a pure rule: domain's (the pure-core rule; the owner, 2026-12-14, by question; the audit)
+crates/core/src/search.rs	domain	a pure rule: domain's (the pure-core rule; the owner, 2026-12-14, by question; the audit)
+crates/core/src/playlist_ops.rs	domain	a pure rule: domain's (the pure-core rule; the owner, 2026-12-14, by question; the audit)
+crates/core/src/playlist_merge.rs	domain	a pure rule: domain's (the pure-core rule; the owner, 2026-12-14, by question; the audit)
+crates/core/src/m3u.rs	domain	a pure rule: domain's (the pure-core rule; the owner, 2026-12-14, by question; the audit)
+crates/store/src/crates.rs	crates	the store keeps the connection, the journal and the shared files' open; this is Crates' (the owner, 2026-12-14, by question; the audit)
+crates/store/src/settings.rs	store	Serve reads the saved settings (own_music), in base they would close a cycle with served, so they stay in store through B1a (the owner, 2026-12-21, by question); B1b: base
+crates/store/src/settings.rs#settings/LibraryKind#	domain	a library's kind: a pure shape (the owner, 2026-12-14, by question; the audit)
+crates/store/src/settings.rs#settings/impl#[LibraryKind]	domain	a library's kind: a pure shape (the owner, 2026-12-14, by question; the audit)
+crates/store/src/app/import.rs	listening	importing an account's history: Listening's, out of the store (the owner, 2026-12-14, by question; the audit)
+crates/store/src/userdata/scrobbles.rs	listening	scrobbles: Listening's, out of the store (the owner, 2026-12-14, by question; the audit)
+crates/store/src/userdata/parts/scrobbles.rs	listening	scrobbles: Listening's, out of the store (the owner, 2026-12-14, by question; the audit)
+crates/store/src/userdata/parts/visuals.rs	playing	the visuals' rows: Playing's, out of the store (the owner, 2026-12-14, by question; the audit)
+crates/store/src/bandcamp_ids.rs	outside	Bandcamp's ids: the outside service's, out of the store (the owner, 2026-12-14, by question; the audit)
+crates/store/src/catalogue/bandcamp_credits.rs	discography	a record's Bandcamp credits and pages: Records' tables, out of the store (the owner, 2026-12-14, by question; the audit)
+crates/store/src/catalogue/bandcamp_pages.rs	discography	a record's Bandcamp credits and pages: Records' tables, out of the store (the owner, 2026-12-14, by question; the audit)
+crates/store/src/incoming.rs	domain	Keep's and Replace's planning, pure: domain's (the owner, 2026-12-14, by question; the audit)
+crates/store/src/albums.rs#albums/fold().	domain	text folding, pure: domain's (the owner, 2026-12-14, by question; the audit)
+crates/store/src/albums.rs#albums/unaccented().	domain	text folding, pure: domain's (the owner, 2026-12-14, by question; the audit)
+crates/store/src/albums.rs#albums/base_letter().	domain	text folding, pure: domain's (the owner, 2026-12-14, by question; the audit)
+crates/records/src/app/beyond.rs	search	Beyond is Search's (the owner, 2026-12-14, by question; the audit)
+crates/records/src/app/beyond.rs#app/beyond/mbid().	records	Beyond's listing cache: Records' (the owner, 2026-12-14, by question; the audit)
+crates/records/src/app/beyond.rs#app/beyond/listed_others().	records	Beyond's listing cache: Records' (the owner, 2026-12-14, by question; the audit)
+crates/records/src/app/beyond.rs#app/beyond/LISTED_KEEP.	records	Beyond's listing cache: Records' (the owner, 2026-12-14, by question; the audit)
+crates/records/src/app/beyond.rs#app/beyond/with_listed().	records	Beyond's listing cache: Records' (the owner, 2026-12-14, by question; the audit)
+crates/records/src/app/beyond.rs#app/beyond/ListedTitles#	records	Beyond's listing cache: Records' (the owner, 2026-12-14, by question; the audit)
+crates/media/src/analysis/	analyses	decoding stays in media; the analysis code is analyses' (the owner, 2026-12-14, by question)
+crates/media/src/analysis/reads.rs	media	decoding stays in media; the analysis code is analyses' (the owner, 2026-12-14, by question)
+crates/media/src/analysis/flaws.rs	media	decoding stays in media; the analysis code is analyses' (the owner, 2026-12-14, by question)
+crates/media/src/analysis/mod.rs#analysis/after_id3().	media	decoding stays in media; the analysis code is analyses' (the owner, 2026-12-14, by question)
+crates/media/src/analysis/mod.rs#analysis/Reading#	media	decoding stays in media; the analysis code is analyses' (the owner, 2026-12-14, by question)
+crates/media/src/analysis/mod.rs#analysis/impl#[Reading]	media	decoding stays in media; the analysis code is analyses' (the owner, 2026-12-14, by question)
+crates/media/src/analysis/mod.rs#analysis/Loudness#	domain	plain data / a pure rule both the pinned open steps and media reach from below; analyses takes them in 0.21 (the owner, 2026-12-22, by question)
+crates/media/src/analysis/mod.rs#analysis/impl#[Loudness]	domain	plain data / a pure rule both the pinned open steps and media reach from below; analyses takes them in 0.21 (the owner, 2026-12-22, by question)
+crates/media/src/analysis/mod.rs#analysis/BINS.	domain	plain data / a pure rule both the pinned open steps and media reach from below; analyses takes them in 0.21 (the owner, 2026-12-22, by question)
+crates/media/src/analysis/mod.rs#analysis/LOWEST.	domain	plain data / a pure rule both the pinned open steps and media reach from below; analyses takes them in 0.21 (the owner, 2026-12-22, by question)
+crates/media/src/analysis/mod.rs#analysis/HIGHEST.	domain	plain data / a pure rule both the pinned open steps and media reach from below; analyses takes them in 0.21 (the owner, 2026-12-22, by question)
+crates/media/src/analysis/mod.rs#analysis/STEP.	domain	plain data / a pure rule both the pinned open steps and media reach from below; analyses takes them in 0.21 (the owner, 2026-12-22, by question)
+crates/media/src/analysis/rhythm.rs#analysis/rhythm/meter().	rules	plain data / a pure rule both the pinned open steps and media reach from below; analyses takes them in 0.21 (the owner, 2026-12-22, by question)
+crates/media/src/analysis/rhythm.rs#analysis/rhythm/FEWEST_BARS.	rules	plain data / a pure rule both the pinned open steps and media reach from below; analyses takes them in 0.21 (the owner, 2026-12-22, by question)
+crates/media/src/analysis/rhythm.rs#analysis/rhythm/AGREEING.	rules	plain data / a pure rule both the pinned open steps and media reach from below; analyses takes them in 0.21 (the owner, 2026-12-22, by question)
+crates/media/src/analysis/mod.rs#analysis/Opened#	media	decoding stays in media; the analysis code is analyses' (the owner, 2026-12-14, by question)
+crates/media/src/analysis/mod.rs#analysis/open_from().	media	decoding stays in media; the analysis code is analyses' (the owner, 2026-12-14, by question)
+crates/media/src/analysis/mod.rs#analysis/open().	media	decoding stays in media; the analysis code is analyses' (the owner, 2026-12-14, by question)
+crates/media/src/analysis/mod.rs#analysis/After#	media	decoding stays in media; the analysis code is analyses' (the owner, 2026-12-14, by question)
+crates/media/src/analysis/mod.rs#analysis/impl#[After]	media	decoding stays in media; the analysis code is analyses' (the owner, 2026-12-14, by question)
+crates/media/src/analysis/mod.rs#analysis/Walked#	media	decoding stays in media; the analysis code is analyses' (the owner, 2026-12-14, by question)
+crates/media/src/analysis/mod.rs#analysis/walk().	media	decoding stays in media; the analysis code is analyses' (the owner, 2026-12-14, by question)
+crates/media/src/analysis/mod.rs#analysis/Mono#	media	decoding stays in media; the analysis code is analyses' (the owner, 2026-12-14, by question)
+crates/media/src/analysis/mod.rs#analysis/impl#[Mono]	media	decoding stays in media; the analysis code is analyses' (the owner, 2026-12-14, by question)
+crates/incoming/src/app/covers.rs#app/covers/proposal().	record-writes	the 0.17 cover writer: a record's writes into its files (the owner, 2026-12-14, by question; the audit)
+crates/incoming/src/app/covers.rs#app/covers/prepare().	record-writes	the 0.17 cover writer: a record's writes into its files (the owner, 2026-12-14, by question; the audit)
+crates/incoming/src/app/covers.rs#app/covers/write_kept().	record-writes	the 0.17 cover writer: a record's writes into its files (the owner, 2026-12-14, by question; the audit)
+crates/incoming/src/app/covers.rs#app/covers/undo_kept().	record-writes	the 0.17 cover writer: a record's writes into its files (the owner, 2026-12-14, by question; the audit)
+crates/incoming/src/app/covers.rs#app/covers/cover_out().	record-writes	the 0.17 cover writer's own file work, called by it alone (the owner, 2026-12-21, by question)
+crates/incoming/src/app/covers.rs#app/covers/give_pictures().	record-writes	the 0.17 cover writer's own file work, called by it alone (the owner, 2026-12-21, by question)
+crates/incoming/src/app/covers.rs#app/covers/tracks_written().	record-writes	the 0.17 cover writer's own file work, called by it alone (the owner, 2026-12-21, by question)
+crates/incoming/src/app/covers.rs#app/covers/cover_file_back().	record-writes	the 0.17 cover writer's own file work, called by it alone (the owner, 2026-12-21, by question)
+crates/playing/src/app/around.rs	discover	Around is Discover's; Playing's host through an interface (the owner, 2026-12-14, by question)
+crates/library/src/sessions.rs	accounts	signed-in devices: accounts' (the owner, 2026-12-14, by question)
+crates/store/src/catalogue/credits.rs#catalogue/credits/impl#[Catalogue]credited().	discography	the artist page's credits read Records' table: not the routes' by adoption (the owner, 2026-12-14, by question)
+crates/listening/src/app/lastfm.rs#app/lastfm/impl#[ProRequired][Display]	outside	a type's Display goes with its type (the orphan rule)
+crates/store/src/catalogue/parts/analyses.rs#catalogue/parts/analyses/impl#[Gains][AlbumGains]	analyses	album gains read the analyses' rows: an impl for analyses' own type (the owner, 2026-12-14, by question; a code step before the move)
+crates/store/src/serve/library.rs#serve/library/Covers#	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/FolderRows#	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/Gains#	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/KeptCover#	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/Lead#	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/album_artist_ids().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/album_copies().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/album_ids().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/album_src().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/bpm_of().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/by_album_artist_in().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/context().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/credited_artists().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/credited_by_id().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/fact().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/shown_fact().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-21, by question)
+crates/store/src/serve/library.rs#serve/library/gains().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/gather().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/group_vote().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/grouped().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[Facts]album_artist().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[Facts]by_album_artist().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[Facts]credited_artist().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[Facts]credited_artists().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[Facts]ids_of().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/BuildPlan#	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/BuildRead#	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/BuildTurn#	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/Settle#	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/Settled#	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/UpdatePlan#	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[`BuildTurn<'_>`]finish().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[`BuildTurn<'_>`]finish_update().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[`BuildTurn<'_>`]prepare().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[`BuildTurn<'_>`]prepare_update().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[BuildPlan]copies().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[BuildPlan]settle().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[Library]finish().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[Library]confirm_hits().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-21, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[Library]finish_marked().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[Library]finish_update().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[Library]prepare().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[Library]prepare_marked().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[Library]prepare_update().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[Library]turn().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[UpdatePlan]to_join().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/read_every().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[Library]build_with().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[Library]change().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[Library]credit().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[Library]dirs_whose_facts_changed().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[Library]marks_built().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[Library]owe_moved().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[Library]rebuild_dirs().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[Library]update_rows().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/kept_cover_print().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/labels_of_album().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/one_album_per_folder().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/place_of().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/row_src().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/song().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/songs_of().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/total_of().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/track_order().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/with_own_writes().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/write_albums().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/written_first().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/Song#	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/Facts#	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/BuiltFile#	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/BuiltAlbum#	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/Gathered#	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[Library]facts().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/by_hand_in().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/discogs_types().	served	the served library's build: Served's, above the catalogue and Records' data it reads; the top settles records first (the owner, 2026-12-14, by question)
+crates/store/src/catalogue/artists.rs#catalogue/artists/Credits#	index	what the served library serves artists by, in its own words: the index's input, Records fills it (the consumer owns its inputs; the owner, 2026-12-14, by question)
+crates/store/src/userdata/overrides.rs#userdata/overrides/impl#[Overrides]fields().	discography	a method stays with its type
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/OwnWrite#	served	what the top's settling did to the catalogue's print, handed to the build: the build's input (the owner, 2026-12-14, by question)
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/impl#[Catalogue]reading_albums().	discography	a read of the catalogue's records the build takes: Records' handle (the owner, 2026-12-14, by question)
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/impl#[Catalogue]records_unsettled().	discography	a read of the catalogue's records the build takes: Records' handle (the owner, 2026-12-14, by question)
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/impl#[Catalogue]records_unsettled_held().	discography	a read of the catalogue's records the build takes: Records' handle (the owner, 2026-12-14, by question)
+crates/records/src/app/discover.rs#app/discover/FoundBy#	records	how an artist was found: read by Records' Discogs and by Discover, below both (the owner, 2026-12-14, by question)
+crates/served/src/serve/playlists.rs#serve/playlists/line_of_song().	playlists	a playlist line from a song: Playlists' (the owner, 2026-12-14, by question)
+crates/store/src/userdata/playlists.rs#userdata/playlists/impl#[UserData]set_playlist_shared().	playlists	a playlist's sharing: Playlists' (the owner, 2026-12-14, by question)
+crates/playlists/src/app/playlists.rs#app/playlists/CrateStores#	crates	each account's crates' stores: Crates' (the owner, 2026-12-14, by question; a code step before the move takes them out of the playlist service)
+crates/playlists/src/app/playlists.rs#app/playlists/impl#[CrateStores]	crates	each account's crates' stores: Crates' (the owner, 2026-12-14, by question; a code step before the move takes them out of the playlist service)
+crates/playlists/src/app/playlists.rs#app/playlists/crate_teller().	crates	how a crate's change is logged: with the crates' stores (the owner, 2026-12-14, by question)
+crates/playlists/src/app/playlists.rs#app/playlists/impl#[PlaylistService]rows_as().	playlists	a playlist's rows as a source shows them: Playlists'; the handles it needs replace Serve (0115 handles)
+crates/records/src/app/discover.rs#app/discover/impl#[FoundBy]	records	a method stays with its type
+crates/store/src/serve/library.rs#serve/library/impl#[Facts]	served	the build's facts' methods: with the build
+crates/served/src/serve/queues_sessions.rs	served	a field of Serve's holds it (now_playing), and types stay with their hub (the owner, 2026-12-21, by question); B1b: playing
+crates/served/src/serve/import_job.rs	served	an import's job stays whole in served for 0.20, its types and their methods (the owner, 2026-12-19, by question): Listening's by the 12-14 placement, a B1b data-split hint when Serve's import field can go
+crates/served/src/serve/mod.rs#serve/Serve#import.	listening	a data-split hint for B1b: the import job is Listening's (the owner, 2026-12-14), moving when Serve's import field can go (the owner, 2026-12-19, by question)
+crates/served/src/serve/told.rs	app	the top's notices and learner, defined once beside Serve (S7, the clone's option a): they go to the top with Serve, their impls with them
+crates/store/src/catalogue/records.rs#catalogue/records/impl#[Of]key().	discography	with its type Of: an inherent method lives in its type's crate (the Reference, Implementations); its one user reaches it from above
+crates/store/src/serve/library.rs#serve/library/impl#[StoreGenres]of_song().	index	with its type StoreGenres: an inherent method lives in its type's crate (the Reference, Implementations); its one user reaches it from above
+crates/store/src/serve/library.rs#serve/library/impl#[`Shape<'_>`]whole().	index	with its type Shape: an inherent method lives in its type's crate (the Reference, Implementations); its one user reaches it from above
+crates/store/src/sync_state.rs#sync_state/impl#[SyncState]db().	playlists	with its type SyncState: the sync state's private writer, for its own doors for tests
+crates/store/src/userdata/parts/account.rs#userdata/parts/account/impl#[UserData]import_choice().	store	import_choices, every crate's settings under string keys: a table shared until 0.21 splits it by owner (OWN-4), so in 0.20 with the store, unchanged (the owner, 2026-12-14, by question: the split stays 0.21)
+crates/store/src/userdata/parts/account.rs#userdata/parts/account/impl#[UserData]set_import_choice().	store	import_choices, every crate's settings under string keys: a table shared until 0.21 splits it by owner (OWN-4), so in 0.20 with the store, unchanged (the owner, 2026-12-14, by question: the split stays 0.21)
+crates/app/src/app/runtime.rs	base	Settings that were the environment's only: Settings' meaning, which base holds; it reads nothing above base (the owner, 2026-12-14, by question)
+crates/app/src/app/tracks.rs	listening	a list's rows with the asking account's plays, last played and heart: Listening's facts; it reads nothing above Listening (the owner, 2026-12-14, by question)
+crates/gate/src/ports.rs#ports/Disk#	file-changes	the real disk's adapter of base's Files port, beside the moves and trash it runs (the owner, 2026-12-14, by question)
+crates/gate/src/ports.rs#ports/disk().	file-changes	builds the real disk's adapter; with Disk (the owner, 2026-12-14, by question)
+crates/gate/src/ports.rs#ports/CopiedBy#	file-changes	tests' Files over the real disk (built on disk()): an implementation stays with its owner, with Disk
+crates/store/src/userdata/labels.rs#userdata/labels/impl#[UserData]out_everywhere().	listening	what an account left out everywhere: Listening's exclusions, with Discography's labels read from above; Discover and the account's server call it (the owner, 2026-12-14, by question)
+crates/store/src/catalogue/parts/identify.rs#catalogue/parts/identify/impl#[Catalogue]hand_over().	catalogue	marks a file handed over in the catalogue's own tables; the gate's Undo and Requests' placing call it from above (the owner, 2026-12-14, by question)
+crates/store/src/catalogue/parts/identify.rs#catalogue/parts/identify/Take#	catalogue	a pass's take, the tracks found to be one: the catalogue's identify pass, with its methods (the owner, 2026-12-17)
+crates/store/src/catalogue/parts/identify.rs#catalogue/parts/identify/impl#[Take]	catalogue	Take's methods go with it, whole (the owner, 2026-12-17)
+crates/store/src/serve/library.rs#serve/library/Places#	catalogue	each folder's library, read from the catalogue's folders; Incoming, Requests and the libraries read it from above (the owner, 2026-12-14, by question)
+crates/store/src/serve/library.rs#serve/library/impl#[Places]	catalogue	Places' reads, with it (the owner, 2026-12-14, by question)
+crates/store/src/catalogue/parts/opening.rs#catalogue/parts/opening/FACTS_COUNTED.	store	an open step of the catalogue's, run once it is open (its OpenStep): the open steps stay in store until 0.21 (the owner, 2026-12-19)
+crates/store/src/catalogue/parts/opening.rs#catalogue/parts/opening/count_facts_writes_of().	store	the facts' write counter's step, with FACTS_COUNTED
+crates/served/src/serve/services.rs#serve/services/Learn#	discography	where a read's lessons are written: Records' own port, which the top implements and hands to Records' handle (the owner, 2026-12-14, by question); with Records' handle in its lower crate, discography (the owner, 2026-12-14, by question)
+crates/served/src/serve/services.rs#serve/services/Taught#	discography	what a read of a record taught: Records' own shape, with its Learn port (the owner, 2026-12-14, by question); with Records' handle in its lower crate, discography (the owner, 2026-12-14, by question)
+crates/served/src/serve/services.rs#serve/services/HeardRead#	discography	what hearing a record's copies found, as Records reads it: Records' own port, which Requests implements and the top hands to Records' handle (the owner, 2026-12-14, by question); with Records' handle in its lower crate, discography (the owner, 2026-12-14, by question)
+crates/records/src/app/discography_db.rs	discography	0115 point 2: Records' handle in its lower crate (the owner, 2026-12-14, by question); made in records while discography is below the store (S6)
+crates/records/src/app/discover_db.rs	discover	Discover's handle (0115 point 2; S10, the owner, 2026-12-16, by question): the files its methods reach
+crates/store/src/serve/library.rs#serve/library/library_of().	catalogue	each folder's library as the holding rules name it, from Places: with Places (the owner, 2026-12-14, by question: Places into the catalogue)
+crates/store/src/serve/library.rs#serve/library/kind_in().	domain	a folder's library kind from the kinds and its key: a pure decision over plain data (pure core), read by the index's build and by the catalogue's Places
+crates/store/src/serve/library.rs#serve/library/testing/two_kept().	served	the lowest crate seeing both the catalogue and the library it builds
+crates/store/src/catalogue/mod.rs#catalogue/Catalogue#folders.	catalogue	a hub's field whose type is placed above the hub: to its owner's handle (the owner, 2026-12-15, by question)
+crates/store/src/catalogue/mod.rs#catalogue/Catalogue#progress.	catalogue	a hub's field whose type is placed above the hub: to its owner's handle (the owner, 2026-12-15, by question)
+crates/store/src/catalogue/mod.rs#catalogue/Catalogue#facts.	catalogue	a hub's field whose type is placed above the hub: to its owner's handle (the owner, 2026-12-15, by question)
+crates/store/src/catalogue/mod.rs#catalogue/Catalogue#folder_rules.	catalogue	a hub's field whose type is placed above the hub: to its owner's handle (the owner, 2026-12-15, by question)
+crates/store/src/catalogue/mod.rs#catalogue/Catalogue#facts_writes.	catalogue	the kept version's age, with the kept facts (the owner, 2026-12-15, by question)
+crates/store/src/catalogue/mod.rs#catalogue/Catalogue#signals.	analyses	a hub's field whose type is placed above the hub: to its owner's handle (the owner, 2026-12-15, by question)
+crates/store/src/catalogue/mod.rs#catalogue/testing/TAG_BATCH.	catalogue	test support re-exporting the folders pass's const goes with the folders pass, to catalogue's test support: its only test is above
+crates/store/src/catalogue/mod.rs#catalogue/open_steps/testing/with_catalogue().	catalogue	catalogue's open steps for tests: it names index_log's and changed_files' OPENs (the Studio's code steps, 2026-12-22)
+crates/store/src/catalogue/mod.rs#catalogue/open_steps/testing/for_tests().	discography	the lowest crate seeing all three owners' steps; its callers all stand at base or above (the Studio's code steps, 2026-12-22)
+crates/store/src/catalogue/mod.rs#catalogue/testing/open_with_folders().	catalogue	the tests' catalogue opener setting the folders, which the folders pass owns (the Studio's code steps, 2026-12-22)
+crates/store/src/catalogue/mod.rs#catalogue/testing/open_with_owed().	discography	the tests' catalogue opener with discography's open step at run time (the Studio's code steps, 2026-12-22)
+crates/store/src/catalogue/mod.rs#catalogue/testing/records_follow().	discography	attaches discography's records follow for tests (the Studio's code steps, 2026-12-22)
+crates/store/src/catalogue/changed_files.rs#catalogue/changed_files/testing/cat().	catalogue	follows its one caller, catalogue's (the Studio's code steps, 2026-12-22)
+crates/crates/src/app/facts_job.rs#app/facts_job/tests/a_fit_over_a_swapped_facts_version_never_reads_past_its_end().	app	its private helpers made test support, it moves with its subject (the Studio's code step, 2026-12-22): build_crate_facts is AppCatalogue's
+crates/crates/src/app/facts_job.rs#app/facts_job/tests/a_swap_lets_go_of_the_layers_over_the_version_before().	app	its private helpers made test support, it moves with its subject (the Studio's code step, 2026-12-22): build_crate_facts is AppCatalogue's
+crates/crates/src/app/facts_job.rs#app/facts_job/tests/an_accounts_layer_is_kept_until_its_playlists_change().	app	its private helpers made test support, it moves with its subject (the Studio's code step, 2026-12-22): build_crate_facts is AppCatalogue's
+crates/store/src/catalogue/artists.rs#catalogue/artists/tests/same_name_artists_are_numbered_once_for_life().	discography	its private helpers made test support, it moves with its subject (the Studio's code step, 2026-12-22): artist_apart, artist_named and forget_quiet_artists are DiscographyCatalogue's
+crates/store/src/catalogue/signals.rs#catalogue/signals/tests/se1_a_sweep_stopped_part_way_sweeps_nothing().	analyses	its private helpers made test support, it moves with its subject (the Studio's code step, 2026-12-22): get, put and sweep are AnalysesSignalsStore's
+crates/store/src/userdata/preferences.rs#userdata/preferences/tests/a_switch_off_is_kept_however_close_the_last_change().	index	its private helpers made test support, it moves with its subject (the Studio's code step, 2026-12-22): the preferences are IndexData's
+crates/store/src/userdata/preferences.rs#userdata/preferences/tests/the_latest_change_of_a_preference_wins_whole().	index	its private helpers made test support, it moves with its subject (the Studio's code step, 2026-12-22): the preferences are IndexData's
+# The fixtures: test support on their hub (the owner, 2026-12-18, the four-part test rule).
+crates/store/src/catalogue/artists.rs#catalogue/artists/impl#[Catalogue]as_named_for_tests().	store	test support on its hub, no owner's: the tests of every owner build their state with it (the owner, 2026-12-18)
+crates/store/src/catalogue/artists.rs#catalogue/artists/impl#[Catalogue]count_for_tests().	store	test support on its hub, no owner's: the tests of every owner build their state with it (the owner, 2026-12-18)
+crates/store/src/catalogue/artists.rs#catalogue/artists/impl#[Catalogue]names_again_for_tests().	discography	goes with the one item it wraps; staying would loop (the owner, 2026-12-21)
+crates/store/src/catalogue/index_log.rs#catalogue/index_log/impl#[Catalogue]facts_forgotten_for_tests().	store	test support on its hub, no owner's: the tests of every owner build their state with it (the owner, 2026-12-18)
+crates/store/src/catalogue/index_log.rs#catalogue/index_log/impl#[Catalogue]facts_kept_past_builds_for_tests().	index	goes with the one item it wraps; staying would loop (the owner, 2026-12-21)
+crates/store/src/catalogue/parts/folders.rs#catalogue/parts/folders/impl#[Catalogue]issue_for_tests().	store	test support on its hub, no owner's: the tests of every owner build their state with it (the owner, 2026-12-18)
+crates/store/src/catalogue/parts/folders.rs#catalogue/parts/folders/impl#[Catalogue]rewrite_for_tests().	catalogue	a fixture beside the catalogue's carry_over it calls, all its tests seeing catalogue (the owner, 2026-12-21, by question)
+crates/store/src/catalogue/parts/folders.rs#catalogue/parts/folders/impl#[Catalogue]set_passed_for_tests().	store	test support on its hub, no owner's: the tests of every owner build their state with it (the owner, 2026-12-18)
+crates/store/src/catalogue/parts/identify.rs#catalogue/parts/identify/impl#[Catalogue]came_for_tests().	store	test support on its hub, no owner's: the tests of every owner build their state with it (the owner, 2026-12-18)
+crates/store/src/catalogue/parts/identify.rs#catalogue/parts/identify/impl#[Catalogue]gone_long_ago_for_tests().	store	test support on its hub, no owner's: the tests of every owner build their state with it (the owner, 2026-12-18)
+crates/store/src/catalogue/parts/identify.rs#catalogue/parts/identify/impl#[Catalogue]not_followed_for_tests().	store	test support on its hub, no owner's: the tests of every owner build their state with it (the owner, 2026-12-18)
+crates/store/src/catalogue/records.rs#catalogue/records/impl#[Catalogue]fail_write_at_for_tests().	store	test support on its hub, no owner's: the tests of every owner build their state with it (the owner, 2026-12-18)
+crates/store/src/catalogue/records.rs#catalogue/records/impl#[Catalogue]fence_for_tests().	store	test support on its hub, no owner's: the tests of every owner build their state with it (the owner, 2026-12-18)
+crates/store/src/catalogue/records.rs#catalogue/records/impl#[Catalogue]typed_for_tests().	store	test support on its hub, no owner's: the tests of every owner build their state with it (the owner, 2026-12-18)
+crates/store/src/catalogue/records.rs#catalogue/records/impl#[Catalogue]wait_for_list_for_tests().	store	test support on its hub, no owner's: the tests of every owner build their state with it (the owner, 2026-12-18)
+crates/store/src/userdata/offline.rs#userdata/offline/impl#[UserData]stamps_for_tests().	store	test support on its hub, no owner's: the tests of every owner build their state with it (the owner, 2026-12-18)
+crates/store/src/userdata/playlists.rs#userdata/playlists/impl#[UserData]moved_for_tests().	store	test support on its hub, no owner's: the tests of every owner build their state with it (the owner, 2026-12-18)
+# The types a hub's fields hold stay with it (the owner, 2026-12-18).
+crates/store/src/catalogue/parts/folders.rs#catalogue/parts/folders/InUse#	store	a hub's field's type: the hub's data stays whole in B1a, its methods away its owners' traits (the owner, 2026-12-18, by question: types stay, traits move)
+crates/store/src/catalogue/parts/folders.rs#catalogue/parts/folders/Progress#	store	a hub's field's type: the hub's data stays whole in B1a, its methods away its owners' traits (the owner, 2026-12-18, by question: types stay, traits move)
+crates/store/src/catalogue/normalise.rs#catalogue/normalise/FolderRules#	store	a hub's field's type: the hub's data stays whole in B1a, its methods away its owners' traits (the owner, 2026-12-18, by question: types stay, traits move)
+crates/store/src/catalogue/signals.rs#catalogue/signals/OPEN.	store	an open step of the catalogue's, run once it is open (its OpenStep): the open steps stay in store until 0.21 (the owner, 2026-12-19)
+crates/store/src/catalogue/signals.rs#catalogue/signals/attach().	store	the signals' open step's run, with OPEN
+crates/store/src/catalogue/signals.rs#catalogue/signals/SignalsStore#	store	a hub's field's type: the hub's data stays whole in B1a, its methods away its owners' traits (the owner, 2026-12-18, by question: types stay, traits move)
+crates/store/src/catalogue/signals.rs#catalogue/signals/file_beside().	store	the path SignalsStore::beside() builds: beside() stays with its type (C-CTOR), and a constructor that stays calls no tier up (the owner, 2026-12-18: types stay)
+crates/store/src/catalogue/signals.rs#catalogue/signals/FILE.	store	what the FilesFollowed impl and the constructor kept with SignalsStore use: kept with them, no call goes a tier up (the owner, 2026-12-18: types stay)
+crates/store/src/catalogue/signals.rs#catalogue/signals/SCHEMA.	store	what the FilesFollowed impl and the constructor kept with SignalsStore use: kept with them, no call goes a tier up (the owner, 2026-12-18: types stay)
+crates/store/src/catalogue/signals.rs#catalogue/signals/open().	store	what the FilesFollowed impl and the constructor kept with SignalsStore use: kept with them, no call goes a tier up (the owner, 2026-12-18: types stay)
+crates/store/src/catalogue/signals.rs#catalogue/signals/impl#[SignalsStore]store().	store	what the FilesFollowed impl and the constructor kept with SignalsStore use: kept with them, no call goes a tier up (the owner, 2026-12-18: types stay)
+crates/store/src/catalogue/signals.rs#catalogue/signals/impl#[SignalsStore]opened().	store	what the FilesFollowed impl and the constructor kept with SignalsStore use: kept with them, no call goes a tier up (the owner, 2026-12-18: types stay)
+crates/store/src/catalogue/signals.rs#catalogue/signals/impl#[SignalsStore][FilesFollowed]	store	an outside trait's impl stays with its type, as Rust's orphan rule asks (the owner, 2026-12-18: types stay)
+crates/store/src/catalogue/parts/folders.rs#catalogue/parts/folders/impl#[Catalogue]set_folders().	catalogue	the catalogue's folders in use: its own file's rows; place by meaning, never by lowest reader (the owner, 2026-12-16)
+crates/store/src/catalogue/parts/folders.rs#catalogue/parts/folders/impl#[Telling]folders_now().	catalogue	the catalogue's folders in use: its own file's rows; place by meaning, never by lowest reader (the owner, 2026-12-16)
+crates/store/src/userdata/mod.rs#userdata/PLAY_QUEUES.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/mod.rs#userdata/move_old_play_queues().	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/mod.rs#userdata/SNAPSHOT_PICTURES.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/mod.rs#userdata/add_snapshot_pictures().	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/mod.rs#userdata/PLAYLIST_ITEM_PID.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/mod.rs#userdata/add_playlist_item_pid().	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/mod.rs#userdata/SCROBBLE_OFF.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/mod.rs#userdata/add_scrobble_off().	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/mod.rs#userdata/REQUEST_RECORD.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/mod.rs#userdata/add_request_record().	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/mod.rs#userdata/REVIEW_FOLDER.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/mod.rs#userdata/add_review_folder().	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/mod.rs#userdata/ANSWER_NAMES.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/mod.rs#userdata/add_answer_names().	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/mod.rs#userdata/PLAYS_FOLLOWED.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/mod.rs#userdata/add_plays_followed().	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/mod.rs#userdata/ANNOTATION_OWN.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/mod.rs#userdata/add_annotation_own().	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/mod.rs#userdata/RELEASE_TYPES_KEPT_RULE.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/mod.rs#userdata/add_release_types_rule().	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/mod.rs#userdata/EXCLUDED_ARTISTS.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/mod.rs#userdata/add_excluded_artists().	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/words.rs#userdata/words/HEARD_FOLDER.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/words.rs#userdata/words/add_heard_folder().	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/words.rs#userdata/words/ALBUM_COMPLETE_DISCS.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/words.rs#userdata/words/add_album_complete_discs().	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/offline.rs#userdata/offline/PLAYLIST_OP_WHY.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/offline.rs#userdata/offline/add_playlist_op_why().	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/offline.rs#userdata/offline/RECORD_TRIGGERS.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/offline.rs#userdata/offline/record_triggers().	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/labels.rs#userdata/labels/OPEN.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/labels.rs#userdata/labels/start().	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/overrides.rs#userdata/overrides/OPEN.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/overrides.rs#userdata/overrides/start().	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/playlists.rs#userdata/playlists/OPEN.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/playlists.rs#userdata/playlists/SCHEMA.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/preferences.rs#userdata/preferences/OPEN.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/preferences.rs#userdata/preferences/SCHEMA.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/scrobbles.rs#userdata/scrobbles/OPEN.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/scrobbles.rs#userdata/scrobbles/start().	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/tags.rs#userdata/tags/OPEN.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/tags.rs#userdata/tags/SCHEMA.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/works.rs#userdata/works/OPEN.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/works.rs#userdata/works/SCHEMA.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/overrides.rs#userdata/overrides/SCHEMA.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/overrides.rs#userdata/overrides/move_classical_marks().	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/scrobbles.rs#userdata/scrobbles/SCHEMA.	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/userdata/scrobbles.rs#userdata/scrobbles/add_named().	store	the user data's open steps stay in store until 0.21, the data version (the owner, 2026-12-18, by question): every account's data opens with them
+crates/store/src/catalogue/artist_rows.rs#catalogue/artist_rows/OPEN.	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/artist_rows.rs#catalogue/artist_rows/SCHEMA.	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/artist_rows.rs#catalogue/artist_rows/start().	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/artist_rows.rs#catalogue/artist_rows/triggers().	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/artists.rs#catalogue/artists/NUMBERS.	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/artists.rs#catalogue/artists/OPEN.	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/artists.rs#catalogue/artists/SCHEMA.	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/artists.rs#catalogue/artists/number_all().	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/artists.rs#catalogue/artists/numbers().	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/artists.rs#catalogue/artists/open().	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/artists.rs#catalogue/artists/owed().	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/artists.rs#catalogue/artists/start().	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/artists.rs#catalogue/artists/triggers().	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/bandcamp_credits.rs#catalogue/bandcamp_credits/OPEN.	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/bandcamp_credits.rs#catalogue/bandcamp_credits/SCHEMA.	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/bandcamp_pages.rs#catalogue/bandcamp_pages/OPEN.	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/bandcamp_pages.rs#catalogue/bandcamp_pages/SCHEMA.	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/covers.rs#catalogue/covers/OPEN.	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/covers.rs#catalogue/covers/SCHEMA.	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/credits.rs#catalogue/credits/OPEN.	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/credits.rs#catalogue/credits/SCHEMA.	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/facts.rs#catalogue/facts/OPEN.	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/facts.rs#catalogue/facts/SCHEMA.	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/labels.rs#catalogue/labels/OPEN.	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/labels.rs#catalogue/labels/SCHEMA.	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/labels.rs#catalogue/labels/add_also().	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/labels.rs#catalogue/labels/number().	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/labels.rs#catalogue/labels/number_labels().	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/labels.rs#catalogue/labels/owed().	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/labels.rs#catalogue/labels/start().	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/labels.rs#catalogue/labels/triggers().	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/parts/opening.rs#catalogue/parts/opening/ANALYSIS_SHAPES.	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/parts/opening.rs#catalogue/parts/opening/METERS.	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/parts/opening.rs#catalogue/parts/opening/fill_meters().	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/parts/opening.rs#catalogue/parts/opening/move_analysis_shapes().	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/records.rs#catalogue/records/OPEN.	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/records.rs#catalogue/records/SCHEMA.	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/records.rs#catalogue/records/open().	store	the open steps stay in store until 0.21, the data version (the owner, 2026-12-19, by question): every database opens with them
+crates/store/src/catalogue/mod.rs#catalogue/tests/a_record_retires_with_its_last_track_wherever_it_retires().	discography	needs discography's open step at run time (the Studio's experiment, 2026-12-22) (records::Follow attached)
+crates/store/src/catalogue/credits.rs#catalogue/credits/tests/a_reread_owes_nothing_for_an_unchanged_file().	discography	needs discography's open step at run time (the Studio's experiment, 2026-12-22) (record_log's OPEN)
+crates/store/src/intake.rs#intake/JobRow#	store	SQL over the journal's tables moves with those tables in 0.21, one table never with two homes (the owner, 2026-12-18, by question): nothing from intake.rs moves in 0.20
+crates/store/src/intake.rs#intake/impl#[Journal]begin_job().	store	SQL over the journal's tables moves with those tables in 0.21, one table never with two homes (the owner, 2026-12-18, by question): nothing from intake.rs moves in 0.20
+crates/store/src/intake.rs#intake/impl#[Journal]end_job().	store	SQL over the journal's tables moves with those tables in 0.21, one table never with two homes (the owner, 2026-12-18, by question): nothing from intake.rs moves in 0.20
+crates/store/src/intake.rs#intake/impl#[Journal]jobs().	store	SQL over the journal's tables moves with those tables in 0.21, one table never with two homes (the owner, 2026-12-18, by question): nothing from intake.rs moves in 0.20
+crates/store/src/intake.rs#intake/impl#[Journal]prune_jobs().	store	SQL over the journal's tables moves with those tables in 0.21, one table never with two homes (the owner, 2026-12-18, by question): nothing from intake.rs moves in 0.20
+crates/store/src/intake.rs#intake/impl#[`Rows<'_>`]jobs().	store	SQL over the journal's tables moves with those tables in 0.21, one table never with two homes (the owner, 2026-12-18, by question): nothing from intake.rs moves in 0.20
+crates/store/src/serve/copies.rs#serve/copies/why().	index	with its file, the served library's reads: a pure wording of two copies, which its callers moving into incoming made owner Incoming (kept where the tables on 1233bee27 put it)
+crates/gate/src/turn.rs	base	the one turn over the libraries' files (Turn, Turns): the proof every call of base's Files door asks for, with its trait, as moves::Step (the owner, 2026-12-20, by question)
+crates/records/src/app/discogs_facts.rs#app/discogs_facts/pass_due().	records	stays with discogs_facts and its callers; its call of served's lacking is B1b's, beside incomplete::due_albums (the owner, 2026-12-20, by question)
+crates/incoming/src/app/file_runs.rs#app/file_runs/settle_cut_off().	incoming	incoming's start-up turn: its whole body takes the incoming service's turn (the owner, 2026-12-20, by question)
+crates/requests/src/app/track_fetch.rs#app/track_fetch/reached().	file-changes	beside its only caller, file_runs::reached: what a cut-off Add reached, read from the gate's track undo and trash alone (the owner, 2026-12-20, by question)
+crates/incoming/src/app/covers.rs#app/covers/PICK.	file-changes	a whole-file run's op name, with the run's others (file_runs::MOVE), read by file_runs and fix_plans (the owner, 2026-12-20, by question)
+crates/served/src/serve/mod.rs#serve/impl#[Serve]with_types().	served	stays with Serve, which stays whole in served through B1a (the owner, 2026-12-21, by question); B1b: playlists
+crates/base/src/app/library.rs#app/library/Library#	base	reads Serve, and stays in base, which uses served today, through B1a (the owner, 2026-12-21, by question)
+crates/base/src/app/library.rs#app/library/impl#[Library]own_library().	base	reads Serve, and stays in base, which uses served today, through B1a (the owner, 2026-12-21, by question)
+crates/base/src/app/library.rs#app/library/impl#[Library]served().	base	reads Serve, and stays in base, which uses served today, through B1a (the owner, 2026-12-21, by question)
+crates/base/src/app/library.rs#app/library/impl#[Active]start().	base	reads Serve, and stays in base, which uses served today, through B1a (the owner, 2026-12-21, by question)
+crates/base/src/app/base_host.rs#app/base_host/BaseHost#	base	reads Serve, and stays in base, which uses served today, through B1a (the owner, 2026-12-21, by question)
+crates/base/src/app/file_facts_base.rs#app/file_facts_base/is_on().	base	reads Serve, and stays in base, which uses served today, through B1a (the owner, 2026-12-21, by question)
+crates/base/src/app/file_facts_base.rs#app/file_facts_base/set_on().	base	reads Serve, and stays in base, which uses served today, through B1a (the owner, 2026-12-21, by question)
+crates/base/src/app/settings.rs#app/settings/impl#[SettingsService]save().	base	reads Serve, and stays in base, which uses served today, through B1a (the owner, 2026-12-21, by question)
+crates/base/src/source/mod.rs#source/OwnSource#	base	reads Serve, and stays in base, which uses served today, through B1a (the owner, 2026-12-21, by question)
+crates/served/src/serve/error_body.rs#serve/error_body/refused().	served	answers a refusal through axum, which domain may not use: the shape stays in domain, the answering stays in served, its lowest reader
+crates/store/src/incoming.rs#incoming/folders_in().	incoming	reads the music folder, which domain may not: the filesystem side, with its two readers
+crates/core/src/playlist_ops.rs#playlist_ops/new_id().	playlists	draws from the operating system's random source, which domain may not: with its one reader
+crates/store/src/catalogue/parts/served.rs#catalogue/parts/served/impl#[TrackRow]	catalogue	a row's tag values read raw: the catalogue's own reads stay with their type, never following a reader above (the List values split; the owner, 2026-12-22)

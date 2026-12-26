@@ -21,7 +21,7 @@ export async function until(ask, ok, what, ms = 45_000) {
  *  Each record's tile or row: `li[data-subject]` with its `View <title>` button. Bring the stand-in back (`standin(page,
  *  'up')`) when done: the next test shares it. */
 export async function libraryFromIndex(page, { beforeDown } = {}) {
-  await until(() => inModule(page, '/src/lib/deviceSync.svelte.ts', (m) => [m.indexSync.rev, m.indexSync.covers]), ([index, covers]) => index !== null && index === covers, 'the index', 60_000);
+  await until(() => inModule(page, '/src/lib/core/deviceSync.svelte.ts', (m) => [m.indexSync.rev, m.indexSync.covers]), ([index, covers]) => index !== null && index === covers, 'the index', 60_000);
   await page.goto(`${PAGE}/#/library`);
   await page.reload();
   // `beforeDown`: what a test sets up in the page just before Cratarr goes (a watch on what it says then).
@@ -97,6 +97,6 @@ export async function discoverAlike(page) {
   };
   const view = { found: { at: 1, albums: [card], notes: [] }, services: { listenbrainz: true, lastfm: false }, lidarr: false, may_request: true, requests: {}, favourite_artists: [] };
   await page.route(/\/api\/discover(\/open)?(\?|$)/, (route) => route.fulfill({ json: view }));
-  await inModule(page, '/src/lib/prefs.svelte.ts', (m) => void (m.prefs.discoverMode = 'alike'));
+  await inModule(page, '/src/lib/core/prefs.svelte.ts', (m) => void (m.prefs.discoverMode = 'alike'));
   return card;
 }

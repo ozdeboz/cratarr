@@ -1,3 +1,4 @@
+// e2e: both (the real server's run and the stand-in's)
 // The measuring page for 0102's gate (e2e/measure-engine.html) in a browser: each of its three ways plays its generated
 // track, sound heard keeps up with the clock with no gap, and it says when the first sound came. No server needed. What
 // only a device can say (the screen off, the lock screen, the battery, the microphone's delay) is for the measuring day.

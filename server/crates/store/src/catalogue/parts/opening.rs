@@ -1,13 +1,16 @@
-use std::path::{Path, PathBuf};
+use cratarr_core::db::file::CatalogueTx;
+use cratarr_core::db::step::Step;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, params};
-use super::super::{Catalogue, artist_rows, artists, bandcamp_credits, bandcamp_pages, changed_files, covers, credits, facts, index_log, labels, lists, now, record_log, records, signals};
-use cratarr_catalogue::tags;
+use super::super::Catalogue;
+use cratarr_core::now;
+use super::super::open_steps::{OpenStep, Opened};
+use crate::tags;
 use super::record_glue::{FACTS_TABLES, FactsWrites};
-use super::folders::InUse;
 use super::analyses::{blocks_bytes, blocks_from, meter_of};
 
 // Temporary storage in memory: set where the connection is opened (crate::db).
@@ -18,6 +21,10 @@ PRAGMA journal_mode = WAL;
 PRAGMA journal_size_limit = 8388608;
 PRAGMA synchronous = NORMAL;
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+";
+
+/// The catalogue's tables kept beside its crate's: its step on the file makes them ([`CATALOGUE`]).
+const TABLES: &str = "
 -- 0100: a record's id for life, as a track's is, owned or not: one with no tracks, not retired, is a record not had.
 -- Its facts are here, so a retired one keeps what it was. Its copies are its tracks' files, one folder's each
 -- (docs/explanation/records-and-copies.md).
@@ -74,6 +81,31 @@ const IDS_FOR_LIFE: [&str; 4] = ["tracks", "records", "artists", "labels"];
 
 /// The meta key of `Catalogue::generation`.
 const GENERATION: &str = "generation";
+
+/// The catalogue's tables on its file, kept here and its crate's: the catalogue's own start on the file, which the top lists
+/// first.
+pub const CATALOGUE: Step = Step { name: "creating the catalogue tables", run: make_tables };
+
+/// SE2: the catalogue's own tables, kept here and its crate's, their columns added since and their indexes.
+fn make_tables(conn: &Connection) -> Result<()> {
+    conn.execute_batch(TABLES).context("creating the catalogue's file's tables")?;
+    crate::schema::create(conn)?;
+    crate::schema::add_missing_columns(conn, &ADDED_COLUMNS)
+}
+
+/// A newer tag reader's due files marked to be read again, and its version kept: the catalogue's work once it is open, as the
+/// top lists it, after the rest.
+pub const READER: Opened = Opened { name: "marking the files a newer tag reader reads again", run: read_again };
+
+/// A better reader may read what an older one could not: SE1 by type, the files due again for the newer reader, and its
+/// version, in one transaction.
+fn read_again(cat: &Catalogue) -> Result<()> {
+    if cat.meta("reader").as_deref() != Some(&tags::READER_VERSION.to_string()) {
+        let was = cat.meta("reader").and_then(|v| v.parse::<u32>().ok());
+        cat.catalogue_file.owned::<cratarr_core::db::marks::Catalogue>().write_blocking(|tx| crate::files::read_again(tx, was))?;
+    }
+    Ok(())
+}
 
 /// Columns added after the first schema; added to an existing database when missing.
 const ADDED_COLUMNS: [(&str, &str); 24] = [
@@ -136,6 +168,15 @@ const ADDED_COLUMNS: [(&str, &str); 24] = [
 /// triggers, so nothing changes on disk and no writer has to remember. The connection's change count could not be the
 /// stamp: every pass writes its time and a track first played its shape, so the facts, with every AudioMuse vector in
 /// them, were read again every five minutes on a library where nothing had changed.
+/// The writes the crate facts watch counted on the catalogue's writer, its counters handed out: work on the catalogue once it is
+/// open, as the top lists it (OWN-1 catalogue row 8; decision 0115 point 3).
+pub const FACTS_COUNTED: Opened = Opened { name: "counting the writes the crate facts watch", run: count_facts_writes_of };
+
+fn count_facts_writes_of(cat: &Catalogue) -> Result<()> {
+    let (written, times) = (cat.facts_written.clone(), cat.facts_writes.clone());
+    cat.catalogue_file.write_blocking(|tx| count_facts_writes(tx, written, times))
+}
+
 fn count_facts_writes(conn: &Connection, written: Arc<AtomicU64>, times: Arc<FactsWrites>) -> Result<()> {
     use rusqlite::functions::FunctionFlags;
     conn.create_scalar_function("facts_written", 0, FunctionFlags::SQLITE_UTF8, move |_| {
@@ -153,6 +194,10 @@ fn count_facts_writes(conn: &Connection, written: Arc<AtomicU64>, times: Arc<Fac
 }
 
 /// The time signatures of the files Beat this! heard before they were worked out (0.15), once. Safe to repeat.
+/// The time signatures worked out, once, as the catalogue file's open steps list it (before the change log's triggers, which
+/// watch the beats).
+pub const METERS: cratarr_core::db::step::Step = cratarr_core::db::step::Step { name: "working out the time signatures", run: fill_meters };
+
 fn fill_meters(conn: &Connection) -> Result<()> {
     let rows: Vec<(i64, String, Vec<u8>, Vec<u8>)> = conn
         .prepare("SELECT folder, rel, beats, downbeats FROM beat_this WHERE meter IS NULL")?
@@ -180,10 +225,14 @@ fn fill_meters(conn: &Connection) -> Result<()> {
 /// a rollback). The first time, the file is vacuumed too, so it shrinks: the move is one transaction, marked `moved`;
 /// the vacuum after it, marked `apart`; a start that finds `moved` (stopped while vacuuming) vacuums again. Runs before
 /// the catalogue is shared, on its only connection.
+/// The analyses' shapes moved to their own table, once, as the catalogue file's open steps list it (before the change log's
+/// triggers, which watch the analyses).
+pub const ANALYSIS_SHAPES: cratarr_core::db::step::Step = cratarr_core::db::step::Step { name: "moving the analyses' shapes", run: move_analysis_shapes };
+
 fn move_analysis_shapes(conn: &Connection) -> Result<()> {
     let mark: Option<String> = conn.query_row("SELECT value FROM meta WHERE key = 'analysis_shape'", [], |r| r.get(0)).optional()?;
     let tx = conn.unchecked_transaction()?;
-    let rows: Vec<(i64, String, Option<Vec<u8>>, cratarr_media::analysis::Loudness)> = {
+    let rows: Vec<(i64, String, Option<Vec<u8>>, cratarr_domain::analysis::Loudness)> = {
         let mut st = tx.prepare("SELECT folder, rel, waveform, blocks FROM analysis WHERE waveform IS NOT NULL OR blocks IS NOT NULL")?;
         st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, blocks_from(r.get_ref(3)?))))?.collect::<rusqlite::Result<_>>()?
     };
@@ -218,81 +267,52 @@ fn move_analysis_shapes(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// The next catalogue's number (`Catalogue::id`).
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
 impl Catalogue {
-    /// `file`: the database; `None` keeps it in memory (no data folder).
-    pub fn open(file: Option<&Path>, folders: Vec<PathBuf>) -> Result<Self> {
-        let cat = Self::open_as_is(file)?;
-        cat.set_folders(folders)?;
-        Ok(cat)
+    /// The catalogue's file, for the one who opens a write on it (S11: every write function takes its file's transaction from
+    /// its caller, the top opening it).
+    pub fn file(&self) -> &cratarr_core::db::file::CatalogueFile {
+        &self.catalogue_file
+    }
+
+    /// Its own number in this process, never another's: what the process-wide maps of reads key it by. Its address is not: once
+    /// it is freed, the next catalogue opened may lie where it lay, and would find the freed one's reads as its own.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Tests: `open_as_is_with` store's own open steps (`open_steps::testing::steps`), none of another owner's.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn open_as_is(file: Option<&Path>) -> Result<Self> {
+        Self::open_as_is_with(file, &crate::catalogue::open_steps::testing::steps(Default::default()))
     }
 
     /// The catalogue with its folders as they were kept, none placed (CU17's step and a start give ids before anything places a
-    /// library, R3; `open` then sets the folders in use).
-    pub fn open_as_is(file: Option<&Path>) -> Result<Self> {
+    /// library, R3; the top then sets the folders in use). The shared file's `meta` first, then each owner's `steps` in the
+    /// order the top lists them (decision 0115 point 3), the catalogue's own tables among them ([`CATALOGUE`]).
+    pub fn open_as_is_with(file: Option<&Path>, steps: &[OpenStep]) -> Result<Self> {
         let conn = cratarr_core::db::open(file)?;
         conn.busy_timeout(Duration::from_secs(10))?;
-        conn.execute_batch(SCHEMA).context("creating the catalogue's file's tables")?;
-        // SE2: the catalogue's own tables, their columns added since and their indexes, its crate's.
-        cratarr_catalogue::schema::create(&conn).context("creating the catalogue tables")?;
-        cratarr_catalogue::schema::add_missing_columns(&conn, &ADDED_COLUMNS)?;
-        let set_aside = lists::reshape_before(&conn).context("keying the lists by reference")?;
-        conn.execute_batch(records::SCHEMA).context("creating the records' references")?;
-        // T-COU-17 (DC1a part 3b): a placed file's tags as first read, on a table part 3a made.
-        if !conn.prepare("SELECT 1 FROM pragma_table_info('placements') WHERE name = 'heard'")?.exists([])? {
-            conn.execute_batch("ALTER TABLE placements ADD COLUMN heard TEXT")?;
+        conn.execute_batch(SCHEMA).context("creating the catalogue's file's meta")?;
+        // Each owner's start on this file, in the order the top lists them (decision 0115 point 3).
+        for step in steps {
+            if let OpenStep::File(step) = step {
+                (step.run)(&conn).with_context(|| step.name)?;
+            }
         }
-        // DC3a (CRED.27): the phrase printed after each of a record's main artists, on a table 0.17 made.
-        if !conn.prepare("SELECT 1 FROM pragma_table_info('record_artists') WHERE name = 'phrase'")?.exists([])? {
-            conn.execute_batch("ALTER TABLE record_artists ADD COLUMN phrase TEXT")?;
-        }
-        lists::reshape_after(&conn, set_aside).context("keying the lists by reference")?;
-        artists::start(&conn).context("creating the artists' numbers and names")?;
-        // ENT.14 (e): an artist's list rows, the ids their lists were found by and their reads, and the triggers owing the artist.
-        artist_rows::start(&conn).context("creating the artists' list rows")?;
-        // The labels' kept rows, numbers, keeping and change-log triggers; the labels from before the numbers given theirs (LBL.5).
-        labels::start(&conn).context("creating the labels' kept rows and numbers")?;
-        // C55: the artists from before the numbers given theirs, in the order they were made.
-        artists::number_all(&conn).context("numbering the artists of one name")?;
-        // A folder in use before ids for life: its place is its id from now on.
-        conn.execute_batch("UPDATE folders SET home = id WHERE id >= 0 AND home IS NULL;")?;
-        // Once, before any copy takes another's track: a file came when its track was born, the one date there was. After
-        // that every row carries its own, and a date from a track would be another copy's.
-        let came: Option<String> = conn.query_row("SELECT value FROM meta WHERE key = 'came'", [], |r| r.get(0)).optional()?;
-        if came.is_none() {
-            conn.execute("UPDATE files SET came = COALESCE((SELECT born FROM tracks WHERE id = files.track), ?1) WHERE came IS NULL", [now()])?;
-            conn.execute_batch("INSERT OR REPLACE INTO meta (key, value) VALUES ('came', 'filled');")?;
-        }
-        fill_meters(&conn).context("working out the time signatures")?;
-        // Once: the tags no query reads go, the unnamed ones (lyrics, pictures' text: 63,000 rows of 455,000 here) and the
-        // index by name and value (73 MB of a 200 MB catalogue), so what is read fits in a small container's memory.
-        // Their pages are reused by what is written next.
-        conn.execute_batch("DROP INDEX IF EXISTS tags_by_name;")?;
-        let slim: Option<String> = conn.query_row("SELECT value FROM meta WHERE key = 'tags'", [], |r| r.get(0)).optional()?;
-        if slim.as_deref() != Some("named") {
-            conn.execute_batch("DELETE FROM tags WHERE name IS NULL; INSERT OR REPLACE INTO meta (key, value) VALUES ('tags', 'named');")?;
-        }
-        move_analysis_shapes(&conn)?;
-        index_log::start(&conn).context("starting the library's change log")?;
-        conn.execute_batch(facts::SCHEMA).context("creating the facts with no home")?;
-        conn.execute_batch(bandcamp_pages::SCHEMA).context("creating the Bandcamp pages' counts")?;
-        conn.execute_batch(bandcamp_credits::SCHEMA).context("creating the Bandcamp pages' artists")?;
-        conn.execute_batch(credits::SCHEMA).context("creating the records' credits")?;
-        conn.execute_batch(covers::SCHEMA).context("creating the records' kept covers")?;
-        record_log::start(&conn).context("starting what the records owe the change log")?;
-        // Last: its triggers are on the records' tables too.
-        changed_files::start(&conn).context("starting the marks of what changed of the files (S4.14)")?;
         // Track ids are this catalogue's own: one made afresh numbers them anew, and what holds ids from the old one (the sync's
         // agreed lists) can tell by this. Given where none is, on the file's own connection before any reader: never where a read
         // failed, as a new generation is every id it gave lost (0101).
         let made = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES (?1, ?2)", params![GENERATION, made.to_string()])?;
         let facts_written = Arc::new(AtomicU64::new(0));
-        let facts_writes = Arc::new(FactsWrites::default());
-        count_facts_writes(&conn, facts_written.clone(), facts_writes.clone())?;
         let cat = Self {
-            store: cratarr_core::db::Store::new(cratarr_domain::store::StoreName::Catalogue, file, conn)?,
-            folders: RwLock::new(InUse::default()),
-            progress: Mutex::default(),
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            catalogue_file: cratarr_core::db::file::CatalogueFile::new(cratarr_core::db::Store::new(cratarr_domain::store::StoreName::Catalogue, file, conn)?)?,
+            folders: Default::default(),
+            progress: Arc::default(),
             passed: Default::default(),
             poke: Default::default(),
             reread: Default::default(),
@@ -300,9 +320,8 @@ impl Catalogue {
             worked: Default::default(),
             facts: Mutex::default(),
             facts_building: Mutex::default(),
-            facts_built: std::sync::Condvar::new(),
-            facts_writes,
-            facts_failed: Mutex::default(),
+            facts_writes: Default::default(),
+            facts_failure: Mutex::default(),
             facts_hook: std::sync::OnceLock::new(),
             facts_swapped: Mutex::default(),
             folder_rules: RwLock::default(),
@@ -312,12 +331,13 @@ impl Catalogue {
             ids_lost: Default::default(),
             moving: Default::default(),
             read_half_way: Default::default(),
-            signals: signals::SignalsStore::beside(file),
-            library: Default::default(),
+            signals: Default::default(),
+            files_followed: Default::default(),
+            row_of: Default::default(),
+            gains: Default::default(),
+            follow: Default::default(),
             missing_kept: super::super::KeptList::default(),
-            server: Default::default(),
-            #[cfg(any(test, feature = "test-utils"))]
-            held: Default::default(),
+            words_kept: Default::default(),
             #[cfg(any(test, feature = "test-utils"))]
             readers: Default::default(),
             #[cfg(any(test, feature = "test-utils"))]
@@ -327,21 +347,13 @@ impl Catalogue {
             #[cfg(any(test, feature = "test-utils"))]
             missing_hold: Mutex::default(),
         };
-        // A better reader may read what an older one could not.
-        if cat.meta("reader").as_deref() != Some(&tags::READER_VERSION.to_string()) {
-            let was = cat.meta("reader").and_then(|v| v.parse::<u32>().ok());
-            // SE1 by type: the files due again for the newer reader, and its version, in one transaction.
-            cat.store.owned::<cratarr_catalogue::Mark>().write_blocking(|tx| cratarr_catalogue::files::read_again(tx, was))?;
+        // What the top lists for the catalogue once it is open (OWN-1 catalogue row 8: the facts' write counter among them).
+        for step in steps {
+            if let OpenStep::Opened(step) = step {
+                (step.run)(&cat).with_context(|| step.name)?;
+            }
         }
         Ok(cat)
-    }
-
-    /// Each of `paths` an id for life (CU17, R3/R4): a folder's own where it has a row (in use, or parked with its `home`); else a
-    /// parked row of its own whose `home` is an id never given before (above `folder_top`, raised with it), so a library chosen whose
-    /// folder never placed, or whose mount is down, is named by an id from now on, and its files come under it when they appear. One
-    /// transaction; a path given again takes the same id.
-    pub fn give_ids(&self, paths: &[String]) -> Result<()> {
-        self.store.owned::<cratarr_catalogue::Mark>().write_blocking(|tx| cratarr_catalogue::folders::ids_given(tx, paths))
     }
 
     /// Which catalogue this is: set when it is made, the same for as long as its track ids are.
@@ -361,7 +373,7 @@ impl Catalogue {
     /// The highest id it gave out, of any kind in `IDS_FOR_LIFE`. Blocking. A reader it can't have is an error, never none given
     /// (0 would read as a catalogue made anew: its ids lost).
     pub fn top_id(&self) -> Result<i64> {
-        self.store.read_blocking("top_id", |db| {
+        self.catalogue_file.read_blocking("top_id", |db| {
             let top = |table: &str| {
                 let seq: Option<i64> = db.query_row("SELECT seq FROM sqlite_sequence WHERE name = ?1", [table], |r| r.get(0)).optional().ok().flatten();
                 let max: Option<i64> = db.query_row(&format!("SELECT MAX(id) FROM {table}"), [], |r| r.get(0)).ok().flatten();
@@ -375,30 +387,25 @@ impl Catalogue {
     /// missing, never something else, and `al-12` in a favourite must not quietly become another album). The maps of ids
     /// that moved are kept in this same file, so a lost catalogue takes them with it: an old id has nowhere left to go,
     /// which is why it must name nothing. Blocking.
-    pub fn number_above(&self, floor: i64) -> Result<()> {
+    pub fn number_above(&self, tx: &CatalogueTx, floor: i64) -> Result<()> {
         // SE1: every table raised or none, in one transaction.
-        self.store.write_blocking(|tx| {
-            for table in IDS_FOR_LIFE {
-                if tx.execute("UPDATE sqlite_sequence SET seq = MAX(seq, ?1) WHERE name = ?2", params![floor, table])? == 0 {
-                    tx.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?1, ?2)", params![table, floor])?;
-                }
+        for table in IDS_FOR_LIFE {
+            if tx.execute("UPDATE sqlite_sequence SET seq = MAX(seq, ?1) WHERE name = ?2", params![floor, table])? == 0 {
+                tx.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?1, ?2)", params![table, floor])?;
             }
-            Ok(())
-        })
-    }
-
-    /// Its writer held bare, for the tests alone (SE1 by type: every write of the catalogue's goes through `self.store`'s
-    /// `write_blocking`; H1: every read through a reader).
-    #[cfg(any(test, feature = "test-utils"))]
-    #[track_caller]
-    pub(crate) fn db(&self) -> cratarr_core::db::Writing<'_> {
-        self.store.writer_for_tests()
+        }
+        Ok(())
     }
 
     /// How many readers it has opened (`reader`).
     #[cfg(any(test, feature = "test-utils"))]
     pub fn readers_for_tests(&self) -> usize {
         self.readers.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The words store its facts were last built with, as Records keeps it here (`words::build`) and reads it (`words::stored`).
+    pub fn words_kept(&self) -> &std::sync::Mutex<Option<std::sync::Arc<dyn std::any::Any + Send + Sync>>> {
+        &self.words_kept
     }
 
     /// Search's missing albums of it as kept between searches (`KeptList`): one making at a time, whoever asks.
@@ -427,39 +434,103 @@ impl Catalogue {
         tx
     }
 
-    /// The writer's lock, held by a test as a build holds it for its record pass.
-    #[cfg(any(test, feature = "test-utils"))]
-    pub fn writer_for_tests(&self) -> cratarr_core::db::Writing<'_> {
-        self.store.writer_for_tests()
-    }
-
     /// One of the catalogue's kept readers, for reads that must not hold up its writer (WAL lets it read beside the writer): taken,
     /// or waited for (SCENARIOS-ST1.2); a catalogue in memory reads on its writer. Never opened per call.
     #[track_caller]
     pub fn reader(&self) -> Result<cratarr_core::db::Reading<'_>> {
         #[cfg(any(test, feature = "test-utils"))]
         self.readers.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.store.reader_blocking("catalogue")
+        self.catalogue_file.reader_blocking("catalogue")
     }
 
     /// A reader for a read that answers a plain value (S4.5: `track_of`, `files_of`, `track_of_source`, `meta`, `named_now`), none if it cannot open, said in the log: those
     /// reads answer none on any failure, as they did on the writer.
     #[track_caller]
-    pub(crate) fn plain_reader(&self) -> Option<cratarr_core::db::Reading<'_>> {
+    pub fn plain_reader(&self) -> Option<cratarr_core::db::Reading<'_>> {
         self.reader().inspect_err(|e| tracing::warn!(target: "store", "the catalogue's reader: {e:#}")).ok()
     }
 
     /// A note the catalogue keeps (its `meta` table), by key.
     pub fn meta(&self, key: &str) -> Option<String> {
         // SE2: catalogue.meta here, made as the catalogue, its file's owner.
-        let _catalogue = cratarr_core::db::owned::acting::<cratarr_catalogue::Mark>();
+        let _catalogue = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Catalogue>();
         // On a reader (S4.5): none on any failure, as ever.
         self.plain_reader()?.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0)).optional().ok().flatten()
     }
 
     pub fn set_meta(&self, key: &str, value: &str) {
         // SE2: catalogue.meta here, made as the catalogue, its file's owner.
-        let _catalogue = cratarr_core::db::owned::acting::<cratarr_catalogue::Mark>();
-        let _ = self.store.write_blocking(|tx| Ok(tx.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)", params![key, value])?));
+        let _catalogue = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Catalogue>();
+        let _ = self.catalogue_file.write_blocking(|tx| Ok(tx.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)", params![key, value])?));
+    }
+}
+
+/// Test support, for the tests here and the crates' above (SPLIT-PLAN 5.4).
+#[cfg(any(test, feature = "test-utils"))]
+pub mod testing {
+    use super::*;
+
+    impl Catalogue {
+        /// Its writer held bare, for the tests alone (SE1 by type: every write of the catalogue's goes through `self.catalogue_file`'s
+        /// `write_blocking`; H1: every read through a reader).
+        #[track_caller]
+        pub fn db(&self) -> cratarr_core::db::Writing<'_> {
+            self.catalogue_file.writer_for_tests()
+        }
+
+        /// Tests: `open_as_is_with` store's own open steps (`open_steps::testing::steps`), none of another owner's, no folder
+        /// set in use. `file`: the database; `None` keeps it in memory (no data folder).
+        pub fn open(file: Option<&Path>) -> Result<Self> {
+            Self::open_as_is_with(file, &crate::catalogue::open_steps::testing::steps(Default::default()))
+        }
+
+        /// The writer's lock, held by a test as a build holds it for its record pass.
+        pub fn writer_for_tests(&self) -> cratarr_core::db::Writing<'_> {
+            self.catalogue_file.writer_for_tests()
+        }
+
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::catalogue::Catalogue;
+    use crate::catalogue::open_steps::OpenStep;
+    use crate::catalogue::open_steps::testing::{steps, Others};
+
+    /// Store's own steps, as the top lists them: the open these tests are of is store's.
+    fn for_tests() -> Vec<OpenStep> {
+        steps(Others::default())
+    }
+
+    /// The steps on the file alone, as the top lists them: none of the work once the catalogue is open.
+    fn file_steps() -> Vec<OpenStep> {
+        for_tests().into_iter().filter(|s| matches!(s, OpenStep::File(_))).collect()
+    }
+
+    /// A newer tag reader's re-read is the catalogue's work once it is open, as the top lists it: an open without that work
+    /// reads nothing again and keeps no reader's version.
+    #[test]
+    fn the_reader_s_re_read_is_an_open_step_of_its_own() {
+        let cat = Catalogue::open_as_is_with(None, &file_steps()).unwrap();
+        assert_eq!(cat.meta("reader"), None);
+        let cat = Catalogue::open_as_is_with(None, &for_tests()).unwrap();
+        assert_eq!(cat.meta("reader"), Some(crate::tags::READER_VERSION.to_string()));
+    }
+
+    /// The tables of the file, but SQLite's own.
+    fn tables(cat: &Catalogue) -> Vec<String> {
+        cratarr_core::db::testing::tables(&cat.db())
+    }
+
+    /// The catalogue's tables are its own (SE2): its step on the file makes them, as the top lists it; the open itself makes
+    /// none of them, only the shared file's `meta` and every store's `step_receipts` (SE1b, the core's).
+    #[test]
+    fn the_catalogue_s_tables_come_from_its_open_step_alone() {
+        assert_eq!(tables(&Catalogue::open_as_is_with(None, &[]).unwrap()), ["meta", "step_receipts"]);
+        let made = tables(&Catalogue::open_as_is_with(None, &for_tests()).unwrap());
+        for table in ["records", "analysis", "files", "tracks"] {
+            assert!(made.iter().any(|m| m == table), "{table} made");
+        }
     }
 }

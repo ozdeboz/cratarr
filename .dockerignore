@@ -1,5 +1,24 @@
+# What the build context leaves out (the dev cycle's audit, theme 4: after the page, desktop and Android steps a build
+# walked their outputs for 70-118 s). A list of what to leave out, not of what to keep: with `*` and exceptions Docker walks
+# the whole tree to judge them (measured 178 s against 26 s), so every host step's output folder is named here instead.
 .git
+.gate
 server/target
+server/rules-ffi/target
 web/node_modules
 web/dist
+web/.svelte-kit
+web/test-results
+web/playwright-report
+desktop
+android/.gradle
+android/.kotlin
+android/.cxx
+android/build
+android/app/build
+android/captures
 **/.cratarr-bin-tmp
+**/__pycache__
+
+# The move's tool and its fixtures: half the repository's files, no image reads them.
+tools

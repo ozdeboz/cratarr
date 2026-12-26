@@ -1,0 +1,18 @@
+# The routes no test got a success from (0.20's gate, the owner 2026-12-12; a success, 2026-12-13): the server tests' and the
+# browser suite's requests, never the source text. Written by the tool, never by hand: `node scripts/gate/lists.mjs start|shrink
+# untested <report> routes-untested.txt` (the report scripts/gate/routes.mjs's). The list only shrinks: no new route untested.
+# route	count
+DELETE /api/history/listenbrainz	1
+DELETE /api/scrobble/{target}	1
+GET /api/diagnostics/download	1
+GET /api/history/listenbrainz	1
+GET /api/settings/lidarr/options	1
+GET /guest	1
+GET /mcp	1
+POST /api/albums/{source}/{album}/play	1
+POST /api/history/listenbrainz	1
+POST /api/history/listenbrainz/preview	1
+POST /api/server/restart	1
+POST /api/settings/lidarr	1
+POST /mcp	1
+PUT /api/scrobble/{target}	1

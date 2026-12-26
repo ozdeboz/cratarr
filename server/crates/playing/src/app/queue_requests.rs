@@ -102,9 +102,7 @@ pub fn now_secs() -> i64 {
 
 /// A request's id: 12 random bytes, as hex.
 fn new_id() -> String {
-    let mut b = [0u8; 12];
-    getrandom::fill(&mut b).expect("the operating system's random source");
-    b.iter().map(|x| format!("{x:02x}")).collect()
+    cratarr_core::random::random_hex(12)
 }
 
 impl Inner {

@@ -20,7 +20,7 @@ import kotlin.random.Random
 object DeviceAnswers {
     private const val TAG = "CratarrAnswers"
 
-    /** Where the page asks (web/src/lib/deviceAnswers). */
+    /** Where the page asks (web/src/lib/core/deviceAnswers). */
     const val PAGE_PATH = "/__device/answer"
 
     private class Held(val who: String, val stands: List<Long?>, val device: RulesDevice)

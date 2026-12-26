@@ -5,22 +5,17 @@ import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { effects } from '../harness/pageGlobals.ts';
+import '../harness/pageWindow.ts';
 
 const g = globalThis as Record<string, unknown>;
 const toTheApp: Record<string, unknown>[] = [];
 const bridge: { postMessage(m: string): void; onmessage: ((e: { data: string }) => void) | null } = { postMessage: (m) => void toTheApp.push(JSON.parse(m)), onmessage: null };
 g.CratarrApp = bridge;
-g.window = globalThis;
-const every = setInterval;
-g.setInterval = (...args: Parameters<typeof setInterval>) => every(...args).unref();
-g.matchMedia = () => ({ matches: false, addEventListener() {} });
-g.screen = { width: 1000, height: 800 };
-Object.defineProperty(globalThis, 'navigator', { value: { onLine: true, serviceWorker: { addEventListener() {} } }, configurable: true });
 globalThis.fetch = (async () => new Response('{}', { headers: { 'content-type': 'application/json' } })) as typeof fetch;
 
-const { appInfo } = await import('../../src/lib/app.svelte.ts');
-const { backgroundAsk } = await import('../../src/lib/askAtStart.svelte.ts');
-const { DEFAULTS, fromSaved, prefs } = await import('../../src/lib/prefs.svelte.ts');
+const { appInfo } = await import('../../src/lib/core/app.svelte.ts');
+const { backgroundAsk } = await import('../../src/lib/settings/askAtStart.svelte.ts');
+const { DEFAULTS, fromSaved, prefs } = await import('../../src/lib/core/prefs.svelte.ts');
 const fromApp = (m: Record<string, unknown>) => bridge.onmessage!({ data: JSON.stringify(m) });
 
 beforeEach(() => {

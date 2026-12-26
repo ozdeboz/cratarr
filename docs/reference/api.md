@@ -56,9 +56,9 @@ changes; `/api/events/players` carries the players and their queues. Each keeps 
 ## Types
 
 Answer types the page shares with the server are generated from the server's Rust types by
-[ts-rs](https://github.com/Aleph-Alpha/ts-rs) by one step, `scripts/generated-types.sh`, into `web/src/lib/generated`; a test
+[ts-rs](https://github.com/Aleph-Alpha/ts-rs) by one step, `scripts/generated.sh`, into `web/src/lib/generated`; a test
 run writes its exports to a scratch folder and leaves that one alone. A change to such a type changes the page's type in the same
-commit: the server's tests fail where the committed type is not the one written afresh (`--check` names every such file), and the
+commit: the server's tests fail where the committed type is not the one written afresh (`--check` shows their diff; the gate's generated step runs it), and the
 page's type check fails where the two no longer agree.
 
 ## Planned: one typed contract

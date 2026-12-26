@@ -1,0 +1,17 @@
+# The shape findings the privacy check keeps (server/crates/privacy/README.md): a commit that landed before the rule it
+# breaks, one a line: its full id, the rule's id and why. Only a shape or range rule's finding is kept, never a name's or
+# an identity's; a line in another form makes no check.
+6d9303fdb4766f74c34fe44077d3c625c8527675 red-test-no-change landed before the rule: named 559ec86986d7's test after its green
+31b9d6def218a4e4688d1b916705464c5a355e8b red-test-no-change landed before the rule: named 9b7e24e45336's fixture after its green
+b89542b2336b147132d1163b4994c8b05ab27ee8 red-not-followed landed on the 0.19 line, which has no privacy step; released in 0.19.9 (the owner, 2026-12-21)
+3843cebe22fc467cb12999f9430eaab96436974a subject-long landed on the 0.19 line, which has no privacy step; released in 0.19.9 (the owner, 2026-12-21)
+b495f58a052aca0e3b36251278800a525470cdb0 subject-long landed on the 0.19 line, which has no privacy step; released in 0.19.9 (the owner, 2026-12-21)
+17e7b05b276ac2839c9ecf90563a7f5153f88527 subject-long landed on the 0.19 line, which has no privacy step; released in 0.19.9 (the owner, 2026-12-21)
+721464a2497ee00942bc01dc3490cf462b755e35 subject-long landed on the 0.19 line, which has no privacy step; released in 0.19.9 (the owner, 2026-12-21)
+adc9c0044892af6ad870c876f68c4f3140e470d7 subject-long landed on the 0.19 line, which has no privacy step; released in 0.19.9 (the owner, 2026-12-21)
+79ca4348b560e8aac825f395079dfde0001882fa subject-long landed on the 0.19 line, which has no privacy step; released in 0.19.9 (the owner, 2026-12-21)
+84387c85d95c07e0d0f5a472defffb466ba3ae30 subject-long landed on the 0.19 line, which has no privacy step; released in 0.19.9 (the owner, 2026-12-21)
+0ce8aa90afcdbbf019daec48f3f93d4d4062c84f red-not-followed landed on the 0.19 line, which has no privacy step; released in 0.19.9 (the owner, 2026-12-21)
+57ee954b7d18d3cf26dcc2304892281028f23424 subject-long landed on the 0.19 line, which has no privacy step; released in 0.19.9 (the owner, 2026-12-21)
+5a7ee75011c92a3f5e402d3c31c9641b1f373bde subject-long landed on the 0.19 line, which has no privacy step; released in 0.19.9 (the owner, 2026-12-21)
+94473a33b4a73a77c78466232a1046df3be8e5d0 subject-long landed on the 0.19 line, which has no privacy step; released in 0.19.9 (the owner, 2026-12-21)

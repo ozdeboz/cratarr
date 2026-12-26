@@ -6,7 +6,7 @@
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::lists_dc1b::{Late, send, world};
+use crate::lists_dc1b::{Late, rows, send, world};
 
 /// alice's crate "Harbour" over Glass Harbour's tracks, kept on her favourites alone: its id.
 async fn favourites_only(l: &Late) -> String {
@@ -18,13 +18,6 @@ async fn favourites_only(l: &Late) -> String {
     let (status, set) = send(&l.w, &alice, Method::PUT, &format!("/api/crates/{id}/favourites"), json!({ "favourites": "only" })).await;
     assert_eq!(status, StatusCode::OK, "{set}");
     id
-}
-
-/// How many tracks the crate's rows hold for alice.
-async fn rows(l: &Late, id: &str) -> u64 {
-    let (status, rows) = send(&l.w, &l.w.session("alice"), Method::GET, &format!("/api/crates/{id}/rows?limit=500"), Value::Null).await;
-    assert_eq!(status, StatusCode::OK, "{rows}");
-    rows["total"].as_u64().unwrap_or_else(|| panic!("a total: {rows}"))
 }
 
 /// Hearted by the players' route, Night Ferry's track 3 is in the favourites-only crate at once; unhearted, out again.

@@ -4,9 +4,11 @@ The text Cratarr shows people, in the page, the desktop app and the Android app:
 it, and how a language is added. One rule at a time, each with its id (see [rule ids](README.md#rule-ids)) and the decision it
 comes from.
 
-## TX-1 Every text lives in a catalog
+## Rules
 
-Planned: 0.19.
+### TX-1 Every text lives in a catalog
+
+Planned: later (Interface text).
 
 Every text the page shows is a message in a catalog, under a key, never written into a component. The default catalog is English,
 in American spelling. A language is one catalog file: adding one changes no code. The page uses Paraglide JS, which compiles each
@@ -20,9 +22,9 @@ so the same catalog; the Android app's own few texts are Android string resource
 
 From: the owner, 2026-12-02 (by question: Paraglide JS, the catalog plus its guard).
 
-## TX-2 The server sends keys, the page words them
+### TX-2 The server sends keys, the page words them
 
-Planned: 0.19.
+Planned: later (Interface text).
 
 What the server tells a person (an error, a notice, a job's state) it sends as a message key and its values, part of the server's
 typed contract with the page. The page words it from its catalog, in the person's language. The server's own log stays plain
@@ -36,9 +38,9 @@ English, for the administrator.
 
 From: the owner, 2026-12-02 (by question: the page renders the server's keys).
 
-## TX-3 No new hard-coded text
+### TX-3 No new hard-coded text
 
-Planned: 0.19.
+Planned: later (Interface text).
 
 A check fails on any text a component shows that is not a catalog message. A text that is no language's (a symbol, a number, a
 name from the library) is marked as such where it is written.
@@ -50,9 +52,9 @@ name from the library) is marked as such where it is written.
 
 From: the owner, 2026-12-02 (by question: the catalog plus its guard).
 
-## TX-4 Dates and numbers in the person's way
+### TX-4 Dates and numbers in the person's way
 
-Planned: 0.19.
+Planned: later (Interface text).
 
 Dates, times, numbers and durations are formatted by the browser's standard formatting (`Intl`, from Unicode's CLDR data) for the
 person's language, never by hand.

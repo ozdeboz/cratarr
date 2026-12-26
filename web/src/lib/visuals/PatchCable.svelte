@@ -1,15 +1,15 @@
 <script lang="ts">
   // A modulation cable on the patch graph: dashed, hanging with a slight sag (patchgraph.ts `saggingPath`, after VCV
   // Rack's cables); its amount shown while it or a node at its ends is in focus. A tap opens it (PatchGraph); a long
-  // press or a right click (lib/longpress), its menu. Rerouted, the end nearer the press gets a grip to drag onto another
+  // press or a right click (lib/ui/longpress), its menu. Rerouted, the end nearer the press gets a grip to drag onto another
   // knob or output (Svelte Flow's reconnection). Its hit path is wider than it looks, wider still under a finger.
   // Its wire is its type's (patchgraph.ts WIRES, as CSS variables in `style`): the sound's a double line (its middle
   // drawn out); a band's six at once marked "· 6". A port's normal (`normal`) is the line alone, faint, never tapped.
   // It runs from jack centre to jack centre and ends in a plug in each, so no dash stops short of a socket.
   import { getContext } from 'svelte';
   import { BaseEdge, EdgeLabel, EdgeReconnectAnchor, useSvelteFlow, type EdgeProps } from '@xyflow/svelte';
-  import { longpress } from '../longpress';
-  import Icon from '../Icon.svelte';
+  import { longpress } from '../ui/longpress';
+  import Icon from '../ui/Icon.svelte';
   import { cableLabel, GRAPH, nearestEnd, routePath, saggingPath, toJack, WIRES, type CableData, type GraphActions } from './patchgraph';
 
   let { id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, selected, style }: EdgeProps = $props();

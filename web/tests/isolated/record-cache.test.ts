@@ -9,11 +9,11 @@ import type { ActionView } from '../../src/lib/generated/ActionView';
 import type { Version } from '../../src/lib/generated/Version';
 import type { Section } from '../../src/lib/generated/Section';
 
-const { RecordCache, look, KEEP_MS, recordKey, onChanged } = await import('../../src/lib/recordCache.ts');
-const { playRow, sectionsOf, versionLines, Runs } = await import('../../src/lib/sheet/record.ts');
-type Entity = import('../../src/lib/recordCache.ts').RecordEntity;
-type Place = import('../../src/lib/recordCache.ts').Place;
-type Shown = import('../../src/lib/recordCache.ts').Shown;
+const { RecordCache, look, KEEP_MS, recordKey, onChanged } = await import('../../src/lib/core/recordCache.ts');
+const { playRow, sectionsOf, versionLines, Runs } = await import('../../src/lib/records/sheet/record.ts');
+type Entity = import('../../src/lib/core/recordCache.ts').RecordEntity;
+type Place = import('../../src/lib/core/recordCache.ts').Place;
+type Shown = import('../../src/lib/core/recordCache.ts').Shown;
 
 /** Places whose libraries follow the switch (LC10's `library_set`, the server's); the others count every library. */
 const FOLLOWS = new Set(['library', 'artist', 'search', 'label', 'playlist', 'crate']);

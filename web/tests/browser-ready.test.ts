@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-const { notReady } = await import('../e2e/ready.mjs');
+const { notReady } = await import('../e2e/proxy-ready.mjs');
 
 const REALM = 'Cookie realm="Cratarr", form-action="/signin", cookie-name="__Host-cratarr-session"';
 

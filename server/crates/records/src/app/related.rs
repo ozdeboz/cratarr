@@ -16,6 +16,9 @@ use serde::{Deserialize, Serialize};
 use cratarr_domain::identity::{Held, Listed, same_listed};
 
 use super::references::Outcome;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use crate::app::records_data::RecordsData;
+use cratarr_discography::discography_data::DiscographyData;
 
 /// ListenBrainz's similar artists, as its own artist pages ask for them (its labs API, with the algorithm they use).
 const LB_LABS: &str = "https://labs.api.listenbrainz.org/similar-artists/json";
@@ -92,15 +95,15 @@ pub struct Asked {
 ///
 /// Their MusicBrainz id is their own references' first (`Catalogue::artist_known`), else the library's row of them. None: a name
 /// no artist has, or an id no artist has (forgotten, or never given). Blocking.
-pub fn asked(serve: &cratarr_served::serve::Serve, id: Option<&str>, name: &str) -> Result<Option<Asked>> {
-    let cat = serve.catalogue();
+pub fn asked(library: &cratarr_index::serve::library::Library, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, id: Option<&str>, name: &str) -> Result<Option<Asked>> {
+    let cat = catalogue;
     let artist = match id {
-        Some(id) => cratarr_library::ids::artist_number(id),
+        Some(id) => cratarr_domain::ids::served::artist_number(id),
         None if name.trim().is_empty() => None,
         None => cat.artist_of(name.trim())?,
     };
     let Some(named) = artist.map(|a| cat.artist_named(ArtistId::from_raw(a))).transpose()?.flatten() else { return Ok(None) };
-    let served = cratarr_library::ids::artist(named.id);
+    let served = cratarr_domain::ids::served::artist(named.id);
     let held: Vec<String> = cat
         .artist_known(ArtistId::from_raw(named.id))?
         .map(|(_, refs)| refs.into_iter().filter(|(r, _)| r.source == "musicbrainz" && r.kind == "artist").map(|(r, _)| r.value).collect())
@@ -108,7 +111,7 @@ pub fn asked(serve: &cratarr_served::serve::Serve, id: Option<&str>, name: &str)
     let own = held.first().cloned();
     let mbid = match own {
         Some(mbid) => Some(mbid),
-        None => serve.library.artist(&served)?.and_then(|a| a.music_brainz_id),
+        None => library.artist(&served)?.and_then(|a| a.music_brainz_id),
     };
     Ok(Some(Asked {
         id: served,
@@ -127,9 +130,9 @@ const LISTS: [&str; 2] = ["listenbrainz", "musicbrainz"];
 /// What a look reads (F8): ListenBrainz's similar artists, MusicBrainz's relations, an album of a new artist's on Bandcamp. The
 /// server's ask those services (`Services`); a test's are fakes that keep what they are asked.
 pub trait Lists: Send + Sync {
-    fn similar<'a>(&'a self, mbid: &'a str, by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Vec<(String, String, f64)>>;
-    fn related<'a>(&'a self, mbid: &'a str, by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, MbAnswer>;
-    fn album<'a>(&'a self, mbid: &'a str, name: &'a str, by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Option<(String, String)>>;
+    fn similar<'a>(&'a self, mbid: &'a str, by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Vec<(String, String, f64)>>;
+    fn related<'a>(&'a self, mbid: &'a str, by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, MbAnswer>;
+    fn album<'a>(&'a self, mbid: &'a str, name: &'a str, by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Option<(String, String)>>;
 }
 
 /// The services themselves, each on its kept client (O5).
@@ -142,15 +145,15 @@ impl Services {
 }
 
 impl Lists for Services {
-    fn similar<'a>(&'a self, mbid: &'a str, by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Vec<(String, String, f64)>> {
+    fn similar<'a>(&'a self, mbid: &'a str, by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Vec<(String, String, f64)>> {
         Box::pin(lb_similar(mbid, by))
     }
 
-    fn related<'a>(&'a self, mbid: &'a str, by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, MbAnswer> {
+    fn related<'a>(&'a self, mbid: &'a str, by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, MbAnswer> {
         Box::pin(mb_related(mbid, by))
     }
 
-    fn album<'a>(&'a self, mbid: &'a str, name: &'a str, by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Option<(String, String)>> {
+    fn album<'a>(&'a self, mbid: &'a str, name: &'a str, by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Option<(String, String)>> {
         Box::pin(async move { Ok(on_bandcamp(mbid, name, by).await) })
     }
 }
@@ -164,7 +167,7 @@ fn looking() -> std::sync::MutexGuard<'static, Option<HashMap<String, &'static s
 }
 
 /// A look of the artist begun, asking `LISTS`' first, unless one runs already: whether it begins.
-fn begins(mbid: &str) -> bool {
+pub fn begins(mbid: &str) -> bool {
     let mut all = looking();
     let all = all.get_or_insert_with(HashMap::new);
     if all.contains_key(mbid) {
@@ -182,7 +185,7 @@ fn asks(mbid: &str, source: &'static str) {
 }
 
 /// Ends a look of the artist, whatever becomes of it (a panic, a task dropped).
-struct Ends(String);
+pub struct Ends(pub String);
 
 impl Drop for Ends {
     fn drop(&mut self) {
@@ -196,7 +199,7 @@ impl Drop for Ends {
 
 /// Tests: told as each look ends, for a test to wait on rather than on a count of short sleeps (TS01).
 #[cfg(any(test, feature = "test-utils"))]
-static LOOK_ENDED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+pub static LOOK_ENDED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 /// What the last look of an artist here could not hear (F8), by MusicBrainz id: when, and each source's outcome (F1's: switched off,
 /// didn't answer), in the order the look asked them; none where it heard every source.
@@ -215,11 +218,11 @@ fn unheard_of(mbid: &str) -> Option<(i64, Vec<(&'static str, Outcome)>)> {
 /// What is kept for the artist, and whether it is due to be looked up at `now`: never, or longer ago than `FRESH_SECS`; or the last look here could not
 /// hear a source (F8): one it said was switched off is read at once once it is on again (F1.6), one that did not answer after
 /// `discover::LIST_RETRY_SECS` whatever is kept, not before.
-pub fn kept(serve: &cratarr_served::serve::Serve, mbid: &str, now: i64) -> Result<(Option<Found>, bool)> {
-    let found = serve.userdata.related_artists(mbid)?.and_then(|(_, json)| serde_json::from_str::<Found>(&json).ok());
+pub fn kept(userdata: &cratarr_store::userdata::UserData, outside: &cratarr_outside::app::outside::Outside, mbid: &str, now: i64) -> Result<(Option<Found>, bool)> {
+    let found = userdata.related_artists(mbid)?.and_then(|(_, json)| serde_json::from_str::<Found>(&json).ok());
     let old = found.as_ref().is_none_or(|f| now - f.at > FRESH_SECS);
     let due = match unheard_of(mbid) {
-        Some((_, said)) if !super::references::still_said(&serve.outside(), &said, now) => true,
+        Some((_, said)) if !super::references::still_said(outside, &said, now) => true,
         Some((at, said)) if said.iter().any(|(_, o)| *o != Outcome::Off) => now - at > super::discover::LIST_RETRY_SECS,
         _ => old,
     };
@@ -229,40 +232,25 @@ pub fn kept(serve: &cratarr_served::serve::Serve, mbid: &str, now: i64) -> Resul
 /// The artist's related artists as kept, looked up now (and kept) when none are or they are old: for Discover, which
 /// waits for them in its own background look (0.9.2: the masonry's artists get their tiles from here). While another
 /// look of the same artist runs, what is kept (possibly nothing).
-pub async fn kept_or_look(serve: &Arc<cratarr_served::serve::Serve>, name: &str, mbid: &str, by: cratarr_outside::app::outside::By) -> Result<Found> {
-    let (s, key) = (serve.clone(), mbid.to_string());
-    let (found, due) = cratarr_core::run::spawn_blocking(move || kept(&s, &key, cratarr_store::app::moment::now_secs())).await??;
+pub async fn kept_or_look(catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, name: &str, mbid: &str, by: cratarr_outside::app::outside::By) -> Result<Found> {
+    // Bandcamp's hold read where the look would ask it: its job's outside services.
+    let (userdata2, o, key) = (userdata.clone(), by.outside().clone(), mbid.to_string());
+    let (found, due) = cratarr_core::run::spawn_blocking(move || kept(&userdata2, &o, &key, cratarr_core::app::moment::now_secs())).await??;
     if !due || !begins(mbid) {
         // A1.2.3: marked as the library is now.
         let mut found = found.unwrap_or_default();
-        found.artists = marked(serve, std::mem::take(&mut found.artists)).await?;
+        found.artists = marked(catalogue, std::mem::take(&mut found.artists)).await?;
         return Ok(found);
     }
     let _ends = Ends(mbid.to_string());
-    Ok(looked(serve, name, mbid, Services::new().as_ref(), by).await?.0)
-}
-
-/// Looks the artist up in the background through `lists`, unless that runs already (`looked`). The tests' (F8): an artist's open's
-/// job reads it (`read_for`), never a GET (SCENARIOS-LOOKUPS LK.D4 row 15).
-#[cfg(test)]
-pub fn start(serve: Arc<cratarr_served::serve::Serve>, name: String, mbid: String, lists: Arc<dyn Lists>) {
-    if !begins(&mbid) {
-        return;
-    }
-    cratarr_core::run::job::background(move |job| async move {
-        let by = cratarr_outside::app::outside::By::job(&serve.outside(), &job);
-        let _ends = Ends(mbid.clone());
-        if let Err(e) = looked(&serve, &name, &mbid, lists.as_ref(), by).await {
-            tracing::info!("related artists of {name}: {e:#}");
-        }
-    });
+    Ok(looked(catalogue, userdata, name, mbid, Services::new().as_ref(), by).await?.0)
 }
 
 /// A look (`look`) and what came of it: what it found kept for every account where it heard a source (one that heard none keeps
 /// nothing, so what was kept stays and a later open asks again, F8); what it could not hear remembered (`unheard_of`), forgotten where
 /// it heard every source.
-async fn looked(serve: &Arc<cratarr_served::serve::Serve>, name: &str, mbid: &str, lists: &dyn Lists, by: cratarr_outside::app::outside::By) -> Result<(Found, Option<MbAnswer>)> {
-    let (found, said, heard_mb) = look(serve, name, mbid, lists, by).await?;
+pub async fn looked(catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, name: &str, mbid: &str, lists: &dyn Lists, by: cratarr_outside::app::outside::By) -> Result<(Found, Option<MbAnswer>)> {
+    let (found, said, heard_mb) = look(catalogue, userdata, name, mbid, lists, by).await?;
     let heard = LISTS.iter().any(|l| !said.iter().any(|(s, _)| s == l));
     {
         let mut all = unheard();
@@ -274,9 +262,9 @@ async fn looked(serve: &Arc<cratarr_served::serve::Serve>, name: &str, mbid: &st
         }
     }
     if heard {
-        let (ud, key, json) = (serve.userdata.clone(), mbid.to_string(), serde_json::to_string(&found)?);
+        let (ud, key, json) = (userdata.clone(), mbid.to_string(), serde_json::to_string(&found)?);
         let at = found.at;
-        cratarr_core::run::spawn_blocking(move || ud.set_related_artists(&key, at, &json)).await??;
+        cratarr_core::run::spawn_blocking(move || ud.file().write_blocking(|ud_tx| ud.set_related_artists(ud_tx, &key, at, &json))).await??;
     }
     Ok((found, heard_mb))
 }
@@ -286,7 +274,7 @@ async fn looked(serve: &Arc<cratarr_served::serve::Serve>, name: &str, mbid: &st
 /// already, Discover's, is left to it); MusicBrainz's relationships and aliases of them all kept as MusicBrainz's relations of the
 /// artist (`keep_relations`) where it heard MusicBrainz for every id, "no such artist" as none; switched off, busy or unreachable,
 /// they stay (silence is not "none"). Whether its relations changed.
-pub async fn read_for(serve: &Arc<cratarr_served::serve::Serve>, artist: ArtistId, name: &str, mbids: &[String], lists: &dyn Lists, by: cratarr_outside::app::outside::By) -> Result<bool> {
+pub async fn read_for(catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, artist: ArtistId, name: &str, mbids: &[String], lists: &dyn Lists, by: cratarr_outside::app::outside::By) -> Result<bool> {
     let mut found = Vec::new();
     let mut heard = !mbids.is_empty();
     for mbid in mbids {
@@ -295,7 +283,7 @@ pub async fn read_for(serve: &Arc<cratarr_served::serve::Serve>, artist: ArtistI
             continue;
         }
         let _ends = Ends(mbid.clone());
-        match looked(serve, name, mbid, lists, by.clone()).await?.1 {
+        match looked(catalogue, userdata, name, mbid, lists, by.clone()).await?.1 {
             Some(answer) => found.extend(cratarr_domain::relations::from_musicbrainz(name, &answer.relations, &answer.aliases)),
             None => heard = false,
         }
@@ -303,8 +291,8 @@ pub async fn read_for(serve: &Arc<cratarr_served::serve::Serve>, artist: ArtistI
     if !heard {
         return Ok(false);
     }
-    let (cat, now) = (serve.catalogue().clone(), cratarr_store::app::moment::now_secs());
-    let diff = cratarr_core::run::spawn_blocking(move || cat.keep_relations(artist, "musicbrainz", &found, now)).await??;
+    let (cat, now) = (catalogue.clone(), cratarr_core::app::moment::now_secs());
+    let diff = cratarr_core::run::spawn_blocking(move || cat.file().write_blocking(|cat_tx| cat.keep_relations(cat_tx, artist, "musicbrainz", &found, now))).await??;
     for (kind, reference) in &diff.gone {
         tracing::info!(target: "artists", artist = artist.number(), "a relation MusicBrainz no longer gives went: {} {reference}", kind.as_str());
     }
@@ -313,11 +301,11 @@ pub async fn read_for(serve: &Arc<cratarr_served::serve::Serve>, artist: ArtistI
 
 /// One MusicBrainz id's look as `artist_reads::due` sees it (`Subject::related`): when it was last kept, and when a look last could
 /// not hear a source that answers now (its retry); a source said switched off then and on now is read at once (F1.6). Blocking.
-pub fn look_state(serve: &cratarr_served::serve::Serve, mbid: &str, now: i64) -> Result<cratarr_domain::artist_reads::List> {
-    let mut read = serve.userdata.related_artists(mbid)?.map(|(at, _)| at);
+pub fn look_state(userdata: &cratarr_store::userdata::UserData, outside: &cratarr_outside::app::outside::Outside, mbid: &str, now: i64) -> Result<cratarr_domain::artist_reads::List> {
+    let mut read = userdata.related_artists(mbid)?.map(|(at, _)| at);
     let mut failed = None;
     if let Some((at, said)) = unheard_of(mbid) {
-        if !super::references::still_said(&serve.outside(), &said, now) {
+        if !super::references::still_said(outside, &said, now) {
             read = None;
         } else if said.iter().any(|(_, o)| *o != Outcome::Off) {
             failed = Some(at);
@@ -329,12 +317,12 @@ pub fn look_state(serve: &cratarr_served::serve::Serve, mbid: &str, now: i64) ->
 /// An artist's related artists as kept, for its page (LK.D4 row 15: a GET reads what is kept and begins nothing): each MusicBrainz id's
 /// look (`mbids`) joined into one list (`relations::one_list`: none twice, none of its own, `own` its keys), marked as the library is
 /// now; whether a look of one runs now and the source it asks, else what the last look of the first could not hear.
-pub async fn kept_answer(serve: &Arc<cratarr_served::serve::Serve>, mbids: &[String], own: &str, now: i64) -> Result<Answer> {
+pub async fn kept_answer(catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, outside: &cratarr_outside::app::outside::Outside, mbids: &[String], own: &str, now: i64) -> Result<Answer> {
     let mut lists: Vec<Vec<Related>> = Vec::new();
     for mbid in mbids {
-        let (ud, key) = (serve.userdata.clone(), mbid.clone());
+        let (ud, key) = (userdata.clone(), mbid.clone());
         let kept = cratarr_core::run::spawn_blocking(move || ud.related_artists(&key)).await??.and_then(|(_, json)| serde_json::from_str::<Found>(&json).ok());
-        lists.push(marked(serve, kept.map(|f| f.artists).unwrap_or_default()).await?);
+        lists.push(marked(catalogue, kept.map(|f| f.artists).unwrap_or_default()).await?);
     }
     let near: Vec<Vec<cratarr_domain::relations::Near>> = lists
         .iter()
@@ -353,7 +341,7 @@ pub async fn kept_answer(serve: &Arc<cratarr_served::serve::Serve>, mbids: &[Str
     artists.truncate(MOST);
     let (looking, reading, no_list) = match mbids.iter().find_map(|m| looking().as_ref().and_then(|all| all.get(m.as_str()).copied())) {
         Some(source) => (true, Some(source), None),
-        None => mbids.first().map(|m| said_now(&serve.outside(), m, now)).unwrap_or_default(),
+        None => mbids.first().map(|m| said_now(outside, m, now)).unwrap_or_default(),
     };
     Ok(Answer { artists, read: super::references::ListRead { looking, reading, no_list } })
 }
@@ -371,22 +359,10 @@ pub struct Answer {
     pub read: super::references::ListRead,
 }
 
-#[cfg(test)]
-pub async fn answer(serve: &Arc<cratarr_served::serve::Serve>, name: &str, mbid: &str, now: i64, lists: Arc<dyn Lists>) -> Result<Answer> {
-    let (s, key) = (serve.clone(), mbid.to_string());
-    let (found, due) = cratarr_core::run::spawn_blocking(move || kept(&s, &key, now)).await??;
-    if due {
-        start(serve.clone(), name.to_string(), mbid.to_string(), lists);
-    }
-    let (looking, reading, no_list) = said_now(&serve.outside(), mbid, now);
-    let artists = marked(serve, found.map(|f| f.artists).unwrap_or_default()).await?;
-    Ok(Answer { artists, read: super::references::ListRead { looking, reading, no_list } })
-}
-
 /// What the looks of the artist say at `now` (F8): whether one runs, and the source it asks now; where none runs, what the last look
 /// here could not hear, and MusicBrainz where it is switched off now, in F1's words (`references::Said`), in the order a look asks them;
 /// none where every source answered.
-fn said_now(outside: &cratarr_outside::app::outside::Outside, mbid: &str, now: i64) -> (bool, Option<&'static str>, Option<Vec<super::references::Said>>) {
+pub fn said_now(outside: &cratarr_outside::app::outside::Outside, mbid: &str, now: i64) -> (bool, Option<&'static str>, Option<Vec<super::references::Said>>) {
     if let Some(source) = looking().as_ref().and_then(|all| all.get(mbid).copied()) {
         return (true, Some(source), None);
     }
@@ -405,11 +381,11 @@ fn said_now(outside: &cratarr_outside::app::outside::Outside, mbid: &str, now: i
 /// else, by their name, the one library artist of it holding no MusicBrainz id (a namesake holding another id, or two of the name, is
 /// no one: new to the library). Marked at every answer: a look kept a month carries no marks of its own, so an artist the library
 /// gained since is marked at once.
-async fn marked(serve: &Arc<cratarr_served::serve::Serve>, mut artists: Vec<Related>) -> Result<Vec<Related>> {
-    let cat = serve.catalogue().clone();
+pub async fn marked(catalogue: &Arc<cratarr_store::catalogue::Catalogue>, mut artists: Vec<Related>) -> Result<Vec<Related>> {
+    let cat = catalogue.clone();
     cratarr_core::run::spawn_blocking(move || -> Result<Vec<Related>> {
         for r in artists.iter_mut() {
-            r.id = cat.library_artist_of(r.mbid.as_deref(), &r.name)?.map(cratarr_library::ids::artist);
+            r.id = cat.library_artist_of(r.mbid.as_deref(), &r.name)?.map(cratarr_domain::ids::served::artist);
         }
         Ok(artists)
     })
@@ -438,7 +414,7 @@ async fn lb_similar(mbid: &str, by: cratarr_outside::app::outside::By) -> Result
 }
 
 /// A related artist as MusicBrainz names them: (their MusicBrainz id, name, why).
-type MbRelated = Vec<(String, String, &'static str)>;
+pub type MbRelated = Vec<(String, String, &'static str)>;
 
 /// MusicBrainz's artists related to an artist, each with why: the bands they play in and their members, those they
 /// worked with, those who played with them, the person a performance name is and the names a person performs as (0.10:
@@ -529,7 +505,7 @@ async fn on_bandcamp(mbid: &str, _name: &str, by: cratarr_outside::app::outside:
         return None;
     }
     let urls = super::discover::mb_artist_urls(mbid, by.clone()).await.ok()?;
-    let own = urls.iter().filter_map(|u| cratarr_store::bandcamp_ids::page(u)).find(|p| reqwest::Url::parse(p).ok().and_then(|u| u.host_str().map(|h| h != "bandcamp.com")).unwrap_or(false))?;
+    let own = urls.iter().filter_map(|u| cratarr_outside::bandcamp_ids::page(u)).find(|p| reqwest::Url::parse(p).ok().and_then(|u| u.host_str().map(|h| h != "bandcamp.com")).unwrap_or(false))?;
     cratarr_outside::bandcamp::Bandcamp::get().account_albums(&own, by).await.ok()?.into_iter().next().map(|a| (a.title, a.page))
 }
 
@@ -537,7 +513,7 @@ async fn on_bandcamp(mbid: &str, _name: &str, by: cratarr_outside::app::outside:
 /// new ones' Bandcamp albums found, ranked: those that play first, then the most related. Each source it asks said as it asks it, and
 /// what it could not hear (F8): ListenBrainz or MusicBrainz not answering, MusicBrainz switched off (asked nothing then, nor for the
 /// new ones' albums on Bandcamp, which it links), in F1's outcomes.
-async fn look(serve: &Arc<cratarr_served::serve::Serve>, name: &str, mbid: &str, lists: &dyn Lists, by: cratarr_outside::app::outside::By) -> Result<(Found, Vec<(&'static str, Outcome)>, Option<MbAnswer>)> {
+async fn look(catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, name: &str, mbid: &str, lists: &dyn Lists, by: cratarr_outside::app::outside::By) -> Result<(Found, Vec<(&'static str, Outcome)>, Option<MbAnswer>)> {
     let mut said: Vec<(&'static str, Outcome)> = Vec::new();
     let mut by_id: HashMap<String, Related> = HashMap::new();
     let mut add = |id: String, name: String, why: &str, score: f64| {
@@ -578,8 +554,8 @@ async fn look(serve: &Arc<cratarr_served::serve::Serve>, name: &str, mbid: &str,
             let persons = answer.persons.clone();
             heard_mb = Some(answer);
             if !persons.is_empty() {
-                let ud = serve.userdata.clone();
-                if let Err(e) = cratarr_core::run::spawn_blocking(move || ud.add_persons(&persons)).await.map_err(anyhow::Error::from).and_then(|r| r) {
+                let ud = userdata.clone();
+                if let Err(e) = cratarr_core::run::spawn_blocking(move || ud.file().write_blocking(|ud_tx| ud.add_persons(ud_tx, &persons))).await.map_err(anyhow::Error::from).and_then(|r| r) {
                     tracing::info!("related artists of {name}: who is who not kept: {e:#}");
                 }
             }
@@ -598,7 +574,7 @@ async fn look(serve: &Arc<cratarr_served::serve::Serve>, name: &str, mbid: &str,
         .filter(|r| !same_listed(&Listed { name: r.name.clone(), refs: r.mbid.iter().map(|m| Held::new("musicbrainz", m)).collect() }, &page))
         .collect();
     // The library's (A1.2): by their MusicBrainz id first, by name only where it can be no other.
-    artists = marked(serve, artists).await?;
+    artists = marked(catalogue, artists).await?;
     // The new ones on Bandcamp, the most related first.
     artists.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.name.cmp(&b.name)));
     let mut looked = 0;
@@ -622,7 +598,7 @@ async fn look(serve: &Arc<cratarr_served::serve::Serve>, name: &str, mbid: &str,
         plays(b).cmp(&plays(a)).then_with(|| b.score.total_cmp(&a.score)).then_with(|| a.name.cmp(&b.name))
     });
     artists.truncate(MOST);
-    Ok((Found { at: cratarr_store::app::moment::now_secs(), artists }, said, heard_mb))
+    Ok((Found { at: cratarr_core::app::moment::now_secs(), artists }, said, heard_mb))
 }
 
 #[cfg(test)]
@@ -632,7 +608,7 @@ mod tests {
     #[test]
     fn a_kept_look_reads_back_and_says_when_it_is_due() {
         let found = Found {
-            at: cratarr_store::app::moment::now_secs(),
+            at: cratarr_core::app::moment::now_secs(),
             artists: vec![Related {
                 name: "Extrawelt".into(),
                 mbid: Some("m1".into()),
@@ -649,196 +625,6 @@ mod tests {
         let back: Found = serde_json::from_str(&json).unwrap();
         assert_eq!(back.artists[0].bandcamp.as_deref(), Some("https://extrawelt.bandcamp.com/album/x"));
         assert_eq!((back.artists[0].album.as_deref(), back.artists[0].score), (Some("Fernweh"), 0.75), "kept with its rank, for Discover");
-        assert!(cratarr_store::app::moment::now_secs() - back.at <= FRESH_SECS, "fresh");
-    }
-
-    /// C55: About, related artists and the photo go by the artist asked for (`asked`): by id, that one, named as the catalogue
-    /// names them, with their own MusicBrainz id, though another has the name; by name, the first of it. An id no artist has is
-    /// no one's.
-    #[test]
-    fn about_and_related_go_by_id() {
-        let serve = cratarr_served::serve::Serve::open(None, cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
-        serve.attach_catalogue(Arc::new(cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap()));
-        let cat = serve.catalogue();
-        let (first, second) = (cat.artist_for("Rone").unwrap(), cat.artist_apart("Rone").unwrap());
-        let (french, other) = ("00000000-0000-4000-8000-000000000301", "00000000-0000-4000-8000-000000000302");
-        for (artist, mbid) in [(first, french), (second, other)] {
-            assert!(cat.set_reference(&cratarr_library::ids::artist(artist), &cratarr_store::catalogue::records::Ref::new("musicbrainz", "artist", mbid), "files").unwrap());
-        }
-        let id = cratarr_library::ids::artist;
-        let by = |asked_id: Option<&str>, name: &str| asked(&serve, asked_id, name).unwrap().map(|a| (a.id, a.name, a.mbid));
-        assert_eq!(by(Some(id(second).as_str()), ""), Some((id(second), "Rone".to_string(), Some(other.to_string()))), "by id: that one");
-        assert_eq!(by(None, "RONE"), Some((id(first), "RONE".to_string(), Some(french.to_string()))), "a bare name: the first");
-        assert_eq!(by(Some("ar-999999"), "Rone"), None, "an id no artist has");
-    }
-
-    // ---- A1.2: related artists marked by their MusicBrainz id
-
-    /// A serve with a catalogue, and a library artist of `name` (a had record, credited first), holding MusicBrainz id `mbid` where given.
-    fn library_artist(serve: &cratarr_served::serve::Serve, name: &str, mbid: Option<&str>) -> i64 {
-        let cat = serve.catalogue();
-        let artist = cat.artist_apart(name).unwrap();
-        let record = cat.record_for_tests(&format!("{name}'s album"), 2);
-        cat.db_for_tests().execute("INSERT INTO record_artists (record, artist, position, how) VALUES (?1, ?2, 0, 'files')", rusqlite::params![record, artist]).unwrap();
-        if let Some(m) = mbid {
-            assert!(cat.set_reference(&cratarr_library::ids::artist(artist), &cratarr_store::catalogue::records::Ref::new("musicbrainz", "artist", m), "files").unwrap());
-        }
-        artist
-    }
-
-    fn serve_with_catalogue() -> Arc<cratarr_served::serve::Serve> {
-        let serve = cratarr_served::serve::Serve::open(None, cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
-        serve.attach_catalogue(Arc::new(cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap()));
-        serve
-    }
-
-    fn related(name: &str, mbid: &str) -> Related {
-        Related { name: name.into(), mbid: Some(mbid.into()), why: vec!["Listened alongside".into()], id: None, number: None, picture: None, bandcamp: None, album: None, score: 0.5 }
-    }
-
-    /// A1.2.1: a related "Mo’ Horizons" carries MusicBrainz id A7, which the library's "mo'horizons" holds: marked theirs (`id`), so
-    /// not new, and Discover's "Like <seed>" skips it.
-    #[tokio::test]
-    async fn a_related_artist_is_the_library_artist_who_holds_their_id() {
-        const A7: &str = "00000000-0000-4000-8000-000000000c07";
-        let serve = serve_with_catalogue();
-        let horizons = library_artist(&serve, "mo'horizons", Some(A7));
-        let marks = marked(&serve, vec![related("Mo\u{2019} Horizons", A7)]).await.unwrap();
-        assert_eq!(marks[0].id.as_deref(), Some(cratarr_library::ids::artist(horizons).as_str()), "theirs by the id");
-    }
-
-    /// A1.2.2: a related "Glass Harbour" with id A8 is the library's by name only where it can be no other: (a) one library "Glass
-    /// Harbour" holding no MusicBrainz id: marked; (b) one holding another id: new; (c) two of the name: new.
-    #[tokio::test]
-    async fn a_related_artist_by_name_only_where_one_with_no_id_has_it() {
-        const A8: &str = "00000000-0000-4000-8000-000000000c08";
-        let serve = serve_with_catalogue();
-        let one = library_artist(&serve, "Glass Harbour", None);
-        assert_eq!(marked(&serve, vec![related("Glass Harbour", A8)]).await.unwrap()[0].id.as_deref(), Some(cratarr_library::ids::artist(one).as_str()), "(a)");
-        let serve = serve_with_catalogue();
-        library_artist(&serve, "Glass Harbour", Some("00000000-0000-4000-8000-000000000c09"));
-        assert_eq!(marked(&serve, vec![related("Glass Harbour", A8)]).await.unwrap()[0].id, None, "(b) a namesake holding another id: new");
-        let serve = serve_with_catalogue();
-        library_artist(&serve, "Glass Harbour", None);
-        library_artist(&serve, "Glass Harbour", None);
-        assert_eq!(marked(&serve, vec![related("Glass Harbour", A8)]).await.unwrap()[0].id, None, "(c) two of the name: new");
-    }
-
-    /// A1.2.3: a look kept a month carries no marks of its own: each answer marks again, so an artist the library gained since is marked
-    /// at once, and one kept marked who is no longer the library's is not.
-    #[tokio::test]
-    async fn a_kept_look_is_marked_as_the_library_is_now() {
-        const SEED: &str = "00000000-0000-4000-8000-000000000c10";
-        const A9: &str = "00000000-0000-4000-8000-000000000c11";
-        let serve = serve_with_catalogue();
-        let stale = Related { id: Some("ar-999999".into()), ..related("Paper Lantern", "00000000-0000-4000-8000-000000000c12") };
-        let found = Found { at: cratarr_store::app::moment::now_secs(), artists: vec![related("Tape Club", A9), stale] };
-        serve.userdata.set_related_artists(SEED, found.at, &serde_json::to_string(&found).unwrap()).unwrap();
-        let club = library_artist(&serve, "Tape Club", Some(A9));
-        let lists: Arc<dyn Lists> = Arc::new(Fake { asked: Default::default(), similar: || Ok(Vec::new()) });
-        let answered = answer(&serve, "Seed", SEED, cratarr_store::app::moment::now_secs(), lists).await.unwrap();
-        let ids: Vec<Option<String>> = answered.artists.iter().map(|a| a.id.clone()).collect();
-        assert_eq!(ids, [Some(cratarr_library::ids::artist(club)), None], "marked as the library is now");
-        let discover = kept_or_look(&serve, "Seed", SEED, cratarr_outside::app::outside::By::for_tests()).await.unwrap();
-        assert_eq!(discover.artists[0].id, Some(cratarr_library::ids::artist(club)), "Discover's look too");
-    }
-
-    // ---- F8 (preview 1's fix batch): the recommendations say what they read, and what they could not
-
-    /// The recommendations' sources in a test: ListenBrainz answering `similar`, MusicBrainz a collaborator, Bandcamp no album; each ask
-    /// kept by its source's id.
-    struct Fake {
-        asked: std::sync::Mutex<Vec<&'static str>>,
-        similar: fn() -> Result<Vec<(String, String, f64)>>,
-    }
-
-    impl Lists for Fake {
-        fn similar<'a>(&'a self, _: &'a str, _by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Vec<(String, String, f64)>> {
-            self.asked.lock().unwrap().push("listenbrainz");
-            let answer = (self.similar)();
-            Box::pin(async move { answer })
-        }
-
-        fn related<'a>(&'a self, _: &'a str, _by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, MbAnswer> {
-            self.asked.lock().unwrap().push("musicbrainz");
-            let related = vec![("00000000-0000-4000-8000-000000000812".to_string(), "Salt Meridian".to_string(), "Worked together")];
-            Box::pin(async move { Ok(MbAnswer { related, ..MbAnswer::default() }) })
-        }
-
-        fn album<'a>(&'a self, _: &'a str, _: &'a str, _by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Option<(String, String)>> {
-            self.asked.lock().unwrap().push("bandcamp");
-            Box::pin(async { Ok(None) })
-        }
-    }
-
-    fn fake(similar: fn() -> Result<Vec<(String, String, f64)>>) -> Arc<Fake> {
-        Arc::new(Fake { asked: Default::default(), similar })
-    }
-
-    /// The recommendations asked at `now` once no look runs: each look's end waited for (`LOOK_ENDED`), not a count of short
-    /// sleeps that a busy machine outlasts (TS01, `app::related`'s timing); a test fails rather than waits for good.
-    async fn ended(serve: &Arc<cratarr_served::serve::Serve>, name: &str, mbid: &str, now: i64, lists: &Arc<Fake>) -> Answer {
-        loop {
-            // Listening before asking, so a look that ends meanwhile is heard.
-            let ending = super::LOOK_ENDED.notified();
-            tokio::pin!(ending);
-            ending.as_mut().enable();
-            let a = answer(serve, name, mbid, now, lists.clone()).await.unwrap();
-            if !a.read.looking {
-                return a;
-            }
-            tokio::time::timeout(std::time::Duration::from_secs(30), ending).await.expect("still looking");
-        }
-    }
-
-    /// F8.1 (c), as corrected (the recommendations read ListenBrainz and MusicBrainz, never Last.fm): while a look runs
-    /// they say so, naming the source it asks first; MusicBrainz switched off, a look asks it nothing (nor for the new artists' albums on
-    /// Bandcamp, which MusicBrainz links), still reads ListenBrainz, and they say MusicBrainz is switched off, in F1's words; switched on
-    /// again, a look at once that asks it. A look that heard no source (ListenBrainz's connection reset, MusicBrainz off) keeps nothing
-    /// and names both; a later open within the retry time asks nothing, one after it asks again.
-    #[tokio::test]
-    async fn the_recommendations_say_what_they_read_and_what_is_off() {
-        use cratarr_store::{app::switches::MUSICBRAINZ, app::switches::set_for_tests};
-        let _state = super::super::references::TestState::set().await;
-        set_for_tests(MUSICBRAINZ, false);
-        let serve = cratarr_served::serve::Serve::open(None, cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
-        serve.attach_catalogue(Arc::new(cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap()));
-        let (mbid, t) = ("00000000-0000-4000-8000-000000000810", cratarr_store::app::moment::now_secs());
-        let lists = fake(|| Ok(vec![("00000000-0000-4000-8000-000000000811".into(), "Glass Harbour".into(), 0.9)]));
-        let first = answer(&serve, "Kite Theory", mbid, t, lists.clone()).await.unwrap();
-        assert_eq!((first.read.looking, first.read.reading, first.read.no_list.clone()), (true, Some("listenbrainz"), None), "a look runs, asking ListenBrainz first");
-        let off = ended(&serve, "Kite Theory", mbid, t, &lists).await;
-        assert_eq!(off.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Glass Harbour"], "ListenBrainz still read");
-        let shown = serde_json::to_value(&off).unwrap();
-        assert_eq!(shown["no_list"], serde_json::json!([{ "source": "musicbrainz", "said": "off" }]), "{shown}");
-        assert!(shown.get("reading").is_none() && shown["looking"] == false, "{shown}");
-        assert_eq!(*lists.asked.lock().unwrap(), ["listenbrainz"], "MusicBrainz asked nothing, nor Bandcamp through its links");
-        assert!(!answer(&serve, "Kite Theory", mbid, t + 60, lists.clone()).await.unwrap().read.looking, "not looked again while it stays off");
-        // Switched on again: a look at once, MusicBrainz asked.
-        set_for_tests(MUSICBRAINZ, true);
-        assert!(answer(&serve, "Kite Theory", mbid, t + 60, lists.clone()).await.unwrap().read.looking, "read at once");
-        let on = ended(&serve, "Kite Theory", mbid, t + 60, &lists).await;
-        assert_eq!(on.read.no_list, None, "every source answered");
-        let mut names: Vec<&str> = on.artists.iter().map(|a| a.name.as_str()).collect();
-        names.sort_unstable();
-        assert_eq!(names, ["Glass Harbour", "Salt Meridian"]);
-        assert_eq!(*lists.asked.lock().unwrap(), ["listenbrainz", "listenbrainz", "musicbrainz", "bandcamp", "bandcamp"]);
-        // A look that heard no source: nothing kept, both named; asked again only after the retry time.
-        set_for_tests(MUSICBRAINZ, false);
-        let unheard = "00000000-0000-4000-8000-000000000813";
-        let reset = fake(|| Err(anyhow::anyhow!("error sending request: Connection reset by peer (os error 104)")));
-        assert!(answer(&serve, "Paper Lantern", unheard, t, reset.clone()).await.unwrap().read.looking);
-        let none = ended(&serve, "Paper Lantern", unheard, t, &reset).await;
-        assert!(none.artists.is_empty());
-        assert_eq!(
-            serde_json::to_value(&none).unwrap()["no_list"],
-            serde_json::json!([{ "source": "listenbrainz", "said": "unanswered" }, { "source": "musicbrainz", "said": "off" }])
-        );
-        assert!(serve.userdata.related_artists(unheard).unwrap().is_none(), "nothing kept");
-        assert!(!answer(&serve, "Paper Lantern", unheard, t + 60, reset.clone()).await.unwrap().read.looking, "not asked again within the retry time");
-        let retry = super::super::discover::LIST_RETRY_SECS;
-        assert!(answer(&serve, "Paper Lantern", unheard, t + retry + 60, reset.clone()).await.unwrap().read.looking, "a later open asks again");
-        ended(&serve, "Paper Lantern", unheard, t + 60, &reset).await;
-        assert_eq!(*reset.asked.lock().unwrap(), ["listenbrainz", "listenbrainz"]);
+        assert!(cratarr_core::app::moment::now_secs() - back.at <= FRESH_SECS, "fresh");
     }
 }

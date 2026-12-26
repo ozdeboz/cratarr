@@ -1,5 +1,5 @@
-// A continuous hold, frame by frame: the real window (lib/waveView's stepWindow) and strip (lib/waveStrip's planStrip)
-// as lib/SeekWave and lib/Waveform run them, through a queue, from the wind-up to the let go and back to the track's
+// A continuous hold, frame by frame: the real window (lib/playing/waveView's stepWindow) and strip (lib/playing/waveStrip's planStrip)
+// as lib/playing/SeekWave and lib/playing/Waveform run them, through a queue, from the wind-up to the let go and back to the track's
 // own view.
 // 0.11.1, the owner: "there is a lot of glitching in the waveform on continuous hold … we need everything a whole lot
 // more stable, window included". Measured on 0.11.0: a moment of music's bar changed 668 times in 35 s, the strip
@@ -10,10 +10,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { stepWindow, markShows } = await import('../src/lib/waveView.ts');
-const { planStrip, gridBars, placeOf, trackBars, barTracks, playedRuns, STRIP_SPAN, SPAN_SLACK } = await import('../src/lib/waveStrip.ts');
-const { waveColours } = await import('../src/lib/waveView.ts');
-type StripTrack = import('../src/lib/waveStrip.ts').StripTrack;
+const { stepWindow, markShows } = await import('../src/lib/playing/waveView.ts');
+const { planStrip, gridBars, placeOf, trackBars, barTracks, playedRuns, STRIP_SPAN, SPAN_SLACK } = await import('../src/lib/playing/waveStrip.ts');
+const { waveColours } = await import('../src/lib/playing/waveView.ts');
+type StripTrack = import('../src/lib/playing/waveStrip.ts').StripTrack;
 
 const LENS = [212, 187, 245, 301, 176, 233, 198, 264];
 const STARTS = LENS.map((_, i) => LENS.slice(0, i).reduce((a, b) => a + b, 0));
@@ -37,11 +37,11 @@ type Strip = ReturnType<typeof planStrip>;
 type Seen = {
   t: number;
   held: boolean;
-  /** What shows, in s of the hold's frame (lib/SeekWave's holdShown), and the playhead there. */
+  /** What shows, in s of the hold's frame (lib/playing/SeekWave's holdShown), and the playhead there. */
   from: number;
   to: number;
   pos: number;
-  /** The playing track's place in the frame (lib/Waveform's cur0, cur1) and the playhead's share of it (`progress`). */
+  /** The playing track's place in the frame (lib/playing/Waveform's cur0, cur1) and the playhead's share of it (`progress`). */
   cur0: number;
   cur1: number;
   progress: number;
@@ -59,14 +59,14 @@ type Seen = {
   qfrom: number;
   qto: number;
 };
-/** A hold's way and the queue's walls (lib/SeekWave's queueEnds): `walls` the queue's ends are walls, the tape resting
+/** A hold's way and the queue's walls (lib/playing/SeekWave's queueEnds): `walls` the queue's ends are walls, the tape resting
  *  at them; `known` the end known while `grow` s have not passed (a radio or Autoplay queue growing), then the whole. */
 type Opts = { dir?: 1 | -1; walls?: boolean; known?: number; grow?: number; top?: number; start?: number; doublingS?: number };
 
 /**
  * A hold from `q0` s along the queue: 4x doubling every 2 s to 16x (`start`, `doublingS`, `top`), held `heldS` s, then
  * braked to 1x in a second and on for `afterS` s. Each frame: the window in the hold's frame, the strip shown with its
- * bars, as lib/Waveform asks for it: by the zoom alone while held, with the stretch a frame ago.
+ * bars, as lib/playing/Waveform asks for it: by the zoom alone while held, with the stretch a frame ago.
  */
 function hold(q0: number, heldS: number, afterS: number, through = true, o: Opts = {}): Seen[] {
   const dir = o.dir ?? 1;
@@ -100,7 +100,7 @@ function hold(q0: number, heldS: number, afterS: number, through = true, o: Opts
       continue;
     }
     if (!was) base = i;
-    // lib/SeekWave: the frame counts from the start of the track the hold began in (`fa`, from this track's start).
+    // lib/playing/SeekWave: the frame counts from the start of the track the hold began in (`fa`, from this track's start).
     const fa = STARTS[base!] - STARTS[i];
     const from = win.shown.from - fa;
     const to = win.shown.to - fa;
@@ -243,7 +243,7 @@ test('the bars move exactly as the window: where the strip puts each, the music 
 
 test('the playhead stands where its music is among the bars: the same frame, the same mapping', () => {
   for (const f of drawn) {
-    // lib/Waveform's `done`: the playing track's share mapped through its place in the frame.
+    // lib/playing/Waveform's `done`: the playing track's share mapped through its place in the frame.
     const done = (f.cur0 + f.progress * (f.cur1 - f.cur0) - f.from) / (f.to - f.from);
     const truth = (f.pos - f.from) / (f.to - f.from);
     assert.ok(Math.abs(done - truth) * W < 1e-6, `${f.t.toFixed(2)} s: playhead ${((done - truth) * W).toFixed(4)} px off`);
@@ -284,7 +284,7 @@ test('let go, it goes on as it was going: never standing still a frame while the
 
 test("leaving a track's start, the window gathers speed rather than going at once", () => {
   // From a track's start, at the top speed: the start is the left edge at the 1× window, then the window widens as
-  // centring by it allows (0.13, lib/waveView wallCap), then as the speed asks: each change of pace over a few frames.
+  // centring by it allows (0.13, lib/playing/waveView wallCap), then as the speed asks: each change of pace over a few frames.
   const f = hold(STARTS[1], 12, 0);
   const leaving = jolts(f).filter((j) => j.t > 1);
   for (const j of leaving) assert.ok(j.d <= 0.03, `${j.t.toFixed(2)} s: ${j.d.toFixed(3)} s a frame at once`);
@@ -362,7 +362,7 @@ test('a boundary marker: none within a bar of an edge, whole two bars in, no ste
 
 test("a boundary on a wall shows no marker: from a track's start going forward, its start on the left edge", () => {
   const f = hold(STARTS[1], 6, 0).filter((x) => !x.plain);
-  // While the window rests against the start (the start at the left edge: at the 1× window, lib/waveView wallCap), the
+  // While the window rests against the start (the start at the left edge: at the 1× window, lib/playing/waveView wallCap), the
   // start's marker does not show.
   const resting = f.filter((x) => Math.abs(x.qfrom - STARTS[1]) <= 1e-6);
   assert.ok(resting.length > 10);
@@ -372,8 +372,8 @@ test("a boundary on a wall shows no marker: from a track's start going forward, 
 // 0.12.4, the owner: "on letting go a short pulse of that previous track's waveform is shown prior to showing the owner's
 // track waveform color again" (a hold back inside one track, the track before in view, let go before reaching it).
 /**
- * A hold's played colours frame by frame as lib/Waveform draws them: one path a run of bars (lib/waveStrip's
- * playedRuns), filled with its track's colour (lib/waveView's waveColours, each track its cover's). A path's fill eases
+ * A hold's played colours frame by frame as lib/playing/Waveform draws them: one path a run of bars (lib/playing/waveStrip's
+ * playedRuns), filled with its track's colour (lib/playing/waveView's waveColours, each track its cover's). A path's fill eases
  * from the colour it had over a Start and stop ramp (--ramp-ms; a hold back let go, the track spins up), so a bar shows
  * its path's last colour on the frame that changes it. On every frame every bar shows its own track's colour.
  */

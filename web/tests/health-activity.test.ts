@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { WORDS, activityItem, lineOf, patched } = await import('../src/lib/activityRows.ts');
+const { WORDS, activityItem, lineOf, patched } = await import('../src/lib/listening/activityRows.ts');
 const shared = JSON.parse(readFileSync(new URL('../../shared/states.json', import.meta.url), 'utf8'));
 const when = () => '14:05';
 

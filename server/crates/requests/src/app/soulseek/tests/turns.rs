@@ -2,7 +2,7 @@
 //! server's space reads waiting in those words (the room and space arm beside M3's waiting line, which `no_two_records_from_one_user_at_once`
 //! asserts); a search slskd keeps busy past its wait (L3); a batch let go that slskd could not be asked for (L4).
 
-use super::*;
+use crate::app::soulseek::tests::*;
 use cratarr_base::app::soulseek_base::Word;
 
 /// Found, and held for its asker's room or the server's space (SK3.5: Cratarr's pick sets those words on a Found item): it reads

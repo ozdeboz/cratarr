@@ -53,7 +53,7 @@ npm start           # runs it; the web app's icons and page are copied in first
 npm test            # which page answers, and how (page.js); the after-install's look at a running copy
 npm run dist        # on Linux: dist/cratarr-desktop_<version>_amd64.deb
 npm run dist:win    # on Windows: dist/Cratarr-Setup-<version>.exe
-npm run check       # the check each build runs first: no private IP address or home-network host name in the app
+npm run check       # the check each build runs first: no private address or home-network host name in the app or its page
 ```
 
 Without a page of the same release in `web/dist`, the app is built without one and says so (it then shows the
@@ -84,5 +84,6 @@ The `.deb` depends on electron-builder's list plus what Electron needs that it l
   session and as hidden as it was.
 - `check-deb.js`: after the packages are made, each `.deb`'s list read; any entry writable by group or others stops
   the build. `npm run dist` builds under `umask 022`.
-- `check-no-house.js`: the check before each build; a house's own names come from `CRATARR_HOUSE_PATTERNS` (an
-  environment variable where the build runs), so they never sit in this repository.
+- `check-no-house.js`: the check before each build, of the app's own files and of the page it carries (`page/`, read as
+  the page's build reads `web/dist`); a house's own names come from `CRATARR_HOUSE_PATTERNS` (an environment variable
+  where the build runs), so they never sit in this repository.

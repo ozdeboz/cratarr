@@ -7,48 +7,51 @@
   // comes back). Everything known of it is on its card (the owner, 2026-10-24: what it is, its genres, length and track
   // count, why, whether the artist is new, its listeners, its request); every action in its menu, opened by a tap. Looked up again once a day as a task, its progress in
   // the pill (ui-conventions, A page's work in its pill); Look again there asks again now. Without a service connected,
-  // a line says what one would add. In modes (the owner, 2026-10-29), picked beside back (lib/DiscoverPicker): Fresh,
+  // a line says what one would add. In modes (the owner, 2026-10-29), picked beside back (lib/discover/DiscoverPicker): Fresh,
   // Alike, Gaps and New artists, each suggestion in the one whose reason fits it best, and the account's Spotify lists.
-  import ProblemSheet from './lib/ProblemSheet.svelte';
-  import { hrefOf, viewOn } from './lib/addresses';
-  import { getDiscover, openDiscover, hideDiscover, notDiscover, notDiscoverArtist, refreshDiscover, wantDiscover, type AlbumRequest, type DiscoverAlbum, type DiscoverView } from './lib/api';
-  import Cover from './lib/Cover.svelte';
-  import CoverPlay from './lib/CoverPlay.svelte';
-  import CoverStatus from './lib/CoverStatus.svelte';
-  import { markOf } from './lib/requests.svelte';
-  import { cardStanding, notFetching, requestOpen, standingTone } from './lib/requestState';
-  import { when } from './lib/settings/when';
-  import { hoursMinutes } from './lib/duration';
-  import MenuCards from './lib/MenuCards.svelte';
-  import MenuEntry from './lib/MenuEntry.svelte';
-  import MenuGroup from './lib/MenuGroup.svelte';
-  import MenuSheet from './lib/MenuSheet.svelte';
-  import LinkSheet from './lib/LinkSheet.svelte';
-  import { openArtistPage, openNotHad, sayWantFailed, sayNotFetching } from './lib/albums.svelte';
-  import { cardOpenable, howToOpen } from './lib/openRecord';
-  import { handOn } from './lib/handedOn';
-  import { albumSubject } from './lib/panel.svelte';
-  import { BANDCAMP, albumIdOf } from './lib/bandcampPreview';
-  import { cardArtists } from './lib/artistIds';
-  import { NearBlocks } from './lib/nearBlocks.svelte';
-  import { inModeOrder, isSpotifyView, modeOf, type ReasonMode } from './lib/discoverModes';
-  import { prefs } from './lib/prefs.svelte';
-  import SpotifyLibrary from './lib/SpotifyLibrary.svelte';
-  import { inSpotify, loadSpotify, spotify } from './lib/spotify.svelte';
-  import SectionHead from './lib/SectionHead.svelte';
-  import { withUndo } from './lib/undo.svelte';
-  import { longpress } from './lib/longpress';
-  import Meter from './lib/Meter.svelte';
-  import Notice from './lib/Notice.svelte';
-  import PageLoading from './lib/PageLoading.svelte';
-  import { matchesSearch, pageView, searchNone, usePageAction } from './lib/pageView.svelte';
-  import { switchOn } from './lib/listFilter.svelte';
-  import { progressOf, tasks } from './lib/tasks.svelte';
-  import { me } from './lib/me.svelte';
-  import { bandcampPlay, playOnBandcamp, bandcampFailed } from './lib/bandcampFound.svelte';
-  import { ON_ITS_WAY } from './lib/requestState';
-  import { toast } from './lib/toast.svelte';
-  import { errorWords } from './lib/said';
+  import ProblemSheet from './lib/discover/ProblemSheet.svelte';
+  import { hrefOf, viewOn } from './lib/core/addresses';
+  import { openDiscover, hideDiscover, notDiscoverArtist, refreshDiscover, type AlbumRequest, type DiscoverAlbum, type DiscoverView } from './lib/core/api';
+import { notDiscover, wantDiscover } from './lib/requests/calls';
+import { getDiscover } from './lib/listening/calls';
+  import Cover from './lib/ui/Cover.svelte';
+  import CoverPlay from './lib/crates/CoverPlay.svelte';
+  import CoverStatus from './lib/listening/CoverStatus.svelte';
+  import { markOf } from './lib/requests/requests.svelte';
+  import { cardStanding, notFetching, requestOpen, standingTone } from './lib/requests/requestState';
+  import { when } from './lib/ui/when';
+  import { hoursMinutes } from './lib/ui/duration';
+  import MenuCards from './lib/ui/MenuCards.svelte';
+  import MenuEntry from './lib/ui/MenuEntry.svelte';
+  import MenuGroup from './lib/ui/MenuGroup.svelte';
+  import MenuSheet from './lib/ui/MenuSheet.svelte';
+  import LinkSheet from './lib/ui/LinkSheet.svelte';
+  import { openArtistPage, openNotHad } from './lib/library/albums.svelte';
+  import { sayNotFetching, sayWantFailed } from './lib/requests/bandcampWant.svelte';
+  import { cardOpenable, howToOpen } from './lib/library/openRecord';
+  import { handOn } from './lib/records/handedOn';
+  import { cardArtists } from './lib/records/artistIds';
+  import { NearBlocks } from './lib/lists/nearBlocks.svelte';
+  import { inModeOrder, isSpotifyView, modeOf, type ReasonMode } from './lib/discover/discoverModes';
+  import { discoverPrefs } from './lib/discover/discoverPrefs';
+  import SpotifyLibrary from './lib/discover/SpotifyLibrary.svelte';
+  import { inSpotify, loadSpotify, spotify } from './lib/discover/spotify.svelte';
+  import SectionHead from './lib/ui/SectionHead.svelte';
+  import { withUndo } from './lib/ui/undo.svelte';
+  import { longpress } from './lib/ui/longpress';
+  import { albumSubject } from './lib/core/panel.svelte';
+  import { BANDCAMP, albumIdOf } from './lib/playing/bandcampPreview';
+  import Meter from './lib/ui/Meter.svelte';
+  import Notice from './lib/ui/Notice.svelte';
+  import PageLoading from './lib/ui/PageLoading.svelte';
+  import { matchesSearch, pageView, searchNone, usePageAction } from './lib/lists/pageView.svelte';
+  import { switchOn } from './lib/lists/listFilter.svelte';
+  import { progressOf, tasks } from './lib/core/tasks.svelte';
+  import { me } from './lib/core/me.svelte';
+  import { bandcampPlay, playOnBandcamp, bandcampFailed } from './lib/playing/bandcampFound.svelte';
+  import { ON_ITS_WAY } from './lib/requests/requestState';
+  import { toast } from './lib/core/toast.svelte';
+  import { errorWords } from './lib/core/said';
 
   // Want: a request for everyone who may ask (decision 0070); an administrator's (or Auto-approve) is handed to Lidarr
   // at once.
@@ -158,10 +161,10 @@
     kept.filter((a) => passes(a) && matchesSearch(a.album, a.artist, a.kind, a.year?.toString(), ...(a.genres ?? []), ...a.why, ...(a.sources ?? []))),
   );
   let pageWidth = $state(0);
-  // Its mode (the picker beside back, lib/DiscoverPicker; the owner, 2026-10-29): each suggestion in the one whose reason
+  // Its mode (the picker beside back, lib/discover/DiscoverPicker; the owner, 2026-10-29): each suggestion in the one whose reason
   // fits it best, in that mode's order. New artists are the artists themselves, each with their records that fit best.
-  const spotifyView = $derived(isSpotifyView(prefs.discoverMode) ? prefs.discoverMode : null);
-  const mode = $derived<ReasonMode>(inSpotify() ? 'fresh' : (prefs.discoverMode as ReasonMode));
+  const spotifyView = $derived(isSpotifyView(discoverPrefs.discoverMode) ? discoverPrefs.discoverMode : null);
+  const mode = $derived<ReasonMode>(inSpotify() ? 'fresh' : (discoverPrefs.discoverMode as ReasonMode));
   const inMode = (a: DiscoverAlbum) => modeOf(a) === mode;
   const cards = $derived(mode === 'artists' ? [] : inModeOrder(mode, albums.filter(inMode)));
   // Its words leave none of what it has: the pill says so, from its magnifier (pageView searchNone, A2); its own line
@@ -180,7 +183,7 @@
     for (const a of inModeOrder('artists', [...shown.values()])) (by.get(a.artist) ?? by.set(a.artist, []).get(a.artist)!).push(a);
     return [...by].map(([name, records]) => ({ name, why: [] as string[], records }));
   });
-  // Not while a Spotify list is the one on screen (lib/SpotifyLibrary): the callout would tell of the hidden one.
+  // Not while a Spotify list is the one on screen (lib/discover/SpotifyLibrary): the callout would tell of the hidden one.
   searchNone(
     () =>
       !spotifyView &&
@@ -191,7 +194,7 @@
   );
   // A Spotify list left on, and the account has none any more (disconnected, the export forgotten): Fresh.
   loadSpotify().then(() => {
-    if (inSpotify() && spotify.state && !spotify.state.shown) prefs.discoverMode = 'fresh';
+    if (inSpotify() && spotify.state && !spotify.state.shown) discoverPrefs.discoverMode = 'fresh';
   });
   // More for you made as it comes near (lib/nearBlocks, as the Library's albums; the owner, 2026-10-25): blocks of six
   // whole rows of its grid (cards of 340 px at least, 12 px apart).
@@ -221,7 +224,7 @@
       asking = null;
     }
   }
-  /** Where an asked-for album stands, on its card: the server's state in words (W5, lib/requestState). Not handed over: its
+  /** Where an asked-for album stands, on its card: the server's state in words (W5, lib/requests/requestState). Not handed over: its
    *  mark a red "!", the message in its sheet (the owner, 2026-10-26: it broke the card's layout). */
   const asked = (r: AlbumRequest) => cardStanding(r, when);
   /** Asked for and still open: Want is done for it. */
@@ -272,7 +275,7 @@
     if (how && 'bandcamp' in how) handOn(albumSubject(BANDCAMP, albumIdOf(how.bandcamp)), cardArtists(a));
     openNotHad(cardOpenable(a)).catch((e) => toast.fail(e, "It couldn't be opened"));
   }
-  // A link to another site asks first, Open or Copy link, as every such link does (lib/LinkSheet).
+  // A link to another site asks first, Open or Copy link, as every such link does (lib/ui/LinkSheet).
   let link = $state<{ url: string; name: string } | null>(null);
 
   /** Not interested in an artist new to the library (the owner, 2026-10-29): they and their records leave every mode
@@ -400,7 +403,7 @@
   {@const a = opened}
   {@const r = view?.requests?.[a.key]}
   <MenuSheet label={a.album} title={a.album} images={a.cover ? [a.cover] : []} chips={[a.artist, ...(a.year ? [String(a.year)] : [])]} item={{ title: a.album, by: a.artist }} onclose={() => (opened = null)}>
-    <!-- Groups as every menu's (lib/MenuCards); Discover's own (Want, Hide, Not interested) one of them, as in the
+    <!-- Groups as every menu's (lib/ui/MenuCards); Discover's own (Want, Hide, Not interested) one of them, as in the
          player's menu of a Bandcamp preview (the owner, 2026-10-25). -->
     <MenuCards>
       <MenuGroup>

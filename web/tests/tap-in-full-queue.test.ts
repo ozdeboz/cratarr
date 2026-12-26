@@ -6,12 +6,12 @@
 // track; where they stay (under 500), it goes on gaplessly as before.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { rulesWasm } from './harness/rulesWasm.ts';
 import { readFileSync } from 'node:fs';
 
-const { instantiateRules } = await import('../src/lib/wasm/brakeRules.ts');
-const wasm = await instantiateRules(readFileSync(new URL('../src/lib/wasm/rules.wasm', import.meta.url)));
+const wasm = await rulesWasm();
 const { playNowWith, playQueuedWith } = await import('../src/lib/wasm/queuePlace.ts');
-const { placesMoved } = await import('../src/lib/player/placesMoved.ts');
+const { placesMoved } = await import('../src/lib/playing/player/placesMoved.ts');
 
 const own = (n: number) => Array.from({ length: n }, () => 'own');
 const MOST = 500;
@@ -42,7 +42,7 @@ test('under 500, or a track still to come: no place moves, the stream goes on as
 });
 
 test("the page's player starts the stream afresh where the places moved", () => {
-  const player = readFileSync(new URL('../src/lib/localPlayer.svelte.ts', import.meta.url), 'utf8');
+  const player = readFileSync(new URL('../src/lib/playing/localPlayer.svelte.ts', import.meta.url), 'utf8');
   const made = player.slice(player.indexOf('function playMade('), player.indexOf('function playMade(') + 2500);
   assert.match(made, /placesMoved\(made\.order, local\.index\)/);
   assert.match(made, /if \(moved\) return void skipRamped\(\(\) => fresh\(at, 0, true\)\);/);

@@ -38,7 +38,7 @@ object Who {
     /** The account of a key: its name, `""` with signing in off; null for nobody. */
     fun accountOf(who: String): String? = who.takeIf { it != NONE }?.removePrefix("@")
 
-    /** [who] in the page's own words (lib/account's `cratarr-who`, as JSON): the name, or null for nobody. */
+    /** [who] in the page's own words (lib/core/account's `cratarr-who`, as JSON): the name, or null for nobody. */
     fun forPage(who: String): String = if (who == NONE) "null" else JSONObject.quote(who.removePrefix("@"))
 
     /** A device setting's name for the one whose it is now (`scrobble_queue@name`). */
@@ -61,7 +61,6 @@ object Who {
         ExportSave.forget(app)
         Kept.sync(app)
         DeviceIndex.start(app)
-        FreshStart.look(app)
         for (f in changed) f(from, to)
     }
 }

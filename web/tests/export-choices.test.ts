@@ -1,9 +1,9 @@
-// Export's choices (lib/exportChoices, decision 0058): the request they make for playlists and for a list of tracks,
+// Export's choices (lib/playlists/exportChoices, decision 0058): the request they make for playlists and for a list of tracks,
 // when it is ready, the Download button's words, and the choices an older version kept.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { blankExport, exportLabel, exportLeftOut, exportReady, exportRequest, keptExport, suggestedName } = await import('../src/lib/exportChoices.ts');
+const { blankExport, exportLabel, exportLeftOut, exportReady, exportRequest, keptExport, suggestedName } = await import('../src/lib/playlists/exportChoices.ts');
 
 const tracks = { kind: 'tracks' as const, name: 'Kind of Blue', tracks: [{ source: 'cratarr', id: 'tr-1' }, { source: 'cratarr', id: 'tr-2' }] };
 const two = { kind: 'playlists' as const, names: ['Chill', 'robin/Jazz'] };

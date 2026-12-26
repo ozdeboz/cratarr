@@ -1,13 +1,13 @@
-// Offline writes, the page's rules (0.12, decisions 0085 step 3 and 0087): the outbox (lib/outbox: what an answer
-// means, the headers a change goes with, two copies merged), the change log read (lib/changeLog), and a playlist's
-// edits as operations (lib/playlistOps: the fewest that make the edit, and their merge as Cratarr makes it).
+// Offline writes, the page's rules (0.12, decisions 0085 step 3 and 0087): the outbox (lib/core/outbox: what an answer
+// means, the headers a change goes with, two copies merged), the change log read (lib/core/changeLog), and a playlist's
+// edits as operations (lib/playlists/playlistOps: the fewest that make the edit, and their merge as Cratarr makes it).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 (globalThis as Record<string, unknown>).$state = <T>(v: T) => v;
-const { outcomeOf, headersOf, mergeOps, opsFrom, stale, STALE_MS, ours, outlived, OTHERS_MS, turnedAway, worded } = await import('../src/lib/outbox.ts');
-const { readChanges, favouriteOf } = await import('../src/lib/changeLog.ts');
-const { opsFor, applyOps } = await import('../src/lib/playlistOps.ts');
+const { outcomeOf, headersOf, mergeOps, opsFrom, stale, STALE_MS, ours, outlived, OTHERS_MS, turnedAway, worded } = await import('../src/lib/core/outbox.ts');
+const { readChanges, favouriteOf } = await import('../src/lib/core/changeLog.ts');
+const { opsFor, applyOps } = await import('../src/lib/playlists/playlistOps.ts');
 
 const notReached = (s: number) => s === 502 || s === 503 || s === 504;
 const op = (key: string, at: number) => ({ key, method: 'POST', path: `/api/x/${key}`, body: null, type: null, at });
@@ -25,7 +25,7 @@ test('what an answer means for the change at the head', () => {
 });
 
 test("a 403 in Cratarr's own words is turned down; a proxy's bare one is out of reach", async () => {
-  const { notReached: reachRule } = await import('../src/lib/reach.svelte.ts');
+  const { notReached: reachRule } = await import('../src/lib/core/reach.svelte.ts');
   assert.equal(outcomeOf(403, false, reachRule), 'wait');
   assert.equal(outcomeOf(403, false, reachRule, false), 'wait');
   assert.equal(outcomeOf(403, false, reachRule, true), 'refused');

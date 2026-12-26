@@ -164,12 +164,6 @@ pub fn policy(name: &str) -> Option<&'static Policy> {
     POLICIES.into_iter().find(|p| p.name == name)
 }
 
-/// Where 0.17 kept a source's hold across a restart (OQ-T3): the user data's server choice `<source>:held_until`, epoch seconds
-/// ("": none). Read once, by 0.18's step (its `pauses` part, SCENARIOS-RN DM5), which moves each into `source_pauses`.
-pub fn held_choice(source: &str) -> String {
-    format!("{source}:held_until")
-}
-
 /// Every source with a turn of the server's own, by its connection's name: those whose kept holds 0.18's step moves (DM5).
 pub const KEPT: [&str; 6] = ["musicbrainz", "acoustid", "bandcamp", "discogs", "lastfm", "github"];
 
@@ -343,11 +337,13 @@ pub struct Turn {
     refusals: std::sync::Mutex<(u32, u64)>,
     /// Where its hold is kept across a restart (OQ-T3, R4): the journal's file, for the server's own turns (`keep`).
     kept: std::sync::Mutex<Option<Arc<Journal>>>,
+    /// The time it was handed (PRF-1), else the store's (`moment::now_secs`).
+    clock: Option<cratarr_core::run::clock::Clock>,
 }
 
 /// A turn's hold.
 #[derive(Debug, Clone, Copy)]
-struct Hold {
+pub struct Hold {
     /// The instant no question goes before.
     at: Instant,
     /// The same as epoch seconds: what an asker is told.
@@ -383,6 +379,16 @@ impl Drop for Waiting<'_> {
 }
 
 impl Turn {
+    /// A turn on `clock` (PRF-1): its holds' deadlines, its runs and what it keeps are that clock's, so a test moves them.
+    pub fn with_clock(policy: Policy, clock: cratarr_core::run::clock::Clock) -> Self {
+        Self { clock: Some(clock), ..Self::new(policy) }
+    }
+
+    /// Now, in epoch seconds, on its clock: the one it was handed, else the store's.
+    fn now(&self) -> i64 {
+        self.clock.map_or_else(cratarr_core::app::moment::now_secs, |c| c.now_secs())
+    }
+
     pub const fn new(policy: Policy) -> Self {
         Self {
             policy,
@@ -397,6 +403,7 @@ impl Turn {
             held: std::sync::Mutex::new(None),
             refusals: std::sync::Mutex::new((0, 0)),
             kept: std::sync::Mutex::new(None),
+            clock: None,
         }
     }
 
@@ -553,7 +560,7 @@ impl Turn {
         let p = &self.policy;
         let waits = Waits { first: p.first.as_secs(), most: p.most.as_secs(), count: p.unreachable.count, within: p.unreachable.within.as_secs() };
         let mut run = self.run.lock().unwrap_or_else(|p| p.into_inner());
-        let (next, hold) = hear(&run, heard, cratarr_store::app::moment::now_secs(), &waits);
+        let (next, hold) = hear(&run, heard, self.now(), &waits);
         *run = next;
         // The background's pace (O8), from the turn's floor now.
         let p = Pace::of(self.apart.load(Ordering::Relaxed));
@@ -565,7 +572,7 @@ impl Turn {
     /// (Bandcamp's bot check) is no trouble of this kind: Health says it as it does.
     pub fn out(&self) -> Option<Out> {
         let held = self.held.lock().unwrap_or_else(|p| p.into_inner()).filter(|h| h.at > Instant::now() && !h.own)?;
-        let since = self.run.lock().unwrap_or_else(|p| p.into_inner()).since.unwrap_or_else(cratarr_store::app::moment::now_secs);
+        let since = self.run.lock().unwrap_or_else(|p| p.into_inner()).since.unwrap_or_else(|| self.now());
         Some(Out { since, until: held.until, unreachable: held.unreachable })
     }
 
@@ -577,7 +584,7 @@ impl Turn {
 
     /// An answer's status and headers heard (`limit_said`, `heard`): its limit answer the pause, to tell whoever asked.
     pub fn heard_answer(&self, status: StatusCode, headers: &HeaderMap) -> Result<(), Paused> {
-        match answer_of(&self.policy, status, headers, cratarr_store::app::moment::now_secs()) {
+        match answer_of(&self.policy, status, headers, self.now()) {
             Answer::Limit(said) => Err(self.limited(said)),
             Answer::Unreachable => self.heard_unreachable().map_or(Ok(()), Err),
             Answer::Answered => {
@@ -591,7 +598,7 @@ impl Turn {
     /// The quota an answer says (PC3): its questions spread over it from the next on; spent, held for its window (to its
     /// `longest`); none said, paced as its policy says again.
     fn heard_quota(&self, headers: &HeaderMap) {
-        let quota = quota_said(headers, cratarr_store::app::moment::now_secs());
+        let quota = quota_said(headers, self.now());
         let said = quota.and_then(spread).map_or(Duration::ZERO, |d| d.min(self.policy.longest));
         self.said_apart.store(said.as_millis() as u64, Ordering::Relaxed);
         if let Some(q) = quota.filter(|q| q.left == 0 && !q.within.is_zero()) {
@@ -609,7 +616,7 @@ impl Turn {
     /// server's own, by its source), so askers held together do not all ask again at once; the asker is told the hold as said.
     fn hold_as(&self, wait: Duration, unreachable: bool) {
         let at = Instant::now() + wait + late(self.policy.name, wait);
-        let until = cratarr_store::app::moment::now_secs() + wait.as_secs() as i64 + i64::from(wait.subsec_nanos() > 0);
+        let until = self.now() + wait.as_secs() as i64 + i64::from(wait.subsec_nanos() > 0);
         if self.grow(Hold { at, until, own: false, unreachable }) {
             self.keep_until(None, Some(until));
         }
@@ -618,7 +625,7 @@ impl Turn {
     /// No question until `until` (epoch s), whoever asks: a deadline of the source's own (Bandcamp's bot check's day), not waited
     /// out by an asker's patience. A later hold set already stays. Kept in `ud` where given, else where the turn is (OQ-T3).
     pub fn hold_until(&self, until: i64, ud: Option<&Journal>) {
-        let now = cratarr_store::app::moment::now_secs();
+        let now = self.now();
         if until <= now {
             return;
         }
@@ -682,10 +689,10 @@ impl Turn {
                 return None;
             }
         };
-        let now = cratarr_store::app::moment::now_secs();
+        let now = self.now();
         let until = kept.until.min(now + self.policy.longest.as_secs() as i64);
         if until < kept.until
-            && let Err(e) = journal.set_pause(&Pause { until, ..kept.clone() })
+            && let Err(e) = journal.write_blocking(|tx| journal.set_pause(tx, &Pause { until, ..kept.clone() }))
         {
             tracing::warn!(target: "connections", source = self.policy.name, "a hold cut to its cap is not kept for a restart: {e:#}");
         }
@@ -708,8 +715,8 @@ impl Turn {
         let Some(journal) = ud.or(kept.as_deref()) else { return };
         let (own, unreachable) = self.held.lock().unwrap_or_else(|p| p.into_inner()).map_or((false, false), |h| (h.own, h.unreachable));
         let written = match until {
-            Some(until) => journal.keep_pause(&Pause { source: self.policy.name.to_string(), until, why: Some(self.why(own, unreachable)), own }).map(drop),
-            None => journal.lift_pause(self.policy.name),
+            Some(until) => journal.write_blocking(|tx| journal.keep_pause(tx, &Pause { source: self.policy.name.to_string(), until, why: Some(self.why(own, unreachable)), own })).map(drop),
+            None => journal.write_blocking(|tx| journal.lift_pause(tx, self.policy.name)),
         };
         if let Err(e) = written {
             tracing::warn!(target: "connections", source = self.policy.name, "a source's hold is not kept for a restart: {e:#}");
@@ -723,7 +730,7 @@ impl Turn {
             return "Bandcamp asked for a browser check".into();
         }
         if unreachable {
-            return format!("{} could not be reached", cratarr_store::app::reach::label(self.policy.name));
+            return format!("{} could not be reached", cratarr_core::app::reach::label(self.policy.name));
         }
         Paused { source: self.policy.name, until: 0 }.to_string()
     }
@@ -745,25 +752,14 @@ impl Turn {
 
     /// The pause it holds for, as the error an asker is told: its source, and until when.
     pub fn paused(&self) -> Paused {
-        let until = self.held.lock().unwrap_or_else(|p| p.into_inner()).map_or_else(cratarr_store::app::moment::now_secs, |h| h.until);
+        let until = self.held.lock().unwrap_or_else(|p| p.into_inner()).map_or_else(|| self.now(), |h| h.until);
         Paused { source: self.policy.name, until }
     }
 }
 
 /// Tests: a turn's hold as it was, to put back (`switches::TEST_STATE`'s rule for the state the process shares).
 #[cfg(any(test, feature = "test-utils"))]
-pub struct Held(Option<Hold>);
-
-#[cfg(any(test, feature = "test-utils"))]
-impl Turn {
-    pub fn as_held(&self) -> Held {
-        Held(*self.held.lock().unwrap_or_else(|p| p.into_inner()))
-    }
-
-    pub fn put_back(&self, was: Held) {
-        *self.held.lock().unwrap_or_else(|p| p.into_inner()) = was.0;
-    }
-}
+pub struct Held(pub Option<Hold>);
 
 /// A source asked to be left alone, until when (epoch s) (TN.1): raised where its limit answer is heard, and to whoever its turn
 /// refuses meanwhile. It says nothing of what was asked for: no user, file or record is held against for it.
@@ -775,7 +771,7 @@ pub struct Paused {
 
 impl std::fmt::Display for Paused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} asked Cratarr to wait", cratarr_store::app::reach::label(self.source))
+        write!(f, "{} asked Cratarr to wait", cratarr_core::app::reach::label(self.source))
     }
 }
 
@@ -818,7 +814,7 @@ impl std::error::Error for Stuck {}
 
 /// What an error comes to (TN.1), now.
 pub fn class(e: &anyhow::Error) -> Failure {
-    class_at(e, cratarr_store::app::moment::now_secs())
+    class_at(e, cratarr_core::app::moment::now_secs())
 }
 
 /// What an error comes to at `now` (epoch s), by the first of its causes one of the services' kinds names. Pure.
@@ -831,7 +827,7 @@ pub fn class_at(e: &anyhow::Error, now: i64) -> Failure {
 /// own words; an error no kind names, its outermost words. Never the chain beneath (an address, a path, the system's own error):
 /// the log keeps it.
 pub fn said(e: &anyhow::Error) -> String {
-    said_at(e, cratarr_store::app::moment::now_secs())
+    said_at(e, cratarr_core::app::moment::now_secs())
 }
 
 /// `said` at `now` (epoch s). Pure.
@@ -843,7 +839,7 @@ pub fn said_at(e: &anyhow::Error, now: i64) -> String {
         Failure::Paused { .. } => cratarr_domain::failures::said(&trouble).unwrap_or_else(|| cause.to_string()),
         _ => match cause.downcast_ref::<reqwest::Error>() {
             Some(r) => {
-                use cratarr_store::app::reach::{label, name_of, trouble_words};
+                use cratarr_core::app::reach::{label, name_of, trouble_words};
                 trouble_words(label(r.url().and_then(name_of).unwrap_or_default()), r)
             }
             None => cause.to_string(),
@@ -896,9 +892,9 @@ fn trouble_of(cause: &(dyn std::error::Error + 'static)) -> Option<Trouble> {
         });
     }
     if let Some(r) = cause.downcast_ref::<Refused>() {
-        return Some(cratarr_store::app::reach::status_trouble(Some(r.source), r.status, &limit_of));
+        return Some(cratarr_core::app::reach::status_trouble(Some(r.source), r.status, &limit_of));
     }
-    cratarr_store::app::reach::trouble_of(cause, &limit_of)
+    cratarr_core::app::reach::trouble_of(cause, &limit_of)
 }
 
 /// Tests: the epoch clock (`moment::PINNED`) held at its time now until dropped, so deadlines are exact. Under `TEST_STATE`.
@@ -908,8 +904,8 @@ pub struct Pinned(pub i64);
 #[cfg(any(test, feature = "test-utils"))]
 impl Pinned {
     pub fn now() -> Self {
-        let now = cratarr_store::app::moment::now_secs();
-        cratarr_store::app::moment::PINNED.store(now, Ordering::Relaxed);
+        let now = cratarr_core::app::moment::now_secs();
+        cratarr_core::app::moment::PINNED.store(now, Ordering::Relaxed);
         Pinned(now)
     }
 }
@@ -917,7 +913,7 @@ impl Pinned {
 #[cfg(any(test, feature = "test-utils"))]
 impl Drop for Pinned {
     fn drop(&mut self) {
-        cratarr_store::app::moment::PINNED.store(0, Ordering::Relaxed);
+        cratarr_core::app::moment::PINNED.store(0, Ordering::Relaxed);
     }
 }
 
@@ -981,6 +977,26 @@ pub mod fakes {
     }
 }
 
+/// Test support, for the tests here and the crates' above (SPLIT-PLAN 5.4).
+#[cfg(any(test, feature = "test-utils"))]
+pub mod testing {
+    use super::*;
+
+    impl Turn {
+        pub fn as_held(&self) -> Held {
+            Held(*self.held.lock().unwrap_or_else(|p| p.into_inner()))
+        }
+
+    }
+
+    impl Turn {
+        pub fn put_back(&self, was: Held) {
+            *self.held.lock().unwrap_or_else(|p| p.into_inner()) = was.0;
+        }
+
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
@@ -1001,7 +1017,7 @@ mod tests {
             .context("It could not be placed");
         assert_eq!(said_at(&disk, now), "It could not be placed");
         // A source that refused the connection, under words of Cratarr's own: the source and its trouble (as a hold says it).
-        let gone = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap();
+        let gone = cratarr_core::app::reach::nowhere();
         let refused = anyhow::Error::new(reqwest::get(format!("http://{gone}/x")).await.unwrap_err()).context("The list could not be read");
         let said = said_at(&refused, now);
         assert!(!said.contains("127.0.0.1") && !said.contains("os error") && !said.contains("tcp"), "{said}");
@@ -1106,10 +1122,10 @@ mod tests {
     #[tokio::test(start_paused = true)]
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn a_429_holds_the_turn_for_its_retry_after() {
-        let _one = cratarr_store::app::switches::TEST_STATE.write().await;
-        let t0 = Pinned::now();
-        let t0 = t0.0;
-        let turn = Turn::new(ACOUSTID);
+        let _one = cratarr_store::app::switches::TEST_STATE.read().await;
+        let t0 = 1_800_000_000;
+        let clock = cratarr_core::run::clock::Clock::at(t0);
+        let turn = Turn::with_clock(ACOUSTID, clock);
         let fake = AcoustidFake::script(&[(429, Some("30")), (200, None), (200, None), (200, None)]);
         let print = print();
         let by = crate::app::outside::By::for_tests();
@@ -1139,12 +1155,14 @@ mod tests {
             assert_eq!(said(v, date), None, "{v}: the source's default");
         }
         assert_eq!(said("86400", t0), Some(Duration::from_secs(3600)), "a day cut to AcoustID's longest, an hour (PC3)");
-        let held = Turn::new(ACOUSTID);
-        let limit = |v: &str| held.limited(retry_after(&headers(&[("retry-after", v.to_string())]), t0, ACOUSTID.longest));
-        assert_eq!(limit("0").until, t0 + 60, "0: the source's default");
-        assert_eq!(limit("86400").until, t0 + 3600, "cut to its longest");
-        assert_eq!(limit("5").until, t0 + 3600, "a later answer never shortens the hold");
-        assert_eq!(held.paused_until(), Some(t0 + 3600));
+        // Read from where the clock now stands: it moved with the hold above.
+        let now = clock.now_secs();
+        let held = Turn::with_clock(ACOUSTID, clock);
+        let limit = |v: &str| held.limited(retry_after(&headers(&[("retry-after", v.to_string())]), now, ACOUSTID.longest));
+        assert_eq!(limit("0").until, now + 60, "0: the source's default");
+        assert_eq!(limit("86400").until, now + 3600, "cut to its longest");
+        assert_eq!(limit("5").until, now + 3600, "a later answer never shortens the hold");
+        assert_eq!(held.paused_until(), Some(now + 3600));
     }
 
     /// PC3: a server's own word on its quota left, read in one place whatever its form: the IETF draft's `RateLimit` (its most
@@ -1175,10 +1193,10 @@ mod tests {
     #[tokio::test(start_paused = true)]
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn the_quota_an_answer_says_paces_its_turn() {
-        let _one = cratarr_store::app::switches::TEST_STATE.write().await;
-        let t0 = Pinned::now();
-        let t0 = t0.0;
-        let t = Turn::new(LASTFM);
+        let _one = cratarr_store::app::switches::TEST_STATE.read().await;
+        let t0 = 1_800_000_000;
+        let clock = cratarr_core::run::clock::Clock::at(t0);
+        let t = Turn::with_clock(LASTFM, clock);
         assert_eq!(t.heard_answer(StatusCode::OK, &headers(&[("ratelimit", "default;a=2;w=4".into())])), Ok(()));
         assert_eq!(t.apart(false), Duration::from_secs(2), "two left in four seconds: two seconds apart");
         assert_eq!(t.heard_answer(StatusCode::OK, &headers(&[])), Ok(()));
@@ -1232,15 +1250,13 @@ mod tests {
     #[tokio::test(start_paused = true)]
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn a_restart_mid_pause_asks_nothing_early() {
-        let _one = cratarr_store::app::switches::TEST_STATE.write().await;
+        let _one = cratarr_store::app::switches::TEST_STATE.read().await;
         let t0 = 1_800_000_000;
-        let _pinned = Pinned(t0);
-        let clock = |secs: i64| cratarr_store::app::moment::PINNED.store(t0 + secs, Ordering::Relaxed);
-        clock(0);
+        let clock = cratarr_core::run::clock::Clock::at(t0);
         let journal = Arc::new(Journal::open(None).unwrap());
         let kept = |source: &str| journal.pause(source).unwrap().map(|p| p.until);
         let made = || {
-            let turns = (Turn::new(ACOUSTID), Turn::new(DISCOGS), Turn::new(BANDCAMP));
+            let turns = (Turn::with_clock(ACOUSTID, clock), Turn::with_clock(DISCOGS, clock), Turn::with_clock(BANDCAMP, clock));
             for turn in [&turns.0, &turns.1, &turns.2] {
                 turn.keep(journal.clone());
             }
@@ -1262,10 +1278,8 @@ mod tests {
 
         // The server stops at t0+60 and starts at t0+120: each turn made anew, its hold taken up from its row.
         tokio::time::advance(Duration::from_secs(60)).await;
-        clock(60);
         drop((acoustid, discogs, bandcamp));
         tokio::time::advance(Duration::from_secs(60)).await;
-        clock(120);
         let (acoustid, discogs, bandcamp) = made();
         let held = [acoustid.paused_until(), discogs.paused_until(), bandcamp.paused_until()];
         assert_eq!(held, [Some(t0 + 600), Some(t0 + 300), Some(t0 + 86_400)], "taken up, never lengthened");
@@ -1287,10 +1301,9 @@ mod tests {
         assert!(fake.violations.lock().unwrap().is_empty(), "{:?}", fake.violations.lock().unwrap());
 
         // Kept beyond its cap (the clock ran ahead): cut to it as it is taken up, in the user data too.
-        clock(600);
-        let now = t0 + 600;
+        let now = clock.now_secs();
         for (source, far) in [("acoustid", t0 + 5_000), ("discogs", t0 + 5_000), ("bandcamp", t0 + 30 * 86_400)] {
-            journal.set_pause(&Pause { source: source.into(), until: far, why: None, own: source == "bandcamp" }).unwrap();
+            journal.write_blocking(|tx| journal.set_pause(tx, &Pause { source: source.into(), until: far, why: None, own: source == "bandcamp" })).unwrap();
         }
         let (acoustid, discogs, bandcamp) = made();
         let held = [acoustid.paused_until(), discogs.paused_until(), bandcamp.paused_until()];
@@ -1298,101 +1311,26 @@ mod tests {
         assert_eq!([kept("acoustid"), kept("discogs"), kept("bandcamp")], held, "cut in its row too");
     }
 
-    /// DS3 (DI01's `a_pause_reads_back_after_reopening`): AcoustID held until t0+600, Bandcamp for its bot check's day (its own
-    /// deadline), MusicBrainz until t0+30, each in its `source_pauses` row as the turn sets it, a shorter hold later leaving the longer.
-    /// The server stops and starts at t0+60 (the journal's file opened again): AcoustID holds to t0+600, MusicBrainz to nothing,
-    /// Bandcamp to its day, and nothing is asked before its kept deadline. Bandcamp switched on again: its row is gone, in memory and in
-    /// the file. One kept while the clock ran ahead is cut to its `longest`, never lengthened. Never a row for slskd, nor a hold in the
-    /// user data (R4: one place says a source's hold).
-    #[tokio::test(start_paused = true)]
-    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
-    async fn a_pause_reads_back_after_reopening() {
-        let _one = cratarr_store::app::switches::TEST_STATE.write().await;
-        let t0 = 1_800_000_000;
-        let _pinned = Pinned(t0);
-        let clock = |secs: i64| cratarr_store::app::moment::PINNED.store(t0 + secs, Ordering::Relaxed);
-        clock(0);
-        let d = std::env::temp_dir().join(format!("cratarr-turn-ds3-{}", std::process::id()));
-        std::fs::remove_dir_all(&d).ok();
-        std::fs::create_dir_all(&d).unwrap();
-        let file = d.join("journal.sqlite");
-        // R4: the user data the switches keep, row by row, as the holds begin (K6: read as values).
-        let switches = cratarr_store::app::switches::user_data_for_tests();
-        let choices = switches.import_choices("").unwrap();
-        let made = |journal: &Arc<Journal>| {
-            let turns = (Turn::new(ACOUSTID), Turn::new(BANDCAMP), Turn::new(MUSICBRAINZ));
-            for turn in [&turns.0, &turns.1, &turns.2] {
-                turn.keep(journal.clone());
-            }
-            turns
-        };
-        let start = Instant::now();
-        {
-            let journal = Arc::new(Journal::open(Some(&file)).unwrap());
-            let (acoustid, bandcamp, musicbrainz) = made(&journal);
-            acoustid.heard(true, Some(Duration::from_secs(600)));
-            bandcamp.hold_until(t0 + 86_400, None);
-            musicbrainz.heard(true, Some(Duration::from_secs(30)));
-            acoustid.heard(true, Some(Duration::from_secs(100)));
-            let rows = journal.pauses().unwrap();
-            let read: Vec<(&str, i64, bool)> = rows.iter().map(|p| (p.source.as_str(), p.until, p.own)).collect();
-            // O4: a second limit answer in the run doubles the wait it held, to its most (600 s, then 900 s), never below what it said.
-            assert_eq!(read, [("acoustid", t0 + 900, false), ("bandcamp", t0 + 86_400, true), ("musicbrainz", t0 + 30, false)], "the run's doubled wait, to its most");
-            assert_eq!(rows[0].why.as_deref(), Some("AcoustID asked Cratarr to wait"));
-        }
-
-        // The server stops and starts at t0+60: the journal's file opened again, each turn made anew.
-        tokio::time::advance(Duration::from_secs(60)).await;
-        clock(60);
-        let journal = Arc::new(Journal::open(Some(&file)).unwrap());
-        let (acoustid, bandcamp, musicbrainz) = made(&journal);
-        assert_eq!([acoustid.paused_until(), bandcamp.paused_until(), musicbrainz.paused_until()], [Some(t0 + 900), Some(t0 + 86_400), None]);
-        assert_eq!(acoustid.take_within(false, Duration::from_secs(10)).await, Err(Paused { source: "acoustid", until: t0 + 900 }), "not asked before its deadline");
-        musicbrainz.turn().await;
-        assert!(Instant::now() - start < Duration::from_secs(61), "MusicBrainz's hold is past: asked at once");
-        acoustid.turn().await;
-        assert!(Instant::now() - start >= Duration::from_secs(900), "AcoustID asked at {:?}", Instant::now() - start);
-        clock(600);
-
-        // Bandcamp switched off and on again (V8): its hold lifted in memory and in the file; a restart takes up nothing.
-        bandcamp.lift(None);
-        assert_eq!((bandcamp.paused_until(), journal.pause("bandcamp").unwrap()), (None, None), "its row gone");
-        assert_eq!(Turn::new(BANDCAMP).take_up(&journal), None);
-
-        // Kept while the clock ran ahead: cut to its longest as it is taken up, in its row too, never lengthened.
-        journal.set_pause(&Pause { source: "bandcamp".into(), until: t0 + 600 + 30 * 86_400, why: None, own: true }).unwrap();
-        let again = Turn::new(BANDCAMP);
-        assert_eq!(again.take_up(&journal), Some(t0 + 600 + 86_400));
-        assert_eq!(journal.pause("bandcamp").unwrap().map(|p| p.until), Some(t0 + 600 + 86_400), "cut in its row");
-
-        assert!(journal.pauses().unwrap().iter().all(|p| p.source != "slskd"), "no row for slskd: its 429 is busy, never a pause");
-        assert_eq!(switches.import_choices("").unwrap(), choices, "no hold kept in the user data: its rows as they were");
-        drop(journal);
-        std::fs::remove_dir_all(&d).ok();
-    }
-
     /// RN2.4: MusicBrainz unreachable (timeouts, refused connections, a 500), Discogs fine. Two in a row hold nothing; the third
     /// within its window holds the turn as its limit answer would, every asker at once: 5 s, kept in its `source_pauses` row with its
     /// own why, its trouble read since the first. Each probe that fails doubles it to its cap (a minute). A restart takes it up again.
     /// A probe answered ends the run: the next failure counts from one. Two failures, then one past the window, hold nothing.
     /// Discogs never waits for MusicBrainz's hold.
+    /// Its turns on a clock of its own (PRF-1): no pin, and the switches' state read beside the other readers.
     #[tokio::test(start_paused = true)]
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn an_unreachable_service_is_held_once_and_resumes() {
-        let _one = cratarr_store::app::switches::TEST_STATE.write().await;
+        let _one = cratarr_store::app::switches::TEST_STATE.read().await;
         let t0 = 1_800_000_000;
-        let _pinned = Pinned(t0);
-        let clock = |secs: i64| cratarr_store::app::moment::PINNED.store(t0 + secs, Ordering::Relaxed);
-        clock(0);
+        let clock = cratarr_core::run::clock::Clock::at(t0);
         let journal = Arc::new(Journal::open(None).unwrap());
-        let (musicbrainz, discogs) = (Turn::new(MUSICBRAINZ), Turn::new(DISCOGS));
+        let (musicbrainz, discogs) = (Turn::with_clock(MUSICBRAINZ, clock), Turn::with_clock(DISCOGS, clock));
         musicbrainz.keep(journal.clone());
         discogs.keep(journal.clone());
         let none = HeaderMap::new();
-        // The epoch clock and the turn's instants moved together, to `secs` after t0.
+        // The clock moved to `secs` after t0: its epoch and the turn's instants are one time.
         let start = Instant::now();
         let to = |secs: i64| {
-            clock(secs);
             let target = start + Duration::from_secs(secs as u64);
             async move {
                 let now = Instant::now();
@@ -1428,7 +1366,7 @@ mod tests {
 
         // A restart mid-hold takes it up again from its row: nothing asked early.
         to(at - 30).await;
-        let again = Turn::new(MUSICBRAINZ);
+        let again = Turn::with_clock(MUSICBRAINZ, clock);
         again.keep(journal.clone());
         assert_eq!(again.paused_until(), Some(t0 + at), "taken up, never lengthened");
         assert!(again.out().is_some_and(|o| o.unreachable && o.until == t0 + at), "its trouble read again as unreachability");
@@ -1442,7 +1380,7 @@ mod tests {
         assert_eq!(again.paused_until(), None, "two in the new run hold nothing");
 
         // Two failures, then a third past the window (two minutes): no run of three.
-        let apart = Turn::new(MUSICBRAINZ);
+        let apart = Turn::with_clock(MUSICBRAINZ, clock);
         assert_eq!((apart.heard_unreachable(), apart.heard_unreachable()), (None, None));
         to(at + 1 + 121).await;
         assert_eq!(apart.heard_unreachable(), None, "the first two are out of the window");
@@ -1456,10 +1394,9 @@ mod tests {
     #[tokio::test(start_paused = true)]
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn a_limit_answer_is_never_counted_as_unreachable() {
-        let _one = cratarr_store::app::switches::TEST_STATE.write().await;
+        let _one = cratarr_store::app::switches::TEST_STATE.read().await;
         let t0 = 1_800_000_000;
-        let _pinned = Pinned(t0);
-        cratarr_store::app::moment::PINNED.store(t0, Ordering::Relaxed);
+        let clock = cratarr_core::run::clock::Clock::at(t0);
         let none = HeaderMap::new();
         let status = |s: u16| StatusCode::from_u16(s).unwrap();
         for (p, s, want) in [
@@ -1482,7 +1419,7 @@ mod tests {
         }
 
         // Two 500s, then the limit answer: a limit hold, and the unreachable run over.
-        let mb = Turn::new(MUSICBRAINZ);
+        let mb = Turn::with_clock(MUSICBRAINZ, clock);
         assert_eq!(mb.heard_answer(status(500), &none), Ok(()));
         assert_eq!(mb.heard_answer(status(500), &none), Ok(()));
         assert_eq!(mb.heard_answer(status(503), &none), Err(Paused { source: "musicbrainz", until: t0 + 5 }), "its limit answer");
@@ -1491,20 +1428,21 @@ mod tests {
         assert_eq!(mb.heard_answer(status(500), &none), Ok(()), "the limit answer ended the unreachable run: one 500 is one");
         assert!(mb.out().is_none_or(|o| !o.unreachable));
 
-        // Three limit answers in a row: limit holds, doubling, never unreachability (the epoch clock stays at t0).
-        let limited = Turn::new(MUSICBRAINZ);
+        // Three limit answers in a row: limit holds, doubling, never unreachability (read from where the clock now stands).
+        let now = clock.now_secs();
+        let limited = Turn::with_clock(MUSICBRAINZ, clock);
         for wait in [5, 10, 20] {
-            assert_eq!(limited.heard_answer(status(503), &none), Err(Paused { source: "musicbrainz", until: t0 + wait }));
+            assert_eq!(limited.heard_answer(status(503), &none), Err(Paused { source: "musicbrainz", until: now + wait }));
             assert!(limited.out().is_some_and(|o| !o.unreachable), "a limit hold after {wait} s");
         }
 
         // Three unreachable answers: unreachability; the limit's run untouched, so a 503 after holds its first.
-        let out = Turn::new(MUSICBRAINZ);
+        let out = Turn::with_clock(MUSICBRAINZ, clock);
         let _ = (out.heard_unreachable(), out.heard_answer(status(502), &none));
-        assert_eq!(out.heard_answer(status(500), &none), Err(Paused { source: "musicbrainz", until: t0 + 5 }), "the third unreachable holds");
+        assert_eq!(out.heard_answer(status(500), &none), Err(Paused { source: "musicbrainz", until: now + 5 }), "the third unreachable holds");
         assert!(out.out().is_some_and(|o| o.unreachable));
         let after = out.heard_answer(status(503), &none).map_err(|p| p.until);
-        assert_eq!(after, Err(t0 + 5), "after unreachability, a limit answer holds its first, not a doubled wait");
+        assert_eq!(after, Err(now + 5), "after unreachability, a limit answer holds its first, not a doubled wait");
         assert!(!unreachable(&anyhow::Error::new(Stuck("no".into()))), "a stuck error is no unreachability");
     }
 }

@@ -1,11 +1,11 @@
-// A record's tracks kept apart in a play order (lib/spread, the rules crate's spread in matcher.wasm since 0.13; the owner, 2026-10-31: a grabbed crate's Play "had too much
+// A record's tracks kept apart in a play order (lib/playing/spread, the rules crate's spread in matcher.wasm since 0.13; the owner, 2026-10-31: a grabbed crate's Play "had too much
 // repetition of records in the queue").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 const { readFileSync } = await import('node:fs');
-const { instantiateMatcher } = await import('../src/lib/matcher.ts');
-const { spreadRecords: spreadWith } = await import('../src/lib/spread.ts');
+const { instantiateMatcher } = await import('../src/lib/core/matcher.ts');
+const { spreadRecords: spreadWith } = await import('../src/lib/playing/spread.ts');
 // The matcher's module, as the page has it once loaded: the spread is the rules crate's (0.13, "One spread").
 const module = await instantiateMatcher(readFileSync(new URL('../src/lib/wasm/matcher.wasm', import.meta.url)));
 const spreadRecords = <T,>(items: readonly T[], recordOf: (t: T) => string, gap?: number) => spreadWith(module, items, recordOf, gap);

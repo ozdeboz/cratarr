@@ -1,0 +1,6 @@
+unit	from	to	lines	why
+crates/a/src/extra.rs#extra/impl#[Kind]double().	a	b	4	to its owner's handle
+crates/a/src/extra.rs#extra/impl#[Kind]twice().	a	b	4	to its owner's handle
+crates/a/src/extra.rs#extra/halve().	a	b	4	to its owner
+crates/a/src/whole.rs	a	b	13	a whole file to its owner
+crates/a/src/caller.rs	a	b	7	a whole file to its owner

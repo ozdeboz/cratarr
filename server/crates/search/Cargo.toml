@@ -9,7 +9,7 @@ repository.workspace = true
 
 [features]
 # Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
-test-utils = []
+test-utils = ["cratarr-domain/ts", "dep:ts-rs", "cratarr-domain/test-utils", "cratarr-records/test-utils"]
 
 [dependencies]
 cratarr-domain.workspace = true
@@ -20,18 +20,33 @@ tracing.workspace = true
 # SE3: named directly, the re-export chain gone
 cratarr-base.workspace = true
 cratarr-core.workspace = true
-cratarr-crates.workspace = true
 cratarr-playlists.workspace = true
 cratarr-records.workspace = true
-cratarr-requests.workspace = true
-cratarr-served.workspace = true
 cratarr-store.workspace = true
-cratarr-library.workspace = true
+cratarr-index.workspace = true
+cratarr-catalogue.workspace = true
+cratarr-discography.workspace = true
+cratarr-outside.workspace = true
+cratarr-runner.workspace = true
+cratarr-discover.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+ts-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
 cratarr-test-utils.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+cratarr-core = { workspace = true, features = ["test-utils"] }
+cratarr-domain = { workspace = true, features = ["test-utils"] }
+cratarr-outside = { workspace = true, features = ["test-utils"] }
+cratarr-records = { workspace = true, features = ["test-utils"] }
+cratarr-store = { workspace = true, features = ["test-utils"] }
+reqwest.workspace = true
+ts-rs.workspace = true
+rusqlite.workspace = true
+cratarr-listening = { workspace = true, features = ["test-utils"] }
+cratarr-discography = { workspace = true, features = ["test-utils"] }
 
 [lints]
 workspace = true

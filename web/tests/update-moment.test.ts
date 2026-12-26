@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { reloadDue } = await import('../src/lib/updateMoment.ts');
+const { reloadDue } = await import('../src/lib/core/updateMoment.ts');
 
 const at = { served: 'main-B.js', own: 'main-A.js', tried: null, playsHere: true, playing: true, atBoundary: true, touchedAgoS: 600, typing: false };
 
@@ -33,7 +33,7 @@ test('paused, or the music not played here: at once, as before', () => {
 });
 
 test('at a track change it decides on what it knows: told and reloaded at once, never after a look on the network', async () => {
-  const { stepOnce } = await import('../src/lib/updateMoment.ts');
+  const { stepOnce } = await import('../src/lib/core/updateMoment.ts');
   const did: string[] = [];
   const steps = (due: boolean, lookDone: Promise<void>) => ({
     look: () => (did.push('look'), lookDone),

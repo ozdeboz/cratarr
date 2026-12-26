@@ -7,14 +7,15 @@ use std::time::Duration;
 
 use super::filter::{Filtered, Request, filter};
 use super::App;
-use cratarr_store::app::error::ToggleError;
+use cratarr_core::app::error::ToggleError;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
 
 /// Long enough for any of these on a slow machine; reached only when a test fails.
 const LONG: Duration = Duration::from_secs(60);
 
 /// An account as its request acts.
-fn acting(name: &str) -> cratarr_core::serve::who::Acting {
-    cratarr_core::serve::who::Acting::Account { account: cratarr_domain::ids::AccountId::from_raw(name), admin: false, scope: cratarr_core::serve::who::Scope::Full, home: true }
+fn acting(name: &str) -> cratarr_domain::serve::who::Acting {
+    cratarr_domain::serve::who::Acting::Account { account: cratarr_domain::ids::AccountId::from_raw(name), admin: false, scope: cratarr_domain::serve::who::Scope::Full, home: true }
 }
 
 /// The Library's records filtered from `place`: no conditions, so every record is judged.
@@ -57,35 +58,34 @@ pub(super) async fn fixture_app(name: &str) -> Arc<App> {
     std::fs::create_dir_all(&data).unwrap();
     cratarr_base::folders::add_test_root(&root);
     let folder = music.to_string_lossy().into_owned();
-    let own = cratarr_base::source::cratarr::KIND.id;
+    let own = cratarr_core::source::cratarr::KIND.id;
     let settings = serde_json::json!({
-        "version": 4,
+        "version": cratarr_store::settings::VERSION,
         "music_folder": folder,
-        "sources": [{ "id": own, "kind": own, "enabled": true, "libraries": [{ "id": folder, "kind": "main" }], "values": { "folders": [folder] } }],
+        "sources": [{ "id": own, "kind": own, "enabled": true, "libraries": crate::catalogue::library_ids::chosen_for_tests(&data, &[(folder.as_ref(), "main")]), "values": { "folders": [folder] } }],
     });
     std::fs::write(data.join("settings.json"), serde_json::to_vec_pretty(&settings).unwrap()).unwrap();
     let dir = data.to_string_lossy().into_owned();
     let env = |k: &str| (k == "CRATARR_DATA_DIR").then(|| dir.clone());
     let cfg = cratarr_core::config::Config::from_lookup(env).unwrap();
-    let mut saved = cratarr_store::settings::load(&data.join("settings.json"), &env).unwrap().expect("its settings");
-    let served = cratarr_served::serve::Serve::open(Some(&data), saved.tag_rules.clone(), &env).unwrap();
-    cratarr_store::catalogue::library_ids::convert(&data, &mut saved, &served.userdata, 0, &|_| Ok(())).unwrap();
+    let saved = cratarr_store::settings::load(&data.join("settings.json")).unwrap().expect("its settings");
+    let served = cratarr_served::serve::Serve::open(Some(&data), &env).unwrap();
     cratarr_store::app::switches::read_from(served.userdata.clone());
-    let app = App::new(cfg, saved, cratarr_store::settings::Origin::File, Some(served.clone())).await.unwrap();
-    served.attach_catalogue(app.library.catalogue());
-    served.set_playlists(app.crates.clone());
+    let app = App::new(cfg, saved, cratarr_store::settings::Origin::File, Some(served.clone()), served.catalogue().clone(), cratarr_store::userdata::open_steps::testing::for_tests()).await.unwrap();
+    // Its facts built at once where due, as the start's watcher builds them (none runs here).
+    crate::app::testing::served_at_once(&app.library.catalogue(), &served);
     let cat = app.library.catalogue();
     tokio::task::spawn_blocking(move || {
         assert_eq!(cat.walk_all(), Vec::<String>::new());
         while cat.read_tags_batch(100).unwrap() > 0 {}
-        cat.identify().unwrap();
+        cat.file().write_blocking(|cat_tx| cat.identify(cat_tx)).unwrap();
     })
     .await
     .unwrap();
-    let s = served.clone();
-    tokio::task::spawn_blocking(move || s.refresh(cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests()))).await.unwrap().unwrap();
+    let builder = app.records.as_ref().unwrap().notices().clone();
+    tokio::task::spawn_blocking(move || builder.library_changed(cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests()))).await.unwrap().unwrap();
     for (id, source) in app.library.connected_sources() {
-        cratarr_store::catalogue::link_source(&app.library.catalogue(), &id, &source).await.unwrap();
+        cratarr_catalogue::catalogue_ext::folders::link_source(&app.library.catalogue(), &id, &source).await.unwrap();
     }
     app
 }

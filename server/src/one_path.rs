@@ -39,7 +39,7 @@ fn one_kind(token: &str) -> bool {
 async fn accounts(name: &str) -> Whole {
     let w = Whole::open(name).await;
     for (user, admin) in [("alice", false), ("bob", false), ("dave", true)] {
-        w.served.users.from_directory(user, admin, None).unwrap();
+        w.served.accounts.users.from_directory(user, admin, None).unwrap();
     }
     w
 }

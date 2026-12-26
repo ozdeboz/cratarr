@@ -1,9 +1,10 @@
-// The page's asks of the player that plays, as the server's PlayerCommand (lib/player/commands; 0.10, one protocol):
+// The page's asks of the player that plays, as the server's PlayerCommand (lib/playing/player/commands; 0.10, one protocol):
 // the same command the op made before, field for field, and which player the page drives.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { commandOf, holdsQueue, savedOutput, outputOfTarget, targetOfOutput } = await import('../src/lib/player/commands.ts');
+const { commandOf, holdsQueue, outputOfTarget, targetOfOutput } = await import('../src/lib/playing/player/commands.ts');
+const { savedOutput } = await import('../src/lib/core/output.ts');
 const t = { source: 'cratarr', id: 'tr-1', name: 'A', artist: null, album: null, album_id: null };
 
 test('the ops that are named otherwise', () => {

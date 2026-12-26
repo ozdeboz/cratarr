@@ -3,13 +3,11 @@
 
 
 pub mod artists;
-pub mod insights;
 pub mod discover;
 pub mod editions;
 pub mod beyond;
 pub mod bandcamp_credit;
 pub mod labels;
-pub mod around_records;
 pub mod references;
 pub mod references_door;
 pub mod discogs_facts;
@@ -20,7 +18,15 @@ pub mod classical;
 pub mod discogs;
 pub mod cover_cache;
 pub mod track_fetch_records;
-pub mod insights_records;
 pub mod records_host;
-
-pub use insights::InsightsService;
+#[cfg(any(test, feature = "test-utils"))]
+pub mod busy_reads;
+pub mod covers;
+pub mod harvest;
+pub mod incomplete;
+pub mod matching;
+pub mod records_catalogue;
+pub mod records_data;
+pub mod records_library;
+pub mod reader;
+pub mod words;

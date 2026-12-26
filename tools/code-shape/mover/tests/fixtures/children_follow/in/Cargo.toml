@@ -1,0 +1,17 @@
+# A fixture of the mover's tests: a file of `a` moving to `b`, the files it declares (a child, a `#[path]` test
+# module) not in the plan.
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+fix-a = { path = "crates/a" }
+fix-b = { path = "crates/b" }
+fix-c = { path = "crates/c" }
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"

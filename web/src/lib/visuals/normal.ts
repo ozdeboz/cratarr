@@ -15,11 +15,11 @@
 //
 // Pure: no DOM, no Svelte; the visuals' loop calls `signalsFor` once a frame with the frame's `Music`.
 
-import type { Beats } from './beats';
+import type { Beats } from '../playing/beats';
 import type { SignalRef } from './patch';
 import { B, BAND_SIGNALS, T, TRACK_SIGNALS } from './routes';
-import { ID } from './signal-ids';
-import type { Signals } from './signals';
+import { ID } from '../playing/signal-ids';
+import type { Signals } from '../playing/signals';
 
 /** Bands the signals have (signals.ts, live.ts). */
 const BANDS = 6;

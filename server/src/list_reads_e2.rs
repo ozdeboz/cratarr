@@ -5,15 +5,17 @@ use cratarr_domain::ids::ArtistId;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use cratarr_records::{
+use cratarr_discover::{
     app::discover::ArtistAsked, app::discover::ArtistList, app::discover::ListRead, app::discover::missing_albums,
     app::discover::missing_reading_told,
 };
 use cratarr_records::{app::labels::Found, app::labels::LabelList, app::labels::Page};
-use cratarr_store::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
-use crate::catalogue::records::Ref;
-use cratarr_served::serve::RecordsChanged;
+use cratarr_core::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
+use cratarr_catalogue::catalogue::identity::Ref;
+use cratarr_index::serve::changes::RecordsChanged;
 use crate::whole_router::Whole;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_app::app::app_serve::AppServe;
 
 /// An artist list that knows no one of the name: its read ends with nothing found.
 struct KnowsNoArtist;
@@ -23,7 +25,7 @@ impl ArtistList for KnowsNoArtist {
         "musicbrainz"
     }
 
-    fn read<'a>(&'a self, _: &'a ArtistAsked, _by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, ListRead> {
+    fn read<'a>(&'a self, _: &'a ArtistAsked, _by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, ListRead> {
         Box::pin(async { Ok(None) })
     }
 }
@@ -36,7 +38,7 @@ impl ArtistList for ArtistsOutOfReach {
         "musicbrainz"
     }
 
-    fn read<'a>(&'a self, _: &'a ArtistAsked, _by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, ListRead> {
+    fn read<'a>(&'a self, _: &'a ArtistAsked, _by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, ListRead> {
         Box::pin(async { Err(anyhow::anyhow!("connection reset")) })
     }
 }
@@ -49,11 +51,11 @@ impl LabelList for KnowsNoLabel {
         "musicbrainz"
     }
 
-    fn find<'a>(&'a self, _: &'a str, _: &'a [Ref], _by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Found> {
+    fn find<'a>(&'a self, _: &'a str, _: &'a [Ref], _by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Found> {
         Box::pin(async { Ok(Vec::new()) })
     }
 
-    fn page<'a>(&'a self, _: &'a str, _: Option<i64>, _by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Page> {
+    fn page<'a>(&'a self, _: &'a str, _: Option<i64>, _by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Page> {
         Box::pin(async { Ok((Vec::new(), None)) })
     }
 }
@@ -66,11 +68,11 @@ impl LabelList for LabelsOutOfReach {
         "musicbrainz"
     }
 
-    fn find<'a>(&'a self, _: &'a str, _: &'a [Ref], _by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Found> {
+    fn find<'a>(&'a self, _: &'a str, _: &'a [Ref], _by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Found> {
         Box::pin(async { Err(anyhow::anyhow!("connection reset")) })
     }
 
-    fn page<'a>(&'a self, _: &'a str, _: Option<i64>, _by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Page> {
+    fn page<'a>(&'a self, _: &'a str, _: Option<i64>, _by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Page> {
         Box::pin(async { Ok((Vec::new(), None)) })
     }
 }
@@ -101,19 +103,18 @@ async fn told_within(told: &mut tokio::sync::broadcast::Receiver<Arc<RecordsChan
 #[tokio::test]
 async fn an_artist_list_reads_end_is_told_whatever_it_found() {
     let w = Whole::open_own("e2-lva-4-artist").await;
-    crate::artists_dc3a3::stepped(&w);
     let _refusing = StandIns::set(Arc::new(|_: &Asked| None)).await;
     let cat = w.served.catalogue().clone();
-    let nothing = cat.artist_apart("Glass Harbour").unwrap();
-    let failing = cat.artist_apart("Night Ferry").unwrap();
+    let nothing = cat.file().write_blocking(|cat_tx| cat.artist_apart(cat_tx, "Glass Harbour")).unwrap();
+    let failing = cat.file().write_blocking(|cat_tx| cat.artist_apart(cat_tx, "Night Ferry")).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
-    let mut told = w.served.subscribe_artists();
+    let mut told = w.served.library.changes().subscribe_artists();
     let cases: [(&str, i64, Arc<dyn ArtistList>); 2] = [("found nothing", nothing, Arc::new(KnowsNoArtist)), ("failed", failing, Arc::new(ArtistsOutOfReach))];
     for (case, artist, source) in cases {
         let sources = [source];
         // Begun as the artist's open's job begins it (3a-4, LK.D4: the GET begins no read), then watched through the GET.
-        let now = cratarr_store::app::moment::now_secs();
-        assert!(missing_reading_told(&w.served, ArtistId::from_raw(artist), &sources, now, cratarr_outside::app::outside::By::for_tests()).await.unwrap().read.looking, "{case}: its read begun");
+        let now = cratarr_core::app::moment::now_secs();
+        assert!(missing_reading_told(&w.served.catalogue, &w.served.userdata, w.app.records.as_ref().expect("Records' handle"), ArtistId::from_raw(artist), &sources, now, cratarr_outside::app::outside::By::for_tests()).await.unwrap().read.looking, "{case}: its read begun");
         let mut ended = false;
         for _ in 0..500 {
             if !missing_albums(cat.clone(), ArtistId::from_raw(artist), &sources, cratarr_outside::app::outside::By::for_tests()).await.unwrap().read.looking {
@@ -137,17 +138,17 @@ async fn a_label_list_reads_end_is_told_whatever_it_found() {
     let w = Whole::open_own("e2-lva-4-label").await;
     let _refusing = StandIns::set(Arc::new(|_: &Asked| None)).await;
     let cat = w.served.catalogue().clone();
-    let nothing = cat.label_for("Leaving Records").unwrap();
-    let failing = cat.label_for("Warp").unwrap();
+    let nothing = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Leaving Records")).unwrap();
+    let failing = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Warp")).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
-    let mut told = w.served.subscribe_labels();
+    let mut told = w.served.library.changes().subscribe_labels();
     let cases: [(&str, i64, Arc<dyn LabelList>); 2] = [("found nothing", nothing, Arc::new(KnowsNoLabel)), ("failed", failing, Arc::new(LabelsOutOfReach))];
     for (case, label, source) in cases {
         let sources = [source];
-        assert!(cratarr_records::app::labels::page_told(&w.served, label, None, &sources, cratarr_outside::app::outside::By::for_tests()).await.unwrap().expect("the label").looking, "{case}: its read begun");
+        assert!(cratarr_records::app::labels::page_told(&w.served.catalogue, w.app.records.as_ref().expect("Records' handle"), label, None, &sources, cratarr_outside::app::outside::By::for_tests()).await.unwrap().expect("the label").looking, "{case}: its read begun");
         let mut ended = false;
         for _ in 0..500 {
-            if !cratarr_records::app::labels::page_told(&w.served, label, None, &sources, cratarr_outside::app::outside::By::for_tests()).await.unwrap().expect("the label").looking {
+            if !cratarr_records::app::labels::page_told(&w.served.catalogue, w.app.records.as_ref().expect("Records' handle"), label, None, &sources, cratarr_outside::app::outside::By::for_tests()).await.unwrap().expect("the label").looking {
                 ended = true;
                 break;
             }

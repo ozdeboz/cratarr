@@ -1,12 +1,12 @@
-// The app's deck as the page draws it (lib/deckCourse; the owner, 2026-10-29: a held wind's picture went in strides):
+// The app's deck as the page draws it (lib/playing/deckCourse; the owner, 2026-10-29: a held wind's picture went in strides):
 // reports at a wind's speed with their travel time jittering, read by when the deck was read; each correction fading
 // in, never a jump; a seek or another track taken at once; an app without `deckAtMs` counted from the report's coming.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { courseAt, shownAt, easeInto, easing, readAt, EASE_MS } = await import('../src/lib/deckCourse.ts');
-type Course = import('../src/lib/deckCourse.ts').Course;
-type Ease = import('../src/lib/deckCourse.ts').Ease;
+const { courseAt, shownAt, easeInto, easing, readAt, EASE_MS } = await import('../src/lib/playing/deckCourse.ts');
+type Course = import('../src/lib/playing/deckCourse.ts').Course;
+type Ease = import('../src/lib/playing/deckCourse.ts').Ease;
 
 /** A wind at `v`× read every 100 ms on the app's clock, each report reaching the page after 5 to 25 ms: the place shown
  *  each 16 ms frame, from the first report's coming to the last's. */

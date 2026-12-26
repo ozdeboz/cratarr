@@ -1,0 +1,21 @@
+# library's door: the files owners above it may import (APP-5; scripts/gate/fronts.mjs wrote it from the imports of the day).
+AlbumCard.svelte
+CardEditor.svelte
+CoverBusy.svelte
+RecordsPicker.svelte
+WordRows.svelte
+WordsStep.svelte
+WorkMenu.svelte
+WorkSheet.svelte
+albumHearts.svelte.ts
+albums.svelte.ts
+calls.ts
+cardLayout.ts
+classical.svelte.ts
+copiesRule.ts
+editions.ts
+openRecord.ts
+trackFacts.svelte.ts
+wordRows.ts
+words.svelte.ts
+works.ts

@@ -1,9 +1,9 @@
-// A panel's group as a level of its breadcrumb (lib/groupCrumb.ts; the owner, 2026-11-02): a group's pick lands on the
+// A panel's group as a level of its breadcrumb (lib/ui/groupCrumb.ts; the owner, 2026-11-02): a group's pick lands on the
 // part last seen in it, else its top one; what is remembered is per panel and group.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { groupsOf, landingOf, remembered } = await import('../src/lib/groupCrumb.ts');
+const { groupsOf, landingOf, remembered } = await import('../src/lib/ui/groupCrumb.ts');
 
 const parts = [
   { id: 'account', group: 'personal' },

@@ -1,10 +1,11 @@
 // Soulseek in Cratarr on the Requests page (decision 0099 and its amendment): what a record's row says, what can be
-// ticked and what Fetch sends (lib/soulseekRules); the fetchers' lists, siblings, each where it is connected.
+// ticked and what Fetch sends (lib/requests/soulseekRules); the fetchers' lists, siblings, each where it is connected.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { apiSource } from './api-source.ts';
 
-const { approvePayload, folderLine, GROUPS, grouped, itemLine, itemTone, recordOf, refusalWord, refusedLine, searchable, tickable, trackLines, underWay } = await import('../src/lib/soulseekRules.ts');
+const { approvePayload, folderLine, GROUPS, grouped, itemLine, itemTone, recordOf, refusalWord, refusedLine, searchable, tickable, trackLines, underWay } = await import('../src/lib/requests/soulseekRules.ts');
 const src = (f: string) => readFileSync(new URL(`../src/lib/${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 const folder = (user: string, lossless = true) => ({ user, dir: `Music\\${user}\\Late Set`, format: lossless ? 'flac' : 'mp3', lossless, free_slot: true, queue: 0, speed: 2_500_000, extra: 0 });
@@ -66,7 +67,7 @@ test('only found records are ticked; Fetch sends the ticked, each with its picke
 });
 
 test("the fetchers' lists show where each is connected; Soulseek's to administrators", async () => {
-  const { listsShown } = await import('../src/lib/requestLists.ts');
+  const { listsShown } = await import('../src/lib/requests/requestLists.ts');
   // No Queue (SCENARIOS-DC2 SD3: no request waits for anyone's yes).
   const ids = (admin: boolean, fetchers: string[]) => listsShown(admin, fetchers).map((l: { id: string }) => l.id);
   assert.deepEqual(ids(true, ['lidarr', 'soulseek']), ['mine', 'lidarr', 'soulseek']);
@@ -133,7 +134,7 @@ test('the list groups as the owner decided', () => {
     ['On its way', ['a']],
   ], 'never a Searching item under On its way; no empty group');
   // The page draws the list through these groups, none of its own.
-  const panel = src('RequestsPanel.svelte');
+  const panel = src('requests/RequestsPanel.svelte');
   assert.ok(panel.includes('grouped(slskShown)'), 'RequestsPanel groups by grouped()');
   assert.ok(!panel.includes('{#each GROUPS'), 'no grouping of the panel\'s own');
 });
@@ -148,11 +149,11 @@ test('done folds with no clear', () => {
   assert.equal(done.folded, true, 'Done folds');
   assert.deepEqual(done.items.map((i: { id: string }) => i.id), ['p3', 'p2', 'p1'], 'newest first, every one kept');
   assert.ok(groups.slice(0, -1).every((g: { folded: boolean }) => !g.folded), 'only Done folds');
-  const panel = src('RequestsPanel.svelte');
+  const panel = src('requests/RequestsPanel.svelte');
   assert.ok(!panel.includes('clearPlaced') && !/>Clear</.test(panel), 'no Clear');
-  assert.ok(!src('soulseek.svelte.ts').includes('clearPlaced'));
-  assert.ok(!src('api.ts').includes("request<import('./soulseekRules').SoulseekView>('/api/soulseek', { method: 'DELETE' })"), 'nothing asks to clear');
-  // A folded group is a list's section (lib/Section), folded at first; the others are the list's groups.
+  assert.ok(!src('requests/soulseek.svelte.ts').includes('clearPlaced'));
+  assert.ok(!apiSource().includes("request<import('./soulseekRules').SoulseekView>('/api/soulseek', { method: 'DELETE' })"), 'nothing asks to clear');
+  // A folded group is a list's section (lib/ui/Section), folded at first; the others are the list's groups.
   assert.ok(panel.includes('let slskDoneOpen = $state(false);'));
   assert.match(panel, /\{#if g\.folded\}\s*<Section title=\{g\.title\} count=\{plural\(g\.items\.length, 'record'\)\} bind:open=\{slskDoneOpen\}>/);
 });
@@ -214,18 +215,18 @@ test("the item's line counts its refused tracks, why in one word each, and says 
 });
 
 test('a waiting refused track offers Take this track anyway and Look for another copy, each sending its word on that track', () => {
-  const panel = src('RequestsPanel.svelte');
+  const panel = src('requests/RequestsPanel.svelte');
   assert.match(panel, /label="Take this track anyway" onclick=\{\(\) => void takeSoulseekTrack\(i\.id, t\.disc, t\.position\)\}/);
   assert.match(panel, /label="Look for another copy" onclick=\{\(\) => void letGoSoulseekTrack\(i\.id, t\.disc, t\.position\)\}/);
   assert.match(panel, /\{#if t\.state === 'waits'\}/, 'only on a track waiting for a word');
-  const api = src('api.ts');
-  assert.match(api, /`\/api\/soulseek\/\$\{encodeURIComponent\(id\)\}\/track`, \{ disc, position, word \}/);
+  const api = apiSource();
+  assert.match(api, /route\('\/api\/soulseek\/\{id\}\/track', id\), \{ disc, position, word \}/);
 });
 
 // A hold's wait in plain words (2026-12-06, the owner's screenshot: "again within the hour" for slskd's five minutes): under an
 // hour it counts minutes; one rule for Soulseek's list and Health's missing tracks.
 test('a wait under an hour counts its minutes, and both lists say it by one rule', async () => {
-  const { againIn } = await import('../src/lib/soulseekRules.ts');
+  const { againIn } = await import('../src/lib/requests/soulseekRules.ts');
   const now = 1_000_000;
   assert.equal(againIn(now + 300, now), 'again in 5 minutes');
   assert.equal(againIn(now + 60, now), 'again in a minute');
@@ -233,5 +234,5 @@ test('a wait under an hour counts its minutes, and both lists say it by one rule
   assert.equal(againIn(now + 45 * 60, now), 'again in 45 minutes');
   assert.equal(againIn(now + 3 * 3600, now), 'again in 3 hours', 'an hour or more as before');
   assert.equal(againIn(now, now), null);
-  assert.ok(!/export function againIn\(/.test(src('trackIntake.ts')), "trackIntake's own copy of againIn goes: it takes soulseekRules'");
+  assert.ok(!/export function againIn\(/.test(src('incoming/trackIntake.ts')), "trackIntake's own copy of againIn goes: it takes soulseekRules'");
 });

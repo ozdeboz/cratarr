@@ -1,13 +1,13 @@
 // A hold's window centred on its crosshair (0.13, the owner: "It doesn't focus on the crosshair enough. It seems as if
 // the window is growing faster than it can keep the crosshair in the center … It should be quite fast, set the
 // crosshair in the center to keep it stable. Right now, it lags behind and it also glitches a bit"). Frame by frame,
-// lib/waveView's stepWindow and lib/waveStrip's planStrip as lib/SeekWave and lib/Waveform run them: a wind-up to the
+// lib/playing/waveView's stepWindow and lib/playing/waveStrip's planStrip as lib/playing/SeekWave and lib/playing/Waveform run them: a wind-up to the
 // top speed, its crosshair's lead growing with it (the brake's travel), the let go's brake to where it aimed.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { stepWindow, AIM_JUMP, ZOOM_MIN_S, CAP_SOFT } = await import('../src/lib/waveView.ts');
-const { planStrip } = await import('../src/lib/waveStrip.ts');
+const { stepWindow, AIM_JUMP, ZOOM_MIN_S, CAP_SOFT } = await import('../src/lib/playing/waveView.ts');
+const { planStrip } = await import('../src/lib/playing/waveStrip.ts');
 
 const FRAME = 1000 / 60;
 const N = 130;
@@ -143,7 +143,7 @@ test('a crosshair known only later in the hold is come to by the offset, eased: 
 
 // At a wall (0.13, the owner: "the rightmost end of the window is moving too far ahead, so it's zooming out too
 // quickly"): a wall held one edge and all the zoom's growth went to the other. The window is no wider than centring by
-// the wall allows (lib/waveView wallCap), at the least the 1× window: the crosshair in the middle, both edges as far from
+// the wall allows (lib/playing/waveView wallCap), at the least the 1× window: the crosshair in the middle, both edges as far from
 // it, the far one never ahead.
 /** The 1× window and the cap's bend into it (CAP_SOFT): there the crosshair may stand off the middle, against the wall. */
 const FLOOR = ZOOM_MIN_S * (1 + CAP_SOFT) + 1e-6;

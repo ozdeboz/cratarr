@@ -10,12 +10,12 @@ let stored: string[] = [];
 let opens = () => Promise.resolve();
 g.caches = { open: async () => (await opens(), { keys: async () => stored.map((p) => ({ url: `http://cratarr.test${p}` })) }) };
 
-const { accountLearnt, perAccount } = await import('../../src/lib/account.ts');
+const { accountLearnt, perAccount } = await import('../../src/lib/core/account.ts');
 accountLearnt('ann');
 // Listed by an earlier visit, its stream dropped since. A page opened with no network never sees reads move, so this is its one look.
 localStorage.setItem(perAccount('cratarr-offline-index-2'), JSON.stringify({ 'cratarr/tr-9': { source: 'cratarr', id: 'tr-9', name: 'tr-9', artist: null, album: null, album_id: 'al-1', duration_secs: 1, bytes: 1, at: 1 } }));
-const { checkKept, offline, streamKey } = await import('../../src/lib/offline.svelte.ts');
-const { whenReadsMove } = await import('../../src/lib/deviceIndex.svelte.ts');
+const { checkKept, offline, streamKey } = await import('../../src/lib/core/offline.svelte.ts');
+const { whenReadsMove } = await import('../../src/lib/core/deviceIndex.svelte.ts');
 for (let i = 0; i < 10; i++) await new Promise((go) => setImmediate(go));
 const atOpen = Object.keys(offline.kept);
 

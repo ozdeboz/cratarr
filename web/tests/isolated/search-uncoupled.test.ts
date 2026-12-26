@@ -8,8 +8,8 @@ import '../harness/pageGlobals.ts';
 
 globalThis.fetch = (async () => new Response('{}', { headers: { 'content-type': 'application/json' } })) as typeof fetch;
 
-const { pageView } = await import('../../src/lib/pageView.svelte.ts');
-const search = await import('../../src/lib/globalSearch.svelte.ts');
+const { pageView } = await import('../../src/lib/lists/pageView.svelte.ts');
+const search = await import('../../src/lib/search/globalSearch.svelte.ts');
 const { globalGroups, globalSearch } = search;
 
 const found = {

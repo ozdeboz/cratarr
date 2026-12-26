@@ -48,7 +48,7 @@ colour?: string | null,
 quality?: Quality | null, 
 /**
  * How its files write several values in one tag (GEN-DESIGN §4, OQ-GEN-22: its tag rules, its own since 0.18). Every
- * library in a saved file holds one: the upgrade gave each a copy of the install's (`load`), and a save gives a new
- * library the default as it stands then (`fill_tag_rules`). None only on the way in, from a page or a 0.17 file.
+ * library in a saved file holds one: a save gives a new library the default as it stands then (`fill_tag_rules`). None
+ * only on the way in, from a page.
  */
 tag_rules?: TagEncoding | null, };

@@ -6,7 +6,8 @@ use std::collections::HashMap;
 
 use anyhow::Result;
 
-use cratarr_store::{app::import::Counter, app::import::Matcher, app::import::Tally, app::import::Track};
+use crate::{app::import::Counter, app::import::Matcher, app::import::Tally, app::import::Track};
+use crate::app::listening_data::ListeningData;
 
 /// A listen an import brings into the history (decision 0067): its track, when, and its own id there.
 pub struct Listened<'a> {
@@ -24,7 +25,7 @@ const SAME: i64 = 60;
 /// counted (counts come from a server's import), `player` named. One the history has already, from anywhere (the same
 /// song within a minute), is not added twice. For a preview, nothing written. Blocking.
 pub fn into_history(
-    serve: &cratarr_served::serve::Serve,
+    library: &cratarr_index::serve::library::Library, userdata: &cratarr_store::userdata::UserData,
     songs: &Matcher,
     account: &str,
     context: &str,
@@ -33,7 +34,7 @@ pub fn into_history(
     preview: bool,
 ) -> Result<Tally> {
     let mut heard: HashMap<String, Vec<i64>> = HashMap::new();
-    for l in serve.userdata.heard_since(&AccountId::from_raw(account) /* I2: listening next */, 0)? {
+    for l in userdata.heard_since(&AccountId::from_raw(account) /* I2: listening next */, 0)? {
         heard.entry(l.song).or_default().push(l.at);
     }
     let near = |heard: &HashMap<String, Vec<i64>>, song: &str, at: i64| heard.get(song).is_some_and(|ts| ts.iter().any(|t| (t - at).abs() <= SAME));
@@ -48,7 +49,7 @@ pub fn into_history(
             continue;
         }
         if !preview {
-            let Some((pid, album, artists)) = serve.library.play_targets(song)? else {
+            let Some((pid, album, artists)) = library.play_targets(song)? else {
                 c.missed(&l.track);
                 continue;
             };
@@ -64,7 +65,7 @@ pub fn into_history(
                 event: Some(l.event.clone()),
                 followed: false,
             };
-            if !serve.userdata.record(&AccountId::from_raw(account) /* I2: listening next */, (song, &pid), &album, &artists, &h)? {
+            if !userdata.file().write_blocking(|ud_tx| userdata.record(ud_tx, &AccountId::from_raw(account) /* I2: listening next */, (song, &pid), &album, &artists, &h))? {
                 c.found(false);
                 continue;
             }

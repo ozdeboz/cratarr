@@ -11,21 +11,21 @@ import { readFileSync } from 'node:fs';
 const read = (f: string) => readFileSync(new URL(`../src/lib/${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 test("the crate preview's count, first page and next pages are asked by the libraries and the source in its key", () => {
-  const results = read('CrateResults.svelte');
+  const results = read('crates/CrateResults.svelte');
   assert.match(results, /const key = \$derived\(JSON\.stringify\(\[conditions, off, prefs\.source \|\| null, hiddenLibraries\(\) \?\? null\]\)\);/, 'its key without them');
   assert.equal(results.match(/const \[c, rows, source, without\] = JSON\.parse\(k\);/g)?.length, 2, 'its first page and its next ones by the key');
   assert.doesNotMatch(results, /previewCrate\(c, PAGE, prefs\.source/, 'a page asked by the source as it is now');
 });
 
 test("the crate's profile and its axes are asked by the libraries and the source read where they are followed", () => {
-  const editor = read('CrateEditor.svelte');
+  const editor = read('crates/CrateEditor.svelte');
   assert.match(editor, /const \[open, k, rows, source, without\] = \[profileOpen, JSON\.stringify\(conditions\), off, prefs\.source \|\| undefined, hiddenLibraries\(\)\];/, 'the profile');
   assert.match(editor, /previewCrate\(JSON\.parse\(k\), 1, source, \{ without, off: rows, profile: true \}\)/, "the profile's ask");
   assert.match(editor, /getCrateAxes\(source, without, rowsOff, JSON\.parse\(key\)\)/, 'the axes');
 });
 
 test("global search's results and Show all are asked again as a library is switched, each page by the same", () => {
-  const search = read('globalSearch.svelte.ts');
+  const search = read('search/globalSearch.svelte.ts');
   assert.match(search, /const without = hiddenLibraries\(\);[^]*?const kept = foundKept\.get\(keptKey\(without, q\)\);[^]*?search\(q, KINDS, EACH, 0, without\)/, 'its results');
   assert.match(search, /const kept = allKept\.get\(keptKey\(hiddenLibraries\(\), q, kind\)\);/, 'Show all');
   assert.match(search, /const without = hiddenLibraries\(\);[^]*?search\(q, \[kind as SearchKind\], PAGE, have\.length, without\)/, "Show all's pages");

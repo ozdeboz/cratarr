@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { lacksLine } = await import('../src/lib/lacksLine.ts');
+const { lacksLine } = await import('../src/lib/incoming/lacksLine.ts');
 
 test('a card lacking only a source says "No source"', () => {
   assert.equal(lacksLine(['source']), 'No source');

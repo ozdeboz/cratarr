@@ -1,8 +1,8 @@
 //! Cratarr's memory, watched (2026-10-24: eighteen restarts in a day at the NAS's 768 MB, each a moment of "cannot
 //! reach", and nothing in the log said what had run): four times a second its resident memory is read, and when it
 //! jumps the log says by how much and what was running then: the requests not yet answered (the path's first three
-//! parts, and for how long) and the analysis' file decode (`app::analysis_pass`). Once a jump; again only after it
-//! has come down.
+//! parts, and for how long), the analysis' file decode (`app::analysis_pass`) and the long works with the step each is at
+//! (`work`: the folder pass, the library's build, the crate facts'). Once a jump; again only after it has come down.
 //!
 //! The budget (the audit, 2026-10-29; SCENARIOS-AN1 AN1.1): a work starts only while there is room for its own peak under the
 //! container's limit (`room_for`): memwatch reads what the container counts (resident memory, and the cgroup's own count less its
@@ -35,7 +35,7 @@ static REQUESTS: Mutex<Option<HashMap<u64, (String, Instant)>>> = Mutex::new(Non
 static JOB: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 
 /// A request being answered, until dropped.
-pub struct Request(u64);
+pub struct Request(pub u64);
 
 pub fn request(path: &str) -> Request {
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -63,6 +63,41 @@ impl Drop for Job {
     fn drop(&mut self) {
         *JOB.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
+}
+
+/// The long works under way, in the order they began: each its id, its name, what it does and since when.
+static WORKS: Mutex<Vec<(u64, &'static str, String, Instant)>> = Mutex::new(Vec::new());
+
+/// A long work under way, named until dropped.
+#[must_use]
+pub struct Work(u64);
+
+/// A long work begun, by name: a jump and the minute's line say it with its step (`Work::now`), so one in the middle of it says
+/// where, and a container killed there has said it.
+pub fn work(name: &'static str) -> Work {
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    WORKS.lock().unwrap_or_else(|e| e.into_inner()).push((id, name, "begun".into(), Instant::now()));
+    Work(id)
+}
+
+impl Work {
+    /// What it does from now on.
+    pub fn now(&self, step: &str) {
+        if let Some(w) = WORKS.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().find(|w| w.0 == self.0) {
+            (w.2, w.3) = (step.to_string(), Instant::now());
+        }
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        WORKS.lock().unwrap_or_else(|e| e.into_inner()).retain(|w| w.0 != self.0);
+    }
+}
+
+/// The long works under way, each with its step and how long it is at it ("library build (after credited) 3.2s").
+pub fn works() -> Vec<String> {
+    WORKS.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(_, name, step, at)| format!("{name} ({step}) {:.1}s", at.elapsed().as_secs_f64())).collect()
 }
 
 /// Resident memory in MB (Linux; none elsewhere).
@@ -108,13 +143,19 @@ pub struct Steps {
     said: Vec<String>,
     start_mb: Option<u64>,
     top_mb: u64,
+    work: Option<Work>,
 }
 
 impl Steps {
     pub fn begin() -> Self {
         reset_peak();
         let start_mb = resident_mb();
-        Steps { said: vec![format!("start {}", step_mb(start_mb, None, memory().charged_mb))], start_mb, top_mb: start_mb.unwrap_or(0) }
+        Steps { said: vec![format!("start {}", step_mb(start_mb, None, memory().charged_mb))], start_mb, top_mb: start_mb.unwrap_or(0), work: None }
+    }
+
+    /// The same, its work named while it runs with the last step it did (`work`): what a jump in the middle of it says.
+    pub fn of(name: &'static str) -> Self {
+        Steps { work: Some(work(name)), ..Self::begin() }
     }
 
     /// The step just done, by name.
@@ -122,6 +163,9 @@ impl Steps {
         let peak = peak_mb();
         self.top_mb = self.top_mb.max(peak.unwrap_or(0));
         self.said.push(format!("{step} {}", step_mb(resident_mb(), peak, memory().charged_mb)));
+        if let Some(work) = &self.work {
+            work.now(&format!("after {step}"));
+        }
         reset_peak();
     }
 
@@ -321,14 +365,7 @@ pub fn room_for(need_mb: u64) -> bool {
 
 /// A job's place in memory once let in (issue #12): held until its work ends, as past the reserve it holds the one place there.
 #[must_use]
-pub struct Place(Option<PastReserve>);
-
-impl Place {
-    /// Whether it went past the reserve.
-    pub fn past_reserve(&self) -> bool {
-        self.0.is_some()
-    }
-}
+pub struct Place(pub Option<PastReserve>);
 
 /// A work whose need alone is above the fill: no wait lets it in (`pace::Let::Never`), said at warn as its wait finds it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -417,7 +454,7 @@ static PAST_RESERVE: AtomicBool = AtomicBool::new(false);
 
 /// The one place past the reserve (issue #12, `pace::Let::PastReserve`): held by the job that went past it until its work ends.
 #[must_use]
-pub struct PastReserve(());
+pub struct PastReserve(pub ());
 
 impl Drop for PastReserve {
     fn drop(&mut self) {
@@ -448,7 +485,7 @@ fn running() -> (String, String) {
     let decode = JOB.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(w, at)| format!("{w} {:.1}s", at.elapsed().as_secs_f64()));
     // The runner's jobs (S0.2): its list takes the runner's own locks, never this file's others.
     let list = JOBS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|f| f()).unwrap_or_default();
-    (requests, decode.into_iter().chain(list).collect::<Vec<_>>().join(", "))
+    (requests, decode.into_iter().chain(works()).chain(list).collect::<Vec<_>>().join(", "))
 }
 
 /// Whether `now` is a jump over `low` not yet written down; and whether it has come down again.
@@ -606,9 +643,9 @@ mod tests {
     /// The room the next build like it waits for: its peak above its start; with no start known, none.
     #[test]
     fn a_work_grew_by_its_peak_above_its_start() {
-        assert_eq!(Steps { said: vec![], start_mb: Some(400), top_mb: 650 }.grew_mb(), 250);
-        assert_eq!(Steps { said: vec![], start_mb: Some(400), top_mb: 380 }.grew_mb(), 0);
-        assert_eq!(Steps { said: vec![], start_mb: None, top_mb: 650 }.grew_mb(), 0);
+        assert_eq!(Steps { said: vec![], start_mb: Some(400), top_mb: 650, work: None }.grew_mb(), 250);
+        assert_eq!(Steps { said: vec![], start_mb: Some(400), top_mb: 380, work: None }.grew_mb(), 0);
+        assert_eq!(Steps { said: vec![], start_mb: None, top_mb: 650, work: None }.grew_mb(), 0);
     }
 
     /// S0.2: the minute's line says each kept result's last size.
@@ -721,5 +758,36 @@ mod tests {
         assert!(job.starts_with("visuals: a.flac"));
         drop((r, j));
         assert!(!running().0.contains("/api/test/memwatch"));
+    }
+
+    /// A build in steps wrote its memory only at its end: a jump in the middle of one named the job, never how far it was, and a
+    /// container killed there left nothing (the audit's second reading, 2026-12-24).
+    #[test]
+    fn a_jump_names_the_step_a_build_is_at() {
+        let said = || running().1;
+        let mut steps = Steps::of("test build");
+        assert!(said().contains("test build (begun) "), "{}", said());
+        steps.at("read");
+        assert!(said().contains("test build (after read) "), "{}", said());
+        steps.at("credited");
+        assert!(said().contains("test build (after credited) ") && !said().contains("after read"), "{}", said());
+        assert!(steps.line().starts_with("start ") && steps.line().contains(", read ") && steps.line().contains(", credited "), "its own line as ever");
+        drop(steps);
+        assert!(!said().contains("test build"), "ended: named no more");
+    }
+
+    /// Two works side by side are both named, each until its own end, beside the decode and the runner's jobs.
+    #[test]
+    fn works_side_by_side_are_each_named() {
+        let named = || works().into_iter().filter(|w| w.starts_with("test work")).map(|w| w.rsplit_once(' ').unwrap().0.to_string()).collect::<Vec<_>>();
+        let (one, two) = (work("test work one"), work("test work two"));
+        two.now("walking");
+        assert_eq!(named(), ["test work one (begun)", "test work two (walking)"]);
+        drop(one);
+        assert_eq!(named(), ["test work two (walking)"]);
+        two.now("reading");
+        assert_eq!(named(), ["test work two (reading)"]);
+        drop(two);
+        assert!(named().is_empty());
     }
 }

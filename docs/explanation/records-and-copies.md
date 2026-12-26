@@ -580,8 +580,8 @@ part says in the log as it begins.
   had. A second open request of one record from one account is closed as "Asked twice".
 - 0.16's waveforms in three bands move to a table of their own (`analysis_band_wave`), so the analysis pass no longer
   reads the visuals' signals. The records you have are credited to their artists and labels as their files say.
-- Its report is `/api/admin/migration`'s part `references`: each table's rows, what was carried, and what named nothing.
-  A failed part stops the start and names itself.
+- Its report was the user data's `migration_report` part `references`: each table's rows, what was carried, and what named
+  nothing. A failed part stopped the start and named itself.
 
 ### Order of work, after step 6
 

@@ -5,8 +5,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { apiSource } from './api-source.ts';
 
-const open = (await import('../src/lib/entityOpen.ts')) as Record<string, any>;
+const open = (await import('../src/lib/records/entityOpen.ts')) as Record<string, any>;
 const source = (file: string) => readFileSync(new URL(`../src/lib/${file}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 const ALICE = [
@@ -32,12 +33,12 @@ test('REL.8: one open per opening of an artist here, none for the reading key, n
 });
 
 test("REL.8: the artist's page sends its open through the one rule, the answer's artist counted as opened", () => {
-  const view = source('PlaylistView.svelte');
+  const view = source('playlists/PlaylistView.svelte');
   assert.match(view, /if \(!openDue\(openedArtist, id, artistEntity\.shown\?\.entity\?\.actions \?\? null\)\) return;/);
   assert.match(view, /void openArtistHere\(id, \(to\) => \(openedArtist = to\)\);/);
 });
 
 test('REL.9: the Discogs facts are asked by the artist\'s id', () => {
-  assert.match(source('api.ts'), /export const getArtistDiscogs = \(name: string, mbid\?: string \| null, id\?: string \| null\) =>\s*quietly<ArtistDiscogs>\(`\/api\/artists\/discogs\?\$\{new URLSearchParams\(\{ name, \.\.\.\(id \? \{ id \} : \{\}\), \.\.\.\(mbid \? \{ mbid \} : \{\}\) \}\)\}`\);/);
-  assert.match(source('ArtistBody.svelte'), /getArtistDiscogs\(n, m, i\)/);
+  assert.match(apiSource(), /export const getArtistDiscogs = \(name: string, mbid\?: string \| null, id\?: string \| null\) =>\s*quietly<ArtistDiscogs>\(withQuery\(route\('\/api\/artists\/discogs'\), `\?\$\{new URLSearchParams\(\{ name, \.\.\.\(id \? \{ id \} : \{\}\), \.\.\.\(mbid \? \{ mbid \} : \{\}\) \}\)\}`\)\);/);
+  assert.match(source('records/ArtistBody.svelte'), /getArtistDiscogs\(n, m, i\)/);
 });

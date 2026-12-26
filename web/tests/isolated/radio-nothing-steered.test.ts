@@ -6,8 +6,8 @@ import { fromRest, player, settle, track } from '../harness/fakeStream.ts';
 // as `notice: {what, why, track}`; the page says it once, in the same words as its own (RD1.2), from the report: no log line
 // (the player that asked logged it, RD1.3) and no ask of its own. Red first: the field is dropped.
 const { local } = player;
-const { toast } = await import('../../src/lib/toast.svelte.ts');
-const { logLines } = await import('../../src/lib/deviceLog.ts');
+const { toast } = await import('../../src/lib/core/toast.svelte.ts');
+const { logLines } = await import('../../src/lib/core/deviceLog.ts');
 let asks = 0;
 let logPosts = 0;
 const realFetch = globalThis.fetch;

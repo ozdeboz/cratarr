@@ -1,0 +1,403 @@
+{
+  "about": "The privacy checker's vectors over names-replace.txt and names-mailmap.txt beside this file (invented names). The attribution trailers' words are written with one letter as a \\u escape: the name list flags them in every file.",
+  "names": [
+    { "what": "a line with no name", "text": "nothing private here", "hits": [] },
+    { "what": "a literal on the second line", "text": "first line\nsigned Quillon Marsh", "hits": [[2, "name:2"]] },
+    { "what": "a plain pattern is the text exactly, case and all", "text": "quillon marsh", "hits": [] },
+    { "what": "an explicit literal", "text": "built on ZEPHYRBOOK", "hits": [[1, "name:3"]] },
+    { "what": "a regex with its own case rule", "text": "Kestrel-12 built it", "hits": [[1, "name:4"]] },
+    { "what": "a regex's word boundary holds", "text": "kestrel-12x", "hits": [] },
+    { "what": "an address", "text": "served at 10.77.3.4:8080", "hits": [[1, "name:5"]] },
+    { "what": "a pattern with no replacement", "text": "near Vermilion Tower", "hits": [[1, "name:7"]] },
+    { "what": "two patterns on one line, in the list's order", "text": "Vermilion Tower and ZEPHYRBOOK", "hits": [[1, "name:3"], [1, "name:7"]] },
+    { "what": "one pattern twice on a line is one hit", "text": "Quillon Marsh, Quillon Marsh", "hits": [[1, "name:2"]] },
+    { "what": "CRLF lines count as LF lines", "text": "a\r\nQuillon Marsh\r\n", "hits": [[2, "name:2"]] },
+    { "what": "an escaped pattern matches the plain word", "text": "a note on \u0061nthropic", "hits": [[1, "name:8"]] }
+  ],
+  "lists": [
+    { "what": "a regex that does not compile", "text": "# a comment\nregex:(unclosed", "error": "regex", "line": 2 },
+    { "what": "a glob, which the checker does not read", "text": "glob:lane-*", "error": "unsupported", "line": 1 },
+    { "what": "comments and blanks only", "text": "# nothing\n\n", "error": "empty" }
+  ],
+  "identities": [
+    { "what": "a proper identity", "name": "Pat Example", "email": "pat@example.org", "allowed": true },
+    { "what": "the old identity it replaced", "name": "Pat Example", "email": "pat@old.example.org", "allowed": false },
+    { "what": "the proper email under another name", "name": "Pat", "email": "pat@example.org", "allowed": false },
+    { "what": "an email alike but for case", "name": "Builder Bot", "email": "BOT@example.org", "allowed": true },
+    { "what": "a line with an email only allows any name", "name": "Anyone", "email": "ci@example.org", "allowed": true },
+    { "what": "a stranger", "name": "Stranger", "email": "someone@example.net", "allowed": false }
+  ],
+  "messages": [
+    { "what": "a subject alone", "text": "Red: a library is its folder's id", "rules": [] },
+    { "what": "a subject of 72 characters", "text": "Red: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "rules": [] },
+    { "what": "a subject of 73 characters", "text": "Red: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "rules": ["subject-long"] },
+    { "what": "characters counted, not bytes", "text": "Red: ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé", "rules": [] },
+    { "what": "a body straight after the subject", "text": "Red: a thing\nwhy it is", "rules": ["no-blank-line"] },
+    { "what": "a blank line, then the body", "text": "Red: a thing\n\nwhy it is\n", "rules": [] },
+    { "what": "both, CRLF", "text": "Red: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\nwhy", "rules": ["subject-long", "no-blank-line"] }
+  ],
+  "red_subjects": [
+    { "subject": "Red: a Delete tells the library at once", "red": true },
+    { "subject": "Opening, red: whether a data folder may be opened", "red": true },
+    { "subject": "Opening red: the marks read first", "red": true },
+    { "subject": "RED: shouted", "red": true },
+    { "subject": "A Delete tells the library at once", "red": false },
+    { "subject": "Opening, green: the marks read first", "red": false },
+    { "subject": "Fix: the red light's colour", "red": false },
+    { "subject": "Redo: the queue's order kept", "red": false }
+  ],
+  "ranges": [
+    {
+      "what": "a Red, then the commit that names its test",
+      "commits": [
+        {"subject": "Red: a file before 0.18 is refused", "merge": false, "first_parent": null, "paths": ["server/crates/store/src/settings.rs"], "tests": ["a_file_from_before_0_18_is_refused"], "red_tests": [], "no_red": false},
+        {"subject": "Settings before 0.18 go", "merge": false, "first_parent": 0, "paths": ["server/crates/store/src/settings.rs", "server/src/main.rs"], "tests": [], "red_tests": ["store::settings::tests::a_file_from_before_0_18_is_refused"], "no_red": false}
+      ],
+      "findings": []
+    },
+    {
+      "what": "a change to code with no Red-Test",
+      "commits": [
+        {"subject": "A thing changes", "merge": false, "first_parent": null, "paths": ["server/src/main.rs"], "tests": [], "red_tests": [], "no_red": false}
+      ],
+      "findings": [[0, "no-red-test"]]
+    },
+    {
+      "what": "No-Red says why instead",
+      "commits": [
+        {"subject": "A thing deleted", "merge": false, "first_parent": null, "paths": ["server/src/main.rs"], "tests": [], "red_tests": [], "no_red": true}
+      ],
+      "findings": []
+    },
+    {
+      "what": "docs alone, and a merge, need none",
+      "commits": [
+        {"subject": "Plans: the next step", "merge": false, "first_parent": null, "paths": ["docs/plans.md", "README.md"], "tests": [], "red_tests": [], "no_red": false},
+        {"subject": "Merge the side line", "merge": true, "first_parent": 0, "paths": ["server/src/main.rs"], "tests": [], "red_tests": [], "no_red": false}
+      ],
+      "findings": []
+    },
+    {
+      "what": "a Red at the range's tip",
+      "commits": [
+        {"subject": "A thing", "merge": false, "first_parent": null, "paths": ["docs/x.md"], "tests": [], "red_tests": [], "no_red": false},
+        {"subject": "Red: another", "merge": false, "first_parent": 0, "paths": ["web/tests/another.test.ts"], "tests": [], "red_tests": [], "no_red": false}
+      ],
+      "findings": [[1, "red-not-followed"]]
+    },
+    {
+      "what": "followed, but by a commit naming another test",
+      "commits": [
+        {"subject": "Red: one", "merge": false, "first_parent": null, "paths": ["server/crates/a/src/x.rs"], "tests": ["one_holds"], "red_tests": [], "no_red": false},
+        {"subject": "One", "merge": false, "first_parent": 0, "paths": ["server/crates/a/src/x.rs"], "tests": [], "red_tests": ["two_holds"], "no_red": false}
+      ],
+      "findings": [[0, "red-not-followed"]]
+    },
+    {
+      "what": "a test file named by its path",
+      "commits": [
+        {"subject": "Red: the page shows it", "merge": false, "first_parent": null, "paths": ["web/tests/shows.test.ts"], "tests": [], "red_tests": [], "no_red": false},
+        {"subject": "The page shows it", "merge": false, "first_parent": 0, "paths": ["web/src/x.ts"], "tests": [], "red_tests": ["web/tests/shows.test.ts"], "no_red": false}
+      ],
+      "findings": []
+    },
+    {
+      "what": "a filter's prefix names the Red's test",
+      "commits": [
+        {"subject": "Red: two rules", "merge": false, "first_parent": null, "paths": ["server/crates/privacy/tests/rules.rs"], "tests": ["a_list_read_wrong_stops_the_check"], "red_tests": [], "no_red": false},
+        {"subject": "Two rules", "merge": false, "first_parent": 0, "paths": ["server/crates/privacy/src/list.rs"], "tests": [], "red_tests": ["a_list_read_wrong"], "no_red": false}
+      ],
+      "findings": []
+    },
+    {
+      "what": "a Red on a side line, its test named only on the other line",
+      "commits": [
+        {"subject": "A base", "merge": false, "first_parent": null, "paths": ["docs/x.md"], "tests": [], "red_tests": [], "no_red": false},
+        {"subject": "Red: on the side", "merge": false, "first_parent": 0, "paths": ["server/x.rs"], "tests": ["side_holds"], "red_tests": [], "no_red": false},
+        {"subject": "Something else", "merge": false, "first_parent": 0, "paths": ["server/y.rs"], "tests": [], "red_tests": ["side_holds"], "no_red": false}
+      ],
+      "findings": [[1, "red-not-followed"]]
+    },
+    {
+      "what": "two Reds, one commit naming both",
+      "commits": [
+        {"subject": "Red: one", "merge": false, "first_parent": null, "paths": ["a.rs"], "tests": ["one_holds"], "red_tests": [], "no_red": false},
+        {"subject": "Red: two", "merge": false, "first_parent": 0, "paths": ["b.rs"], "tests": ["two_holds"], "red_tests": [], "no_red": false},
+        {"subject": "One and two", "merge": false, "first_parent": 1, "paths": ["c.rs"], "tests": [], "red_tests": ["one_holds", "two_holds"], "no_red": false}
+      ],
+      "findings": []
+    },
+    {
+      "what": "a red on another line (a merged branch), named by its commit with one of its tests: followed",
+      "commits": [
+        {"subject": "Red: a stop lets its music go", "id": "559ec86986d7207a0937807f623cd2784d79cd45", "merge": false, "first_parent": null, "paths": ["web/tests/stop-lets-go.test.ts"], "tests": ["a stop takes the stopped track off the system's media controls"], "red_tests": [], "no_red": false},
+        {"subject": "A stop's red named by its commit", "id": "8e2b1c0d4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c", "merge": false, "first_parent": null, "paths": ["web/src/lib/playing/stop.ts"], "tests": [], "red_tests": ["web/tests/stop-lets-go.test.ts"], "reds": ["559ec86986d7 (\"Red: a stop lets its music go\")"], "no_red": false}
+      ],
+      "findings": []
+    },
+    {
+      "what": "a red named by its commit, its full id, a test by its title: followed",
+      "commits": [
+        {"subject": "Red: a stop lets its music go", "id": "559ec86986d7207a0937807f623cd2784d79cd45", "merge": false, "first_parent": null, "paths": ["web/tests/stop-lets-go.test.ts"], "tests": ["a stop takes the stopped track off the system's media controls"], "red_tests": [], "no_red": false},
+        {"subject": "A stop's red named by its commit", "id": "8e2b1c0d4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c", "merge": false, "first_parent": null, "paths": ["web/src/lib/playing/stop.ts"], "tests": [], "red_tests": ["a stop takes the stopped track off the system's media controls"], "reds": ["559ec86986d7207a0937807f623cd2784d79cd45"], "no_red": false}
+      ],
+      "findings": []
+    },
+    {
+      "what": "a red named by its commit with no test of it: not followed",
+      "commits": [
+        {"subject": "Red: a stop lets its music go", "id": "559ec86986d7207a0937807f623cd2784d79cd45", "merge": false, "first_parent": null, "paths": ["web/tests/stop-lets-go.test.ts"], "tests": ["a stop takes the stopped track off the system's media controls"], "red_tests": [], "no_red": false},
+        {"subject": "A stop's red named by its commit", "id": "8e2b1c0d4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c", "merge": false, "first_parent": null, "paths": ["web/src/lib/playing/stop.ts"], "tests": [], "red_tests": ["web/tests/other.test.ts"], "reds": ["559ec86986d7 (\"Red: a stop lets its music go\")"], "no_red": false}
+      ],
+      "findings": [[0, "red-not-followed"]]
+    },
+    {
+      "what": "fewer than 12 characters of its id do not name a red",
+      "commits": [
+        {"subject": "Red: a stop lets its music go", "id": "559ec86986d7207a0937807f623cd2784d79cd45", "merge": false, "first_parent": null, "paths": ["web/tests/stop-lets-go.test.ts"], "tests": ["a stop takes the stopped track off the system's media controls"], "red_tests": [], "no_red": false},
+        {"subject": "A stop's red named by its commit", "id": "8e2b1c0d4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c", "merge": false, "first_parent": null, "paths": ["web/src/lib/playing/stop.ts"], "tests": [], "red_tests": ["web/tests/stop-lets-go.test.ts"], "reds": ["559ec8698 (\"Red: a stop lets its music go\")"], "no_red": false}
+      ],
+      "findings": [[0, "red-not-followed"]]
+    },
+    {
+      "what": "another commit's id does not name it",
+      "commits": [
+        {"subject": "Red: a stop lets its music go", "id": "559ec86986d7207a0937807f623cd2784d79cd45", "merge": false, "first_parent": null, "paths": ["web/tests/stop-lets-go.test.ts"], "tests": ["a stop takes the stopped track off the system's media controls"], "red_tests": [], "no_red": false},
+        {"subject": "A stop's red named by its commit", "id": "8e2b1c0d4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c", "merge": false, "first_parent": null, "paths": ["web/src/lib/playing/stop.ts"], "tests": [], "red_tests": ["web/tests/stop-lets-go.test.ts"], "reds": ["559ec86986d8 (\"Red: a stop lets its music go\")"], "no_red": false}
+      ],
+      "findings": [[0, "red-not-followed"]]
+    }
+  ],
+  "no_change": [
+    {
+      "what": "a commit that changes no file names no test",
+      "commits": [
+        {"subject": "Names the test its change forgot", "merge": false, "first_parent": null, "paths": [], "tests": [], "red_tests": ["playing::stop::tests::a_stop_lets_its_music_go"], "no_red": false}
+      ],
+      "findings": [[0, "red-test-no-change"]]
+    },
+    {
+      "what": "a Red, its green naming no test, then a commit naming it: the test goes back into the green",
+      "commits": [
+        {"subject": "Red: a stop lets its music go", "merge": false, "first_parent": null, "paths": ["server/crates/playing/src/stop.rs"], "tests": ["a_stop_lets_its_music_go"], "red_tests": [], "no_red": false},
+        {"subject": "A stop lets its music go", "merge": false, "first_parent": 0, "paths": ["server/crates/playing/src/stop.rs"], "tests": [], "red_tests": [], "no_red": false},
+        {"subject": "Names the test its change forgot", "merge": false, "first_parent": 1, "paths": [], "tests": [], "red_tests": ["playing::stop::tests::a_stop_lets_its_music_go"], "no_red": false}
+      ],
+      "findings": [[1, "no-red-test"], [2, "red-test-no-change"]]
+    },
+    {
+      "what": "a commit changing a file names its test as before",
+      "commits": [
+        {"subject": "A stop lets its music go", "merge": false, "first_parent": null, "paths": ["server/crates/playing/src/stop.rs"], "tests": [], "red_tests": ["playing::stop::tests::a_stop_lets_its_music_go"], "no_red": false}
+      ],
+      "findings": []
+    }
+  ],
+  "docs_only": [
+    { "paths": ["docs/plans.md"], "docs": true },
+    { "paths": ["README.md", "docs/decisions/0116.md"], "docs": true },
+    { "paths": [], "docs": true },
+    { "paths": ["docs/plans.md", "scripts/gate.sh"], "docs": false },
+    { "paths": ["server/docs.rs"], "docs": false }
+  ],
+  "attribution": [
+    {
+      "what": "both, last, in their form",
+      "trailers": [["Red-Test", "store::x"], ["Co-\u0041uthored-By", "Cl\u0061ude Opus 5.5 <noreply@\u0061nthropic.com>"], ["Cl\u0061ude-Session", "https://cl\u0061ude.ai/code/session_01ABCdef"]],
+      "by_hand": false, "findings": []
+    },
+    {
+      "what": "neither, not by hand",
+      "trailers": [["Red-Test", "store::x"]], "by_hand": false, "findings": ["missing"]
+    },
+    { "what": "neither, by hand", "trailers": [], "by_hand": true, "findings": [] },
+    {
+      "what": "by hand with one is still counted",
+      "trailers": [["Co-\u0041uthored-By", "Cl\u0061ude Opus 5.5 <noreply@\u0061nthropic.com>"]], "by_hand": true, "findings": ["count"]
+    },
+    {
+      "what": "the session twice",
+      "trailers": [["Co-\u0041uthored-By", "Cl\u0061ude Opus 5.5 <noreply@\u0061nthropic.com>"], ["Cl\u0061ude-Session", "https://cl\u0061ude.ai/code/session_01A"], ["Cl\u0061ude-Session", "https://cl\u0061ude.ai/code/session_01B"]],
+      "by_hand": false, "findings": ["count"]
+    },
+    {
+      "what": "a co-author not the model",
+      "trailers": [["Co-\u0041uthored-By", "Someone <someone@example.org>"], ["Cl\u0061ude-Session", "https://cl\u0061ude.ai/code/session_01A"]],
+      "by_hand": false, "findings": ["form"]
+    },
+    {
+      "what": "a session address of another shape",
+      "trailers": [["Co-\u0041uthored-By", "Cl\u0061ude Opus 5.5 <noreply@\u0061nthropic.com>"], ["Cl\u0061ude-Session", "https://example.org/session_01A"]],
+      "by_hand": false, "findings": ["form"]
+    },
+    {
+      "what": "another trailer after them",
+      "trailers": [["Co-\u0041uthored-By", "Cl\u0061ude Opus 5.5 <noreply@\u0061nthropic.com>"], ["Cl\u0061ude-Session", "https://cl\u0061ude.ai/code/session_01A"], ["Red-Test", "store::x"]],
+      "by_hand": false, "findings": ["not-last"]
+    }
+  ],
+  "message_names": [
+    {
+      "what": "the trailers in their form are let through; the same words in the body are not",
+      "text": "Red: a thing\n\nwritten with Cl\u0061ude\n\nCo-\u0041uthored-By: Cl\u0061ude Opus 5.5 <noreply@\u0061nthropic.com>\nCl\u0061ude-Session: https://cl\u0061ude.ai/code/session_01ABCdef\n",
+      "hits": [[3, "name:9"]]
+    },
+    {
+      "what": "a trailer out of its form goes through the name rules",
+      "text": "Red: a thing\n\nCo-\u0041uthored-By: Cl\u0061ude <bot@example.org>\n",
+      "hits": [[3, "name:9"]]
+    }
+  ],
+  "display": [
+    { "place": { "file": "src/x.rs", "line": 12 }, "rule": "name:2", "shown": "abc1234 src/x.rs:12: name:2" },
+    { "place": { "message": 3 }, "rule": "name:9", "shown": "abc1234 message:3: name:9" },
+    { "place": { "message": 0 }, "rule": "attribution-missing", "shown": "abc1234 message: attribution-missing" },
+    { "place": "author", "rule": "identity", "shown": "abc1234 author: identity" },
+    { "place": "committer", "rule": "identity", "shown": "abc1234 committer: identity" },
+    { "place": { "metadata": "web/static/cover.jpg", "field": "EXIF Artist" }, "rule": "name:2", "shown": "abc1234 web/static/cover.jpg [EXIF Artist]: name:2" },
+    { "place": { "release": "image label org.opencontainers.image.authors" }, "rule": "name:2", "shown": "abc1234 release image label org.opencontainers.image.authors: name:2" }
+  ],
+  "seen": [
+    { "path": "web/src/lib/Player.svelte", "seen": true },
+    { "path": "web/src/lib/player.test.ts", "seen": false },
+    { "path": "web/src/lib/generated/Track.ts", "seen": false },
+    { "path": "web/index.html", "seen": true },
+    { "path": "web/public/icon.svg", "seen": true },
+    { "path": "web/tests/shows.test.ts", "seen": false },
+    { "path": "desktop/main.js", "seen": true },
+    { "path": "desktop/page.test.js", "seen": false },
+    { "path": "desktop/check-deb.js", "seen": false },
+    { "path": "android/app/src/main/java/App.kt", "seen": true },
+    { "path": "android/app/src/test/java/AppTest.kt", "seen": false },
+    { "path": "server/crates/api/src/api/playing.rs", "seen": false },
+    { "path": "docs/plans.md", "seen": false }
+  ],
+  "fragments": [
+    { "path": "docs/changes/player-keeps-its-place.md", "fragment": true },
+    { "path": "docs/changes/sub/x.md", "fragment": false },
+    { "path": "docs/changes/notes.txt", "fragment": false },
+    { "path": "docs/plans.md", "fragment": false }
+  ],
+  "release_notes": [
+    {
+      "what": "a page change with its fragment",
+      "commits": [{"subject": "The player keeps its place", "merge": false, "paths": ["web/src/lib/Player.svelte", "docs/changes/player-keeps-its-place.md"], "notes": [], "no_note": false}],
+      "findings": []
+    },
+    {
+      "what": "a page change with none",
+      "commits": [{"subject": "The player keeps its place", "merge": false, "paths": ["web/src/lib/Player.svelte"], "notes": [], "no_note": false}],
+      "findings": [[0, "no-note"]]
+    },
+    {
+      "what": "a fragment named by its trailer",
+      "commits": [{"subject": "The player, part two", "merge": false, "paths": ["android/app/src/main/java/App.kt"], "notes": ["player-keeps-its-place"], "no_note": false}],
+      "findings": []
+    },
+    {
+      "what": "No-Note says why",
+      "commits": [{"subject": "A spacing fix", "merge": false, "paths": ["desktop/main.js"], "notes": [], "no_note": true}],
+      "findings": []
+    },
+    {
+      "what": "the server alone, a Red, and a merge need none",
+      "commits": [
+        {"subject": "The queue's order", "merge": false, "paths": ["server/crates/api/src/api/playing.rs"], "notes": [], "no_note": false},
+        {"subject": "Red: the player keeps its place", "merge": false, "paths": ["web/src/lib/Player.svelte"], "notes": [], "no_note": false},
+        {"subject": "Merge the side line", "merge": true, "paths": ["web/src/lib/Player.svelte"], "notes": [], "no_note": false}
+      ],
+      "findings": []
+    }
+  ],
+  "bug_register": [
+    {
+      "what": "a fix carrying its Red's issues, with its fragment",
+      "commits": [
+        {"id": "559ec86986d7207a0937807f623cd2784d79cd45", "subject": "Red: a stop lets its music go", "merge": false, "paths": ["web/tests/stop-lets-go.test.ts"], "reds": [], "fixes": ["#7"], "notes": [], "no_note": false},
+        {"id": "8e2b1c0d4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c", "subject": "A stop lets its music go", "merge": false, "paths": ["web/src/lib/Player.svelte", "docs/changes/stop-lets-go.md"], "reds": ["559ec86986d7 (\"Red: a stop lets its music go\")"], "fixes": ["#7"], "notes": [], "no_note": false}
+      ],
+      "findings": []
+    },
+    {
+      "what": "a fix naming no Red",
+      "commits": [
+        {"id": "8e2b1c0d4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c", "subject": "A stop lets its music go", "merge": false, "paths": ["web/src/lib/Player.svelte", "docs/changes/stop-lets-go.md"], "reds": [], "fixes": ["#7"], "notes": [], "no_note": false}
+      ],
+      "findings": [[0, "fixes-unmatched"]]
+    },
+    {
+      "what": "a fix carrying more issues than its Red",
+      "commits": [
+        {"id": "559ec86986d7207a0937807f623cd2784d79cd45", "subject": "Red: a stop lets its music go", "merge": false, "paths": ["web/tests/stop-lets-go.test.ts"], "reds": [], "fixes": ["#7"], "notes": [], "no_note": false},
+        {"id": "8e2b1c0d4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c", "subject": "A stop lets its music go", "merge": false, "paths": ["web/src/lib/Player.svelte", "docs/changes/stop-lets-go.md"], "reds": ["559ec86986d7 (\"Red: a stop lets its music go\")"], "fixes": ["#7", "#8"], "notes": [], "no_note": false}
+      ],
+      "findings": [[1, "fixes-unmatched"]]
+    },
+    {
+      "what": "a Red's issues its fix leaves out",
+      "commits": [
+        {"id": "559ec86986d7207a0937807f623cd2784d79cd45", "subject": "Red: a stop lets its music go", "merge": false, "paths": ["web/tests/stop-lets-go.test.ts"], "reds": [], "fixes": ["#7"], "notes": [], "no_note": false},
+        {"id": "8e2b1c0d4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c", "subject": "A stop lets its music go", "merge": false, "paths": ["web/src/lib/Player.svelte"], "reds": ["559ec86986d7 (\"Red: a stop lets its music go\")"], "fixes": [], "notes": [], "no_note": false}
+      ],
+      "findings": [[1, "fixes-unmatched"]]
+    },
+    {
+      "what": "a Red with issues that no commit names",
+      "commits": [
+        {"id": "559ec86986d7207a0937807f623cd2784d79cd45", "subject": "Red: a stop lets its music go", "merge": false, "paths": ["web/tests/stop-lets-go.test.ts"], "reds": [], "fixes": ["#7"], "notes": [], "no_note": false}
+      ],
+      "findings": [[0, "fixes-unmatched"]]
+    },
+    {
+      "what": "a fix's fragment named by its trailer",
+      "commits": [
+        {"id": "559ec86986d7207a0937807f623cd2784d79cd45", "subject": "Red: a stop lets its music go", "merge": false, "paths": ["web/tests/stop-lets-go.test.ts"], "reds": [], "fixes": ["#7"], "notes": [], "no_note": false},
+        {"id": "8e2b1c0d4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c", "subject": "A stop lets its music go", "merge": false, "paths": ["web/src/lib/Player.svelte"], "reds": ["559ec86986d7 (\"Red: a stop lets its music go\")"], "fixes": ["#7"], "notes": ["stop-lets-go"], "no_note": false}
+      ],
+      "findings": []
+    },
+    {
+      "what": "No-Note excuses no fix",
+      "commits": [
+        {"id": "559ec86986d7207a0937807f623cd2784d79cd45", "subject": "Red: a stop lets its music go", "merge": false, "paths": ["web/tests/stop-lets-go.test.ts"], "reds": [], "fixes": ["#7"], "notes": [], "no_note": false},
+        {"id": "8e2b1c0d4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c", "subject": "A stop lets its music go", "merge": false, "paths": ["web/src/lib/Player.svelte"], "reds": ["559ec86986d7 (\"Red: a stop lets its music go\")"], "fixes": ["#7"], "notes": [], "no_note": true}
+      ],
+      "findings": [[1, "fix-no-fragment"]]
+    },
+    {
+      "what": "an issue in its form only, # and its number",
+      "commits": [
+        {"id": "559ec86986d7207a0937807f623cd2784d79cd45", "subject": "Red: a stop lets its music go", "merge": false, "paths": ["web/tests/stop-lets-go.test.ts"], "reds": [], "fixes": ["7"], "notes": [], "no_note": false},
+        {"id": "8e2b1c0d4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c", "subject": "A stop lets its music go", "merge": false, "paths": ["web/src/lib/Player.svelte", "docs/changes/stop-lets-go.md"], "reds": ["559ec86986d7 (\"Red: a stop lets its music go\")"], "fixes": ["7"], "notes": [], "no_note": false}
+      ],
+      "findings": [[0, "fixes-form"], [1, "fixes-form"]]
+    },
+    {
+      "what": "a Red outside the range is not read",
+      "commits": [
+        {"id": "8e2b1c0d4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c", "subject": "A stop lets its music go", "merge": false, "paths": ["web/src/lib/Player.svelte", "docs/changes/stop-lets-go.md"], "reds": ["559ec86986d7 (\"Red: a stop lets its music go\")"], "fixes": ["#7"], "notes": [], "no_note": false}
+      ],
+      "findings": []
+    },
+    {
+      "what": "a merge carrying issues, and a commit with none, need nothing",
+      "commits": [
+        {"id": "", "subject": "Merge the side line", "merge": true, "paths": ["web/src/lib/Player.svelte"], "reds": [], "fixes": ["#7"], "notes": [], "no_note": false},
+        {"id": "", "subject": "The queue's order", "merge": false, "paths": ["web/src/lib/Queue.svelte"], "reds": [], "fixes": [], "notes": [], "no_note": true}
+      ],
+      "findings": []
+    }
+  ],
+  "staged": [
+    {
+      "what": "a staged change: its added lines through the list, by file and line; a removed line is not checked",
+      "patch": "diff --git a/docs/x.md b/docs/x.md\n--- a/docs/x.md\n+++ b/docs/x.md\n@@ -3,0 +4,2 @@\n+built on ZEPHYRBOOK\n+nothing private here\n@@ -9 +10,0 @@\n-signed Quillon Marsh\n",
+      "shown": ["staged docs/x.md:4: name:3"]
+    },
+    {
+      "what": "a staged change with no name",
+      "patch": "diff --git a/docs/y.md b/docs/y.md\n--- a/docs/y.md\n+++ b/docs/y.md\n@@ -1,0 +2 @@\n+nothing private here\n",
+      "shown": []
+    }
+  ]
+}

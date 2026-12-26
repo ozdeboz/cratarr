@@ -1,52 +1,16 @@
 // F25 with SB15: a panel step's place rides with it in the panel's trail (lib/panel). The real module on tests/harness/pageGlobals,
-// with a history that keeps its entries and the module's popstate and hashchange listeners caught as they register.
+// with tests/harness/pageHistory's history, which keeps its entries and catches the module's listeners.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
+import { history, visit } from '../harness/pageHistory.ts';
 
 const g = globalThis as Record<string, unknown>;
-type Entry = { state: unknown; url: string };
-const entries: Entry[] = [{ state: null, url: 'http://cratarr.test/#/home' }];
-let at = 0;
-const heard: Record<string, (() => void)[]> = {};
-const fire = (type: string) => (heard[type] ?? []).forEach((f) => f());
-const go = (url?: string) => {
-  const href = url ? new URL(url, entries[at].url).href : entries[at].url;
-  g.location = new URL(href);
-  return href;
-};
-go();
-g.history = {
-  get state() {
-    return entries[at].state;
-  },
-  replaceState(state: unknown, _title: string, url?: string) {
-    entries[at] = { state: structuredClone(state), url: go(url) };
-  },
-  pushState(state: unknown, _title: string, url?: string) {
-    entries.splice(at + 1);
-    entries.push({ state: structuredClone(state), url: go(url) });
-    at += 1;
-  },
-  back() {
-    at -= 1;
-    go();
-    fire('popstate');
-  },
-};
-g.addEventListener = (type: string, f: () => void) => void (heard[type] ??= []).push(f);
 
-const { backOne, closePlaylist, keepPlace, placeHere, placeOf, reachedBy, setBeside, viewOver, viewPlaylist, viewSibling } = await import('../../src/lib/panel.svelte.ts');
-const history = g.history as { back(): void };
+const { backOne, closePlaylist, keepPlace, placeHere, placeOf, reachedBy, setBeside, viewOver, viewPlaylist, viewSibling } = await import('../../src/lib/core/panel.svelte.ts');
 
 /** The browser taken to another page over the panel (its Home): a new step of the page's history, no state of the panel's. */
-function home() {
-  entries.splice(at + 1);
-  entries.push({ state: null, url: new URL('#/home', entries[at].url).href });
-  at += 1;
-  go();
-  fire('hashchange');
-}
+const home = () => visit('#/home');
 
 test('F25.1: back to a panel step brings its place back; a new step starts at the top', () => {
   setBeside(true);

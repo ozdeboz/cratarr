@@ -3,6 +3,7 @@
 - Status: accepted (the owner, 2026-12-04, by question, after a talk on why proof feels apart from the code)
 - Date: 2026-12-04
 - Builds on: 0112 (how the runway is planned), 0113 (code, then data, then identity)
+- Amended by: 0117 (complexity by the tools' own rules, in place of 0.19's one list for all three codebases)
 
 ## Context
 
@@ -20,6 +21,8 @@ trusting it without a check that it can fail are.
 2. **One gate, in the repository, hermetic** (0.19): the release check, the tests, the end-to-end and browser suites, and red
    runs, as one command the repository holds, giving the same result on any machine; the scripts beside it retire.
 3. **Smaller landings** (0.19): a landing is a scenario set or a slice, proven alone, not a batch of hundreds of commits.
+   A generated change (one script run from one base, with a check that it only moves) is one landing whatever its size (the
+   owner, 2026-12-07): it is proven alone, and fixed by running it again, never by hand.
 4. **Mutation testing on the pure core** (0.20): a test that never fails when the code is broken is found by machine, not by
    someone noticing; red-first stays for new rules.
 5. **A deterministic clock and scheduler** (0.20, where the runner and the stores are rebuilt): jobs, builds and the engine

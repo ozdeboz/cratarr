@@ -25,7 +25,8 @@ pub const MOST_BYTES: usize = 5 * 1024 * 1024;
 /// A look's covers fetched ahead: one job at a time (its kind and key on the runner).
 pub const AHEAD: &str = "covers:ahead";
 
-use cratarr_store::catalogue::records::Of;
+use cratarr_discography::discography_catalogue::records::Of;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
 
 /// One of a record's pictures (F16.2), as its cover tries them in turn.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,7 +43,7 @@ pub enum Picture {
 
 /// A record's cover address (F16: every list and page names a record's cover so): `/api/albums/cratarr/al-<n>/cover`.
 pub fn record_address(record: i64) -> String {
-    format!("/api/albums/{}/{}/cover", cratarr_base::source::cratarr::KIND.id, cratarr_library::ids::record(record))
+    format!("/api/albums/{}/{}/cover", cratarr_core::source::cratarr::KIND.id, cratarr_domain::ids::served::record(record))
 }
 
 /// A record not had's pictures in the order its cover tries them (F16.2), each once: its own (Cratarr's own address as its group's
@@ -85,21 +86,20 @@ pub fn pictures_of(own: Option<&str>, refs: &[(String, String, String)]) -> Vec<
 /// else each of its pictures tried in turn (`pictures_of`) until one gives one, kept a month by the record. None: no such record, one
 /// had (its files hold its cover: the album route), or none of its pictures gives one; an error where the record could not be read
 /// now (M4: the route asks again, never "no cover").
-/// `data_dir`: Cratarr's data folder, as the start was given it (none: nothing kept). `served`: the server the caller holds, whose
-/// release groups' and Bandcamp's covers are fetched there.
+/// `data_dir`: Cratarr's data folder, as the start was given it (none: nothing kept). `userdata`: as `fetch_picture`'s.
 pub async fn of_record(
     cat: std::sync::Arc<cratarr_store::catalogue::Catalogue>,
     album: &str,
     data_dir: Option<&std::path::Path>,
-    served: Option<std::sync::Arc<cratarr_served::serve::Serve>>,
+    userdata: Option<std::sync::Arc<cratarr_store::userdata::UserData>>,
     by: cratarr_outside::app::outside::By,
 ) -> Result<Option<(Vec<u8>, &'static str)>> {
     let keep = data_dir.map(|d| d.join(FOLDER));
-    of_record_tried(cat, album, keep, move |p| fetch_picture(served.clone(), p, by.clone())).await
+    of_record_tried(cat, album, keep, move |p| fetch_picture(userdata.clone(), p, by.clone())).await
 }
 
 /// Tests: `of_record`, its pictures kept in `keep` (none: not kept) and fetched through `fetch`, a failure to read the record as none.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-utils"))]
 pub async fn of_record_with<F, Fut>(cat: std::sync::Arc<cratarr_store::catalogue::Catalogue>, album: &str, keep: Option<PathBuf>, fetch: F) -> Option<(Vec<u8>, &'static str)>
 where
     F: Fn(Picture) -> Fut,
@@ -121,10 +121,10 @@ where
     F: Fn(Picture) -> Fut,
     Fut: std::future::Future<Output = Result<Option<Vec<u8>>>>,
 {
-    let Some(record) = cratarr_library::ids::record_number(album) else { return Ok(None) };
+    let Some(record) = cratarr_domain::ids::served::record_number(album) else { return Ok(None) };
     let read = cratarr_core::run::spawn_blocking(move || -> Result<Option<(i64, Vec<Picture>)>> {
         let Some(row) = cat.record(record)?.filter(|r| !r.had) else { return Ok(None) };
-        let refs: Vec<(String, String, String)> = cat.references_of(&cratarr_library::ids::record(row.id))?.into_iter().map(|(r, _)| (r.source, r.kind, r.value)).collect();
+        let refs: Vec<(String, String, String)> = cat.references_of(&cratarr_domain::ids::served::record(row.id))?.into_iter().map(|(r, _)| (r.source, r.kind, r.value)).collect();
         Ok(Some((row.id, pictures_of(row.cover.as_deref(), &refs))))
     });
     let Some((id, pictures)) = read.await?? else { return Ok(None) };
@@ -198,8 +198,8 @@ where
 /// any pick), so OpenSubsonic, the device and every list show the one picture, and it stays with the service switched off. None: no
 /// such record, one not had (the cover cache's), one with a picture kept already, or none answers now. Cover bytes are the one
 /// outside read a GET may make (the owner, 2026-11-21 04:43).
-pub async fn first_answer(cat: std::sync::Arc<cratarr_store::catalogue::Catalogue>, album: &str, served: Option<std::sync::Arc<cratarr_served::serve::Serve>>, by: cratarr_outside::app::outside::By) -> Result<Option<(Vec<u8>, &'static str)>> {
-    first_answer_with(cat, album, move |p| fetch_picture(served.clone(), p, by.clone())).await
+pub async fn first_answer(cat: std::sync::Arc<cratarr_store::catalogue::Catalogue>, album: &str, userdata: Option<std::sync::Arc<cratarr_store::userdata::UserData>>, by: cratarr_outside::app::outside::By) -> Result<Option<(Vec<u8>, &'static str)>> {
+    first_answer_with(cat, album, move |p| fetch_picture(userdata.clone(), p, by.clone())).await
 }
 
 /// `first_answer` through `fetch`.
@@ -209,14 +209,14 @@ where
     F: Fn(Picture) -> Fut,
     Fut: std::future::Future<Output = Result<Option<Vec<u8>>>>,
 {
-    let Some(record) = cratarr_library::ids::record_number(album) else { return Ok(None) };
+    let Some(record) = cratarr_domain::ids::served::record_number(album) else { return Ok(None) };
     let c = cat.clone();
     let read = cratarr_core::run::spawn_blocking(move || -> Result<Option<(i64, Vec<Picture>)>> {
         let Some(row) = c.record(record)?.filter(|r| r.had) else { return Ok(None) };
         if c.kept_cover(row.id)?.is_some() {
             return Ok(None);
         }
-        let refs: Vec<(String, String, String)> = c.references_of(&cratarr_library::ids::record(row.id))?.into_iter().map(|(r, _)| (r.source, r.kind, r.value)).collect();
+        let refs: Vec<(String, String, String)> = c.references_of(&cratarr_domain::ids::served::record(row.id))?.into_iter().map(|(r, _)| (r.source, r.kind, r.value)).collect();
         Ok(Some((row.id, pictures_of(None, &refs))))
     });
     let Some((id, pictures)) = read.await?? else { return Ok(None) };
@@ -233,18 +233,18 @@ where
         if let Ok(Some(bytes)) = fetch(p).await
             && !bytes.is_empty()
         {
-            let cover = cratarr_store::catalogue::covers::Cover {
+            let cover = cratarr_discography::discography_catalogue::covers::Cover {
                 mime: cratarr_media::serve::art::sniff(&bytes).to_string(),
                 bytes: bytes.clone(),
                 source: source.to_string(),
                 who: None,
-                at: cratarr_store::app::moment::now_secs(),
-                how: cratarr_store::catalogue::covers::FIRST.to_string(),
+                at: cratarr_core::app::moment::now_secs(),
+                how: cratarr_discography::discography_catalogue::covers::FIRST.to_string(),
                 run: None,
                 change: None,
             };
             let c = cat.clone();
-            cratarr_core::run::spawn_blocking(move || c.keep_cover(id, &cover)).await??;
+            cratarr_core::run::spawn_blocking(move || c.file().write_blocking(|tx| c.keep_cover(tx, id, &cover))).await??;
             return Ok(Some(sniffed(bytes)));
         }
     }
@@ -267,18 +267,18 @@ fn record_turn(record: i64) -> std::sync::Arc<tokio::sync::Mutex<()>> {
 }
 
 /// A picture fetched for a record's cover (`of_record`): through the covers' hosts only (O1), Bandcamp's from its image servers.
-/// `served`: the server the caller holds (none, a test's bare catalogue: no cover kept by the cover cache is fetched).
-async fn fetch_picture(served: Option<std::sync::Arc<cratarr_served::serve::Serve>>, p: Picture, by: cratarr_outside::app::outside::By) -> Result<Option<Vec<u8>>> {
-    // Discogs as the caller's server asks it (none: a test's bare catalogue, Discogs then asked with no key).
-    let dc = served.as_deref().map(super::discogs::Discogs::of).unwrap_or_else(super::discogs::Discogs::anonymous);
+/// `userdata`: whose key asks Discogs; none (a test's bare catalogue): Discogs asked with no key, no release group's or Bandcamp
+/// page's cover fetched.
+async fn fetch_picture(userdata: Option<std::sync::Arc<cratarr_store::userdata::UserData>>, p: Picture, by: cratarr_outside::app::outside::By) -> Result<Option<Vec<u8>>> {
+    let dc = userdata.as_ref().map(|userdata| super::discogs::Discogs::with(userdata.clone())).unwrap_or_else(super::discogs::Discogs::anonymous);
     match p {
         Picture::Outside(url) => image(&url, MOST_BYTES, by).await,
-        Picture::Group(rg) => match &served {
-            Some(s) => fetch(s, &Of::ReleaseGroup(rg), by).await,
+        Picture::Group(rg) => match &userdata {
+            Some(userdata) => fetch(userdata, &Of::ReleaseGroup(rg), by).await,
             None => Ok(None),
         },
-        Picture::Bandcamp(page) => match &served {
-            Some(s) => fetch(s, &Of::Bandcamp(page), by).await,
+        Picture::Bandcamp(page) => match &userdata {
+            Some(userdata) => fetch(userdata, &Of::Bandcamp(page), by).await,
             None => Ok(None),
         },
         Picture::Discogs(kind, id) => {
@@ -292,13 +292,13 @@ async fn fetch_picture(served: Option<std::sync::Arc<cratarr_served::serve::Serv
 }
 
 /// A kept cover's file name in the cover cache, by its key.
-fn named(key: &str) -> String {
+pub fn named(key: &str) -> String {
     use sha2::Digest as _;
     sha2::Sha256::digest(key.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect()
 }
 
-fn file_of(served: &cratarr_served::serve::Serve, of: &Of) -> Option<PathBuf> {
-    let data = served.data_dir.clone()?;
+fn file_of(data_dir: &Option<std::path::PathBuf>, of: &Of) -> Option<PathBuf> {
+    let data = data_dir.clone()?;
     Some(data.join(FOLDER).join(named(&of.key())))
 }
 
@@ -308,15 +308,14 @@ fn kept(file: &std::path::Path) -> Option<Vec<u8>> {
     (age < KEEP).then(|| std::fs::read(file).ok()).flatten().filter(|b| !b.is_empty())
 }
 
-/// An album's cover and its type, as a page asks for it: the kept one, else fetched and kept, in `served`'s data folder. `None`: it
-/// has none.
-pub async fn cover(served: &cratarr_served::serve::Serve, of: &Of, by: cratarr_outside::app::outside::By) -> Result<Option<(Vec<u8>, &'static str)>> {
-    cover_as(served, of, cratarr_runner::Priority::Asked, by).await
+/// An album's cover and its type, as a page asks for it: the kept one, else fetched and kept, in `data_dir`. `None`: it has none.
+pub async fn cover(userdata: &std::sync::Arc<cratarr_store::userdata::UserData>, data_dir: &Option<std::path::PathBuf>, of: &Of, by: cratarr_outside::app::outside::By) -> Result<Option<(Vec<u8>, &'static str)>> {
+    cover_as(userdata, data_dir, of, cratarr_runner::Priority::Asked, by).await
 }
 
 /// `cover`, its fetch taking its turn as `prio`: a page's before a look's next.
-async fn cover_as(served: &cratarr_served::serve::Serve, of: &Of, prio: cratarr_runner::Priority, by: cratarr_outside::app::outside::By) -> Result<Option<(Vec<u8>, &'static str)>> {
-    let file = file_of(served, of).context("Cratarr's data folder is needed")?;
+async fn cover_as(userdata: &std::sync::Arc<cratarr_store::userdata::UserData>, data_dir: &Option<std::path::PathBuf>, of: &Of, prio: cratarr_runner::Priority, by: cratarr_outside::app::outside::By) -> Result<Option<(Vec<u8>, &'static str)>> {
+    let file = file_of(data_dir, of).context("Cratarr's data folder is needed")?;
     let f = file.clone();
     if let Some(b) = cratarr_core::run::spawn_blocking(move || kept(&f)).await? {
         return Ok(Some(sniffed(b)));
@@ -327,7 +326,7 @@ async fn cover_as(served: &cratarr_served::serve::Serve, of: &Of, prio: cratarr_
     if let Some(b) = cratarr_core::run::spawn_blocking(move || kept(&f)).await? {
         return Ok(Some(sniffed(b)));
     }
-    let bytes = match fetch(served, of, by).await {
+    let bytes = match fetch(userdata, of, by).await {
         Ok(Some(b)) => b,
         Ok(None) => return Ok(None),
         // Not reachable now: the one kept before, however old.
@@ -355,19 +354,19 @@ fn sniffed(b: Vec<u8>) -> (Vec<u8>, &'static str) {
 
 /// The cover's bytes from where it is: a release group's from the Cover Art Archive (else as
 /// `discogs::release_group_cover` finds it, which remembers none for a while), a Bandcamp album's from its page's.
-async fn fetch(served: &cratarr_served::serve::Serve, of: &Of, by: cratarr_outside::app::outside::By) -> Result<Option<Vec<u8>>> {
+async fn fetch(userdata: &std::sync::Arc<cratarr_store::userdata::UserData>, of: &Of, by: cratarr_outside::app::outside::By) -> Result<Option<Vec<u8>>> {
     // The covers' hosts only, a redirect followed while it stays on them (O1).
     match of {
         Of::ReleaseGroup(rg) => {
             // Kept as having none anywhere (O6): the Cover Art Archive is not asked again on every view.
-            if super::discogs::kept_without_cover(served, rg).await {
+            if super::discogs::kept_without_cover(userdata, rg).await {
                 return Ok(None);
             }
             let caa = format!("https://coverartarchive.org/release-group/{rg}/front-250");
             if let Some(b) = image(&caa, MOST_BYTES, by.clone()).await? {
                 return Ok(Some(b));
             }
-            match super::discogs::release_group_cover(&super::discogs::Discogs::of(served), served, rg, by.clone()).await? {
+            match super::discogs::release_group_cover(&super::discogs::Discogs::with(userdata.clone()), userdata, rg, by.clone()).await? {
                 Some(url) if url != caa => image(&url, MOST_BYTES, by).await,
                 _ => Ok(None),
             }
@@ -381,13 +380,13 @@ async fn fetch(served: &cratarr_served::serve::Serve, of: &Of, by: cratarr_outsi
 
 /// Whether `url` is one of Bandcamp's own pictures: on its image servers, as reach names them (`Purpose::BandcampMedia`), over https.
 fn bandcamp_picture(url: &str) -> bool {
-    reqwest::Url::parse(url).is_ok_and(|u| cratarr_store::app::reach::Purpose::BandcampMedia.allows(&u))
+    reqwest::Url::parse(url).is_ok_and(|u| cratarr_core::app::reach::Purpose::BandcampMedia.allows(&u))
 }
 
 /// An image's bytes, `most` of them at most (`MOST_BYTES` for the covers kept; Soulseek's placed cover reads larger ones, Y3);
 /// `None` where there is none (404), or where the address is none of the covers' hosts (O1: Discogs names it).
 pub async fn image(url: &str, most: usize, by: cratarr_outside::app::outside::By) -> Result<Option<Vec<u8>>> {
-    if !reqwest::Url::parse(url).is_ok_and(|u| cratarr_store::app::reach::Purpose::Covers.allows(&u)) {
+    if !reqwest::Url::parse(url).is_ok_and(|u| cratarr_core::app::reach::Purpose::Covers.allows(&u)) {
         return Ok(None);
     }
     // A picture through the outside sources' gate (OS1), as a person's: what reads it was never held by the pause.
@@ -400,7 +399,7 @@ pub async fn image(url: &str, most: usize, by: cratarr_outside::app::outside::By
         bail!("{url} is not an image");
     }
     // Read in pieces, cut at its cap (O1).
-    let b = cratarr_store::app::reach::read_capped(r, most).await?;
+    let b = cratarr_core::app::reach::read_capped(r, most).await?;
     if b.is_empty() {
         bail!("{url} could not be read");
     }
@@ -409,7 +408,7 @@ pub async fn image(url: &str, most: usize, by: cratarr_outside::app::outside::By
 
 /// A look's covers fetched ahead, one at a time, in the background: one job of Cratarr's own (`AHEAD`; asked again while it runs,
 /// the one running goes on, the next look's does the rest); the covers not asked for in a long while taken away first.
-pub fn warm(served: std::sync::Arc<cratarr_served::serve::Serve>, covers: Vec<String>) {
+pub fn warm(userdata: std::sync::Arc<cratarr_store::userdata::UserData>, data_dir: Option<std::path::PathBuf>, outside: std::sync::Arc<cratarr_outside::app::outside::Outside>, covers: Vec<String>) {
     let wanted: Vec<Of> = covers.iter().filter_map(|c| Of::of_address(c)).collect();
     if wanted.is_empty() {
         return;
@@ -417,14 +416,14 @@ pub fn warm(served: std::sync::Arc<cratarr_served::serve::Serve>, covers: Vec<St
     let Ok(job) = cratarr_runner::runner().begin_keyed(AHEAD, AHEAD, None) else { return };
     cratarr_core::run::job::background(move |own| async move {
         // Its questions are its job's (OS2), asked as they were before the gate: for someone, so the pause never stops one midway.
-        let by = cratarr_outside::app::outside::By::job(&served.outside(), &own);
-        if let Some(dir) = served.data_dir.clone().map(|d| d.join(FOLDER)) {
+        let by = cratarr_outside::app::outside::By::job(&outside, &own);
+        if let Some(dir) = data_dir.clone().map(|d| d.join(FOLDER)) {
             let _ = cratarr_core::run::spawn_blocking(move || forget_old(&dir)).await;
         }
         let mut fetched = 0;
         for (n, of) in wanted.iter().enumerate() {
             job.step("Covers ahead", n as u64, Some(wanted.len() as u64));
-            match cover_as(&served, of, cratarr_runner::Priority::Background, by.clone()).await {
+            match cover_as(&userdata, &data_dir, of, cratarr_runner::Priority::Background, by.clone()).await {
                 Ok(Some(_)) => fetched += 1,
                 Ok(None) => {}
                 Err(e) => tracing::debug!("covers: {of:?} not kept: {e:#}"),
@@ -445,9 +444,57 @@ fn forget_old(dir: &std::path::Path) {
     }
 }
 
+#[cfg(any(test, feature = "test-utils"))]
+pub mod testing {
+    use super::*;
+    use cratarr_domain::ids::served as ids;
+    use cratarr_store::catalogue::Catalogue;
+    use cratarr_catalogue::catalogue::identity::Ref;
+    use std::sync::Arc;
+    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+
+    /// A fetched picture's bytes.
+    pub const PNG: &[u8] = b"\x89PNG\r\n\x1a\nnight walks";
+
+    /// The release group a test record's cover is asked by.
+    pub const GROUP: &str = "00000000-0000-4000-8000-000000000f16";
+
+    /// A record not had: `cover` its row's, holding `refs`.
+    pub fn record_with(cat: &Catalogue, cover: Option<&str>, refs: &[(&str, &str, &str)]) -> i64 {
+        let record = cat.record_for_tests("Night Walks", 0);
+        if let Some(c) = cover {
+            cat.db_for_tests().execute("UPDATE records SET cover = ?2 WHERE id = ?1", rusqlite::params![record, c]).unwrap();
+        }
+        for (s, k, v) in refs {
+            cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &ids::record(record), &Ref::new(s, k, v), "link")).unwrap();
+        }
+        record
+    }
+
+    /// The pictures a fetch was asked for, in order.
+    pub type Asks = Arc<std::sync::Mutex<Vec<Picture>>>;
+
+    /// A fetch answering each picture as `answer` says, its asks kept in order.
+    pub fn answering(asked: &Asks, answer: fn(&Picture) -> Result<Option<Vec<u8>>>) -> impl Fn(Picture) -> std::future::Ready<Result<Option<Vec<u8>>>> {
+        let asked = asked.clone();
+        move |p| {
+            asked.lock().unwrap().push(p.clone());
+            std::future::ready(answer(&p))
+        }
+    }
+
+    /// A covers' folder of its own for `name`, emptied first.
+    pub fn keep_folder(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("cratarr-covers-{name}-{}", std::process::id()));
+        std::fs::remove_dir_all(&d).ok();
+        d
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::testing::{PNG, GROUP, record_with, Asks, answering, keep_folder};
 
     #[test]
     fn a_cover_address_names_its_album() {
@@ -462,43 +509,12 @@ mod tests {
     }
 
     use cratarr_store::catalogue::Catalogue;
-    use cratarr_store::catalogue::records::Ref;
-    use cratarr_library::ids;
+    use cratarr_catalogue::catalogue::identity::Ref;
+    use cratarr_domain::ids::served as ids;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-            use cratarr_store::catalogue::records::Of;
-
-    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nnight walks";
-    const GROUP: &str = "00000000-0000-4000-8000-000000000f16";
-
-    /// A record not had: `cover` its row's, holding `refs`.
-    fn record_with(cat: &Catalogue, cover: Option<&str>, refs: &[(&str, &str, &str)]) -> i64 {
-        let record = cat.record_for_tests("Night Walks", 0);
-        if let Some(c) = cover {
-            cat.db_for_tests().execute("UPDATE records SET cover = ?2 WHERE id = ?1", rusqlite::params![record, c]).unwrap();
-        }
-        for (s, k, v) in refs {
-            cat.set_reference(&ids::record(record), &Ref::new(s, k, v), "link").unwrap();
-        }
-        record
-    }
-
-    type Asks = Arc<std::sync::Mutex<Vec<Picture>>>;
-
-    /// A fetch answering each picture as `answer` says, its asks kept in order.
-    fn answering(asked: &Asks, answer: fn(&Picture) -> Result<Option<Vec<u8>>>) -> impl Fn(Picture) -> std::future::Ready<Result<Option<Vec<u8>>>> {
-        let asked = asked.clone();
-        move |p| {
-            asked.lock().unwrap().push(p.clone());
-            std::future::ready(answer(&p))
-        }
-    }
-
-    fn keep_folder(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("cratarr-covers-{name}-{}", std::process::id()));
-        std::fs::remove_dir_all(&d).ok();
-        d
-    }
+            use cratarr_discography::discography_catalogue::records::Of;
+    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
 
     /// F16.2: a record's cover tries each of its pictures in turn until one gives one: "Break Synonyms", its group answering none,
     /// gives its Bandcamp page's picture, asked after the group and its Discogs master; "Wabi Sabi", an i.discogs.com thumb and a
@@ -507,7 +523,7 @@ mod tests {
     /// later picture gives one.
     #[tokio::test]
     async fn a_records_cover_tries_each_picture_in_turn() {
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
+        let cat = Arc::new(Catalogue::open(None).unwrap());
         let page = "https://kitetheory.bandcamp.com/album/break-synonyms";
         let breaks = record_with(&cat, None, &[("musicbrainz", "release-group", GROUP), ("discogs", "master", "5000030"), ("bandcamp", "album", page)]);
         let asked: Asks = Arc::default();
@@ -532,54 +548,12 @@ mod tests {
         assert_eq!(pictures_of(Some(outside), &refs(&[("bandcamp", "album", page)])), [Picture::Outside(outside.into()), Picture::Bandcamp(page.into())]);
     }
 
-    /// F16.4: a picture answering none, or failing (out of reach), gives way to the next; none kept as "no cover" after a failure (the
-    /// next ask fetches again); a kept picture older than a month fetched again, the old one served while that fails; a record merged
-    /// since gives the record it is now's pictures; a record had since gives none here (its files' cover is the album route's).
-    #[tokio::test]
-    async fn a_cover_that_fails_gives_way_to_the_next() {
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
-        let keep = keep_folder("fails");
-        let page = "https://kitetheory.bandcamp.com/album/answered";
-        let r = record_with(&cat, None, &[("musicbrainz", "release-group", GROUP), ("bandcamp", "album", page)]);
-        let asked: Asks = Arc::default();
-        let failing = |p: &Picture| if matches!(p, Picture::Group(_)) { Err(anyhow::anyhow!("out of reach")) } else { Ok(Some(PNG.to_vec())) };
-        assert!(of_record_with(cat.clone(), &ids::record(r), Some(keep.clone()), answering(&asked, failing)).await.is_some());
-        assert_eq!(*asked.lock().unwrap(), [Picture::Group(GROUP.into()), Picture::Bandcamp(page.into())], "the next tried");
-        // Nothing gives one, a failure among them: nothing kept, and the next ask asks again.
-        let other = record_with(&cat, None, &[("musicbrainz", "release-group", "00000000-0000-4000-8000-000000000f17")]);
-        let asked: Asks = Arc::default();
-        assert!(of_record_with(cat.clone(), &ids::record(other), Some(keep.clone()), answering(&asked, |_| Err(anyhow::anyhow!("timed out")))).await.is_none());
-        assert!(!keep.join(named(&format!("rec:{other}"))).exists(), "no \"no cover\" kept");
-        assert!(of_record_with(cat.clone(), &ids::record(other), Some(keep.clone()), answering(&asked, |_| Ok(Some(PNG.to_vec())))).await.is_some(), "asked again");
-        assert_eq!(asked.lock().unwrap().len(), 2);
-        // Kept over a month: fetched again; failing, the old one served.
-        let file = keep.join(named(&format!("rec:{r}")));
-        std::fs::File::options().write(true).open(&file).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(31 * 86_400)).unwrap();
-        let asked: Asks = Arc::default();
-        let old = of_record_with(cat.clone(), &ids::record(r), Some(keep.clone()), answering(&asked, |_| Err(anyhow::anyhow!("away")))).await;
-        assert_eq!((old.map(|(b, _)| b), asked.lock().unwrap().len()), (Some(PNG.to_vec()), 2), "asked again, the old one served");
-        // Merged since: the record it is now.
-        let gone = record_with(&cat, None, &[("bandcamp", "album", "https://kitetheory.bandcamp.com/album/merged")]);
-        let now = record_with(&cat, None, &[("musicbrainz", "release-group", "00000000-0000-4000-8000-000000000f18")]);
-        cat.merge_records(gone, now).unwrap();
-        let asked: Asks = Arc::default();
-        of_record_with(cat.clone(), &ids::record(gone), None, answering(&asked, |_| Ok(None))).await;
-        assert!(asked.lock().unwrap().contains(&Picture::Group("00000000-0000-4000-8000-000000000f18".into())), "the record it is now: {:?}", asked.lock().unwrap());
-        // Had since: none here, nothing asked.
-        let had = cat.record_for_tests("Had", 2);
-        cat.set_reference(&ids::record(had), &Ref::new("musicbrainz", "release-group", GROUP), "link").unwrap();
-        let asked: Asks = Arc::default();
-        assert!(of_record_with(cat.clone(), &ids::record(had), None, answering(&asked, |_| Ok(Some(PNG.to_vec())))).await.is_none());
-        assert!(asked.lock().unwrap().is_empty());
-        std::fs::remove_dir_all(&keep).ok();
-    }
-
     /// M5 (the review of 1.2): a record not had none of whose pictures gives one (each answers none) is not asked again within the
     /// day: no Discogs question on each view. A day on, asked again; its pictures changed (a reference added), asked again at once. One
     /// picture failing keeps nothing (F16.4's test).
     #[tokio::test]
     async fn a_record_with_no_picture_is_not_asked_again_for_a_day() {
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
+        let cat = Arc::new(Catalogue::open(None).unwrap());
         let keep = keep_folder("none");
         let r = record_with(&cat, None, &[("discogs", "master", "5000040"), ("discogs", "release", "3600040")]);
         let asked: Asks = Arc::default();
@@ -592,7 +566,7 @@ mod tests {
         std::fs::File::options().write(true).open(&mark).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(86_400 + 60)).unwrap();
         assert!(of_record_with(cat.clone(), &album, Some(keep.clone()), answering(&asked, |_| Ok(None))).await.is_none());
         assert_eq!(asked.lock().unwrap().len(), 4, "a day on, asked again");
-        cat.set_reference(&ids::record(r), &Ref::new("bandcamp", "album", "https://kitetheory.bandcamp.com/album/none-yet"), "link").unwrap();
+        cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &ids::record(r), &Ref::new("bandcamp", "album", "https://kitetheory.bandcamp.com/album/none-yet"), "link")).unwrap();
         assert!(of_record_with(cat.clone(), &album, Some(keep.clone()), answering(&asked, |_| Ok(None))).await.is_none());
         assert_eq!(asked.lock().unwrap().len(), 7, "its pictures changed: asked again at once");
         std::fs::remove_dir_all(&keep).ok();
@@ -603,7 +577,7 @@ mod tests {
     /// servers alone; a row carries Cratarr's own address alone.
     #[tokio::test]
     async fn one_cover_fetched_once_through_the_covers_hosts() {
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
+        let cat = Arc::new(Catalogue::open(None).unwrap());
         let keep = keep_folder("once");
         let r = record_with(&cat, None, &[("musicbrainz", "release-group", GROUP)]);
         let count = Arc::new(AtomicUsize::new(0));

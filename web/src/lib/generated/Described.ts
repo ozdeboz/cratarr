@@ -3,15 +3,7 @@
 /**
  * A track as Cratarr describes it.
  */
-export type Described = { source: string, id: string, name: string, artist: string | null, album: string | null, album_id: string | null, 
-/**
- * Its record's type and secondary types as the Library list serves them (GOTO.S1): a track's Go to names it.
- */
-album_type?: string, album_secondary?: Array<string>, duration_secs: number | null, 
-/**
- * Whether it can be added to a playlist: a file Cratarr can see.
- */
-addable: boolean, 
+export type Described = { source: string, 
 /**
  * Whether the account has it as a favourite; `None` where that is not known (another server's, a preview).
  */
@@ -19,4 +11,12 @@ favorite: boolean | null,
 /**
  * Whether Cratarr knows it at all.
  */
-found: boolean, };
+found: boolean, id: string, name: string, artist: string | null, album: string | null, album_id: string | null, 
+/**
+ * Its record's type and secondary types as the Library list serves them (GOTO.S1): a track's Go to names it.
+ */
+album_type?: string, album_secondary?: Array<string>, duration_secs: number | null, 
+/**
+ * Whether it can be added to a playlist: a file Cratarr can see.
+ */
+addable: boolean, };

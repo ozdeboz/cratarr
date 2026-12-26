@@ -10,6 +10,8 @@ android-targetSdk = "36"
 
 # Plugins
 android-plugin = "9.4.1"
+# The coverage map (0.20, plans: "Coverage as a map, not a gate"): Kover, its XML read by scripts/gate/coverage.mjs.
+kover = "0.9.11"
 
 # KotlinX
 coroutines = "1.11.0"
@@ -25,6 +27,7 @@ androidx-work = "2.10.0"
 
 [plugins]
 android-app = { id = "com.android.application", version.ref = "android-plugin" }
+kover = { id = "org.jetbrains.kotlinx.kover", version.ref = "kover" }
 
 [libraries]
 junit = { group = "junit", name = "junit", version.ref = "junit" }

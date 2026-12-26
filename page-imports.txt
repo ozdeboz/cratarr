@@ -1,0 +1,4 @@
+# The page's imports that break APP-5 (docs/reference/spec/apps.md), per kind and owner pair: up or across the tiers, or
+# inside another owner past its index.ts. Written by the check, never by hand: `node scripts/gate/imports.mjs
+# start|shrink`. The list only shrinks: the hub splits and interfaces take each line to nothing.
+# kind from -> to	count

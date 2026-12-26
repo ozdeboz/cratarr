@@ -1317,7 +1317,7 @@ fn the_feed_of_those_files_applied_is_the_index_and_the_sounds_after_it_to_the_b
 }
 
 #[test]
-#[ignore = "writes the vectors: only when a rule changes on purpose"]
+#[ignore = "not a test: writes the vectors: only when a rule changes on purpose"]
 fn write() {
     if std::env::var("CRATARR_RULES_WRITE").as_deref() != Ok("1") {
         return;

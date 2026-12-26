@@ -1,10 +1,10 @@
-// Where lib/Hold's loading sign goes (0.19.1, the owner, 2026-12-08, from 0.19.0's staging): where the next step's content
+// Where lib/ui/Hold's loading sign goes (0.19.1, the owner, 2026-12-08, from 0.19.0's staging): where the next step's content
 // comes, below the backdrop held from the step before, never over it. With nothing held, the middle of what can be seen of
 // the place, as before.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { signBox, SIGN_ROOM } = await import('../src/lib/holdSign.ts');
+const { signBox, SIGN_ROOM } = await import('../src/lib/ui/holdSign.ts');
 
 const frame = { left: 100, right: 500, top: 0, bottom: 800 };
 

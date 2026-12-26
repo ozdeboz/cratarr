@@ -8,18 +8,13 @@ use serde::Serialize;
 
 use cratarr_domain::ids::AlbumKey;
 use cratarr_store::userdata::Request;
+use cratarr_domain::app::requests_base::Mark;
 
-/// An open request's mark on an album not in the library (0.9.5, the owner: a clock while it is wanted, an arrow in
-/// the progress ring while it comes; none once it is in): `wanted`, or `downloading` and how far (0 to 1).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-#[cfg_attr(any(test, feature = "test-utils"), derive(ts_rs::TS))]
-#[cfg_attr(any(test, feature = "test-utils"), ts(rename = "RequestMark"))]
-pub struct Mark {
-    #[cfg_attr(any(test, feature = "test-utils"), ts(type = "\"wanted\" | \"downloading\""))]
-    pub state: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(any(test, feature = "test-utils"), ts(optional))]
-    pub done: Option<f32>,
+/// Who asked for each approved request's record, as Requests keeps them (R32, X5): Incoming's albums and its Keep's default
+/// target ask through this port (OWN-1 base tier, a port); Requests implements it, the top hands it to Incoming once.
+pub trait Requesters: Send + Sync {
+    /// By record id. Blocking: a catalogue read where the kept answer is stale.
+    fn requesters(&self) -> std::sync::Arc<HashMap<i64, cratarr_domain::request::Requester>>;
 }
 
 /// The open requests' marks (C49b): by the record each asks for (merges followed), and by what names that record for lists
@@ -137,29 +132,29 @@ pub enum Fetching {
 
 /// What the signed-in account may do: its permissions, an administrator's all (signed in as one, not through one of their keys:
 /// access.rs `administering`).
-pub fn rights(serve: &cratarr_served::serve::Serve, acting: &cratarr_core::serve::who::Acting) -> cratarr_served::serve::users::Permissions {
+pub fn rights(accounts: &std::sync::Arc<cratarr_accounts::serve::accounts::Accounts>, acting: &cratarr_domain::serve::who::Acting) -> cratarr_domain::serve::users::Permissions {
     // Cratarr's own work: an administrator's, whether signing in is on or off (A4.4).
-    if matches!(acting, cratarr_core::serve::who::Acting::Cratarr) || cratarr_served::serve::access::administering(Some(serve), acting) {
-        return cratarr_served::serve::users::Permissions::all();
+    if matches!(acting, cratarr_domain::serve::who::Acting::Cratarr) || cratarr_accounts::serve::access::administering(Some(&**accounts), acting) {
+        return cratarr_domain::serve::users::Permissions::all();
     }
-    serve.account_for(acting).and_then(|n| serve.users.get(n.as_str())).map(|u| u.permissions).unwrap_or_default()
+    acting.account().and_then(|n| accounts.users.get(n.as_str())).map(|u| u.permissions).unwrap_or_default()
 }
 
 /// Who asks, once per request (CN8): the domain's viewer, its role decided in one place (`Role::of`) from the account's flag and
 /// whether a key brought it (a key that reads or controls: a full key acts as its account signed in, as `access::signed_in` has
 /// it), its permissions read once (`rights`). Cratarr's own work: a viewer of its own (A4.4: an administrator's rights, owning
 /// nothing), whether signing in is on or off.
-pub fn viewer(serve: &cratarr_served::serve::Serve, acting: &cratarr_core::serve::who::Acting) -> cratarr_domain::can::Viewer {
+pub fn viewer(accounts: &std::sync::Arc<cratarr_accounts::serve::accounts::Accounts>, acting: &cratarr_domain::serve::who::Acting) -> cratarr_domain::can::Viewer {
     use cratarr_domain::can::{May, Scope, Viewer};
-    let cratarr_core::serve::who::Acting::Account { account, admin, scope, .. } = acting else {
+    let cratarr_domain::serve::who::Acting::Account { account, admin, scope, .. } = acting else {
         return Viewer::cratarr();
     };
     let key = match scope {
-        cratarr_core::serve::who::Scope::Full => None,
-        cratarr_core::serve::who::Scope::Control => Some(Scope::Control),
-        cratarr_core::serve::who::Scope::Read => Some(Scope::Read),
+        cratarr_domain::serve::who::Scope::Full => None,
+        cratarr_domain::serve::who::Scope::Control => Some(Scope::Control),
+        cratarr_domain::serve::who::Scope::Read => Some(Scope::Read),
     };
     let (account, admin) = (account.to_string(), *admin);
-    let p = rights(serve, acting);
+    let p = rights(accounts, acting);
     Viewer::new(&account, admin, key, May { request: p.request, offline: p.offline, playlists: p.playlists, share: p.share }, None)
 }

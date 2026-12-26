@@ -5,17 +5,14 @@
 //! playlist operations applied, for playlist edits made offline (the entries' ids are the playlists' own:
 //! `super::playlists`).
 
+use cratarr_core::db::file::UserdataTx;
+use cratarr_core::db::step::Step;
 use cratarr_domain::ids::AccountId;
-use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::UserData;
-
-// SE2: the change log is the served's, in its library crate.
-use cratarr_library::change_log::{ChangeKind, Op, Since, log};
-use cratarr_library::change_log;
 
 pub const SCHEMA: &str = "
 -- The plays counted (decision 0087): the player's id for each, and when it came (epoch s).
@@ -51,11 +48,9 @@ CREATE TABLE IF NOT EXISTS playlist_op (account TEXT NOT NULL, op_id TEXT NOT NU
 CREATE INDEX IF NOT EXISTS playlist_op_at ON playlist_op (at);
 ";
 
-/// Tables made by an earlier build of 0.12 get what came since: the change log's rows for one account alone
-/// (`seen_by`, and its unique index with it), and a refused operation's reason. Safe to repeat.
+/// A change log made by an earlier build of 0.12 gets what came since: its rows for one account alone (`seen_by`, and its
+/// unique index with it), and a merged record's (`into_item`). Safe to repeat.
 pub(super) fn migrate(conn: &Connection) -> Result<()> {
-    // SE2: the playlists' playlist_op written here, made as the playlists.
-    let _playlists = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Playlists>();
     let has = |table: &str, column: &str| -> Result<bool> {
         Ok(conn.prepare(&format!("SELECT 1 FROM pragma_table_info('{table}') WHERE name = ?1"))?.exists([column])?)
     };
@@ -66,15 +61,29 @@ pub(super) fn migrate(conn: &Connection) -> Result<()> {
         "DROP INDEX IF EXISTS change_log_item;
          CREATE UNIQUE INDEX IF NOT EXISTS change_log_one ON change_log (account, kind, item, seen_by);",
     )?;
-    if !has("playlist_op", "why")? {
-        conn.execute_batch("ALTER TABLE playlist_op ADD COLUMN why TEXT")?;
-    }
     // A merged record's row names the record it went into (LV, RV3).
     if !has("change_log", "into_item")? {
         conn.execute_batch("ALTER TABLE change_log ADD COLUMN into_item TEXT")?;
     }
     Ok(())
 }
+
+/// A refused playlist operation's reason, on a table made by an earlier build of 0.12: the playlists' start on the file.
+pub const PLAYLIST_OP_WHY: Step = Step { name: "keeping a refused playlist operation's reason", run: add_playlist_op_why };
+
+/// A playlist operation from before its reason was kept gets the column, empty. Safe to repeat.
+fn add_playlist_op_why(conn: &Connection) -> Result<()> {
+    // SE2: the playlists' playlist_op written here, made as the playlists.
+    let _playlists = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Playlists>();
+    if !conn.prepare("SELECT 1 FROM pragma_table_info('playlist_op') WHERE name = 'why'")?.exists([])? {
+        conn.execute_batch("ALTER TABLE playlist_op ADD COLUMN why TEXT")?;
+    }
+    Ok(())
+}
+
+/// The change log's triggers on the records' views, the last start on the file: they read the tables as every step before
+/// leaves them (an older review table gains its folder before).
+pub const RECORD_TRIGGERS: Step = Step { name: "logging the records' views' changes", run: record_triggers };
 
 /// The user data's tables a record view reads (LV1), by `album` (`al-<n>`), each with the columns an update must change to show:
 /// the facts set by hand, an arrival's review and its checks heard.
@@ -99,7 +108,7 @@ fn a_record(at: &str) -> String {
 pub(super) fn record_triggers(conn: &Connection) -> Result<()> {
     let mut sql = String::from("BEGIN;");
     for (table, columns) in RECORD_TABLES {
-        let differ = columns.iter().map(|c| format!("OLD.{c} IS NOT NEW.{c}")).collect::<Vec<_>>().join(" OR ");
+        let differ = crate::triggers::differ(columns);
         for (on, at, when) in [("INSERT", "NEW", a_record("NEW")), ("DELETE", "OLD", a_record("OLD")), ("UPDATE", "NEW", format!("{} AND ({differ})", a_record("NEW")))] {
             let name = format!("record_logged_{table}_{}", on.to_lowercase());
             sql.push_str(&format!("DROP TRIGGER IF EXISTS {name}; CREATE TRIGGER {name} AFTER {on} ON {table} WHEN {when} BEGIN {} END;", record_logged(at)));
@@ -124,113 +133,11 @@ pub struct KeptAnswer {
     pub body: Vec<u8>,
 }
 
-fn now() -> i64 {
+pub fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
-/// A shared playlist gone from the sight of `others` (unshared, deleted): a `deleted` for each of them alone, by its id,
-/// under its owner.
-pub(super) fn log_gone_for(conn: &Connection, id: &str, others: &[String]) -> Result<()> {
-    let owner = super::playlists::owner_of(conn, id)? /* I2: None = a playlist purged: its rows go under '' (account is NOT NULL) */;
-    change_log::gone_for(conn, owner.as_ref(), id, others)
-}
-
 impl UserData {
-    /// Which of `account`'s playlist operations were applied (`None`) or refused (why), by their ids.
-    pub fn ops_applied(&self, account: &AccountId, ops: &[String]) -> Result<HashMap<String, Option<String>>> {
-        // SE2: the playlists' playlist_op read here, made as the playlists.
-        let _playlists = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Playlists>();
-        let db = self.reader()?;
-        let mut st = db.prepare_cached("SELECT why FROM playlist_op WHERE account = ?1 AND op_id = ?2")?;
-        let mut out = HashMap::new();
-        for op in ops {
-            if let Some(why) = st.query_row(params![account.as_str(), op], |r| r.get::<_, Option<String>>(0)).optional()? {
-                out.insert(op.clone(), why);
-            }
-        }
-        Ok(out)
-    }
-
-    /// A shared playlist (by its id) gone from the sight of `others`, the accounts other than its owner: each is told
-    /// it as deleted (decision 0087).
-    pub fn playlist_gone_for(&self, id: &str, others: &[String]) -> Result<()> {
-        self.store.write_blocking(|tx| Ok(log_gone_for(tx, id, others)?))
-    }
-
-    /// The change log's counter now: the rev of its last change.
-    pub fn change_rev(&self) -> Result<i64> {
-        change_log::rev(&*self.reader()?)
-    }
-
-    /// Records a view shows changed (LV1, `Catalogue::owed_records`), each `al-<n>` and how: changed, or deleted (forgotten, or
-    /// merged into the record named), for every account. Their earlier rows go; one transaction. The rev of the last.
-    pub fn log_records(&self, rows: &[(String, Op, Option<String>)]) -> Result<i64> {
-        self.store.write_blocking(|tx| change_log::log_for_everyone(tx, ChangeKind::Record, rows))
-    }
-
-    /// Artists a view shows that changed (LVA.1), into the change log at one rev, for everyone: (`ar-<n>`, how, and for one joined
-    /// into another that one, MATCH.8: its row `deleted`, naming where it went). The rev.
-    pub fn log_artists(&self, rows: &[(String, Op, Option<String>)]) -> Result<i64> {
-        self.store.write_blocking(|tx| change_log::log_for_everyone(tx, ChangeKind::Artist, rows))
-    }
-
-    /// An artist's view changed for `user` alone (LVA.1: their heart, their Out entry).
-    pub fn artist_changed_for(&self, user: &AccountId, artist: &str) -> Result<()> {
-        // SE1 by type: its log entry, and the rev it took, in one transaction.
-        let rev = self.store.write_blocking(|tx| {
-            log(tx, user, ChangeKind::Artist, artist, Op::Changed, false)?;
-            change_log::rev(tx)
-        })?;
-        // Told to that account's pages alone (LVA.2).
-        let _ = self.artists_for.send(super::ArtistFor { user: user.clone(), rev, artist: artist.to_string() });
-        Ok(())
-    }
-
-    /// Labels a view shows that changed (LVA.1, the label twin), into the change log at one rev, for everyone: (`la-<n>`, how, and for
-    /// one joined into another that one, MATCH.8 (e), LVA.3: its row `deleted`, naming where it went). The rev.
-    pub fn log_labels(&self, rows: &[(String, Op, Option<String>)]) -> Result<i64> {
-        self.store.write_blocking(|tx| change_log::log_for_everyone(tx, ChangeKind::Label, rows))
-    }
-
-    /// A label's view changed for `user` alone (LVA.1, LBL.6: their heart).
-    pub fn label_changed_for(&self, user: &AccountId, label: &str) -> Result<()> {
-        self.store.write_blocking(|tx| Ok(log(tx, user, ChangeKind::Label, label, Op::Changed, false)?))
-    }
-
-    /// `user`'s crates a write changed (CT6): each by its id, changed or deleted, its earlier row gone, one transaction. The rev of
-    /// the last.
-    pub fn crates_changed(&self, user: &AccountId, rows: &[(String, Op)]) -> Result<i64> {
-        self.store.write_blocking(|tx| {
-            for (id, op) in rows {
-                log(tx, user, ChangeKind::Crate, id, *op, false)?;
-            }
-            change_log::rev(tx)
-        })
-    }
-
-    /// The rev of `user`'s crate `id`'s last change logged, if one is kept, and the log's floor for crates (rows at or below it
-    /// pruned): CT6's stale edit (T-DC1b-19), a pruned row never read as no change.
-    pub fn crate_logged(&self, user: &AccountId, id: &str) -> Result<(Option<i64>, i64)> {
-        change_log::crate_logged(&*self.reader()?, user, id)
-    }
-
-    /// What `user` excluded everywhere changed: `tracks` or `artists`.
-    pub fn excluded_changed(&self, user: &AccountId, what: &str) -> Result<()> {
-        self.store.write_blocking(|tx| Ok(log(tx, user, ChangeKind::Excluded, what, Op::Changed, false)?))
-    }
-
-    /// The changes after `since` (none: `Reset`) that `user` may see, of these kinds, at most `most`: their own, and
-    /// the playlists of `folder` (their playlists' folder, '' the first administrator's) and those shared.
-    pub fn changes_since(&self, since: Option<i64>, user: &AccountId, folder: &str, kinds: &[ChangeKind], most: usize) -> Result<Since> {
-        change_log::since(&*self.reader()?, since, user, folder, kinds, most)
-    }
-
-    /// Whether `account`'s `item` changed later than `at` (epoch ms) already: a write made at `at` then changes
-    /// nothing. One at the same time is not older (the same write sent again).
-    pub fn change_is_older(&self, account: &AccountId, kind: ChangeKind, item: &str, at: i64) -> Result<bool> {
-        change_log::is_older(&*self.reader()?, account, kind, item, at)
-    }
-
     /// Tests elsewhere: `account`'s last-change stamps, (kind, item, at), in order.
     #[cfg(any(test, feature = "test-utils"))]
     pub fn stamps_for_tests(&self, account: &str) -> Vec<(String, String, i64)> {
@@ -260,49 +167,10 @@ impl UserData {
         rows
     }
 
-    /// `account`'s `item` changed (`op`) at `at` (epoch ms; the device's time, or now): kept as its last change unless
-    /// a later one is, and logged.
-    pub fn mark_changed(&self, account: &AccountId, kind: ChangeKind, item: &str, op: Op, at: i64) -> Result<()> {
-        self.store.write_blocking(|tx| {
-            change_log::stamp(tx, account, kind, item, at)?;
-            log(tx, account, kind, item, op, false)
-        })
-    }
-
-    /// Which of these plays were counted.
-    pub fn plays_seen(&self, ids: &[String]) -> Result<HashSet<String>> {
-        // SE2: listening's play_seen read here, made as listening.
-        let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
-        let db = self.reader()?;
-        let mut st = db.prepare_cached("SELECT 1 FROM play_seen WHERE id = ?1")?;
-        let mut out = HashSet::new();
-        for id in ids {
-            if st.exists([id])? {
-                out.insert(id.clone());
-            }
-        }
-        Ok(out)
-    }
-
-    /// Plays counted, by id, and when they came (epoch s). Safe to repeat.
-    pub fn add_plays_seen(&self, seen: &[(String, i64)]) -> Result<()> {
-        // SE2: listening's play_seen written here, made as listening.
-        let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
-        self.store.write_blocking(|tx| {
-            {
-                let mut st = tx.prepare_cached("INSERT OR IGNORE INTO play_seen (id, at) VALUES (?1, ?2)")?;
-                for (id, at) in seen {
-                    st.execute(params![id, at])?;
-                }
-            }
-            Ok(())
-        })
-    }
-
     /// The first answer to `user`'s change with this key, if kept.
     pub fn kept_answer(&self, user: &AccountId, key: &str) -> Result<Option<KeptAnswer>> {
-        // SE2: the API's kept_answer read here, made as the API.
-        let _api = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Api>();
+        // SE2: the base's kept_answer read here, made as the base.
+        let _base = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Base>();
         let db = self.reader()?;
         let mut st = db.prepare_cached("SELECT asked, status, kind, body FROM kept_answer WHERE user = ?1 AND key = ?2")?;
         Ok(st
@@ -313,262 +181,50 @@ impl UserData {
     }
 
     /// Keeps the first answer to `user`'s change with this key. A key kept already keeps its first.
-    pub fn keep_answer(&self, user: &AccountId, key: &str, a: &KeptAnswer) -> Result<()> {
-        // SE2: the API's kept_answer written here, made as the API.
-        let _api = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Api>();
-        self.store.write_blocking(|tx| Ok(tx.execute(
+    pub fn keep_answer(&self, tx: &UserdataTx, user: &AccountId, key: &str, a: &KeptAnswer) -> Result<()> {
+        // SE2: the base's kept_answer written here, made as the base.
+        let _base = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Base>();
+        tx.execute(
             "INSERT OR IGNORE INTO kept_answer (user, key, asked, status, kind, body, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![user.as_str(), key, a.asked, a.status as i64, a.kind, a.body, now()],
-        )?))?;
+        )?;
         Ok(())
     }
+}
 
-    /// Forgets what is kept here past its time (as of `now`, epoch s): older than `KEEP_SECS`, and the change log
-    /// past `LOG_MOST` rows, its floor raised to the last rev gone. Returns how many rows went.
-    pub fn forget_old_offline(&self, now: i64) -> Result<usize> {
-        self.store.write_blocking(|tx| {
-            let n = Self::forget_old_offline_in(tx, now)?;
-            Ok(n)
-        })
+/// The answers kept before `cut` (epoch s) let go of, in the caller's transaction: no device sends its change again by then.
+/// How many.
+pub fn forget_kept_answers(conn: &Connection, cut: i64) -> Result<usize> {
+    // SE2: the base's kept_answer written here, made as the base.
+    let _base = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Base>();
+    Ok(conn.execute("DELETE FROM kept_answer WHERE at < ?1", [cut])?)
+}
+
+/// Test support, for the tests here and the crates' above (SPLIT-PLAN 5.4).
+#[cfg(any(test, feature = "test-utils"))]
+pub mod testing {
+
+    /// The clock the change log stamps its changes by, for the tests here and the crates' above.
+    pub fn now() -> i64 {
+        super::now()
     }
 
-    /// Whether anything kept here is past its time at `now`: what `forget_old_offline` would forget, worked out and let go of (its
-    /// transaction rolled back). The runner's schedule asks it without a job (SCENARIOS-RN2 RN2.1: a round only where something is due).
-    pub fn offline_past(&self, now: i64) -> Result<bool> {
-        // SE1 by type: the prune rehearsed, never kept.
-        Ok(self.store.dry_run_blocking(|tx| Self::forget_old_offline_in(tx, now))? > 0)
-    }
-
-    /// `forget_old_offline` in `tx`: how many rows went.
-    fn forget_old_offline_in(tx: &rusqlite::Transaction<'_>, now: i64) -> Result<usize> {
-        // SE2: listening's play_seen written here, made as listening.
-        let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
-        let cut = now - KEEP_SECS;
-        let mut n = tx.execute("DELETE FROM play_seen WHERE at < ?1", [cut])?;
-        n += {
-            // SE2: the kept answers as their owner's, once claimed.
-            let _owner = cratarr_core::db::owned::acting_for("kept_answer");
-            tx.execute("DELETE FROM kept_answer WHERE at < ?1", [cut])?
-        };
-        n += UserData::forget_old_scrobble_seen(tx, cut)?;
-        n += super::playlists::forget_old(tx, cut * 1000)?;
-        n += {
-            // SE2: the playlists' ops as their owner's, once claimed.
-            let _owner = cratarr_core::db::owned::acting_for("playlist_op");
-            tx.execute("DELETE FROM playlist_op WHERE at < ?1", [cut * 1000])?
-        };
-        n += change_log::prune(tx, cut * 1000)?;
-        Ok(n)
+    /// A made playlist's key, by its id.
+    pub fn key(id: &str) -> cratarr_domain::ids::PlaylistKey {
+        cratarr_domain::ids::PlaylistKey::Id(cratarr_domain::ids::PlaylistId::from_raw(id))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cratarr_library::change_log::{RECORDS_MOST, item_id};
-
-    /// A made playlist's key, by its id.
-    fn key(id: &str) -> cratarr_domain::ids::PlaylistKey {
-        cratarr_domain::ids::PlaylistKey::Id(cratarr_domain::ids::PlaylistId::from_raw(id))
-    }
-
-    #[test]
-    fn plays_counted_are_kept_and_forgotten_after_thirty_days() {
-        let u = UserData::open(None).unwrap();
-        u.add_plays_seen(&[("p1".into(), 1_000), ("p2".into(), 1_000 + KEEP_SECS)]).unwrap();
-        u.add_plays_seen(&[("p1".into(), 5_000)]).unwrap();
-        let ids = ["p1".to_string(), "p2".to_string(), "p3".to_string()];
-        assert_eq!(u.plays_seen(&ids).unwrap(), ["p1".to_string(), "p2".to_string()].into());
-        assert_eq!(u.forget_old_offline(1_001 + KEEP_SECS).unwrap(), 1, "p1 came first, at 1000: it goes");
-        assert_eq!(u.plays_seen(&ids).unwrap(), ["p2".to_string()].into());
-    }
-
-    #[test]
-    fn the_last_change_wins_by_its_time_per_account_and_item() {
-        let u = UserData::open(None).unwrap();
-        let fav = ChangeKind::Favourite;
-        let item = item_id("track", "cratarr", "tr-1");
-        assert!(!u.change_is_older(&AccountId::from_raw("me"), fav, &item, 100).unwrap(), "nothing kept: made");
-        u.mark_changed(&AccountId::from_raw("me"), fav, &item, Op::Changed, 200).unwrap();
-        assert!(u.change_is_older(&AccountId::from_raw("me"), fav, &item, 150).unwrap(), "older than the one kept: not made");
-        assert!(!u.change_is_older(&AccountId::from_raw("me"), fav, &item, 200).unwrap(), "the same, sent again: made");
-        assert!(!u.change_is_older(&AccountId::from_raw("me"), fav, &item, 250).unwrap());
-        // An older one marked does not move the time back.
-        u.mark_changed(&AccountId::from_raw("me"), fav, &item, Op::Deleted, 120).unwrap();
-        assert!(u.change_is_older(&AccountId::from_raw("me"), fav, &item, 150).unwrap());
-        assert!(!u.change_is_older(&AccountId::from_raw("you"), fav, &item, 150).unwrap(), "per account");
-        assert!(!u.change_is_older(&AccountId::from_raw("me"), ChangeKind::Rating, &item, 150).unwrap(), "per kind");
-        assert_eq!(ChangeKind::of("rating"), Some(ChangeKind::Rating));
-        // The crates' kind (SCENARIOS-DC1b CT6) is one now, asked for by name; a name no kind has is none.
-        assert_eq!(ChangeKind::of("crate"), Some(ChangeKind::Crate));
-        assert_eq!(ChangeKind::of("queue"), None);
-    }
-
-    fn changes(s: Since) -> (i64, Vec<(i64, &'static str, String, &'static str)>, bool) {
-        match s {
-            Since::Changes { rev, changes, more } => (rev, changes.into_iter().map(|c| (c.rev, c.kind.as_str(), c.item, c.op.as_str())).collect(), more),
-            Since::Reset { rev } => panic!("reset at {rev}"),
-        }
-    }
-
-    #[test]
-    fn the_change_log_gives_each_account_its_own_changes_and_the_playlists_it_sees() {
-        let u = UserData::open(None).unwrap();
-        let all = ChangeKind::ALL;
-        assert_eq!(u.changes_since(None, &AccountId::from_raw("me"), "", &all, 10).unwrap(), Since::Reset { rev: 0 }, "asked without a rev: read everything");
-        let fav = item_id("track", "cratarr", "tr-1");
-        u.mark_changed(&AccountId::from_raw("me"), ChangeKind::Favourite, &fav, Op::Changed, 100).unwrap(); // 1
-        u.mark_changed(&AccountId::from_raw("you"), ChangeKind::Favourite, &fav, Op::Changed, 100).unwrap(); // 2
-        let evening = u.create_playlist(&AccountId::from_raw(""), "Evening", &[], &Default::default()).unwrap().unwrap();
-        let morning = u.create_playlist(&AccountId::from_raw("you"), "Morning", &[], &Default::default()).unwrap().unwrap();
-        u.playlist_changed(&key(&evening), Op::Changed, false).unwrap(); // 3: the first administrator's
-        u.playlist_changed(&key(&morning), Op::Changed, false).unwrap(); // 4
-        u.excluded_changed(&AccountId::from_raw("me"), "tracks").unwrap(); // 5
-        let (rev, got, more) = changes(u.changes_since(Some(0), &AccountId::from_raw("me"), "", &all, 10).unwrap());
-        assert_eq!(rev, 5);
-        assert!(!more);
-        assert_eq!(
-            got,
-            vec![(1, "favourite", fav.clone(), "changed"), (3, "playlist", evening.clone(), "changed"), (5, "excluded", "tracks".into(), "changed")]
-        );
-        // Shared, another's playlist is seen; its sharing taken back is seen too, once.
-        u.set_playlist_shared(&key(&morning), true).unwrap(); // 6
-        let (_, got, _) = changes(u.changes_since(Some(5), &AccountId::from_raw("me"), "", &all, 10).unwrap());
-        assert_eq!(got, vec![(6, "playlist", morning.clone(), "changed")]);
-        // Only the latest change of an item is kept: unstarred, the star's row goes.
-        u.mark_changed(&AccountId::from_raw("me"), ChangeKind::Favourite, &fav, Op::Deleted, 200).unwrap(); // 7
-        let (rev, got, _) = changes(u.changes_since(Some(0), &AccountId::from_raw("me"), "", &[ChangeKind::Favourite], 10).unwrap());
-        assert_eq!((rev, got), (7, vec![(7, "favourite", fav.clone(), "deleted")]));
-        // At most `most` at once; the rest from the last one's rev.
-        let (rev, got, more) = changes(u.changes_since(Some(0), &AccountId::from_raw("me"), "", &all, 2).unwrap());
-        assert_eq!((rev, got.len(), more), (5, 2, true));
-        let (rev, got, more) = changes(u.changes_since(Some(rev), &AccountId::from_raw("me"), "", &all, 2).unwrap());
-        assert_eq!((rev, got.iter().map(|c| c.0).collect::<Vec<_>>(), more), (7, vec![6, 7], false));
-        // From ahead of the counter: read everything again.
-        assert_eq!(u.changes_since(Some(99), &AccountId::from_raw("me"), "", &all, 10).unwrap(), Since::Reset { rev: 7 });
-    }
-
-    #[test]
-    fn a_shared_playlist_gone_from_sight_is_deleted_for_each_other_account_alone() {
-        let u = UserData::open(None).unwrap();
-        let all = ChangeKind::ALL;
-        let morning = u.create_playlist(&AccountId::from_raw("you"), "Morning", &[], &Default::default()).unwrap().unwrap();
-        u.set_playlist_shared(&key(&morning), true).unwrap(); // 1
-        // Unshared: its owner sees it changed; "me" and "them" each see it deleted, under its own row.
-        assert!(u.set_playlist_shared(&key(&morning), false).unwrap()); // 2: the owner's
-        u.playlist_gone_for(&morning, &["me".to_string(), "them".to_string()]).unwrap(); // 3, 4
-        let (_, got, _) = changes(u.changes_since(Some(0), &AccountId::from_raw("me"), "", &all, 10).unwrap());
-        assert_eq!(got, vec![(3, "playlist", morning.clone(), "deleted")]);
-        let (_, got, _) = changes(u.changes_since(Some(0), &AccountId::from_raw("you"), "you", &all, 10).unwrap());
-        assert_eq!(got, vec![(2, "playlist", morning.clone(), "changed")]);
-        // Edited since, unshared: the others' deletes stay.
-        u.playlist_changed(&key(&morning), Op::Changed, false).unwrap(); // 5
-        let (_, got, _) = changes(u.changes_since(Some(0), &AccountId::from_raw("them"), "them", &all, 10).unwrap());
-        assert_eq!(got, vec![(4, "playlist", morning.clone(), "deleted")]);
-        assert!(!u.set_playlist_shared(&key(&morning), false).unwrap(), "not shared: nothing to stop");
-    }
-
-    #[test]
-    fn a_refused_operation_is_kept_with_why() {
-        let u = UserData::open(None).unwrap();
-        let ops = [("op-1".to_string(), None), ("op-2".to_string(), Some("not found".to_string()))];
-        u.create_playlist(&AccountId::from_raw(""), "Evening", &[], &Default::default()).unwrap();
-        u.write_playlist_entries(&AccountId::from_raw(""), "Evening", &[], &cratarr_core::playlist_ops::Entries::default(), &AccountId::from_raw("me"), &ops, &Default::default()).unwrap();
-        let got = u.ops_applied(&AccountId::from_raw("me"), &["op-1".into(), "op-2".into(), "op-3".into()]).unwrap();
-        assert_eq!(got, [("op-1".to_string(), None), ("op-2".to_string(), Some("not found".to_string()))].into());
-        assert!(u.ops_applied(&AccountId::from_raw("you"), &["op-1".to_string()]).unwrap().is_empty(), "per account");
-    }
-
-    #[test]
-    fn the_change_log_is_pruned_by_age_and_a_rev_from_before_it_reads_everything_again() {
-        let u = UserData::open(None).unwrap();
-        u.excluded_changed(&AccountId::from_raw("me"), "tracks").unwrap(); // 1
-        u.excluded_changed(&AccountId::from_raw("me"), "artists").unwrap(); // 2
-        // Thirty days and a minute on, both are past their time.
-        let later = now() + KEEP_SECS + 60;
-        assert!(u.forget_old_offline(later).unwrap() >= 2);
-        assert_eq!(u.changes_since(Some(1), &AccountId::from_raw("me"), "", &ChangeKind::ALL, 10).unwrap(), Since::Reset { rev: 2 });
-        assert_eq!(changes(u.changes_since(Some(2), &AccountId::from_raw("me"), "", &ChangeKind::ALL, 10).unwrap()), (2, Vec::new(), false));
-        // The counter goes on, never handing out a rev again.
-        u.excluded_changed(&AccountId::from_raw("me"), "tracks").unwrap();
-        assert_eq!(changes(u.changes_since(Some(2), &AccountId::from_raw("me"), "", &ChangeKind::ALL, 10).unwrap()).1[0].0, 3);
-    }
-
-    /// LV12 (kind 4): a burst of records keeps the log and the devices whole. Red first: pruned with the rest, past `LOG_MOST`
-    /// record rows took the app's playlist rows and raised the one floor, and the app read everything again.
-    #[test]
-    fn a_burst_of_records_resets_no_device() {
-        let u = UserData::open(None).unwrap();
-        let app_kinds = ChangeKind::ALL;
-        let mine = u.create_playlist(&AccountId::from_raw(""), "Evening", &[], &Default::default()).unwrap().unwrap();
-        u.playlist_changed(&key(&mine), Op::Changed, false).unwrap(); // 1
-        u.excluded_changed(&AccountId::from_raw("me"), "tracks").unwrap(); // 2
-        let read_at = 2;
-        // The fold and a record pass touch 11,000 records twice, then a library's worth more past the records' cap.
-        let burst = |from: i64, to: i64| -> Vec<(String, Op, Option<String>)> { (from..to).map(|n| (format!("al-{n}"), Op::Changed, None)).collect() };
-        u.log_records(&burst(0, 11_000)).unwrap();
-        u.log_records(&burst(0, 11_000)).unwrap();
-        let rows: i64 = u.db().query_row("SELECT count(*) FROM change_log WHERE kind = 'record'", [], |r| r.get(0)).unwrap();
-        assert_eq!(rows, 11_000, "one row a record, its latest");
-        u.log_records(&burst(11_000, 11_000 + RECORDS_MOST)).unwrap();
-        u.forget_old_offline(now()).unwrap();
-        // The app reading 0087's kinds from where it was: no reset, its rows all there.
-        let (_, got, _) = changes(u.changes_since(Some(read_at), &AccountId::from_raw("me"), "", &app_kinds, 10).unwrap());
-        assert!(got.is_empty(), "nothing of its kinds since: {got:?}");
-        let (_, got, _) = changes(u.changes_since(Some(0), &AccountId::from_raw("me"), "", &app_kinds, 10).unwrap());
-        assert_eq!(got.iter().map(|c| c.0).collect::<Vec<_>>(), [1, 2], "no row of another kind pruned by the burst");
-        // Records asked for from before what they kept: read again.
-        assert!(matches!(u.changes_since(Some(read_at), &AccountId::from_raw("me"), "", &[ChangeKind::Record], 10).unwrap(), Since::Reset { .. }));
-        let left: i64 = u.db().query_row("SELECT count(*) FROM change_log WHERE kind = 'record'", [], |r| r.get(0)).unwrap();
-        assert_eq!(left, RECORDS_MOST, "the records' rows kept to their cap");
-    }
-
-    /// LV1's user data half: a record's facts set by hand, its arrival's review and a check heard are logged for everyone by the
-    /// tables' own triggers, at a new rev each, its latest row alone; an update that changes nothing logs nothing.
-    #[test]
-    fn record_views_written_here_are_logged() {
-        let u = UserData::open(None).unwrap();
-        let rows = |u: &UserData| -> Vec<(i64, String, String)> {
-            let db = u.db();
-            let mut st = db.prepare("SELECT rev, account, item FROM change_log WHERE kind = 'record' ORDER BY rev").unwrap();
-            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap()
-        };
-        u.set_overrides(&["al-42".to_string()], &[("year".into(), Some(serde_json::json!(2014)))], 100).unwrap();
-        assert_eq!(rows(&u), vec![(1, String::new(), "al-42".to_string())], "a type or a year set by hand");
-        u.db().execute("INSERT INTO intake_heard (album, folder, at, heard) VALUES ('al-9', 1, 1, '{}')", []).unwrap();
-        u.db().execute("UPDATE intake_heard SET heard = '{\"ok\":true}' WHERE album = 'al-9'", []).unwrap();
-        u.db().execute("UPDATE intake_heard SET heard = heard WHERE album = 'al-9'", []).unwrap();
-        assert_eq!(rows(&u), vec![(1, String::new(), "al-42".to_string()), (3, String::new(), "al-9".to_string())], "a check heard: its latest row");
-        let (_, got, _) = changes(u.changes_since(Some(1), &AccountId::from_raw("bob"), "", &[ChangeKind::Record], 10).unwrap());
-        assert_eq!(got, vec![(3, "record", "al-9".to_string(), "changed")], "for every account");
-    }
-
-    /// LV9's server half (DC1-F): records are a kind the log answers, to every account, by name only; a merged one names where it
-    /// went. 0087's kinds answer as before (LV13).
-    #[test]
-    fn records_are_a_kind_the_log_answers() {
-        let u = UserData::open(None).unwrap();
-        u.excluded_changed(&AccountId::from_raw("me"), "tracks").unwrap(); // 1
-        let rev = u.log_records(&[("al-42".into(), Op::Changed, None), ("al-21".into(), Op::Deleted, Some("al-20".into()))]).unwrap();
-        assert_eq!(rev, 3);
-        assert_eq!(ChangeKind::of("record"), Some(ChangeKind::Record));
-        assert!(!ChangeKind::ALL.contains(&ChangeKind::Record), "asked by name alone");
-        for user in ["me", "you"] {
-            let (_, got, _) = changes(u.changes_since(Some(0), &AccountId::from_raw(user) /* I2: store next */, "", &[ChangeKind::Record], 10).unwrap());
-            assert_eq!(got, vec![(2, "record", "al-42".to_string(), "changed"), (3, "record", "al-21".to_string(), "deleted")], "{user}");
-        }
-        let Since::Changes { changes: merged, .. } = u.changes_since(Some(2), &AccountId::from_raw("me"), "", &[ChangeKind::Record], 10).unwrap() else { panic!("a reset") };
-        assert_eq!(merged[0].into.as_deref(), Some("al-20"));
-        let (_, got, _) = changes(u.changes_since(Some(0), &AccountId::from_raw("me"), "", &ChangeKind::ALL, 10).unwrap());
-        assert_eq!(got, vec![(1, "excluded", "tracks".to_string(), "changed")], "0087's kinds as before");
-    }
 
     #[test]
     fn a_kept_answer_is_the_first_and_per_account() {
         let u = UserData::open(None).unwrap();
         let first = KeptAnswer { asked: "POST /api/x".into(), status: 200, kind: Some("application/json".into()), body: b"{\"n\":1}".to_vec() };
-        u.keep_answer(&AccountId::from_raw("me"), "k1", &first).unwrap();
-        u.keep_answer(&AccountId::from_raw("me"), "k1", &KeptAnswer { body: b"{\"n\":2}".to_vec(), ..first.clone() }).unwrap();
+        u.file().write_blocking(|ud_tx| u.keep_answer(ud_tx, &AccountId::from_raw("me"), "k1", &first)).unwrap();
+        u.file().write_blocking(|ud_tx| u.keep_answer(ud_tx, &AccountId::from_raw("me"), "k1", &KeptAnswer { body: b"{\"n\":2}".to_vec(), ..first.clone() })).unwrap();
         assert_eq!(u.kept_answer(&AccountId::from_raw("me"), "k1").unwrap(), Some(first));
         assert_eq!(u.kept_answer(&AccountId::from_raw("you"), "k1").unwrap(), None);
     }

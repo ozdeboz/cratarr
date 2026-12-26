@@ -1,27 +1,27 @@
 <script lang="ts">
   // Radio and Autoplay (the owner, 2026-10-25: a part of its own under Personal): their defaults, not the playing
-  // queue's (that is the More music sheet's, lib/MoreMusicSheet). Auto arm: whether each new queue starts with Autoplay
+  // queue's (that is the More music sheet's, lib/playing/MoreMusicSheet). Auto arm: whether each new queue starts with Autoplay
   // on; how Autoplay and Radio start when switched on from off (they "kick in when autoplay is initialized after first
   // being off"); what makes music alike and leaving favourites out, for both; then what they choose from, apart from
   // what the pages show: each of Cratarr's own libraries, and Bandcamp (Discover's suggestions that play there, heard
   // as previews, decision 0071). Kept for the account (lib/mySettings; the server reads them for every player).
-  import { library, readLibrary } from '../albums.svelte';
-  import type { AutoplayMode, RadioBy } from '../localPlayer.svelte';
-  import { RADIO_BYS, RADIO_MAX } from '../localPlayer.svelte';
-  import { AUTOPLAY_NAMES, RADIO_NAMES } from '../MoreMusicSheet.svelte';
-  import { defaults, libraryOn, loadMine, mine, setDefaults, setMoreFrom, setSimilarBy, similar, SIGNALS, turnLibrary } from '../mySettings.svelte';
-  import MenuSheet from '../MenuSheet.svelte';
-  import { panSafe } from '../panSafe';
-  import SettingRow from '../SettingRow.svelte';
-  import OrderList from './OrderList.svelte';
-  import { OWN } from '../sources.svelte';
-  import ChoiceSheet from './ChoiceSheet.svelte';
-  import Group from './Group.svelte';
-  import Item from './Item.svelte';
+  import { library, readLibrary } from '../library/albums.svelte';
+  import type { AutoplayMode, RadioBy } from '../playing/localPlayer.svelte';
+  import { RADIO_BYS, RADIO_MAX } from '../playing/localPlayer.svelte';
+  import { AUTOPLAY_NAMES, RADIO_NAMES } from '../playing/MoreMusicSheet.svelte';
+  import { defaults, libraryOn, loadMine, mine, setDefaults, setMoreFrom, setSimilarBy, similar, SIGNALS, turnLibrary } from '../core/mySettings.svelte';
+  import MenuSheet from '../ui/MenuSheet.svelte';
+  import { panSafe } from '../ui/panSafe';
+  import SettingRow from '../lists/SettingRow.svelte';
+  import OrderList from '../ui/OrderList.svelte';
+  import { OWN } from '../core/sources.svelte';
+  import ChoiceSheet from '../ui/ChoiceSheet.svelte';
+  import Group from '../ui/Group.svelte';
+  import Item from '../ui/Item.svelte';
 
   void loadMine();
   // Similar by in a sheet, as Radio's Like (the owner, 2026-10-25), its list as Settings' lists are
-  // (lib/settings/OrderList): the ones on in their order, the first counting most; all of them while none is chosen.
+  // (lib/ui/OrderList): the ones on in their order, the first counting most; all of them while none is chosen.
   const equal = $derived(similar.by.length === 0);
   const similarOn = $derived(equal ? SIGNALS.map((s) => s.id) : similar.by);
   const similarLine = $derived(equal ? 'All, equally' : similar.by.map((id) => SIGNALS.find((s) => s.id === id)?.label).join(', '));

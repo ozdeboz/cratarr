@@ -1,0 +1,22 @@
+# A fixture of the mover's tests: what a moving file's tests alone name is a dev-dependency where it goes, and a test
+# helper it names brings the helpers' feature; the crate it leaves loses what only that file named, and a crate above
+# whose tests name the moved helper follows it.
+[workspace]
+members = ["crates/*"]
+exclude = ["vendor"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+fix-a = { path = "crates/a" }
+fix-b = { path = "crates/b" }
+fix-c = { path = "crates/c" }
+fix-d = { path = "crates/d" }
+fix-e = { path = "crates/e" }
+outside-clock = { path = "vendor/clock" }
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"

@@ -5,15 +5,11 @@ import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
 import { effects } from '../harness/pageGlobals.ts';
 import '../harness/fakeIdb.ts';
+import '../harness/pageWindow.ts';
 
 const g = globalThis as Record<string, unknown>;
 const bridge: { postMessage(m: string): void; onmessage: ((e: { data: string }) => void) | null } = { postMessage: () => {}, onmessage: null };
 g.CratarrApp = bridge;
-g.window = globalThis;
-const every = setInterval;
-g.setInterval = (...args: Parameters<typeof setInterval>) => every(...args).unref();
-g.matchMedia = () => ({ matches: false, addEventListener() {} });
-g.screen = { width: 1000, height: 800 };
 const worker = { postMessage: () => {} };
 Object.defineProperty(globalThis, 'navigator', {
   value: { onLine: true, serviceWorker: { ready: Promise.resolve({ active: worker }), controller: worker, addEventListener() {} } },
@@ -34,9 +30,9 @@ globalThis.fetch = (async (input: string) => {
   return json({});
 }) as typeof fetch;
 
-const { accountLearnt } = await import('../../src/lib/account.ts');
-const { COVER_PX } = await import('../../src/lib/shelf.ts');
-await import('../../src/lib/shelfStore.svelte.ts');
+const { accountLearnt } = await import('../../src/lib/core/account.ts');
+const { COVER_PX } = await import('../../src/lib/downloads/shelf.ts');
+await import('../../src/lib/downloads/shelfStore.svelte.ts');
 
 const fromApp = (m: Record<string, unknown>) => bridge.onmessage!({ data: JSON.stringify(m) });
 const track = (album: string) => ({ source: 'cratarr', id: `t-${album}`, name: 'One', artist: null, album: 'A', album_id: album, added: 1, download: { id: 'x', state: 'done', bytes: 1, percent: 100 } });

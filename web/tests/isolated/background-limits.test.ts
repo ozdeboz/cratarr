@@ -1,6 +1,6 @@
 // RC01 (0.16.2's desktop app, 2026-11-18): after a sleep the status line said "Cratarr server unreachable" for hours while Cratarr
 // was well, and no /api/status came from the app for 30 minutes; the same day Fetch said it could not reach production while it
-// answered in 1.5 to 5.6 s. Its tests, red first on lib/api and lib/reach as they were at 7da786c91: a hard limit on background
+// answered in 1.5 to 5.6 s. Its tests, red first on lib/core/api and lib/reach as they were at 7da786c91: a hard limit on background
 // requests, slow is busy and not away, a look on wake past any hold, and the hold said in the console. (The poll that can't stop is
 // tests/poll-every.test.ts.) The real modules, on tests/harness/pageGlobals.
 import { test } from 'node:test';
@@ -8,9 +8,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import '../harness/pageGlobals.ts';
 
-const { getStatus, notAnswered, tookTooLong, UNREACHED, watch } = await import('../../src/lib/api.ts');
-const { reach, reached, refused, refusedFor, wake } = await import('../../src/lib/reach.svelte.ts');
-const { cratarrBusy } = await import('../../src/lib/waiting.svelte.ts');
+const { notAnswered, tookTooLong, UNREACHED, watch } = await import('../../src/lib/core/api.ts');
+const { getStatus } = await import('../../src/lib/lists/calls.ts');
+const { reach, reached, refused, refusedFor, wake } = await import('../../src/lib/core/reach.svelte.ts');
+const { cratarrBusy } = await import('../../src/lib/core/waiting.svelte.ts');
 
 watch.afterMs = 20;
 watch.probeMs = 20;
@@ -118,7 +119,7 @@ test('on waking the page looks for Cratarr once, past any hold; its answer lifts
 });
 
 test('the network back and the page shown again are what wake it', () => {
-  const src = readFileSync(new URL('../../src/lib/reach.svelte.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const src = readFileSync(new URL('../../src/lib/core/reach.svelte.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   assert.match(src, /addEventListener\('online', \(\) => \{\n    networkSaid\(true\);\n    void wake\(\);\n  \}\);/);
   assert.match(src, /document\.addEventListener\('visibilitychange', \(\) => \{\n    if \(!document\.hidden\) void wake\(\);\n  \}\);/);
 });

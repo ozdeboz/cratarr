@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import '../harness/pageGlobals.ts';
 
-const { jobs } = await import('../../src/lib/jobs.svelte.ts');
+const { jobs } = await import('../../src/lib/incoming/jobs.svelte.ts');
 
 const job = (more: object = {}) => ({ id: 7, source: 'own', album_id: 'al-1', title: 'One', action: 'keep', state: 'converting', done: 0, part: 0, total: 3, folder: 'One', undo: null, why: null, from: 'in', ...more }) as never;
 
@@ -35,14 +35,14 @@ const read = (f: string) => readFileSync(new URL(`../../src/${f}`, import.meta.u
 
 test('nothing takes a copy leaving for the record gone: only `copiesGone` says when a panel closes', () => {
   // The record's one sheet (RS01) and several records' entries.
-  for (const f of ['lib/sheet/Record.svelte', 'lib/SeveralAlbums.svelte']) assert.ok(/of copiesGone\(.*albumGone\(x\.source, x\.id\)/.test(read(f)), f);
-  assert.doesNotMatch(read('lib/sheet/Record.svelte'), /^\s*albumGone\(/m);
+  for (const f of ['lib/records/sheet/Record.svelte', 'lib/files/SeveralAlbums.svelte']) assert.ok(/of copiesGone\(.*albumGone\(x\.source, x\.id\)/.test(read(f)), f);
+  assert.doesNotMatch(read('lib/records/sheet/Record.svelte'), /^\s*albumGone\(/m);
   assert.doesNotMatch(read('Library.svelte'), /albums\.filter\(\(x\) => x\.id !== id\)/, 'the row went, to come back with the next read');
 });
 
 test("a menu's Cancel conversion is the server's, its job in its address, for one record and for several", () => {
   // Several records' offers since RS15 (SCENARIOS-SR): the server's answer for them, no job read on the page.
-  const several = read('lib/SeveralAlbums.svelte');
+  const several = read('lib/files/SeveralAlbums.svelte');
   assert.match(several, /offersFromActions\(/);
   assert.doesNotMatch(several, /jobs\.of\(/);
 });

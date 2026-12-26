@@ -2,14 +2,15 @@
   // Connections' MCP (0.13, decision 0090): an assistant reads Cratarr over MCP with a key of its own, kept here as
   // Home Assistant's are (the owner, 2026-10-24). In the list (`page` off), a row with when a key was last used; on its
   // page, the address to give the assistant, to copy, and its keys (lib/settings/KeyGroup), which only ever read.
-  import { getApiKeys, type ApiKey } from '../api';
-  import { keysFor, lastUsed, mcpAddress } from '../apiKeys';
-  import { copyText } from '../clipboard';
-  import { openThing } from '../panel.svelte';
-  import Group from './Group.svelte';
-  import Item from './Item.svelte';
+  import { type ApiKey } from '../core/api';
+import { getApiKeys } from './calls';
+  import { keysFor, lastUsed, mcpAddress } from './apiKeys';
+  import { copyText } from '../core/clipboard';
+  import { openThing } from '../core/panel.svelte';
+  import Group from '../ui/Group.svelte';
+  import Item from '../ui/Item.svelte';
   import KeyGroup from './KeyGroup.svelte';
-  import { when } from './when';
+  import { when } from '../ui/when';
 
   let { page = false }: { page?: boolean } = $props();
 

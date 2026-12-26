@@ -11,7 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::can::{Decision, Scope as KeyScope, Viewer, Why};
+use crate::can::{Decision, Scope as KeyScope, Viewer};
 
 /// A Change's id. Its token is the one kind a client holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -93,8 +93,6 @@ pub enum ChangeKind {
     Import,
     /// An administrators' import of another server's users' listening, into several accounts (T-GF-18).
     ImportUsers,
-    /// 0.17's BPM change of another server's track, folded at the step only.
-    Tempo,
     Queue(QueueChange),
     TakeBack,
     Pick,
@@ -185,7 +183,6 @@ impl ChangeKind {
             ChangeKind::FileRun,
             ChangeKind::Import,
             ChangeKind::ImportUsers,
-            ChangeKind::Tempo,
             ChangeKind::Queue(Q::Shuffle),
             ChangeKind::Queue(Q::Clear),
             ChangeKind::Queue(Q::NewQueue),
@@ -226,7 +223,6 @@ impl ChangeKind {
             ChangeKind::FileRun => "file_run",
             ChangeKind::Import => "import",
             ChangeKind::ImportUsers => "import_users",
-            ChangeKind::Tempo => "tempo",
             ChangeKind::Queue(Q::Shuffle) => "queue:shuffle",
             ChangeKind::Queue(Q::Clear) => "queue:clear",
             ChangeKind::Queue(Q::NewQueue) => "queue:new_queue",
@@ -264,7 +260,6 @@ impl ChangeKind {
             ChangeKind::Album(_)
             | ChangeKind::FileRun
             | ChangeKind::ImportUsers
-            | ChangeKind::Tempo
             | ChangeKind::TakeBack
             | ChangeKind::Pick
             | ChangeKind::Cover
@@ -292,7 +287,6 @@ impl ChangeKind {
             | ChangeKind::Excluded
             | ChangeKind::ArtistOut
             | ChangeKind::Discover
-            | ChangeKind::Tempo
             | ChangeKind::Queue(_)
             | ChangeKind::TakeBack
             | ChangeKind::Cover
@@ -316,7 +310,6 @@ impl ChangeKind {
             | ChangeKind::FileRun
             | ChangeKind::Import
             | ChangeKind::ImportUsers
-            | ChangeKind::Tempo
             | ChangeKind::Queue(_)
             | ChangeKind::TakeBack
             | ChangeKind::Pick
@@ -431,14 +424,6 @@ impl Refusal {
         match self {
             Refusal::ChangedSince(why) => why.as_deref(),
             Refusal::NotYours | Refusal::NoLonger | Refusal::StillWorking => None,
-        }
-    }
-
-    /// As `decide()` answers a refusal: a right a 403, a state a 409.
-    pub fn as_why(&self) -> Why {
-        match self {
-            Refusal::NotYours => Why::Right(said::NOT_YOURS),
-            other => Why::State(other.words()),
         }
     }
 }
@@ -625,7 +610,7 @@ mod tests {
         assert_eq!(undone(&control_key(), &keep, false), Ok(Go::Undo));
         assert!(refused(&control_key(), &change(ChangeKind::Playlist, "root"), false));
         // The right judged now (21:37): alice's own playlist edit, her "Change playlists" taken away.
-        let gone = Facts { right: Decision::Deny(Why::Right(crate::can::said::PLAYLISTS)), ..facts(false) };
+        let gone = Facts { right: Decision::Deny(crate::can::Why::Right(crate::can::said::PLAYLISTS)), ..facts(false) };
         assert_eq!(may_undo(&alice(), &playlist, &gone), Err(Refusal::NotYours));
         // Cratarr's own, or a row older than accounts: the administrators'.
         let nobodys = Change { who: None, ..keep.clone() };
@@ -667,7 +652,7 @@ mod tests {
     #[test]
     fn each_kind_declares_its_scope_window_and_redo() {
         use AlbumAction as A;
-        let rows: [(ChangeKind, Scope, Window, bool); 31] = [
+        let rows: [(ChangeKind, Scope, Window, bool); 30] = [
             (ChangeKind::Playlist, Scope::Account, Window::Day, true),
             (ChangeKind::PlaylistOps, Scope::Account, Window::Day, true),
             (ChangeKind::Crate, Scope::Account, Window::Day, true),
@@ -684,7 +669,6 @@ mod tests {
             (ChangeKind::FileRun, Scope::Shared, Window::TrashDays, false),
             (ChangeKind::Import, Scope::Account, Window::WhileItsRowsExist, false),
             (ChangeKind::ImportUsers, Scope::Shared, Window::WhileItsRowsExist, false),
-            (ChangeKind::Tempo, Scope::Shared, Window::Day, false),
             (ChangeKind::Queue(QueueChange::Shuffle), Scope::Player, Window::Day, false),
             (ChangeKind::Queue(QueueChange::Clear), Scope::Player, Window::Day, false),
             (ChangeKind::Queue(QueueChange::NewQueue), Scope::Player, Window::Day, false),
@@ -715,7 +699,7 @@ mod tests {
         assert_eq!(ChangeKind::of("c"), None);
     }
 
-    /// T-GF-3: one refusal shape, four words, two statuses; as `decide()` says a refusal, a right a 403 and a state a 409.
+    /// T-GF-3: one refusal shape, four words, two statuses: a right a 403, a state a 409.
     #[test]
     fn the_refusals_are_one_shape() {
         let all = [Refusal::NotYours, Refusal::NoLonger, Refusal::ChangedSince(Some("Its files moved".into())), Refusal::StillWorking];
@@ -730,9 +714,5 @@ mod tests {
             ]
         );
         assert_eq!(all[2].why(), Some("Its files moved"));
-        for r in &all {
-            assert_eq!(r.as_why().status(), r.status());
-            assert_eq!(r.as_why().words(), r.words());
-        }
     }
 }

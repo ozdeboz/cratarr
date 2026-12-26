@@ -122,7 +122,6 @@ POST /api/me/taste/fits | /api/me/taste/fits | 422 | - | writes only what is kep
 POST /api/missing/accept | /api/missing/accept | 422 | - | LS03: a held library's next scan let through once, in the catalogue; here no folder named | {}
 POST /api/missing/gone | /api/missing/gone | 422 | - | LS02: tracks whose files are all gone retired, in the catalogue; here no tracks named | {}
 POST /api/missing/reconnect | /api/missing/reconnect | 422 | - | writes only what is kept | {}
-POST /api/moved | /api/moved | 422 | - | writes only what is kept | {}
 POST /api/offline | /api/offline | 422 | - | writes only what is kept | {}
 POST /api/offline/prepare | /api/offline/prepare | 422 | - | writes only what is kept | {}
 POST /api/play | /api/play | 422 | - | writes only what is kept | {}
@@ -136,7 +135,6 @@ POST /api/playlists/{id}/append | /api/playlists/x/append | 422 | - | writes onl
 POST /api/playlists/{id}/copy | /api/playlists/x/copy | 404 | - | writes only what is kept | {}
 POST /api/playlists/{id}/favorite | /api/playlists/x/favorite | 400 | - | writes only what is kept | {}
 POST /api/playlists/{id}/ops | /api/playlists/x/ops | 422 | - | writes only what is kept | {}
-POST /api/playlists/{id}/play | /api/playlists/x/play | 422 | - | writes only what is kept | {}
 POST /api/playlists/{id}/rename | /api/playlists/x/rename | 422 | - | writes only what is kept | {}
 POST /api/playlists/{id}/toggle | /api/playlists/x/toggle | 409 | - | writes only what is kept | {}
 POST /api/plays | /api/plays | 422 | - | writes only what is kept | {}
@@ -171,7 +169,6 @@ POST /api/spotify/sync | /api/spotify/sync | 200 | - | the account's own job (DC
 POST /api/subsonic/accounts | /api/subsonic/accounts | 422 | - | writes only what is kept | {}
 POST /api/subsonic/import | /api/subsonic/import | 422 | - | writes only what is kept | {}
 POST /api/subsonic/password | /api/subsonic/password | 422 | - | writes only what is kept | {}
-POST /api/tempo | /api/tempo | 422 | - | writes only what is kept | {}
 POST /api/track-fetch/{id}/add | /api/track-fetch/x/add | 409 | - | writes only what is kept | {}
 POST /api/track-files/fetch | /api/track-files/fetch | 422 | - | writes only what is kept | {}
 POST /api/track-intake | /api/track-intake | 200 | - | the release read by its job (DC2 run 7) | {"albums":["{had}"]}
@@ -237,7 +234,6 @@ PUT /api/settings/server-runtime | /api/settings/server-runtime | 200 | - | writ
 PUT /api/settings/slskd | /api/settings/slskd | 200 | - | writes only what is kept | {}
 PUT /api/settings/sources/{name} | /api/settings/sources/x | 422 | - | EQ1: a source's switch, kept in the settings; here no enabled given | {}
 PUT /api/spotify/client | /api/spotify/client | 200 | - | writes only what is kept | {}
-PUT /api/tempo | /api/tempo | 409 | - | GEN.58: quiet until 0.19, no run starts (DC1b.2) | {}
 PUT /api/track/{source}/{id}/words | /api/track/cratarr/{track}/words | 200 | - | writes only what is kept | {}
 PUT /api/users/{name}/active | /api/users/kitchen/active | 422 | - | writes only what is kept | {}
 PUT /api/users/{name}/password | /api/users/kitchen/password | 422 | - | writes only what is kept | {}

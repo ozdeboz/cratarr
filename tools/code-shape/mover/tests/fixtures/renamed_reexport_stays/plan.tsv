@@ -1,0 +1,4 @@
+unit	from	to	lines	why
+crates/s/src/settings.rs#settings/LibraryKind#	s	d	8	a library's kind: a pure shape
+crates/s/src/copies.rs	s	i	8	a whole file to its owner
+crates/s/src/reader.rs	s	i	12	a whole file to its owner

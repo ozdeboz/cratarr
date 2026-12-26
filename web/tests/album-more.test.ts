@@ -2,11 +2,11 @@
 // per chip, in the chips' order, each only where that artist has other records here, and a record shown under an earlier chip not
 // shown again. 3a-3: the library list names each record's artists with their ids, on every row, so a row is that artist's records
 // by id, and a namesake's never; an artist the row names without an id (the device, another server) by name. The rule runs
-// (lib/albumMore); the record's foot, which takes a whole app, is read.
+// (lib/records/albumMore); the record's foot, which takes a whole app, is read.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { moreArtists, moreFrom } from '../src/lib/albumMore.ts';
+import { moreArtists, moreFrom } from '../src/lib/records/albumMore.ts';
 
 const src = (f: string) => readFileSync(new URL(`../src/lib/${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 type By = { id: string | null; name: string };
@@ -73,10 +73,10 @@ test("a record of one chip keeps its main artist's row, as before; the record it
 });
 
 test("the record's foot draws one AlbumMore per chip, each told the rows above; AlbumMore leaves their records out", () => {
-  const view = src('PlaylistView.svelte');
+  const view = src('playlists/PlaylistView.svelte');
   assert.ok(view.includes('{@const by = moreArtists(albumChipsShown, listedHere?.a.artists?.[0]?.name ?? mainArtist(albumHead.artist))}'));
   assert.ok(view.includes('{#each by as artist, i (artist.ask ?? artist.label)}<AlbumMore source={album.source} album={album.id} {artist} above={by.slice(0, i)} />{/each}'));
-  const more = src('AlbumMore.svelte');
+  const more = src('records/AlbumMore.svelte');
   assert.ok(more.includes('const others = $derived(moreFrom(library.view?.sources.find((x) => x.id === source)?.albums ?? [], album, artist, above));'));
   assert.ok(more.includes('{#if others.length}'), 'no row where there is nothing');
 });

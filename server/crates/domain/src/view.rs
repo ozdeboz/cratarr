@@ -5,7 +5,7 @@
 //!   viewer may take now ([`ActionView`], each with its address: Siren's shape, DOMAIN-CORE B.6), the sections that apply in the
 //!   place's order ([`Section`]), its versions, and the links it goes to. Read at the change log's rev (`rev`, LV2) and keyed by
 //!   what is no row (`epoch`, LV4).
-//! - **The card, the row and the chip** ([`Card`], [`Row`], [`Chip`]): one shape each, thin (M3): no actions, sections, sources
+//! - **The card and the row** ([`Card`], [`Row`]): one shape each, thin (M3): no actions, sections, sources
 //!   or links. A list's object reads its entity only when a sheet or its page opens it.
 //! - **Times are epoch seconds and revs numbers** (RV8, TY3): the page says them.
 
@@ -355,15 +355,4 @@ pub struct Card {
     #[serde(flatten)]
     pub row: Row,
     pub versions: u16,
-}
-
-/// A small link naming a record (OBJECT-MAP-2 §2.1's chip): its id, its title, and its type's word ("EP"), which opens it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS))]
-#[cfg_attr(any(test, feature = "ts"), ts(rename = "RecordChip"))]
-#[cfg_attr(test, ts(export))]
-pub struct Chip {
-    pub id: String,
-    pub title: String,
-    pub word: String,
 }

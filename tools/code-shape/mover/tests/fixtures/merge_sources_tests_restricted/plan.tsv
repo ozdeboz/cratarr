@@ -1,0 +1,7 @@
+unit	from	to	lines	why
+crates/store/src/userdata/parts/served.rs#userdata/parts/served/impl#[UserData]held().	store	listening	4	owner Listening
+crates/store/src/userdata/parts/folders.rs#userdata/parts/folders/impl#[UserData]weight().	store	listening	4	owner Listening
+crates/store/src/userdata/parts/served.rs#userdata/parts/served/held_of().	store	listening	3	used by Listening alone
+crates/store/src/userdata/parts/served.rs#userdata/parts/served/impl#[UserData]as_held().	store	listening	4	owner Listening
+crates/store/src/userdata/parts/served.rs#userdata/parts/served/Held#	store	listening	4	used by Listening alone
+crates/store/src/userdata/mod.rs#userdata/impl#[UserData]name_len().	store	listening	4	owner Listening

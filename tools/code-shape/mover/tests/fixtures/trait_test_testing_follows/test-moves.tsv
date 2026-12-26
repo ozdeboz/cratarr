@@ -1,0 +1,3 @@
+test	file	how	crate	methods	why
+crates/store/src/userdata.rs#userdata/tests/doubles().	crates/store/src/userdata.rs	move	listening	crates/store/src/userdata.rs#userdata/impl#[UserData]doubled().	its moved methods all go to listening
+crates/store/src/userdata.rs#userdata/tests/unnamed().	crates/store/src/userdata.rs	stay	store		calls no moved method

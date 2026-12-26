@@ -1,0 +1,11 @@
+[package]
+name = "fix-a"
+version.workspace = true
+edition.workspace = true
+
+[features]
+# Test helpers and hooks: only dev-dependencies turn it on.
+test-utils = []
+
+[lints]
+workspace = true

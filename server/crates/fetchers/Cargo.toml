@@ -9,10 +9,9 @@ repository.workspace = true
 
 [features]
 # Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
-test-utils = ["cratarr-store/test-utils", "dep:tower", "dep:ts-rs"]
+test-utils = ["dep:tower", "dep:ts-rs"]
 
 [dependencies]
-cratarr-store.workspace = true
 cratarr-domain.workspace = true
 # The one length rule (SKR4.1): the search keeps a file by it, as the pairing and the check judge it.
 cratarr-assign.workspace = true
@@ -33,9 +32,10 @@ ts-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
 ts-rs.workspace = true
-cratarr-store = { workspace = true, features = ["test-utils"] }
 tokio = { workspace = true, features = ["test-util"] }
 tower.workspace = true
+cratarr-core = { workspace = true, features = ["test-utils"] }
+cratarr-discography = { workspace = true, features = ["test-utils"] }
 
 [lints]
 workspace = true

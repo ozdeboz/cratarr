@@ -1,0 +1,2 @@
+unit	from	to	lines	why
+crates/store/src/journal.rs#journal/impl#[`Rows<'_>`]length().	store	listening	4	owner Listening

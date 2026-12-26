@@ -8,16 +8,19 @@ use std::sync::Arc;
 use anyhow::{Result, anyhow};
 use cratarr_rules::index::{self, Kind};
 
-use cratarr_store::app::error::ToggleError;
+use cratarr_core::app::error::ToggleError;
 use super::changes::IndexStands;
 use super::library::Library;
-use cratarr_served::serve::Serve;
-use cratarr_store::settings::LibraryKind;
+use cratarr_index::serve::device::{ArtistPictures, Pictures, pictures_stamp};
+use cratarr_domain::settings::LibraryKind;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
+use crate::app::base_catalogue::BaseCatalogue;
 
 impl Library {
     /// Every catalogue folder as a device names it: its library where one holds it, else its path, so a server's library not
     /// answering for now does not take its rows off every device. By its id, a folder's, `order` saying the libraries' order. Blocking.
-    pub fn index_libraries(&self, serve: &Serve) -> Vec<index::Library> {
+    pub fn index_libraries(&self, accounts: &cratarr_accounts::serve::accounts::Accounts) -> Vec<index::Library> {
         let (kinds, live, folders) = (self.folder_kinds(), self.live(), self.catalogue().folders());
         let of = |path: &Path| {
             live.iter().find_map(|a| {
@@ -39,7 +42,7 @@ impl Library {
                 let (key, name) = (path.display().to_string(), path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned()));
                 match of(path.as_path()) {
                     Some((a, placed, used)) => {
-                        let owner = used.and_then(|u| u.owner).filter(|o| serve.users.get(o).is_some_and(|u| u.active));
+                        let owner = used.and_then(|u| u.owner).filter(|o| accounts.users.get(o).is_some_and(|u| u.active));
                         index::Library { id: folder.number(), key: placed.id.clone(), name: placed.name.clone(), kind, order, colour: a.colour_of(&placed.id), owner }
                     }
                     None => index::Library { id: folder.number(), key, name, kind, order, colour: None, owner: None },
@@ -52,18 +55,18 @@ impl Library {
 }
 
 /// Where the log stands for a device at `since`, nothing built: whether it has anything to ask for. Blocking.
-pub fn stands_for(serve: &Serve, libraries: &[index::Library], since: Option<i64>) -> Result<IndexStands> {
-    let turn = serve.device_turn();
-    let cat = serve.catalogue();
+pub fn stands_for(library: &cratarr_index::serve::library::Library, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, pictures: Pictures, libraries: &[index::Library], since: Option<i64>) -> Result<IndexStands> {
+    let turn = library.device_turn();
+    let cat = catalogue;
     let (rev, floor) = (cat.index_rev()?, cat.index_floor()?);
     let Some(since) = since.filter(|s| *s >= floor && *s <= rev) else { return Ok(IndexStands { rev, changed: true, reset: Some(true) }) };
-    let facts = cat.crate_facts_for_request()?;
-    Ok(IndexStands { rev, changed: cat.index_moved(since, rev)? || !turn.stands(&facts, serve.built_at(), serve.artist_pictures_stamp(), libraries), reset: None })
+    let facts = catalogue.crate_facts_for_request()?;
+    Ok(IndexStands { rev, changed: cat.index_moved(since, rev)? || !turn.stands(&facts, library.built_at(), pictures_stamp(pictures), libraries), reset: None })
 }
 
 /// `/api/changes`' word on the index, for a device at `since`.
-pub async fn stands(library: &Library, serve: Arc<Serve>, since: Option<i64>) -> Result<IndexStands, ToggleError> {
-    let libraries = library.index_libraries(&serve);
-    let found = cratarr_core::run::spawn_blocking(move || stands_for(&serve, &libraries, since));
+pub async fn stands(library: &Library, index: Arc<cratarr_index::serve::library::Library>, catalogue: Arc<cratarr_store::catalogue::Catalogue>, accounts: Arc<cratarr_accounts::serve::accounts::Accounts>, pictures: Option<Arc<dyn ArtistPictures>>, since: Option<i64>) -> Result<IndexStands, ToggleError> {
+    let libraries = library.index_libraries(&accounts);
+    let found = cratarr_core::run::spawn_blocking(move || stands_for(&index, &catalogue, pictures.as_deref(), &libraries, since));
     Ok(found.await.map_err(|e| anyhow!("{e}"))??)
 }

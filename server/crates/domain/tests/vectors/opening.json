@@ -1,0 +1,243 @@
+{
+  "about": "SRV-9 (and SRV-15): whether 0.20 opens a data folder, by the marks the old upgrade steps left. `version`: the release that last wrote the data (null: none). `found`: whether a store exists, and the marks the catalogue's meta and the user data's migration_report hold. `expect`: fresh, upgrade (0.20's steps run from the first), open (0.20's own, a half-done upgrade resumed) or stop (the marks missing, in the start check's table's order). The versions expected to upgrade are SRV-9's window, and one vector stops the version below it: the plan check holds the two in step.",
+  "vectors": [
+    {
+      "name": "a fresh install",
+      "version": null,
+      "found": {
+        "stores": false,
+        "catalogue": [],
+        "userdata": []
+      },
+      "expect": "fresh"
+    },
+    {
+      "name": "0.18.12's data",
+      "version": "0.18.12",
+      "found": {
+        "stores": true,
+        "catalogue": [
+          "017:band_wave",
+          "017:certain",
+          "017:chosen",
+          "017:credits",
+          "017:discography",
+          "017:discogs",
+          "017:files",
+          "017:fold",
+          "017:hand",
+          "017:likely",
+          "017:links",
+          "017:pages",
+          "017:requests",
+          "018:compacted",
+          "018:covers",
+          "018:credits",
+          "018:facts",
+          "018:fold",
+          "018:names",
+          "018:round",
+          "018:rows",
+          "018:signals",
+          "018:wm"
+        ],
+        "userdata": [
+          "018:artists",
+          "018:crates",
+          "018:discogs",
+          "018:filters",
+          "018:ghosts",
+          "018:journal",
+          "018:photos",
+          "018:pictures",
+          "018:playlist_keys",
+          "018:preferences",
+          "018:queues",
+          "018:served",
+          "018:stamps",
+          "libraries",
+          "library ids",
+          "playlists",
+          "records",
+          "references",
+          "tag_rules"
+        ]
+      },
+      "expect": "upgrade"
+    },
+    {
+      "name": "0.19.0's data: 0.18's marks, none of 0.20's",
+      "version": "0.19.0",
+      "found": {
+        "stores": true,
+        "catalogue": [
+          "017:band_wave",
+          "017:certain",
+          "017:chosen",
+          "017:credits",
+          "017:discography",
+          "017:discogs",
+          "017:files",
+          "017:fold",
+          "017:hand",
+          "017:likely",
+          "017:links",
+          "017:pages",
+          "017:requests",
+          "018:compacted",
+          "018:covers",
+          "018:credits",
+          "018:facts",
+          "018:fold",
+          "018:names",
+          "018:round",
+          "018:rows",
+          "018:signals",
+          "018:wm"
+        ],
+        "userdata": [
+          "018:artists",
+          "018:crates",
+          "018:discogs",
+          "018:filters",
+          "018:ghosts",
+          "018:journal",
+          "018:photos",
+          "018:pictures",
+          "018:playlist_keys",
+          "018:preferences",
+          "018:queues",
+          "018:served",
+          "018:stamps",
+          "libraries",
+          "library ids",
+          "playlists",
+          "records",
+          "references",
+          "tag_rules"
+        ]
+      },
+      "expect": "upgrade"
+    },
+    {
+      "name": "0.17.0's data",
+      "version": "0.17.0",
+      "found": {
+        "stores": true,
+        "catalogue": [
+          "017:band_wave",
+          "017:certain",
+          "017:chosen",
+          "017:credits",
+          "017:discography",
+          "017:discogs",
+          "017:files",
+          "017:fold",
+          "017:hand",
+          "017:likely",
+          "017:links",
+          "017:pages",
+          "017:requests"
+        ],
+        "userdata": [
+          "libraries",
+          "library ids",
+          "playlists",
+          "records",
+          "references",
+          "tag_rules"
+        ]
+      },
+      "expect": "stop",
+      "missing": [
+        "catalogue: 018:facts",
+        "catalogue: 018:wm",
+        "catalogue: 018:fold",
+        "catalogue: 018:covers",
+        "catalogue: 018:names",
+        "catalogue: 018:rows",
+        "catalogue: 018:credits",
+        "userdata: 018:artists",
+        "userdata: 018:ghosts",
+        "userdata: 018:crates",
+        "userdata: 018:preferences",
+        "userdata: 018:filters",
+        "userdata: 018:journal",
+        "userdata: 018:stamps",
+        "userdata: 018:queues",
+        "userdata: 018:discogs",
+        "userdata: 018:photos",
+        "userdata: 018:served",
+        "userdata: 018:pictures",
+        "userdata: 018:playlist_keys"
+      ]
+    },
+    {
+      "name": "a half-done upgrade: 0.20's first step marked",
+      "version": "0.19.0",
+      "found": {
+        "stores": true,
+        "catalogue": [
+          "017:band_wave",
+          "017:certain",
+          "017:chosen",
+          "017:credits",
+          "017:discography",
+          "017:discogs",
+          "017:files",
+          "017:fold",
+          "017:hand",
+          "017:likely",
+          "017:links",
+          "017:pages",
+          "017:requests",
+          "018:compacted",
+          "018:covers",
+          "018:credits",
+          "018:facts",
+          "018:fold",
+          "018:names",
+          "018:round",
+          "018:rows",
+          "018:signals",
+          "018:wm",
+          "020:1"
+        ],
+        "userdata": [
+          "018:artists",
+          "018:crates",
+          "018:discogs",
+          "018:filters",
+          "018:ghosts",
+          "018:journal",
+          "018:photos",
+          "018:pictures",
+          "018:playlist_keys",
+          "018:preferences",
+          "018:queues",
+          "018:served",
+          "018:stamps",
+          "libraries",
+          "library ids",
+          "playlists",
+          "records",
+          "references",
+          "tag_rules"
+        ]
+      },
+      "expect": "open"
+    },
+    {
+      "name": "a fresh 0.20 started again",
+      "version": "0.20.0",
+      "found": {
+        "stores": true,
+        "catalogue": [
+          "020:1"
+        ],
+        "userdata": []
+      },
+      "expect": "open"
+    }
+  ]
+}

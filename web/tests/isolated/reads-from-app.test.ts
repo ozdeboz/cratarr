@@ -5,15 +5,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import '../harness/pageGlobals.ts';
 import { databases } from '../harness/fakeIdb.ts';
+import '../harness/pageWindow.ts';
 
 const g = globalThis as Record<string, unknown>;
 g.CratarrApp = { postMessage() {}, onmessage: null };
-g.window = globalThis;
-const every = setInterval;
-g.setInterval = (...args: Parameters<typeof setInterval>) => every(...args).unref();
-g.matchMedia = () => ({ matches: false, addEventListener() {} });
-g.screen = { width: 1000, height: 800 };
-Object.defineProperty(globalThis, 'navigator', { value: { onLine: true, serviceWorker: { addEventListener() {} } }, configurable: true });
 localStorage.setItem('cratarr-who', '"ann"');
 
 const vector = (name: string) => new Uint8Array(readFileSync(new URL(`../../../server/rules/tests/vectors/index/${name}`, import.meta.url)));
@@ -30,8 +25,8 @@ globalThis.fetch = (async (input: string) => {
   return new Response('{}', { headers: { 'content-type': 'application/json' } });
 }) as typeof fetch;
 
-const { accountForgotten, accountLearnt } = await import('../../src/lib/account.ts');
-const { closeReads, deviceAlbums, deviceRecord } = await import('../../src/lib/deviceIndex.svelte.ts');
+const { accountForgotten, accountLearnt } = await import('../../src/lib/core/account.ts');
+const { closeReads, deviceAlbums, deviceRecord } = await import('../../src/lib/core/deviceIndex.svelte.ts');
 
 const AT = 1_700_000_000_000;
 const keeps = (name = 'whole.bin') => () => new Response(vector(name), { headers: { 'X-Cratarr-At': String(AT) } });

@@ -18,16 +18,15 @@ use cratarr_domain::when::{Place, Section};
 use serde::{Deserialize, Serialize};
 
 use crate::api::ApiError;
-use cratarr_store::app::error::ToggleError;
+use cratarr_core::app::error::ToggleError;
 use crate::ctx::Ctx;
-use cratarr_served::serve::playlists_row::PlaylistRow;
+use cratarr_playlists::row::PlaylistRow;
+use cratarr_index::index_data::IndexData;
 
 /// The words a track with no Cratarr answer is refused with (DOMAIN-CORE §14).
 pub const NO_ANSWER: &str = "That track isn't Cratarr's.";
-/// A track or a line no longer there.
+/// A track no longer there.
 pub const TRACK_GONE: &str = "That track is gone.";
-pub const LINE_GONE: &str = "That line is gone.";
-
 /// What a track's sheet's address asks: the place it opens from, the list it is opened in.
 #[derive(Debug, Default, Deserialize)]
 pub struct Asked {
@@ -82,7 +81,7 @@ pub struct PlaylistProperties {
     pub count: usize,
     pub shared: bool,
     pub mine: bool,
-    pub links: Vec<cratarr_store::sync_state::LinkView>,
+    pub links: Vec<cratarr_playlists::sync_state::LinkView>,
 }
 
 /// One answer for a track, a line or a playlist (DOMAIN-CORE §6's `Entity`): read at the change log's rev, keyed by its epoch, its
@@ -128,7 +127,7 @@ pub struct CrateHead {
     pub count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
-    pub word: Option<cratarr_base::app::words::WordOf>,
+    pub word: Option<cratarr_records::app::words::WordOf>,
     pub actions: Vec<ActionView>,
     pub sections: Vec<Section>,
     pub links: Vec<Link>,
@@ -139,8 +138,8 @@ fn entity<P, S>(class: &'static str, id: String, rev: i64, epoch: String, proper
 }
 
 /// The viewer asking, and the catalogue folders their switch has off.
-fn asking(serve: &cratarr_served::serve::Serve, app: &cratarr_app::app::App, acting: &cratarr_core::serve::who::Acting) -> (Viewer, Vec<i64>, Vec<String>) {
-    let viewer = cratarr_base::app::requests_base::viewer(serve, acting);
+fn asking(serve: &cratarr_served::serve::Serve, app: &cratarr_app::app::App, acting: &cratarr_domain::serve::who::Acting) -> (Viewer, Vec<i64>, Vec<String>) {
+    let viewer = cratarr_base::app::requests_base::viewer(&serve.accounts, acting);
     let keys = serve.userdata.hidden_libraries_kept(&AccountId::from_raw(viewer.account.clone()) /* I2: api next */).to_vec();
     let off = app.library.folders_off(&keys);
     (viewer, off, keys)
@@ -148,9 +147,9 @@ fn asking(serve: &cratarr_served::serve::Serve, app: &cratarr_app::app::App, act
 
 /// The list a track's sheet is opened in (`in`): a playlist the viewer sees, by its id, with its facts; else a crate, by its id
 /// and its name. None where the sheet is not opened in a list.
-pub async fn list_of(app: &cratarr_app::app::App, from: Opened, list: Option<&str>, acting: &cratarr_core::serve::who::Acting) -> Result<Option<ListOf>, ToggleError> {
+pub async fn list_of(app: &cratarr_app::app::App, from: Opened, list: Option<&str>, acting: &cratarr_domain::serve::who::Acting) -> Result<Option<ListOf>, ToggleError> {
     let (Opened::List, Some(id)) = (from, list) else { return Ok(None) };
-    if cratarr_store::userdata::playlists::is_id(id) {
+    if cratarr_domain::userdata::playlists::is_id(id) {
         let p = app.playlists.view(None, acting).await?.into_iter().find(|p| p.id == id).ok_or(ToggleError::NotFound(said::HIDDEN.into()))?;
         let facts = PlaylistFacts { mine: p.mine, shared: p.shared, gone: false };
         return Ok(Some(ListOf { id: p.id, name: p.name, playlist: Some(facts) }));
@@ -167,15 +166,15 @@ fn track_of(serve: &cratarr_served::serve::Serve, row: &PlaylistRow, song: Optio
         Some(p) => InList::Playlist { mine: p.mine },
         None => InList::Crate,
     });
-    let record = row.album_id.clone().filter(|a| cratarr_library::ids::record_number(a).is_some());
+    let record = row.album_id.clone().filter(|a| cratarr_domain::ids::served::record_number(a).is_some());
     let genres = match (&record, &song) {
-        (Some(album), Some(track)) if !row.missing => cratarr_base::app::words::stored(serve).map(|s| cratarr_base::app::words::track_genres(&s, album, track)).unwrap_or_default(),
+        (Some(album), Some(track)) if !row.missing => cratarr_records::app::words::stored(&serve.catalogue).map(|s| cratarr_records::app::words::track_genres(&s, album, track)).unwrap_or_default(),
         _ => Vec::new(),
     };
     let has_versions = row.has_versions.unwrap_or(false)
-        || song.as_deref().is_some_and(|s| !row.missing && cratarr_records::app::classical::index(serve).is_ok_and(|ix| ix.has_versions(s)));
+        || song.as_deref().is_some_and(|s| !row.missing && cratarr_records::app::classical::index(&serve.library, &serve.userdata).is_ok_and(|ix| ix.has_versions(s)));
     TrackOf {
-        source: cratarr_base::source::cratarr::KIND.id.to_string(),
+        source: cratarr_core::source::cratarr::KIND.id.to_string(),
         id: song.unwrap_or_default(),
         title: row.name.clone().unwrap_or_else(|| row.file.clone()),
         credit: row.artist.clone().unwrap_or_default(),
@@ -227,7 +226,7 @@ fn place_of(from: Opened, list: Option<&ListOf>) -> Place {
 /// `GET /api/tracks/{source}/{id}?from=<place>&in=<list id>` (TK2): the track's entity for the viewer asking, from the place asked.
 pub async fn track(ctx: Ctx, Path((source, id)): Path<(String, String)>, Query(q): Query<Asked>) -> Result<Json<SubjectEntity<TrackProperties, TrackShown>>, ApiError> {
     // DOMAIN-CORE §14: the device's own music and another server's mode have no Cratarr answer at all.
-    if source != cratarr_base::source::cratarr::KIND.id {
+    if source != cratarr_core::source::cratarr::KIND.id {
         return Err(ToggleError::NotFound(NO_ANSWER.into()).into());
     }
     let from = Opened::of(q.from.as_deref().unwrap_or("search")).ok_or_else(|| ToggleError::BadSettings("No place is called that.".into()))?;
@@ -242,7 +241,7 @@ async fn rev_now(serve: &cratarr_served::serve::Serve) -> Result<i64, ToggleErro
 }
 
 /// A track's entity for the viewer asking, opened from `from` in `list` (TK2; the kept answer's, TK12): Cratarr's own track by its id.
-pub async fn track_entity(ctx: &Ctx, id: &str, from: Opened, list: Option<ListOf>, acting: &cratarr_core::serve::who::Acting) -> Result<SubjectEntity<TrackProperties, TrackShown>, ToggleError> {
+pub async fn track_entity(ctx: &Ctx, id: &str, from: Opened, list: Option<ListOf>, acting: &cratarr_domain::serve::who::Acting) -> Result<SubjectEntity<TrackProperties, TrackShown>, ToggleError> {
     let serve = ctx.serve()?;
     let (viewer, off, _) = asking(&serve, &ctx.app, acting);
     let row = ctx.app.playlists.track_row(id).await?.ok_or_else(|| ToggleError::NotFound(TRACK_GONE.into()))?;
@@ -278,7 +277,7 @@ pub async fn playlist(ctx: Ctx, Path(id): Path<String>) -> Result<Json<SubjectEn
 }
 
 /// A playlist's entity for the viewer asking (PK1; the kept answer's, TK12): one it may see; any other is not there.
-pub async fn playlist_entity(ctx: &Ctx, id: &str, acting: &cratarr_core::serve::who::Acting) -> Result<SubjectEntity<PlaylistProperties, TrackShown>, ToggleError> {
+pub async fn playlist_entity(ctx: &Ctx, id: &str, acting: &cratarr_domain::serve::who::Acting) -> Result<SubjectEntity<PlaylistProperties, TrackShown>, ToggleError> {
     let serve = ctx.serve()?;
     let (viewer, off, _) = asking(&serve, &ctx.app, acting);
     let p = ctx.app.playlists.view(None, acting).await.map_err(ToggleError::Upstream)?.into_iter().find(|p| p.id == id).ok_or(ToggleError::NotFound(said::HIDDEN.into()))?;
@@ -319,7 +318,7 @@ pub fn kind_of(id: &str) -> (CrateKind, Option<(String, String)>) {
 
 /// A crate's entity (CT1, CT7) beside its definition `got`: its count under the viewer's switch (one row asked of its rows, as the
 /// page asked them: CM:60-67), its word's sources, and its entries; `record` the record whose chip opened a word's crate.
-pub async fn crate_entity<D: Serialize>(ctx: &Ctx, id: &str, name: &str, got: D, record: Option<&str>, acting: &cratarr_core::serve::who::Acting) -> Result<CrateEntity<D>, ToggleError> {
+pub async fn crate_entity<D: Serialize>(ctx: &Ctx, id: &str, name: &str, got: D, record: Option<&str>, acting: &cratarr_domain::serve::who::Acting) -> Result<CrateEntity<D>, ToggleError> {
     let serve = ctx.serve()?;
     let (viewer, _, keys) = asking(&serve, &ctx.app, acting);
     let look = cratarr_crates::app::crates::CrateLook { without: keys, ..cratarr_crates::app::crates::CrateLook::default() };
@@ -329,7 +328,7 @@ pub async fn crate_entity<D: Serialize>(ctx: &Ctx, id: &str, name: &str, got: D,
     // CT7: the record whose chip opened it, as the record's own `decide()` reads it.
     let record = record.filter(|_| word.is_some()).map(str::to_string);
     if let Some(album) = &record
-        && let Some(number) = cratarr_library::ids::record_number(album)
+        && let Some(number) = cratarr_domain::ids::served::record_number(album)
     {
         let around = crate::serve::views::record::around(&ctx.app, &serve, &viewer.account, number, &[]).await;
         let (s, v) = (serve.clone(), viewer.clone());
@@ -382,10 +381,10 @@ pub struct KeptSheets {
 
 /// The kept item's sheets (`KeptSheets`): none for another server's item or one answered with an error (gone: its gone state is the
 /// answer's own). An entity not read is left out, logged.
-pub async fn kept_sheets(ctx: &Ctx, item: &cratarr_app::app::kept::Item, answer: &cratarr_app::app::kept::Answer, acting: &cratarr_core::serve::who::Acting) -> KeptSheets {
+pub async fn kept_sheets(ctx: &Ctx, item: &cratarr_app::app::kept::Item, answer: &cratarr_app::app::kept::Answer, acting: &cratarr_domain::serve::who::Acting) -> KeptSheets {
     use cratarr_app::app::kept::Kind;
     use cratarr_domain::live::{Kept, kept_opened};
-    if item.source != cratarr_base::source::cratarr::KIND.id || answer.version.is_none() {
+    if item.source != cratarr_core::source::cratarr::KIND.id || answer.version.is_none() {
         return KeptSheets::default();
     }
     let kind = match item.kind {
@@ -414,7 +413,7 @@ pub async fn kept_sheets(ctx: &Ctx, item: &cratarr_app::app::kept::Item, answer:
         _ => None,
     };
     let mut entities = std::collections::BTreeMap::new();
-    for t in tracks.iter().filter(|t| t.source == cratarr_base::source::cratarr::KIND.id) {
+    for t in tracks.iter().filter(|t| t.source == cratarr_core::source::cratarr::KIND.id) {
         if entities.contains_key(&t.id) {
             continue;
         }
@@ -430,11 +429,6 @@ pub async fn kept_sheets(ctx: &Ctx, item: &cratarr_app::app::kept::Item, answer:
 
 #[cfg(test)]
 mod dc1b5 {
-    fn generated(name: &str) -> String {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../web/src/lib/generated");
-        std::fs::read_to_string(dir.join(format!("{name}.ts"))).unwrap_or_default().replace('\r', "")
-    }
-
     /// PK10 (the types, TY2's way): the playlist sheet's and the track sheet's answers are generated by ts-rs, `owner`, `shared` and
     /// `mine` required, so the page has no "left out by a server from before several users" to fall back on. Red first: api.ts:25-42
     /// writes them by hand, optional.
@@ -447,7 +441,7 @@ mod dc1b5 {
             ("CrateView", &["permanent: boolean", "image: boolean"]),
         ];
         for (name, pins) in shapes {
-            let text = generated(name);
+            let text = cratarr_test_utils::generated::kept(name);
             assert!(text.contains(&format!("export type {name} = ")), "{name} in web/src/lib/generated");
             for pin in pins {
                 assert!(text.contains(pin), "{name} holds `{pin}`:\n{text}");
@@ -461,20 +455,11 @@ mod dc1b5 {
     /// PK10, TY2's way: the four types written afresh are the ones in `web/src/lib/generated`, byte for byte: a stale one fails.
     #[test]
     fn the_sheets_answers_generated_are_current() {
-        use ts_rs::TS;
-        let out = std::env::temp_dir().join(format!("cratarr-pk10-{}", std::process::id()));
-        let cfg = ts_rs::Config::from_env().with_out_dir(&out);
-        cratarr_store::playlists::PlaylistView::export_all(&cfg).unwrap();
-        cratarr_playing::app::playing::TrackStateView::export_all(&cfg).unwrap();
-        cratarr_crates::app::crates::CrateView::export_all(&cfg).unwrap();
-        crate::api::TrackFile::export_all(&cfg).unwrap();
-        for entry in std::fs::read_dir(&out).unwrap() {
-            let path = entry.unwrap().path();
-            let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            let fresh = std::fs::read_to_string(&path).unwrap();
-            assert_eq!(generated(name.trim_end_matches(".ts")), fresh, "web/src/lib/generated/{name} is not the server's type: write it again");
-        }
-        std::fs::remove_dir_all(&out).ok();
+        use cratarr_test_utils::generated::current;
+        current::<cratarr_playlists::playlists::PlaylistView>("pk10-playlist");
+        current::<cratarr_playing::app::playing::TrackStateView>("pk10-track-state");
+        current::<cratarr_crates::app::crates::CrateView>("pk10-crate");
+        current::<crate::api::TrackFile>("pk10-track-file");
     }
 
     /// LK9: the dead list paths go, each with its tests: `List::Artists` and `artists_of` (no page caller), the Library's tracks list

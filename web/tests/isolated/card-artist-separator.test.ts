@@ -6,8 +6,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const c = (await import('../../src/lib/cardLayout.ts')) as typeof import('../../src/lib/cardLayout.ts');
-const chip = readFileSync(new URL('../../src/lib/CardChip.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const c = (await import('../../src/lib/library/cardLayout.ts')) as typeof import('../../src/lib/library/cardLayout.ts');
+const chip = readFileSync(new URL('../../src/lib/library/CardChip.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 /** The markup after the script, before the styles. */
 const markup = chip.slice(chip.indexOf('</script>'), chip.indexOf('<style>'));
 /** Each chip's drawing: its branch of the markup, from its `id === '…'` to the next. */

@@ -10,21 +10,25 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 
-use cratarr_core::naming::Template;
+use cratarr_domain::naming::Template;
 use serde::Serialize;
 use tokio::sync::Mutex;
 
-use cratarr_store::app::error::ToggleError;
-use super::first_start::FirstStart;
+use cratarr_core::app::error::ToggleError;
 use cratarr_store::catalogue::Catalogue;
 use cratarr_store::{placement, placement::Placement};
-use cratarr_store::playlists::Store;
 use cratarr_store::{
-    settings::Folders, settings::Libraries, settings::LibraryKind, settings::LibrarySetting, settings::Quality,
-    settings::SourceConfig,
+    settings::Folders, settings::Libraries, settings::LibrarySetting, settings::SourceConfig,
 };
+use cratarr_domain::settings::LibraryKind;
+use cratarr_domain::settings::Quality;
 use crate::source;
-use cratarr_store::source::Source;
+use cratarr_core::source::Source;
+use cratarr_core::app::library::epoch_now;
+use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use crate::app::base_catalogue::BaseCatalogue;
+use cratarr_index::index_data::IndexData;
 
 /// One enabled source, for the page's source picker.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -34,10 +38,6 @@ pub struct SourceTab {
     pub id: String,
     pub label: String,
     pub playing: bool,
-}
-
-pub fn epoch_now() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
 pub fn label_of(cfg: &SourceConfig) -> String {
@@ -226,18 +226,18 @@ impl Active {
         cfg: SourceConfig,
         folders: &[String],
         ids: &std::collections::BTreeMap<String, i64>,
-        served: Option<&Arc<cratarr_served::serve::Serve>>,
+        own: &source::OwnSource,
     ) -> Self {
         if !cfg.enabled {
             return Self { cfg, source: None, placement: Placement::default(), error: None };
         }
         let mut values = cfg.values.clone();
-        if cfg.kind == source::cratarr::KIND.id {
-            values.insert(source::cratarr::IDS.into(), serde_json::json!(ids));
+        if cfg.kind == cratarr_core::source::cratarr::KIND.id {
+            values.insert(cratarr_core::source::cratarr::IDS.into(), serde_json::json!(ids));
         }
         let connected = source::kind(&cfg.kind)
             .ok_or_else(|| anyhow::anyhow!("unknown kind of source {:?}", cfg.kind))
-            .and_then(|k| source::connect_handed(k, &values, false, served));
+            .and_then(|k| source::connect_handed(k, &values, false, own));
         let source: Arc<dyn Source> = match connected {
             Ok(s) => Arc::from(s),
             Err(e) => {
@@ -245,7 +245,7 @@ impl Active {
                 return Self { cfg, source: None, placement: Placement::default(), error: Some(format!("{e:#}")) };
             }
         };
-        let placement = placement::place(&*source, folders, &cfg.libraries).await.unwrap_or_else(|e| {
+        let placement = crate::placement::place(&*source, folders, &cfg.libraries).await.unwrap_or_else(|e| {
             tracing::warn!("source {}: cannot look at its libraries yet: {e:#}", cfg.id);
             Placement::default()
         });
@@ -256,29 +256,25 @@ impl Active {
     }
 
     /// The playlist line for a track: its path in the Music folder, if it lies there.
-    pub fn entry(&self, music: Option<&str>, track: &cratarr_store::source::Track) -> Option<String> {
-        self.placement.entry(music?, track.path.as_deref())
+    pub fn entry(&self, music: Option<&str>, track: &cratarr_core::source::Track) -> Option<String> {
+        crate::placement::entry(&self.placement, music?, track.path.as_deref())
     }
 
     /// A track's playlist line, for any track Cratarr can see, in whichever library it lies: its path in the folder lines are
     /// made from (`InUse::first`), or for one elsewhere its path from there ("../lidarr-music/X/01.flac"). Keep and Replace move
     /// such a line along with the file, and Delete takes it out (decision 0011 §6).
-    pub fn line(&self, folders: &cratarr_store::catalogue::InUse, track: &cratarr_store::source::Track) -> Option<String> {
+    pub fn line(&self, folders: &cratarr_store::catalogue::InUse, track: &cratarr_core::source::Track) -> Option<String> {
         let (_, first) = folders.first()?;
         folders.iter().find_map(|(_, f)| {
-            let rel = self.placement.entry(&f.to_string_lossy(), track.path.as_deref())?;
-            cratarr_store::playlists::relative_to(first, &f.join(rel))
+            let rel = crate::placement::entry(&self.placement, &f.to_string_lossy(), track.path.as_deref())?;
+            cratarr_domain::playlists::relative_to(first, &f.join(rel))
         })
     }
 }
 
 /// The user data's keys for the catalogue its track ids are of, and the highest id given out (0101).
-/// A step a start runs once the first start is done (0.17's, `step_017::run`), with what the library knows by then: the
-/// catalogue, the user data, each catalogue folder's kind and each folder's tag rules. Blocking.
-pub type Upgrade = fn(&Catalogue, &cratarr_store::userdata::UserData, &[(i64, LibraryKind)], &cratarr_store::catalogue::FolderRules) -> Result<()>;
-
 pub const CATALOGUE_KEY: &str = "catalogue";
-const TOP_KEY: &str = "catalogue_top";
+pub const TOP_KEY: &str = "catalogue_top";
 
 /// What the user data remembers of the catalogue, against the catalogue open now.
 #[derive(Debug, PartialEq, Eq)]
@@ -298,9 +294,44 @@ fn ids_state(remembered: Option<&str>, generation: &str) -> Ids {
     }
 }
 
+/// Which catalogue the user data's track ids are of, as this one opens. `ids_named`: whether the user data names track ids,
+/// asked only of a catalogue that never gave one.
+fn ids_of(catalogue: &Catalogue, playlists_db: &cratarr_store::userdata::UserData, ids_named: impl FnOnce() -> Result<bool>) -> Result<Ids> {
+    Ok(match ids_state(playlists_db.meta(CATALOGUE_KEY)?.as_deref(), &catalogue.generation()) {
+        // 0.15 remembered none, so a catalogue lost there reads as a first start: one that never gave an id, beside user
+        // data that names them. Taken for new, the first start would write everything off as unmatched, for good.
+        Ids::Remember if catalogue.top_id()? == 0 => if ids_named()? { Ids::Lost } else { Ids::Remember },
+        state => state,
+    })
+}
+
+/// What the catalogue and the user data keep of that: a new one remembered, an older one numbering above what the user data
+/// names, a lost one giving no ids.
+fn keep_ids(catalogue: &Catalogue, playlists_db: &cratarr_store::userdata::UserData, state: Ids) -> Result<()> {
+    match state {
+        Ids::Remember => playlists_db.file().write_blocking(|ud_tx| playlists_db.set_meta(ud_tx, CATALOGUE_KEY, &catalogue.generation()))?,
+        Ids::Same => number_above_named(catalogue, playlists_db)?,
+        Ids::Lost => {
+            tracing::error!("catalogue: its track ids were lost (catalogue.sqlite made anew): no ids until it is restored or started afresh");
+            catalogue.set_ids_lost(true);
+        }
+    }
+    Ok(())
+}
+
+/// One restored from a backup has not given what it gave since, and those ids are named: its next ones start above them.
+fn number_above_named(catalogue: &Catalogue, playlists_db: &cratarr_store::userdata::UserData) -> Result<()> {
+    let top: i64 = playlists_db.meta(TOP_KEY)?.and_then(|v| v.parse().ok()).unwrap_or(0);
+    if catalogue.top_id()? < top {
+        tracing::warn!("catalogue: older than the user data, which remembers id {top}: its next ids start above it");
+        catalogue.file().write_blocking(|cat_tx| catalogue.number_above(cat_tx, top))?;
+    }
+    Ok(())
+}
+
 /// The JSON stores in the data folder that name records and artists by their ids for life: crates, everyone's (their seeds,
 /// conditions and what goes by a Sounds like's id), the players' queues and the jobs waiting. One may not be there.
-pub(super) fn id_stores(data: &Path) -> Vec<PathBuf> {
+pub fn id_stores(data: &Path) -> Vec<PathBuf> {
     let mut stores: Vec<PathBuf> = ["crates.json", "queues.json", "convert-queue.json", "track-intake.json"].into_iter().map(|f| data.join(f)).collect();
     if let Ok(users) = std::fs::read_dir(data.join("users")) {
         stores.extend(users.flatten().map(|u| u.path()).filter(|account| account.is_dir()).map(|account| account.join("crates.json")));
@@ -310,8 +341,8 @@ pub(super) fn id_stores(data: &Path) -> Vec<PathBuf> {
 
 /// The highest record or artist id for life the JSON stores in the data folder name (`id_stores`). A store that cannot be
 /// read names nothing.
-fn top_in_stores(data: &Path) -> i64 {
-    id_stores(data).iter().filter_map(|f| std::fs::read_to_string(f).ok()).map(|text| cratarr_library::ids::highest_named(&text)).max().unwrap_or(0)
+pub fn top_in_stores(data: &Path) -> i64 {
+    id_stores(data).iter().filter_map(|f| std::fs::read_to_string(f).ok()).map(|text| cratarr_domain::ids::served::highest_named(&text)).max().unwrap_or(0)
 }
 
 /// A fresh start of lost track ids: where the new ids begin, and what still names an old track (rows per table). What
@@ -360,18 +391,18 @@ pub fn learning_words(library: &str) -> String {
 pub struct Library {
     live: std::sync::RwLock<Arc<Vec<Arc<Active>>>>,
     data_dir: Option<String>,
-    /// Where the libraries in use keep their files, and the playlists of the Music folder (swapped in whole when
-    /// either changes).
-    folders: std::sync::RwLock<(Folders, Option<Arc<Store>>)>,
-    /// The other accounts' playlists (decision 0051), by account, as opened (each in the Music folder of its day).
-    account_stores: std::sync::RwLock<std::collections::HashMap<String, Arc<Store>>>,
+    /// Where the libraries in use keep their files.
+    folders: std::sync::RwLock<Folders>,
+    /// What the lines folder's change is told to (`tell_lines_to`; the owner's decision A): the playlists' stores.
+    lines: std::sync::OnceLock<Arc<dyn cratarr_core::serve::notices::LinesFolder>>,
     /// Where the playlists are kept (decision 0101): the user data.
     playlists_db: Arc<cratarr_store::userdata::UserData>,
     /// Every audio file Cratarr can see, and the servers' ids for them (decision 0008).
     catalogue: Arc<Catalogue>,
-    /// Cratarr's own server, where the start opened one (G2.2: handed when made, never looked up). `Weak`: the server holds services
-    /// that hold this library.
-    served: std::sync::Weak<cratarr_served::serve::Serve>,
+    /// Cratarr's own library as it was last built, where the start opened a server (G2.2: handed when made, never looked up).
+    index: Option<Arc<cratarr_index::serve::library::Library>>,
+    /// How Cratarr's own source is made: handed in by the app (OWN-1 base tier, row 12).
+    own_source: crate::source::OwnSource,
     /// One change to the servers at a time, so two pages (or the background placement retry) cannot interleave.
     pub(super) changing: Mutex<()>,
     /// How tag values are split when read (decision 0008); saved with the sources.
@@ -381,6 +412,18 @@ pub struct Library {
     naming: std::sync::RwLock<Naming>,
     /// Servers that stopped processing changes, and their library scans as last seen (see `watch_servers`).
     watch: std::sync::Mutex<Watch>,
+}
+
+impl Library {
+    /// Its `catalogue`, read by a handle's method (an accessor the move made).
+    pub fn catalogue_field(&self) -> &Arc<Catalogue> {
+        &self.catalogue
+    }
+
+    /// Its `data_dir`, read by a handle's method (an accessor the move made).
+    pub fn data_dir_field(&self) -> &Option<String> {
+        &self.data_dir
+    }
 }
 
 /// A server that stopped processing changes (Jellyfin, 2026-10-13: after a playing file vanished, its library work
@@ -409,30 +452,6 @@ fn lines_folder(catalogue: &Catalogue, folders: &Folders) -> Option<String> {
     catalogue.folders().first().map(|(_, path)| path.display().to_string())
 }
 
-/// The first administrator's playlists over the Music folder (none without one), its `.m3u` files brought in first
-/// (once). Ones that could not be brought in are tried again at the next start: the store opens meanwhile, so the rest
-/// of Cratarr does.
-async fn music_store(db: &Arc<cratarr_store::userdata::UserData>, cat: &Arc<Catalogue>, data_dir: Option<&str>, music: Option<&str>, hook: cratarr_store::playlists::Hook) -> Option<Arc<Store>> {
-    let music = music?;
-    let out = playlist_copies(data_dir);
-    match Store::in_music(db.clone(), cat.clone(), music, out.clone(), hook.clone()).await {
-        Ok(s) => Some(Arc::new(s)),
-        Err(e) => {
-            tracing::error!("the playlists in {music} could not be brought in: {e:#}");
-            Some(Arc::new(Store::open(db.clone(), cat.clone(), None, music, out, hook)))
-        }
-    }
-}
-
-/// What the playlists' coming and going is told to (decision 0087): the change log of the server `served` (`Serve::playlist_named`),
-/// after each write. A server gone (`served` upgrades to none) logs nothing, said once a call at debug; never a panic.
-fn playlist_hook(served: std::sync::Weak<cratarr_served::serve::Serve>) -> cratarr_store::playlists::Hook {
-    cratarr_store::playlists::Hook::of(Arc::new(move |key: &cratarr_domain::ids::PlaylistKey, there: bool, shared: bool| match served.upgrade() {
-        Some(s) => s.playlist_named(key, there, shared),
-        None => tracing::debug!(target: "library", playlist = key.as_str(), "a playlist's change not logged: its server is gone"),
-    }))
-}
-
 /// A "stopped processing" notice that nothing confirmed again is dropped after this long.
 const STUCK_SECS: i64 = 30 * 60;
 
@@ -454,8 +473,10 @@ fn kinds_of(f: &Folders, in_use: &cratarr_store::catalogue::InUse) -> Vec<(i64, 
 
 impl Library {
     /// `last_music`: where the Music libraries were last found (or CRATARR_PLAYLIST_DIR), used until a server answers.
-    /// `playlists_db`: where the playlists are kept (the user data). `upgrade`: 0.17's step (`step_017::run`), as App::new
-    /// hands it in; none, no step.
+    /// `playlists_db`: where the playlists are kept (the user data). `index`: Cratarr's own library, as its server holds it.
+    /// `catalogue`: as the top opened it, its folders as kept (decision 0115 point 3). `ids_named`: whether the user data names track
+    /// ids, as its opener reads it (asked only of a catalogue that never gave one).
+    #[allow(clippy::too_many_arguments)]
     pub async fn new(
         data_dir: Option<String>,
         last_music: Option<String>,
@@ -463,8 +484,10 @@ impl Library {
         tag_rules: cratarr_domain::list_values::Rules,
         naming: Option<String>,
         playlists_db: Arc<cratarr_store::userdata::UserData>,
-        upgrade: Option<Upgrade>,
-        served: Option<&Arc<cratarr_served::serve::Serve>>,
+        index: Option<Arc<cratarr_index::serve::library::Library>>,
+        catalogue: Arc<Catalogue>,
+        ids_named: impl FnOnce() -> Result<bool> + Send + 'static,
+        own_source: crate::source::OwnSource,
     ) -> Result<Arc<Self>> {
         let naming = naming.and_then(|t| {
             t.parse::<Template>().inspect_err(|e| tracing::warn!("the saved naming template is not usable ({e}); using the library's")).ok()
@@ -472,46 +495,27 @@ impl Library {
         let places = place_folders(data_dir.as_deref(), last_music.as_deref());
         // The catalogue first, its folders as kept: each folder a library of Cratarr's own names given its id for life before
         // anything places a library (CU17, R3), so placement and every reader after it name libraries by id.
-        let db = data_dir.as_ref().map(|d| PathBuf::from(d).join("catalogue.sqlite"));
-        // 0.18's step's part `signals` (SCENARIOS-AN2): the visuals' signals moved to their own file, then the catalogue compacted by
-        // a copy and a swap, both before it opens (no connection open on either file). Too little room: compacted at a later start.
-        // Never before the first start is done: its follow moves a library's rows to the place it has now (first_start.rs), and until
-        // then a row whose file lies at the new place would read as one with no file and go (batch 8's e2e: 0.15's first start).
-        // On the blocking pool, as every store read (ST1c2) and the step's own copying are.
-        if let Some(file) = db.as_deref() {
-            let (file, ud) = (std::path::PathBuf::from(file), playlists_db.clone());
-            cratarr_core::run::spawn_blocking(move || -> anyhow::Result<()> {
-                if ud.first_start_done()? {
-                    cratarr_store::catalogue::signals::before_open(&file, cratarr_media::analysis::signals::FORMAT, &|d| crate::folders::free(d).unwrap_or(u64::MAX))
-                        .context("cannot finish 0.18's step (signals)")?;
-                }
-                Ok(())
-            })
-            .await
-            .context("0.18's step (signals) stopped")??;
-        }
-        let catalogue = Arc::new(Catalogue::open_as_is(db.as_deref())?);
         // The catalogue's work here runs off the async workers (SCENARIOS-ST1.6), each stretch in one blocking call.
         let own: Vec<(Vec<(i64, String)>, Vec<String>)> = sources
             .iter()
-            .filter(|s| s.kind == crate::source::cratarr::KIND.id)
+            .filter(|s| s.kind == cratarr_core::source::cratarr::KIND.id)
             .map(|s| (cratarr_store::catalogue::library_ids::placed_at(s), cratarr_store::catalogue::library_ids::named_folders(s)))
             .collect();
         let ids = catalogue
             .blocking(move |catalogue| {
                 for (placed, named) in &own {
                     // Each folder where its library's settings place it: a Change folder's move cut off by a stop finishes here.
-                    if let Err(e) = catalogue.move_folders(placed) {
+                    if let Err(e) = catalogue.file().write_blocking(|cat_tx| catalogue.move_folders(cat_tx, placed)) {
                         tracing::warn!("a library's folder could not follow its settings: {e:#}");
                     }
-                    catalogue.give_ids(named)?;
+                    catalogue.file().write_blocking(|cat_tx| catalogue.give_ids(cat_tx, named))?;
                 }
                 catalogue.ids_by_path()
             })
             .await?;
         let mut active = Vec::new();
         for s in sources {
-            active.push(Active::start(s, &places, &ids, served).await);
+            active.push(Active::start(s, &places, &ids, &own_source).await);
         }
         // First run: no library chosen yet on any server, so every library each one has is a main library (0101 point
         // 1), in its order (shown so on the Settings page, kept once saved).
@@ -527,67 +531,34 @@ impl Library {
         catalogue
             .blocking(move |catalogue| {
                 let playlists_db = playlists;
-                catalogue.set_folders(set)?;
+                catalogue.file().write_blocking(|cat_tx| catalogue.set_folders(cat_tx, set))?;
                 // The catalogue's track ids are the truth (0101, the owner 2026-11-04): the user data remembers which catalogue
                 // its ids are of, and the highest id given out. Another catalogue (a lost one made anew) gives no ids until it is
                 // restored from the backup or an administrator starts afresh (`fresh_track_ids`).
-                let state = match ids_state(playlists_db.meta(CATALOGUE_KEY)?.as_deref(), &catalogue.generation()) {
-                    // 0.15 remembered none, so a catalogue lost there reads as a first start: one that never gave an id, beside user
-                    // data that names them. Taken for new, the first start would write everything off as unmatched, for good.
-                    Ids::Remember if catalogue.top_id()? == 0 && !playlists_db.track_references()?.0.is_empty() => Ids::Lost,
-                    state => state,
-                };
-                match state {
-                    Ids::Remember => playlists_db.set_meta(CATALOGUE_KEY, &catalogue.generation())?,
-                    // One restored from a backup has not given what it gave since, and those ids are named: its next ones start above them.
-                    Ids::Same => {
-                        let top: i64 = playlists_db.meta(TOP_KEY)?.and_then(|v| v.parse().ok()).unwrap_or(0);
-                        if catalogue.top_id()? < top {
-                            tracing::warn!("catalogue: older than the user data, which remembers id {top}: its next ids start above it");
-                            catalogue.number_above(top)?;
-                        }
-                    }
-                    Ids::Lost => {
-                        tracing::error!("catalogue: its track ids were lost (catalogue.sqlite made anew): no ids until it is restored or started afresh");
-                        catalogue.set_ids_lost(true);
-                    }
-                }
-                Ok(())
+                let state = ids_of(catalogue, &playlists_db, ids_named)?;
+                keep_ids(catalogue, &playlists_db, state)
             })
             .await?;
         // Here, as nothing has read a store yet, and no list has been built: `playlists::import` below reads what it leaves.
         let kinds = kinds_of(&folders, &catalogue.folders());
         // What the walk's guard holds (CU17, R19a), before any pass walks.
         catalogue.set_folder_kinds(kinds.clone());
-        // Each folder's tag rules (OQ-GEN-22), before anything reads a file's tags: the first start's albums and the crates' facts.
+        // Each folder's tag rules (OQ-GEN-22), before anything reads a file's tags: the crates' facts.
         let rules = rules_of(tag_rules.clone(), &active, &catalogue.folders());
         catalogue.set_folder_rules(rules.clone());
-        let start = FirstStart { catalogue: catalogue.clone(), userdata: playlists_db.clone(), data: data_dir.as_deref().map(PathBuf::from), kinds: kinds.clone(), rules: rules.clone() };
-        start.run().await.context("the first start of 0.16 did not finish")?;
-        // 0.17's step, once (`step_017`): what 0.16 knew of each record's references, into the catalogue's tables, before
-        // anything reads them. With the ids lost it waits, as the first start does. Failed, it stops the start as the first
-        // start does: what it has not carried would be read as never known. The parts it did are done; the next start goes on
-        // from the one that failed. Its credits part makes the albums as the library's builds will (the kinds, the tag rules).
-        if let Some(upgrade) = upgrade
-            && !catalogue.ids_lost()
-        {
-            let (cat, ud, rules) = (catalogue.clone(), playlists_db.clone(), rules.clone());
-            cratarr_core::run::spawn_blocking(move || upgrade(&cat, &ud, &kinds, &rules)).await.context("0.17's step stopped")?.context("0.17's step did not finish")?;
-        }
         if !catalogue.ids_lost() {
             let playlists = playlists_db.clone();
-            catalogue.blocking(move |catalogue| playlists.set_meta(TOP_KEY, &catalogue.top_id()?.to_string())).await?;
+            catalogue.blocking(move |catalogue| playlists.file().write_blocking(|ud_tx| playlists.set_meta(ud_tx, TOP_KEY, &catalogue.top_id()?.to_string()))).await?;
         }
-        let hook = playlist_hook(served.map(Arc::downgrade).unwrap_or_default());
-        let store = music_store(&playlists_db, &catalogue, data_dir.as_deref(), lines_folder(&catalogue, &folders).as_deref(), hook).await;
         Ok(Arc::new(Self {
             live: std::sync::RwLock::new(Arc::new(active)),
             data_dir,
-            folders: std::sync::RwLock::new((folders, store)),
-            account_stores: std::sync::RwLock::default(),
+            folders: std::sync::RwLock::new(folders),
+            lines: Default::default(),
             playlists_db,
             catalogue,
-            served: served.map(Arc::downgrade).unwrap_or_default(),
+            index,
+            own_source,
             changing: Mutex::new(()),
             tag_rules: std::sync::RwLock::new(tag_rules),
             naming: std::sync::RwLock::new(Naming { saved: naming, ..Naming::default() }),
@@ -710,10 +681,10 @@ impl Library {
     }
 
     /// The albums of the library at catalogue folder `folder`, with the tags naming reads, from the catalogue. Blocking.
-    pub fn names_in(&self, folder: FolderKey) -> Result<Vec<cratarr_core::naming::Album>> {
-        use cratarr_core::{naming::Album, naming::Tags, naming::Track};
+    pub fn names_in(&self, folder: FolderKey) -> Result<Vec<cratarr_domain::naming::Album>> {
+        use cratarr_domain::{naming::Album, naming::Tags, naming::Track};
         let mut albums: Vec<Album> = Vec::new();
-        for (rel, tags) in self.catalogue.folder_tags(folder, &cratarr_core::naming::TAGS)? {
+        for (rel, tags) in self.catalogue.folder_tags(folder, &cratarr_domain::naming::TAGS)? {
             let (folder, file) = rel.rsplit_once('/').unwrap_or(("", &rel));
             if albums.last().is_none_or(|a| a.folder != folder) {
                 albums.push(Album { folder: folder.to_string(), tracks: Vec::new() });
@@ -734,7 +705,7 @@ impl Library {
             return layout;
         }
         if let Ok(albums) = self.names_in(folder)
-            && let Some(found) = cratarr_core::naming::layout_of(&albums, true)
+            && let Some(found) = cratarr_domain::naming::layout_of(&albums, true)
         {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
             self.set_layout(folder, found, now);
@@ -768,37 +739,26 @@ impl Library {
         *self.tag_rules.write().unwrap_or_else(|p| p.into_inner()) = rules;
     }
 
-    /// Starts the ids afresh after they were lost (the owner's choice for a lost catalogue.sqlite, 0101): the new
-    /// catalogue's tracks and records become the truth, numbered from the next million above every old id the user data
-    /// remembers or names, in its tables and its JSON stores (an old id then names something missing, never something
-    /// else). The maps of ids that moved went with the lost file, so nothing leads an old id to its new one. What names an
-    /// old track is counted. Blocking; the administrators' (the API's guard).
-    pub fn fresh_track_ids(&self) -> Result<FreshIds> {
-        let ud = &self.playlists_db;
-        let (references, named) = ud.track_references()?;
-        let remembered: i64 = ud.meta(TOP_KEY)?.and_then(|v| v.parse().ok()).unwrap_or(0);
-        let stores = self.data_dir.as_deref().map_or(0, |d| top_in_stores(Path::new(d)));
-        let floor = (remembered.max(named).max(ud.top_named()?).max(stores) / 1_000_000 + 1) * 1_000_000;
-        self.catalogue.number_above(floor)?;
-        // Before the first start its records are still to come, and a catalogue saying they were given would leave every row unmatched.
-        if ud.first_start_done()? {
-            self.catalogue.first_records_over()?;
-        }
-        ud.set_meta(CATALOGUE_KEY, &self.catalogue.generation())?;
-        ud.set_meta(TOP_KEY, &floor.to_string())?;
-        self.catalogue.set_ids_lost(false);
-        self.catalogue.poke();
-        tracing::warn!("catalogue: track ids started afresh from {}", floor + 1);
-        Ok(FreshIds { from: floor + 1, references: references.into_iter().map(|(table, rows)| (table.to_string(), rows)).collect() })
-    }
-
     pub fn catalogue(&self) -> Arc<Catalogue> {
         self.catalogue.clone()
     }
 
-    /// Cratarr's own server, as the start handed it: none in a test that opened none, and once it has stopped.
-    pub fn served(&self) -> Option<Arc<cratarr_served::serve::Serve>> {
-        self.served.upgrade()
+    /// How Cratarr's own source is made, as the app handed it in.
+    pub fn own_source(&self) -> &crate::source::OwnSource {
+        &self.own_source
+    }
+
+    /// Cratarr's own library as it was last built (its server's); none in a test that opened no server.
+    pub fn index(&self) -> Option<Arc<cratarr_index::serve::library::Library>> {
+        self.index.clone()
+    }
+
+    /// Who a stream for `account` is for (none: no one in particular; without Cratarr's own library, no one). No lock on the way:
+    /// the libraries as they stand, and the account's switches as kept.
+    pub fn listener(&self, account: Option<&str>) -> cratarr_index::serve::listener::Listener {
+        let Some(library) = self.index() else { return Default::default() };
+        let off = account.map_or_else(Vec::new, |name| self.folders_off(&self.playlists_db.hidden_libraries_kept(&AccountId::from_raw(name) /* I2: base next */)));
+        cratarr_index::serve::listener::Listener::of(&library, account, off)
     }
 
     /// The connected servers by id, for the catalogue's background pass.
@@ -812,16 +772,6 @@ impl Library {
         self.live().iter().any(|a| a.cfg.enabled && a.cfg.kind == kind)
     }
 
-    /// The libraries of the settings' list that their server, answering, does not list (`source/library`): the
-    /// migration report's (decision 0101).
-    pub fn unlisted_libraries(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        for a in self.live().iter().filter(|a| a.source.is_some() && !a.placement.libraries.is_empty()) {
-            out.extend(a.libraries().into_iter().filter(|u| !a.placement.libraries.iter().any(|p| p.id == u.id)).map(|u| format!("{}/{}", a.cfg.id, u.id)));
-        }
-        out
-    }
-
     /// Some enabled server has an Incoming library: the header's `incoming` and the capability list's.
     pub fn incoming_on(&self) -> bool {
         self.live().iter().any(|a| a.cfg.enabled && !a.incoming().is_empty())
@@ -829,14 +779,14 @@ impl Library {
 
     /// The ids of Cratarr's own libraries (sources of its own kind): where its favourites are.
     pub fn own_sources(&self) -> Vec<String> {
-        self.live().iter().filter(|a| a.cfg.kind == crate::source::cratarr::KIND.id).map(|a| a.cfg.id.clone()).collect()
+        self.live().iter().filter(|a| a.cfg.kind == cratarr_core::source::cratarr::KIND.id).map(|a| a.cfg.id.clone()).collect()
     }
 
     /// Cratarr's own chosen folders (decision 0044), as saved.
     pub fn chosen_folders(&self) -> Vec<String> {
         self.live()
             .iter()
-            .filter(|a| a.cfg.kind == crate::source::cratarr::KIND.id)
+            .filter(|a| a.cfg.kind == cratarr_core::source::cratarr::KIND.id)
             .flat_map(|a| a.cfg.values.get("folders").and_then(|v| v.as_array()).cloned().unwrap_or_default())
             .filter_map(|v| v.as_str().map(str::to_string))
             .collect()
@@ -847,14 +797,14 @@ impl Library {
     /// adds refuses it whole, naming the first; one the account had stored before is dropped, never refused (R6: a source removed or
     /// a parked folder forgotten keeps no switch from changing). Another server's library part isn't checked: its server may be away.
     /// Blocking.
-    pub fn set_hidden_libraries(&self, account: &str, sent: &[String], changed: i64) -> Result<cratarr_store::userdata::preferences::Preference, ToggleError> {
+    pub fn set_hidden_libraries(&self, account: &str, sent: &[String], changed: i64) -> Result<cratarr_index::index_data::preferences::Preference, ToggleError> {
         let live = self.live();
         let ids: std::collections::BTreeSet<i64> = self.catalogue.ids_by_path()?.into_values().collect();
         let known = |key: &str| -> bool {
             let Some((source, library)) = key.split_once('/') else { return false };
             match live.iter().find(|a| a.cfg.id == source) {
                 None => false,
-                Some(a) if a.cfg.kind == source::cratarr::KIND.id => {
+                Some(a) if a.cfg.kind == cratarr_core::source::cratarr::KIND.id => {
                     cratarr_store::catalogue::library_ids::is_id(library) && library.parse().is_ok_and(|id: i64| ids.contains(&id))
                 }
                 Some(_) => !library.is_empty(),
@@ -872,7 +822,7 @@ impl Library {
                 kept.push(k);
             }
         }
-        Ok(self.playlists_db.set_preference(&AccountId::from_raw(account) /* I2: base next */, cratarr_store::userdata::preferences::HIDDEN_LIBRARIES, &serde_json::json!(kept), changed)?)
+        Ok(self.playlists_db.file().write_blocking(|ud_tx| self.playlists_db.set_preference(ud_tx, &AccountId::from_raw(account) /* I2: base next */, cratarr_index::index_data::preferences::HIDDEN_LIBRARIES, &serde_json::json!(kept), changed))?)
     }
 
     /// Each folder's id for life by its path (CU17), as a source of Cratarr's own is handed it at its start.
@@ -902,11 +852,11 @@ impl Library {
     }
 
     pub fn folders(&self) -> Folders {
-        self.folders.read().unwrap_or_else(|p| p.into_inner()).0.clone()
+        self.folders.read().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
     pub fn music(&self) -> Option<String> {
-        self.folders.read().unwrap_or_else(|p| p.into_inner()).0.music.clone()
+        self.folders.read().unwrap_or_else(|p| p.into_inner()).music.clone()
     }
 
     /// The catalogue's folders that are the main libraries', by their ids (0101 point 1: main libraries are equal; a
@@ -919,8 +869,8 @@ impl Library {
 
     /// Whether the catalogue's folder `folder` is a main library's: Keep's target, Replace's, out of Lidarr's reach. What
     /// decides that reads `main_folders`; only the tests ask it of one folder.
-    #[cfg(test)]
-    pub(super) fn is_main(&self, folder: FolderKey) -> bool {
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn is_main(&self, folder: FolderKey) -> bool {
         self.main_folders().contains(&folder.number())
     }
 
@@ -962,7 +912,7 @@ impl Library {
             let placed = live.iter().find_map(|a| {
                 // Cratarr's own library is its folder's id (CU17); another server's is found where its tracks were.
                 let at = |l: &&placement::PlacedLibrary| {
-                    (a.cfg.kind == source::cratarr::KIND.id && l.id == id.number().to_string()) || l.folders.iter().any(|f| Path::new(f.trim_end_matches('/')) == path.as_path())
+                    (a.cfg.kind == cratarr_core::source::cratarr::KIND.id && l.id == id.number().to_string()) || l.folders.iter().any(|f| Path::new(f.trim_end_matches('/')) == path.as_path())
                 };
                 let l = a.placement.libraries.iter().find(at)?;
                 let name = a.cfg.libraries.get(&l.id).and_then(|s| s.name.clone()).unwrap_or_else(|| l.name.clone());
@@ -981,9 +931,9 @@ impl Library {
     }
 
     /// `account`'s own music as a library, its id (0101 point 9): its subfolder of the own-music folder, made at its first
-    /// use, when it starts off for everyone else (0101 point 6). None while no own-music folder is set.
+    /// use, when it starts off for everyone else of `users` (0101 point 6). None while no own-music folder is set.
     #[allow(clippy::await_holding_invalid_type, reason = "the library's `changing`: one change of it at a time")]
-    pub async fn own_library(&self, account: &str) -> Result<Option<String>> {
+    pub async fn own_library(&self, account: &str, users: Option<&cratarr_accounts::serve::users::Users>) -> Result<Option<String>> {
         let _one_at_a_time = self.changing.lock().await;
         let live = self.live();
         let Some(at) = live.iter().position(|a| a.cfg.own_music().is_some()) else { return Ok(None) };
@@ -1002,20 +952,20 @@ impl Library {
         // Its folder's id for life first (CU17, LI11: above `folder_top`, in use at its `switch_to`), so it is placed, and named, by it.
         let (cat, path) = (self.catalogue.clone(), folder.display().to_string());
         let ids = cratarr_core::run::spawn_blocking(move || {
-            cat.give_ids(std::slice::from_ref(&path))?;
+            cat.file().write_blocking(|cat_tx| cat.give_ids(cat_tx, std::slice::from_ref(&path)))?;
             cat.ids_by_path()
         })
         .await??;
-        let started = Active::start(a.cfg.clone(), &self.place_folders(), &ids, self.served().as_ref()).await;
+        let started = Active::start(a.cfg.clone(), &self.place_folders(), &ids, &self.own_source).await;
         let id = started.own_of(account).filter(|id| started.used(id)).context("its own music was made but not placed")?;
         let key = format!("{}/{id}", a.cfg.id);
         let mut next: Vec<Arc<Active>> = live.iter().cloned().collect();
         next[at] = Arc::new(started);
         self.switch_to(next).await?;
-        if let Some(serve) = self.served() {
-            let others: Vec<String> = serve.users.names().into_iter().filter(|n| n != account).collect();
+        if let Some(users) = users {
+            let others: Vec<String> = users.names().into_iter().filter(|n| n != account).collect();
             let db = self.playlists_db.clone();
-            cratarr_core::run::spawn_blocking(move || db.switch_library_off(&others.iter().map(AccountId::from_raw).collect::<Vec<_>>() /* I2: base next */, std::slice::from_ref(&key))).await??;
+            cratarr_core::run::spawn_blocking(move || db.file().write_blocking(|ud_tx| db.switch_library_off(ud_tx, &others.iter().map(AccountId::from_raw).collect::<Vec<_>>() /* I2: base next */, std::slice::from_ref(&key)))).await??;
         }
         Ok(Some(id))
     }
@@ -1045,45 +995,19 @@ impl Library {
         &self.playlists_db
     }
 
-    /// The Music folder's playlists, if one is set.
-    pub(super) fn store_opt(&self) -> Option<Arc<Store>> {
-        self.folders.read().unwrap_or_else(|p| p.into_inner()).1.clone()
-    }
-
-    pub fn store(&self) -> Result<Arc<Store>, ToggleError> {
-        self.store_opt().ok_or(ToggleError::NoMusicFolder)
-    }
-
-    /// One account's playlists (decision 0051): the first administrator's (`None`) are the ones kept before accounts;
-    /// another's are its own, their copies in a folder of their own.
-    pub fn store_for(&self, account: Option<&str>) -> Result<Arc<Store>, ToggleError> {
-        let top = self.store()?;
-        let Some(account) = account else { return Ok(top) };
-        if !cratarr_store::playlists::account_folder_ok(account) {
-            return Err(ToggleError::Refused(format!("{account} cannot name a folder for its playlists.")));
+    /// What the lines folder's change is told to (`LinesFolder`; the owner's decision A): the playlists' stores, which open
+    /// over it at once. Attached once, by the composition; a second is ignored.
+    pub async fn tell_lines_to(&self, to: Arc<dyn cratarr_core::serve::notices::LinesFolder>) {
+        if self.lines.set(to.clone()).is_err() {
+            return;
         }
-        if let Some(s) = self.account_stores.read().unwrap_or_else(|p| p.into_inner()).get(account).filter(|s| s.base() == top.base()) {
-            return Ok(s.clone());
-        }
-        let s = Arc::new(Store::open(self.playlists_db.clone(), self.catalogue.clone(), Some(&AccountId::from_raw(account) /* I2: base next */), top.base(), playlist_copies(self.data_dir.as_deref()), playlist_hook(self.served.clone())));
-        self.account_stores.write().unwrap_or_else(|p| p.into_inner()).insert(account.to_string(), s.clone());
-        Ok(s)
+        let now = lines_folder(&self.catalogue, &self.folders());
+        to.lines_folder_changed(None, now.as_deref()).await;
     }
 
-    /// Every account's playlists, for Cratarr's own work over all of them (albums that move, dead entries): the first
-    /// administrator's, and each other account's that has any.
-    pub fn all_stores(&self) -> Vec<Arc<Store>> {
-        let Some(top) = self.store_opt() else { return Vec::new() };
-        let mut out = vec![top.clone()];
-        let first = self.served().and_then(|s| s.users.owner());
-        let accounts = self.playlists_db.playlist_owners().inspect_err(|e| tracing::warn!("the playlists' owners not read: {e:#}")).unwrap_or_default();
-        out.extend(
-            accounts
-                .iter()
-                .filter(|a| !a.as_str().is_empty() /* I2: '' = the first administrator: `top` above */ && Some(a.as_str()) != first.as_deref() /* I2: served next */)
-                .filter_map(|a| self.store_for(Some(a.as_str())).ok()),
-        );
-        out
+    /// Where the playlists' `.m3u` copies are written (decision 0101), as the playlists' stores are given it.
+    pub fn playlist_copies(&self) -> Option<PathBuf> {
+        playlist_copies(self.data_dir.as_deref())
     }
 
     /// Where Cratarr keeps its own files (none: in memory only).
@@ -1096,8 +1020,8 @@ impl Library {
         place_folders(self.data_dir.as_deref(), self.music().as_deref())
     }
 
-    /// Put new sources in use, and follow where their libraries' files are: a new Music folder gets its own playlist
-    /// store, and the catalogue follows the folders.
+    /// Put new sources in use, and follow where their libraries' files are: the catalogue follows the folders, and a new
+    /// lines folder is told (`tell_lines_to`), where the playlists' stores open over it.
     pub async fn switch_to(&self, next: Vec<Arc<Active>>) -> Result<()> {
         let old = self.folders();
         let folders = derive_folders(&next, old.music.as_deref());
@@ -1106,18 +1030,14 @@ impl Library {
             tracing::info!("music folder {:?}, incoming folders {:?}", folders.music, folders.incoming);
             let (c, dirs) = (self.catalogue.clone(), catalogue_folders(&folders));
             let lines_were = lines_folder(&self.catalogue, &old);
-            cratarr_core::run::spawn_blocking(move || c.set_folders(dirs)).await.map_err(|e| anyhow::anyhow!("{e}"))??;
+            cratarr_core::run::spawn_blocking(move || c.file().write_blocking(|cat_tx| c.set_folders(cat_tx, dirs))).await.map_err(|e| anyhow::anyhow!("{e}"))??;
             let lines_from = lines_folder(&self.catalogue, &folders);
-            let store = if lines_from != lines_were {
-                Some(music_store(&self.playlists_db, &self.catalogue, self.data_dir.as_deref(), lines_from.as_deref(), playlist_hook(self.served.clone())).await)
-            } else {
-                None
-            };
-            let mut slot = self.folders.write().unwrap_or_else(|p| p.into_inner());
-            if let Some(store) = store {
-                slot.1 = store;
+            if lines_from != lines_were
+                && let Some(to) = self.lines.get()
+            {
+                to.lines_folder_changed(lines_were.as_deref(), lines_from.as_deref()).await;
             }
-            slot.0 = folders;
+            *self.folders.write().unwrap_or_else(|p| p.into_inner()) = folders;
         }
         // The walk's guard by the libraries as they are now (CU17, R19a): a library's kind or folders may have changed.
         self.catalogue.set_folder_kinds(self.folder_kinds());
@@ -1146,7 +1066,7 @@ impl Library {
         for a in live.iter() {
             match &a.source {
                 Some(s) if unplaced(a) => {
-                    let placement = placement::place(&**s, &places, &a.cfg.libraries).await.unwrap_or_default();
+                    let placement = crate::placement::place(&**s, &places, &a.cfg.libraries).await.unwrap_or_default();
                     if placement.roots.len() > a.placement.roots.len() {
                         tracing::info!("source {}: found its music in more folders", a.cfg.id);
                     }
@@ -1161,55 +1081,12 @@ impl Library {
     }
 }
 
-#[cfg(any(test, feature = "test-utils"))]
-pub mod switched_off_tests {
-    // Shared with the tests of the crates above (test-utils): idle where no test calls it.
-    #![cfg_attr(not(test), allow(dead_code, unused_imports))]
+#[cfg(test)]
+mod switched_off_tests {
     use super::*;
 
-    /// G3's end (decision 0087's hook, no locator): two servers in one process, each with an account of its own (ann on A, bob on
-    /// B); the thread names B. A playlist made in A's library is logged in A's change log, and B's has nothing; once shared, its
-    /// delete is told gone to A's ann, and B's bob hears nothing. RED before: the hook was the process's (`playlists::on_named`,
-    /// set by `serve::set_instance`), logging in the server the thread named.
-    #[tokio::test]
-    async fn a_playlists_coming_and_going_is_logged_by_its_own_server() {
-        use cratarr_library::change_log::{ChangeKind, Since};
-        let server = |account: &str| {
-            let s = cratarr_served::serve::Serve::open(None, cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
-            s.users.from_directory(account, false, None).unwrap();
-            s
-        };
-        let (a, b) = (server("ann"), server("bob"));
-        let d = std::env::temp_dir().join(format!("cratarr-g3-hook-{}", std::process::id()));
-        std::fs::remove_dir_all(&d).ok();
-        std::fs::create_dir_all(d.join(cratarr_store::playlists::PLAYLIST_DIR)).unwrap();
-        let lib = Library::new(None, Some(d.to_string_lossy().into_owned()), Vec::new(), Default::default(), None, a.userdata.clone(), None, Some(&a))
-            .await
-            .unwrap();
-        let store = lib.store().unwrap();
-        let rev = |s: &cratarr_served::serve::Serve| match s.userdata.changes_since(Some(0), &AccountId::from_raw(""), "", &[ChangeKind::Playlist], 1).unwrap() {
-            Since::Changes { rev, .. } | Since::Reset { rev } => rev,
-        };
-        let heard = |s: &cratarr_served::serve::Serve, account: &str, since: i64| match s.userdata.changes_since(Some(since), &AccountId::from_raw(account) /* I2: base next */, "", &[ChangeKind::Playlist], 100).unwrap() {
-            Since::Changes { changes, .. } => changes.len(),
-            Since::Reset { .. } => 0,
-        };
-        let (a0, b0) = (rev(&a), rev(&b));
-        store.create("Gym").await.unwrap();
-        let (a1, b1) = (rev(&a), rev(&b));
-        a.userdata.set_playlist_shared(&store.key("Gym"), true).unwrap();
-        let a2 = rev(&a);
-        store.delete("Gym").await.unwrap();
-        let (ann, bob) = (heard(&a, "ann", a2), heard(&b, "bob", b1));
-        std::fs::remove_dir_all(&d).ok();
-        assert!(a1 > a0, "made: logged in A's change log ({a0} -> {a1})");
-        assert_eq!(b1, b0, "made: nothing in B's");
-        assert!(ann > 0, "deleted while shared: told gone to A's ann");
-        assert_eq!(bob, 0, "deleted: B's bob hears nothing");
-    }
-
     /// A data folder of a test's own, and its user data.
-    pub fn data_folder(name: &str) -> (PathBuf, Arc<cratarr_store::userdata::UserData>) {
+    fn data_folder(name: &str) -> (PathBuf, Arc<cratarr_store::userdata::UserData>) {
         let d = std::env::temp_dir().join(format!("cratarr-library-{name}-{}", std::process::id()));
         std::fs::remove_dir_all(&d).ok();
         std::fs::create_dir_all(&d).unwrap();
@@ -1218,18 +1095,20 @@ pub mod switched_off_tests {
     }
 
     async fn started(d: &Path, db: &Arc<cratarr_store::userdata::UserData>) -> Result<Arc<Library>> {
-        Library::new(Some(d.to_string_lossy().to_string()), None, Vec::new(), Default::default(), None, db.clone(), None, None).await
+        started_named(d, db, false).await
     }
 
-    /// Before the first start the records are still to come, and a mark that they were given would leave every row unmatched.
+    async fn started_named(d: &Path, db: &Arc<cratarr_store::userdata::UserData>, ids_named: bool) -> Result<Arc<Library>> {
+        let catalogue = cratarr_discography::discography_catalogue::open_steps::testing::open_as_top(Some(&d.join("catalogue.sqlite")));
+        Library::new(Some(d.to_string_lossy().to_string()), None, Vec::new(), Default::default(), None, db.clone(), None, catalogue, move || Ok(ids_named), crate::source::none_of_its_own()).await
+    }
+
+    /// 0101: a catalogue that never gave an id, beside user data its opener says names them, was lost, not new: it gives no
+    /// ids. The opener answers for the user data; the library does not read its tables.
     #[tokio::test]
-    async fn a_lost_catalogue_started_afresh_before_the_first_start_still_gives_its_records() {
-        let (d, db) = data_folder("afresh-before");
-        db.set_starred(&AccountId::from_raw("ann"), cratarr_store::userdata::Kind::Song, &["tr-5".to_string()], true).unwrap();
-        let lib = started(&d, &db).await.unwrap();
-        assert!(lib.catalogue().ids_lost() && !db.first_start_done().unwrap());
-        lib.fresh_track_ids().unwrap();
-        assert_eq!(lib.catalogue().first_records_done().unwrap(), None);
+    async fn a_new_catalogue_beside_named_ids_is_lost() {
+        let (d, db) = data_folder("named");
+        assert!(started_named(&d, &db, true).await.unwrap().catalogue().ids_lost());
         std::fs::remove_dir_all(&d).ok();
     }
 
@@ -1239,27 +1118,9 @@ pub mod switched_off_tests {
     async fn a_catalogue_older_than_the_user_data_gives_no_id_twice() {
         let (d, db) = data_folder("older");
         drop(started(&d, &db).await.unwrap());
-        db.set_meta(TOP_KEY, "500").unwrap();
+        db.file().write_blocking(|ud_tx| db.set_meta(ud_tx, TOP_KEY, "500")).unwrap();
         assert_eq!(started(&d, &db).await.unwrap().catalogue().top_id().unwrap(), 500);
         std::fs::remove_dir_all(&d).ok();
-    }
-
-    /// 0.15 remembered no catalogue, so one lost there reads as a first start: every id in the user data would be written off as
-    /// unmatched, and the once-guard would stand in the way of the restore. It waits, as a catalogue lost later does.
-    #[tokio::test]
-    async fn a_catalogue_lost_before_the_first_start_is_no_first_start() {
-        let db = Arc::new(cratarr_store::userdata::UserData::open(None).unwrap());
-        db.set_starred(&AccountId::from_raw("ann"), cratarr_store::userdata::Kind::Song, &["tr-5".to_string()], true).unwrap();
-        let lib = Library::new(None, None, Vec::new(), Default::default(), None, db.clone(), None, None).await.unwrap();
-        assert!(lib.catalogue().ids_lost());
-        assert!(!db.first_start_done().unwrap());
-        assert_eq!(db.meta(CATALOGUE_KEY).unwrap(), None, "the restored catalogue is the one remembered");
-
-        // Nothing named: a new data folder, with its report.
-        let db = Arc::new(cratarr_store::userdata::UserData::open(None).unwrap());
-        let lib = Library::new(None, None, Vec::new(), Default::default(), None, db.clone(), None, None).await.unwrap();
-        assert!(!lib.catalogue().ids_lost());
-        assert!(db.first_start_done().unwrap());
     }
 
     /// CR3: crates, queues and waiting jobs name albums too, in a store no table scan sees.
@@ -1283,7 +1144,7 @@ pub mod switched_off_tests {
         let placed = |id: &str| cratarr_store::placement::PlacedLibrary { id: id.into(), name: id.into(), folders: vec![id.into()], paths: Vec::new(), read_only: false };
         let values = [(cratarr_store::settings::OWN_MUSIC.to_string(), serde_json::json!("/own"))].into_iter().collect();
         let libraries = Libraries(vec![LibrarySetting::new("/music", LibraryKind::Main), LibrarySetting::new("/in", LibraryKind::Incoming)]);
-        let cfg = SourceConfig { id: "cratarr".into(), kind: crate::source::cratarr::KIND.id.into(), enabled: true, libraries, values };
+        let cfg = SourceConfig { id: "cratarr".into(), kind: cratarr_core::source::cratarr::KIND.id.into(), enabled: true, libraries, values };
         let placement = Placement { roots: Vec::new(), libraries: vec![placed("/music"), placed("/in"), placed("/own/ann"), placed("/own/ann/deep"), placed("/elsewhere")] };
         let a = Active { cfg, source: None, placement, error: None };
         let own: Vec<(String, Option<String>)> = a.libraries().into_iter().filter(|u| u.kind == LibraryKind::Own).map(|u| (u.id, u.owner)).collect();
@@ -1298,14 +1159,15 @@ pub mod switched_off_tests {
     fn own_music_switched_off_for_an_account_is_none_of_theirs() {
         let placed = |id: &str| cratarr_store::placement::PlacedLibrary { id: id.into(), name: id.into(), folders: vec![id.into()], paths: Vec::new(), read_only: false };
         let values = [(cratarr_store::settings::OWN_MUSIC.to_string(), serde_json::json!("/own")), (cratarr_store::settings::OWN_MUSIC_OFF.to_string(), serde_json::json!(["bo"]))].into_iter().collect();
-        let cfg = SourceConfig { id: "cratarr".into(), kind: crate::source::cratarr::KIND.id.into(), enabled: true, libraries: Libraries(vec![LibrarySetting::new("/music", LibraryKind::Main)]), values };
+        let cfg = SourceConfig { id: "cratarr".into(), kind: cratarr_core::source::cratarr::KIND.id.into(), enabled: true, libraries: Libraries(vec![LibrarySetting::new("/music", LibraryKind::Main)]), values };
         let placement = Placement { roots: Vec::new(), libraries: vec![placed("/music"), placed("/own/ann"), placed("/own/bo")] };
         let a = Active { cfg, source: None, placement, error: None };
         let own: Vec<(String, Option<String>)> = a.libraries().into_iter().filter(|u| u.kind == LibraryKind::Own).map(|u| (u.id, u.owner)).collect();
         assert_eq!(own, [("/own/ann".to_string(), Some("ann".to_string())), ("/own/bo".to_string(), None)], "the folder stays, no one's");
         assert_eq!(a.own_of("ann").as_deref(), Some("/own/ann"));
         assert_eq!(a.own_of("bo"), None, "nothing to add to");
-        assert_eq!(a.own_of("cy").as_deref(), Some("/own/cy"), "on for everyone not named");
+        // A folder of the system's own paths (`own_of`): /own/cy here, /own\cy on Windows.
+        assert_eq!(a.own_of("cy"), Some(std::path::Path::new("/own").join("cy").display().to_string()), "on for everyone not named");
         assert_eq!(a.own_folder_of("bo"), None, "off: no folder of theirs");
     }
 
@@ -1315,13 +1177,14 @@ pub mod switched_off_tests {
     fn own_music_in_use_is_named_by_its_id_and_judged_by_its_folder() {
         let placed = |id: &str, path: &str| cratarr_store::placement::PlacedLibrary { id: id.into(), name: id.into(), folders: vec![path.into()], paths: Vec::new(), read_only: false };
         let values = [(cratarr_store::settings::OWN_MUSIC.to_string(), serde_json::json!("/own"))].into_iter().collect();
-        let cfg = SourceConfig { id: "cratarr".into(), kind: crate::source::cratarr::KIND.id.into(), enabled: true, libraries: Libraries(vec![LibrarySetting::new("/music", LibraryKind::Main)]), values };
+        let cfg = SourceConfig { id: "cratarr".into(), kind: cratarr_core::source::cratarr::KIND.id.into(), enabled: true, libraries: Libraries(vec![LibrarySetting::new("/music", LibraryKind::Main)]), values };
         let placement = Placement { roots: Vec::new(), libraries: vec![placed("1", "/music"), placed("7", "/own/ann")] };
         let a = Active { cfg, source: None, placement, error: None };
         assert_eq!(a.own_of("ann").as_deref(), Some("7"), "in use: its id");
         assert_eq!(a.own_folder_of("ann"), Some(std::path::PathBuf::from("/own/ann")), "its folder, by its path");
-        assert_eq!(a.own_of("cy").as_deref(), Some("/own/cy"), "not made: its path");
-        assert_eq!(a.own_folder_of("cy"), Some(std::path::PathBuf::from("/own/cy")));
+        // Not made: its path, in the system's own form (/own\cy on Windows).
+        assert_eq!(a.own_of("cy"), Some(std::path::Path::new("/own").join("cy").display().to_string()));
+        assert_eq!(a.own_folder_of("cy"), Some(std::path::Path::new("/own").join("cy")));
     }
 
     /// A second main library's track was on no list of folders here, so it could not be added to a playlist, one by one or among
@@ -1330,11 +1193,11 @@ pub mod switched_off_tests {
     fn a_track_has_a_line_in_every_library() {
         let root = |folder: &str| placement::FolderRoot { folder: folder.into(), root: format!("{folder}/") };
         let placement = Placement { roots: vec![root("/annex"), root("/music"), root("/second"), root("/in")], libraries: Vec::new() };
-        let cfg = SourceConfig { id: "cratarr".into(), kind: crate::source::cratarr::KIND.id.into(), enabled: true, libraries: Default::default(), values: Default::default() };
+        let cfg = SourceConfig { id: "cratarr".into(), kind: cratarr_core::source::cratarr::KIND.id.into(), enabled: true, libraries: Default::default(), values: Default::default() };
         let a = Active { cfg, source: None, placement, error: None };
         let folders: cratarr_store::catalogue::InUse = [(cratarr_domain::ids::FolderKey::of_row(0), "/music".into()), (cratarr_domain::ids::FolderKey::of_row(1), "/second".into()), (cratarr_domain::ids::FolderKey::of_row(2), "/in".into()), (cratarr_domain::ids::FolderKey::of_row(3), "/annex".into())].into_iter().collect();
         let line = |path: &str| {
-            let track = cratarr_store::source::Track { id: "t".into(), title: "T".into(), artist: None, album: None, album_id: None, path: Some(path.into()), library_id: None };
+            let track = cratarr_core::source::Track { id: "t".into(), title: "T".into(), artist: None, album: None, album_id: None, path: Some(path.into()), library_id: None };
             a.line(&folders, &track)
         };
         assert_eq!(line("/music/A/1.flac").as_deref(), Some("A/1.flac"));
@@ -1342,38 +1205,6 @@ pub mod switched_off_tests {
         assert_eq!(line("/in/A/1.flac").as_deref(), Some("../in/A/1.flac"));
         assert_eq!(line("/annex/A/1.flac").as_deref(), Some("../annex/A/1.flac"), "one the list puts first, its id the highest");
         assert_eq!(line("/elsewhere/A/1.flac"), None);
-    }
-
-    /// CU17 (LI8's sweep): a source of Cratarr's own is handed its folders' ids at every start, whatever shape its settings are in
-    /// (a 0.17 path here), so it never names a library by its folder's path.
-    #[tokio::test]
-    async fn cratarrs_own_source_names_its_libraries_by_id_at_every_start() {
-        let d = std::env::temp_dir().join(format!("cratarr-by-id-{}", std::process::id()));
-        std::fs::create_dir_all(d.join(cratarr_store::playlists::PLAYLIST_DIR)).unwrap();
-        let music = d.join("music").to_string_lossy().into_owned();
-        let values = [("folders".to_string(), serde_json::json!([music]))].into_iter().collect();
-        let cfg = SourceConfig { id: "cratarr".into(), kind: crate::source::cratarr::KIND.id.into(), enabled: true, libraries: Libraries(vec![LibrarySetting::new(music.clone(), LibraryKind::Main)]), values };
-        let db = Arc::new(cratarr_store::userdata::UserData::open(None).unwrap());
-        let lib = Library::new(None, Some(d.to_string_lossy().into_owned()), vec![cfg], Default::default(), None, db, None, None).await.unwrap();
-        let id = lib.catalogue().ids_by_path().unwrap().get(&music).copied().expect("the start gives its folder an id");
-        let source = lib.live()[0].source.clone().expect("started");
-        let named: Vec<String> = source.libraries().await.unwrap().into_iter().map(|l| l.id).collect();
-        assert_eq!(named, [id.to_string()], "by its folder's id, never its path");
-        let _ = std::fs::remove_dir_all(&d);
-    }
-
-    /// 0101 point 1: a main library's folder is one of the catalogue's first ones, the main libraries' (Keep's and
-    /// Replace's targets, out of Lidarr's reach); while no server has answered, the last main folder stands in.
-    #[tokio::test]
-    async fn the_main_libraries_folders_are_the_catalogues_first() {
-        let d = std::env::temp_dir().join(format!("cratarr-mains-{}", std::process::id()));
-        std::fs::create_dir_all(d.join(cratarr_store::playlists::PLAYLIST_DIR)).unwrap();
-        let db = Arc::new(cratarr_store::userdata::UserData::open(None).unwrap());
-        let lib = Library::new(None, Some(d.to_string_lossy().into_owned()), Vec::new(), Default::default(), None, db, None, None).await.unwrap();
-        assert_eq!(lib.main_folders(), [0]);
-        assert!(lib.is_main(FolderKey::of_row(0)));
-        assert!(!lib.is_main(FolderKey::of_row(1)) && !lib.is_main(FolderKey::of_row(-1)), "no folder there");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// 0101 point 1: several main libraries, the first taking every fallback, each folder once, a main library's never

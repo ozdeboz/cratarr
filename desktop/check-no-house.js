@@ -1,37 +1,36 @@
 // Before a build (the owner, 2026-10-29: no hard-coded IP addresses or other house-specific endpoints in builds): the
 // app's own files, as they go into the package, may hold no private IPv4 address and no host name only a home network
-// resolves. A house's own names (its machines, its domains) come from CRATARR_HOUSE_PATTERNS, comma-separated regular
-// expressions set where the build runs (an environment variable), so they never sit in this public repository. A hit is
-// named by file and line only: a public build's log shows no more of it.
+// resolves, nor a name a house's own patterns give (web/scripts/house.cjs, the rule the page's build checks it by too). The
+// page the package carries (page/, copied from web/dist by `npm run page`, shipped as resources/page) is read too, as the
+// page's build reads web/dist (web/scripts/check-no-house.mjs: pictures and binary files skipped, the settings' examples
+// allowed, no host names in a minified bundle): the copy the app ships is checked itself, whatever build it came from. A hit
+// is named by file and line only: a public build's log shows no more of it.
+//
+//   node check-no-house.js [the page folder, page]
 'use strict';
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+/** The one rule, the page's build's too (web/scripts/check-no-house.mjs reads the page as built by it). */
+const { houseLines } = require('../web/scripts/house.cjs');
 
 /** What the package takes of this folder besides the icons: package.json's build.files, and package.json itself. */
 const FILES = [...JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).build.files.filter((f) => !f.includes('*')), 'package.json'];
-const PATTERNS = [
-  // RFC 1918's ranges and link-local; RFC 5737's documentation ones (192.0.2.0/24 and the like) are fine.
-  /\b(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3})\b/,
-  /\b[a-z0-9-]+\.(fritz\.box|local|lan|home\.arpa|internal)\b/i,
-  ...(process.env.CRATARR_HOUSE_PATTERNS ?? '')
-    .split(',')
-    .map((p) => p.trim())
-    .filter(Boolean)
-    .map((p) => new RegExp(p, 'i')),
-];
 
-let hits = 0;
-for (const name of FILES) {
-  fs.readFileSync(path.join(__dirname, name), 'utf8')
-    .split('\n')
-    .forEach((line, i) => {
-      if (!PATTERNS.some((p) => p.test(line))) return;
-      hits++;
-      console.error(`${name}:${i + 1}: a house-specific address or name`);
-    });
+/** Each `file:line` holding a house's address or name: of the app's own files, then of the page folder `page` (named as the
+ *  package carries it, `page/…`), where there is one. */
+async function houseHits(page) {
+  const own = FILES.flatMap((name) => houseLines(fs.readFileSync(path.join(__dirname, name), 'utf8'), { hosts: true }).map((line) => `${name}:${line}`));
+  if (!fs.existsSync(page)) return own;
+  const built = await import(pathToFileURL(path.join(__dirname, '..', 'web', 'scripts', 'check-no-house.mjs')).href);
+  return [...own, ...built.houseHits(page, process.env).map((hit) => `page/${hit}`)];
 }
-if (hits) {
-  console.error(`${hits} in the app's own files: the build stops.`);
-  process.exit(1);
-}
+
+houseHits(process.argv[2] ?? path.join(__dirname, 'page')).then((hits) => {
+  for (const hit of hits) console.error(`${hit}: a house-specific address or name`);
+  if (hits.length) {
+    console.error(`${hits.length} in the app's own files and the page it carries: the build stops.`);
+    process.exit(1);
+  }
+});

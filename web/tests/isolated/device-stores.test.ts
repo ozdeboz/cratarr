@@ -8,14 +8,11 @@ import { readFileSync } from 'node:fs';
 import { setTimeout as wait } from 'node:timers/promises';
 import { effects } from '../harness/pageGlobals.ts';
 import { databases, rowsOf } from '../harness/fakeIdb.ts';
+import '../harness/pageWindow.ts';
 
 const g = globalThis as Record<string, unknown>;
-g.window = globalThis;
-// With a window the page's pollers start: as its timers (tests/harness/pageGlobals), they keep no test running.
-const every = setInterval;
-g.setInterval = (...args: Parameters<typeof setInterval>) => every(...args).unref();
+// Every media query matches here.
 g.matchMedia = () => ({ matches: true, addEventListener() {} });
-g.screen = { width: 1000, height: 800 };
 // A cover made small, as far as the shelf asks.
 g.createImageBitmap = async () => ({ width: 10, height: 10, close() {} });
 g.HTMLCanvasElement = class {};
@@ -30,7 +27,6 @@ g.FileReader = class {
     void b.text().then((t) => ((this.result = `data:image/jpeg;base64,${btoa(t)}`), this.onload?.()));
   }
 };
-Object.defineProperty(globalThis, 'navigator', { value: { onLine: true, serviceWorker: { addEventListener() {} } }, configurable: true });
 
 /** Cache Storage: each cache's keys, and what is in them. */
 const cached = new Map<string, Map<string, Response>>();
@@ -73,14 +69,14 @@ globalThis.fetch = (async (input: string, init?: RequestInit) => {
   return new Response('abc');
 }) as typeof fetch;
 
-const { accountForgotten, accountLearnt } = await import('../../src/lib/account.ts');
-const { forgetOffline, isKept, keepOffline, offline } = await import('../../src/lib/offline.svelte.ts');
-const { shelf } = await import('../../src/lib/shelfStore.svelte.ts');
-const { chooseHomePicture, homePicture, localCovers, setLocalCover } = await import('../../src/lib/localCovers.svelte.ts');
-const { readHere, scrobbling, send } = await import('../../src/lib/scrobbles.svelte.ts');
-const { mine } = await import('../../src/lib/mySettings.svelte.ts');
-const { exporting } = await import('../../src/lib/export.svelte.ts');
-const { later, waitingHere } = await import('../../src/lib/later.svelte.ts');
+const { accountForgotten, accountLearnt } = await import('../../src/lib/core/account.ts');
+const { forgetOffline, isKept, keepOffline, offline } = await import('../../src/lib/core/offline.svelte.ts');
+const { shelf } = await import('../../src/lib/downloads/shelfStore.svelte.ts');
+const { chooseHomePicture, homePicture, localCovers, setLocalCover } = await import('../../src/lib/core/localCovers.svelte.ts');
+const { readHere, scrobbling, send } = await import('../../src/lib/listening/scrobbles.svelte.ts');
+const { mine } = await import('../../src/lib/core/mySettings.svelte.ts');
+const { exporting } = await import('../../src/lib/playlists/export.svelte.ts');
+const { later, waitingHere } = await import('../../src/lib/core/later.svelte.ts');
 
 const TRACK = { source: 'cratarr', id: 'tr-1', name: 'One', artist: 'Someone', album: 'A record', album_id: 'al-1' };
 const stream = '/api/stream/cratarr/tr-1';
@@ -297,7 +293,7 @@ test('what waits to be sent shows to its own account alone: another one sees nei
   assert.deepEqual(waitingHere(), [], 'nobody sees none');
   later.list = was;
   // The two places that show what waits: read from their source, which says a line is there, not that it works.
-  for (const file of ['../../src/App.svelte', '../../src/lib/PlaylistView.svelte']) {
+  for (const file of ['../../src/App.svelte', '../../src/lib/playlists/PlaylistView.svelte']) {
     const source = readFileSync(new URL(file, import.meta.url), 'utf8');
     assert.match(source, /waitingHere\(\)/, file);
     assert.doesNotMatch(source, /later\.list/, file);

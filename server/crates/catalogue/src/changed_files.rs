@@ -13,7 +13,6 @@
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension};
 
-use crate::Mark;
 use cratarr_core::db::owned::acting;
 
 pub const SCHEMA: &str = "
@@ -79,10 +78,6 @@ fn of_records(name: &str, table: &str, which: impl Fn(&str) -> String) -> [Strin
     ]
 }
 
-fn differ(columns: &[&str]) -> String {
-    columns.iter().map(|c| format!("OLD.{c} IS NOT NEW.{c}")).collect::<Vec<_>>().join(" OR ")
-}
-
 fn trigger(name: &str, on: &str, table: &str, body: &str) -> String {
     format!("DROP TRIGGER IF EXISTS changed_{name}; CREATE TRIGGER changed_{name} AFTER {on} ON {table} BEGIN {body} END;")
 }
@@ -90,7 +85,7 @@ fn trigger(name: &str, on: &str, table: &str, body: &str) -> String {
 fn on_change(name: &str, table: &str, columns: &[&str], body: &str) -> String {
     format!(
         "DROP TRIGGER IF EXISTS changed_{name}; CREATE TRIGGER changed_{name} AFTER UPDATE ON {table} WHEN {} BEGIN {body} END;",
-        differ(columns)
+        cratarr_store::triggers::differ(columns)
     )
 }
 
@@ -173,13 +168,13 @@ pub fn changed(db: &Connection) -> Result<Changed> {
 /// Every file right in these folders marked, as a trigger marks them (the sizing harness's build where it changed, S4.19), in
 /// the caller's transaction; how many.
 pub fn mark_in(tx: &Connection, dirs: &[(i64, String)]) -> Result<usize> {
-    let _catalogue = acting::<Mark>();
+    let _catalogue = acting::<cratarr_core::db::marks::Catalogue>();
     let mut files: Vec<(i64, String)> = Vec::new();
     let mut st = tx.prepare("SELECT rel FROM files WHERE folder = ?1 AND substr(rel, 1, length(?2) + 1) = ?2 || '/'")?;
     for (folder, dir) in dirs {
         for rel in st.query_map(rusqlite::params![folder, dir], |r| r.get::<_, String>(0))? {
             let rel = rel?;
-            if crate::dir_of(&rel) == dir {
+            if cratarr_domain::dir_of(&rel) == dir {
                 files.push((*folder, rel));
             }
         }
@@ -201,7 +196,9 @@ pub fn upto(db: &Connection) -> Result<i64> {
 /// The marks up to `upto` cleared, in the caller's transaction, once what they marked is built (a file marked again since keeps
 /// its later mark).
 pub fn clear(tx: &Connection, upto: i64) -> Result<()> {
-    let _catalogue = acting::<Mark>();
+    let _catalogue = acting::<cratarr_core::db::marks::Catalogue>();
     tx.execute("DELETE FROM changed_files WHERE seq <= ?1", [upto])?;
     Ok(())
 }
+/// The marks' start, as the catalogue file's open steps list it (last: its triggers are on the records' tables too).
+pub const OPEN: cratarr_core::db::step::Step = cratarr_core::db::step::Step { name: "starting the marks of what changed of the files (S4.14)", run: start };

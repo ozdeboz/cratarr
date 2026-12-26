@@ -1,12 +1,12 @@
-// A hold let go (lib/player/letGo, as lib/localPlayer's letGo and land run it): one brake, at the wind's volume, the
+// A hold let go (lib/playing/player/letGo, as lib/localPlayer's letGo and land run it): one brake, at the wind's volume, the
 // track's own player taking it over where the wind is heard and landing where that brings it; a hold let go before its
 // wind sounds plays on by its fallback, the late wind never sounding as well; let go twice, the one brake goes on.
 // The owner, 2026-10-31: on long wind-downs the end was heard twice, the second time as loud as the music.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { brakeLengthMs, brakeTravel } = await import('../src/lib/startStop.ts');
-const { brakeGain, curveSpeed, letGoPlans, releaseOf, takeBack } = await import('../src/lib/player/letGo.ts');
+const { brakeLengthMs, brakeTravel } = await import('../src/lib/playing/startStop.ts');
+const { brakeGain, curveSpeed, letGoPlans, releaseOf, takeBack } = await import('../src/lib/playing/player/letGo.ts');
 type Place = { index: number; pos: number };
 
 /** Two tracks of 300 s; the hold let go 10 s before the first one's end, from `v0`×. */
@@ -18,7 +18,7 @@ function setup(v0 = 128) {
   return { plans, c, ms };
 }
 const STEP = 16;
-/** The track's own player's fastest (lib/rates RATE_TOP), and the wind stream's slowest rate (RATE_FLOOR). */
+/** The track's own player's fastest (lib/core/rates RATE_TOP), and the wind stream's slowest rate (RATE_FLOOR). */
 const TOP = 16;
 const FLOOR = 1 / 16;
 

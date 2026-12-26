@@ -5,7 +5,7 @@
 //! enclosing function from one that ended above the call.
 
 /// [`crate::code`]'s functions that read files of code; its pure ones (`declared`, `included`, `blank`, `test_only`) read nothing.
-pub const READERS: [&str; 8] = ["production", "file", "module", "files", "walk", "whole", "rust_files", "server_sources"];
+pub const READERS: [&str; 9] = ["production", "file", "module", "files", "walk", "whole", "rust_files", "server_sources", "functions"];
 
 /// The functions of `text` (a Rust file, whole) that call one of [`READERS`] as `code::<reader>(`, each once, in the order they
 /// first do; `<item>` for a call outside any function (a `const` or `static`'s value).

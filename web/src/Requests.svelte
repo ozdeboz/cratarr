@@ -1,17 +1,17 @@
 <script lang="ts">
   // Requests (decision 0070; laid out as Downloads, Insights, Health and Settings, the owner 2026-10-24): an index of
-  // its lists, each its icon, its name, how many in a line, and ›. A tap opens the list in the panel (lib/RequestsPanel):
+  // its lists, each its icon, its name, how many in a line, and ›. A tap opens the list in the panel (lib/requests/RequestsPanel):
   // beside the index on a roomy window, where one is always open (App), its row tinted; over it on a phone. No Queue
   // (SD3: no request waits for anyone's yes).
-  import { panelBeside } from './lib/glass.svelte';
-  import Icon from './lib/Icon.svelte';
-  import Notice from './lib/Notice.svelte';
-  import PageLoading from './lib/PageLoading.svelte';
-  import { panel, REQUESTS, requestsOf, viewPlaylist } from './lib/panel.svelte';
-  import { listsShown, loadRequests, lookAtLidarr, requests, type RequestsList } from './lib/requests.svelte';
-  import { mineLine, soulseekLine } from './lib/requestLists';
-  import { me } from './lib/me.svelte';
-  import { loadSoulseek, soulseek } from './lib/soulseek.svelte';
+  import { panelBeside } from './lib/ui/glass.svelte';
+  import Icon from './lib/ui/Icon.svelte';
+  import Notice from './lib/ui/Notice.svelte';
+  import PageLoading from './lib/ui/PageLoading.svelte';
+  import { panel, REQUESTS, requestsOf, viewPlaylist } from './lib/core/panel.svelte';
+  import { listsShown, loadRequests, lookAtLidarr, requests, type RequestsList } from './lib/requests/requests.svelte';
+  import { me } from './lib/core/me.svelte';
+  import { loadSoulseek, soulseek } from './lib/requests/soulseek.svelte';
+  import { mineLine, soulseekLine } from './lib/requests/requestLists';
 
   loadRequests();
   $effect(() => {

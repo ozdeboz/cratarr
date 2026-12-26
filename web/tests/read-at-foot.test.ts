@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-// A list read a page at a time as its foot comes into sight (lib/loader's readAtFoot; a crate's, in lib/PlaylistView and
-// lib/CrateResults), its IntersectionObserver given by hand. 0.19.2: a crate filtered or searched kept its first page only,
+// A list read a page at a time as its foot comes into sight (lib/core/loader's readAtFoot; a crate's, in lib/playlists/PlaylistView and
+// lib/crates/CrateResults), its IntersectionObserver given by hand. 0.19.2: a crate filtered or searched kept its first page only,
 // its foot in sight, as the observer tells of its target only as it crosses into sight or out of it.
-const { readAtFoot } = await import('../src/lib/loader.ts');
+const { readAtFoot } = await import('../src/lib/core/loader.ts');
 
 /** The page's IntersectionObserver, by hand: as the browser's, it tells of a target once as it is observed, then only as
  *  the target crosses into sight or out of it, at the next frame (`frame()`). */
@@ -140,11 +140,11 @@ const lib = new URL('../src/lib/', import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, lib), 'utf8');
 
 test("both crate feet read through readAtFoot, the foot's mark moving while a page is read", () => {
-  for (const f of ['PlaylistView.svelte', 'CrateResults.svelte']) {
+  for (const f of ['playlists/PlaylistView.svelte', 'crates/CrateResults.svelte']) {
     const s = read(f);
     assert.match(s, /return readAtFoot\(\s*el,/, f);
     assert.match(s, /reading: \(on\) => \(loadingMore = on\)/, f);
     assert.doesNotMatch(s, /new IntersectionObserver\(\s*async/, `${f}: no observer of its own for its foot`);
   }
-  assert.match(read('CrateResults.svelte'), /reading: \(on\) => \(loadingMore = on\), rootMargin: '400px'/);
+  assert.match(read('crates/CrateResults.svelte'), /reading: \(on\) => \(loadingMore = on\), rootMargin: '400px'/);
 });

@@ -1,12 +1,12 @@
-// The rules crate's index in the page (lib/indexEngine on the real index.wasm, the crate's own files): bytes in and out over its
+// The rules crate's index in the page (lib/core/indexEngine on the real index.wasm, the crate's own files): bytes in and out over its
 // memory, refusals by name, and the rule on what to fetch as the rules crate's own tests have it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import '../harness/pageGlobals.ts';
 
-const { instantiateIndex } = await import('../../src/lib/indexEngine.ts');
-type Part = import('../../src/lib/indexEngine.ts').Part;
+const { instantiateIndex } = await import('../../src/lib/core/indexEngine.ts');
+type Part = import('../../src/lib/core/indexEngine.ts').Part;
 
 const vector = (name: string) => new Uint8Array(readFileSync(new URL(`../../../server/rules/tests/vectors/index/${name}`, import.meta.url)));
 const module = await WebAssembly.compile(readFileSync(new URL('../../src/lib/wasm/index.wasm', import.meta.url)));

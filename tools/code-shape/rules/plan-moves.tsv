@@ -1,0 +1,4 @@
+# a move 0.20.md names	its crate	the plan's words
+crates/base/src/app/sync.rs	playlists	the playlist sync engine (base's app/sync.rs) to playlists
+crates/base/src/app/history.rs	listening	recording a play and the history since to listening
+crates/incoming/src/app/incomplete.rs	records	the missing-tracks check from incoming to records

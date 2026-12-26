@@ -1,5 +1,5 @@
 {
-  "about": "A record's or a copy's quality, one rule on the server (cratarr_domain::words: `lossless`, `quality`) and its one copy on the page (lib/copiesRule: `isLossless`, `quality`), both tested against these cases. Lossless: FLAC, WAV, AIFF, APE, WavPack, and an MP4 at 500 kbps or more (ALAC; AAC stays far below). Worded \"MP3 320 kbps\"; a lossless one its format alone; a record whose files differ \"Mixed formats\", with no bitrate.",
+  "about": "A record's or a copy's quality, one rule on the server (cratarr_domain::words: `lossless`, `quality`) and its one copy on the page (lib/core/quality: `isLossless`, `quality`), both tested against these cases. Lossless: FLAC, WAV, AIFF, APE, WavPack, and an MP4 at 500 kbps or more (ALAC; AAC stays far below). Worded \"MP3 320 kbps\"; a lossless one its format alone; a record whose files differ \"Mixed formats\", with no bitrate.",
   "cases": [
     {
       "format": "FLAC",

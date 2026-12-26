@@ -1,9 +1,9 @@
-// An artist's credits and key (lib/artistCredits, decision 0083): a track's artist line split as the server splits it,
+// An artist's credits and key (lib/crates/artistCredits, decision 0083): a track's artist line split as the server splits it,
 // whole names only, and the loose key it keeps them by.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { artistKey, creditsOf } = await import('../src/lib/artistCredits.ts');
+const { artistKey, creditsOf } = await import('../src/lib/crates/artistCredits.ts');
 
 test('a credit split into its artists, each once, whole names only', () => {
   assert.deepEqual(creditsOf('Air feat. Beck & Jarvis Cocker'), ['Air', 'Beck', 'Jarvis Cocker']);

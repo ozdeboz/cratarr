@@ -1,10 +1,10 @@
-// One offline mode for what failed (lib/noticeAway, lib/Notice; 0.17, the owner: "a unified way of handling offline mode"): out of
+// One offline mode for what failed (lib/core/noticeAway, lib/ui/Notice; 0.17, the owner: "a unified way of handling offline mode"): out of
 // reach, a page the device cannot answer says so in one line in place of its Notice and Try again; reached, a failure keeps its Notice.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { noticeShows } = await import('../src/lib/noticeAway.ts');
+const { noticeShows } = await import('../src/lib/core/noticeAway.ts');
 
 test('reached, a failure is its Notice with Try again, whatever it would say away', () => {
   assert.equal(noticeShows(false, 'Discover needs Cratarr.'), 'notice');
@@ -26,17 +26,17 @@ const PAGES = [
   'Health.svelte',
   'Requests.svelte',
   'Playlists.svelte',
-  'lib/InsightsPanel.svelte',
-  'lib/RequestsPanel.svelte',
-  'lib/HealthPanel.svelte',
-  'lib/HealthEvents.svelte',
-  'lib/HealthMissing.svelte',
-  'lib/HealthReconnect.svelte',
-  'lib/FileChanges.svelte',
-  'lib/GlobalResults.svelte',
-  'lib/AlbumShelf.svelte',
-  'lib/HomeStatus.svelte',
-  'lib/ArtistsToExplore.svelte',
+  'lib/listening/InsightsPanel.svelte',
+  'lib/requests/RequestsPanel.svelte',
+  'lib/health/HealthPanel.svelte',
+  'lib/health/HealthEvents.svelte',
+  'lib/health/HealthMissing.svelte',
+  'lib/health/HealthReconnect.svelte',
+  'lib/files/FileChanges.svelte',
+  'lib/search/GlobalResults.svelte',
+  'lib/library/AlbumShelf.svelte',
+  'lib/health/HomeStatus.svelte',
+  'lib/home/ArtistsToExplore.svelte',
   'lib/settings/DiagnosticsPart.svelte',
   'lib/settings/UsersPart.svelte',
   'lib/settings/WordsPart.svelte',

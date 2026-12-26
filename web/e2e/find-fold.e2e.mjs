@@ -1,3 +1,4 @@
+// e2e: both (the real server's run and the stand-in's)
 // Find more music folded into global search (plans.md, 0.19's changes): Beyond, MusicBrainz's and Discogs' answer, is global
 // search's own. Its heading opens it in place, its artists and all its records, more as it scrolls; with nothing in Cratarr it
 // shows at once under that line, no button to another page; the Find page and its address are gone (tests/addresses). The
@@ -57,7 +58,7 @@ after(async () => {
 /** Home's search with these words (Home's is global search). */
 async function searchHome(words) {
   await page.goto(`${PAGE}/#/home`);
-  await inModule(page, '/src/lib/pageView.svelte.ts', (m, w) => void (m.pageView.query = w), words);
+  await inModule(page, '/src/lib/lists/pageView.svelte.ts', (m, w) => void (m.pageView.query = w), words);
 }
 /** Beyond's section as it shows: its rows' titles, the artists among them, its heading's words, whether its heading still opens more. */
 const beyond = () =>

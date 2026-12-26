@@ -1,13 +1,13 @@
-// Quick crates (lib/quickCrate, 0.11): the terms typed, a year or a decade read by rule, a term's best reading among
+// Quick crates (lib/lists/quickCrate, 0.11): the terms typed, a year or a decade read by rule, a term's best reading among
 // search's kinds and its others, and the chips as a crate's conditions (filtered first, then Sounds like, cut).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 await import('./with-matcher.ts');
 
 const { splitTerms, yearOf, tempoOf, tempoSaid, readingOf, readingsFor, chipOf, readAs, seedsOf, conditionsOf, nameOf, countAt, minAt, countCut, cutAt, crateActions, fits, readLine, sentenceOf, recentFor, likeChip, wordChip, crateOfLine, CLOSE, LIKE_MOST, chipsOf, modesFrom, joinOf, briefOf, keptChips, namesOf, crateShows, crateCardOn, readOnto } = await import(
-  '../src/lib/quickCrate.ts'
+  '../src/lib/lists/quickCrate.ts'
 );
-const { words, match } = await import('../src/lib/search.ts');
+const { words, match } = await import('../src/lib/core/search.ts');
 
 const hit = (kind: string, title: string, more: Record<string, unknown> = {}) => ({
   kind,
@@ -154,7 +154,7 @@ test('the cut is a whole number, as the server takes it, rounded down so the tra
 });
 
 // A line read whole (the owner, 2026-10-30: "Read the whole line"). A small library, searched as the server does for
-// a phrase: every word of it in a name (lib/search's `match`); `asked` what was asked, to count it.
+// a phrase: every word of it in a name (lib/core/search's `match`); `asked` what was asked, to count it.
 const LIBRARY = [
   hit('genre', 'Hip Hop'),
   hit('style', 'Hip Hop Soul'),

@@ -6,16 +6,14 @@ import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fromRest, player, settle, track } from '../harness/fakeStream.ts';
+import { album, lane } from '../harness/queueView.ts';
 
 // Imported once the harness is up (its loader), each failing on its own.
 const { enqueue, local, playOnCommand, playQueue } = player;
-const { excludeGlobally } = await import('../../src/lib/exclusions.svelte.ts');
-const { laneEnd } = await import('../../src/lib/queueRequests.ts');
+const { excludeGlobally } = await import('../../src/lib/crates/exclusions.svelte.ts');
+const { laneEnd } = await import('../../src/lib/playing/queueRequests.ts');
 const read = (f: string) => readFileSync(new URL(`../../src/lib/${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 beforeEach(fromRest);
-
-const lane = (id: string) => local.queue.find((t) => t.id === id)?.lane;
-const album = (name: string, n: number) => Array.from({ length: n }, (_, i) => track(`${name}${i + 1}`, 100));
 
 test("Play next's tracks are in the next lane, Add to queue's in the last", async () => {
   playQueue(album('a', 2), 0, 'A');
@@ -49,5 +47,5 @@ test("the queue sheet's line: where the tracks added by hand end, Play next's an
   assert.equal(laneEnd(undefined, 'radio'), true, "Radio's begin");
   assert.equal(laneEnd(undefined, 'last'), false, "the album's then those added: as before, no line");
   assert.equal(laneEnd(undefined, undefined), false);
-  assert.match(read('QueueSheet.svelte'), /class:lane-end=\{i > 0 && laneEnd\(np\.upcoming\[i - 1\]\.lane, t\.lane\)\}/, 'the sheet draws it so');
+  assert.match(read('playing/QueueSheet.svelte'), /class:lane-end=\{i > 0 && laneEnd\(np\.upcoming\[i - 1\]\.lane, t\.lane\)\}/, 'the sheet draws it so');
 });

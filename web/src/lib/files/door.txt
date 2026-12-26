@@ -1,0 +1,6 @@
+# files' door: the files owners above it may import (APP-5; scripts/gate/fronts.mjs wrote it from the imports of the day).
+FileChanges.svelte
+FileItem.svelte
+fileChangeRules.ts
+fileKinds.ts
+fileRuns.svelte.ts

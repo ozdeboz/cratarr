@@ -16,7 +16,7 @@ fn resident() -> (u64, u64) {
 async fn measure_each_kinds_peak() {
     let d = std::env::temp_dir().join(format!("cratarr-peaks-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
-    let wav = cratarr_media::analysis::tests::wav("peaks", 300.0, |t| 0.2 * (t * (440.0 + 200.0 * (t * 0.7).sin()) * std::f64::consts::TAU).sin() as f32);
+    let wav = cratarr_media::analysis::testing::wav("peaks", 300.0, |t| 0.2 * (t * (440.0 + 200.0 * (t * 0.7).sin()) * std::f64::consts::TAU).sin() as f32);
     let flac = d.join("five-minutes.flac");
     cratarr_media::convert::to_cd_flac(&wav, &flac).unwrap();
     std::fs::remove_file(&wav).ok();
@@ -29,9 +29,9 @@ async fn measure_each_kinds_peak() {
         let (_, peak) = resident();
         said.push(format!("{kind}: peak {peak} MB, {before} MB before, +{} MB", peak.saturating_sub(before)));
     };
-    measure("analysis (the pass: analyse)", &mut || drop(cratarr_media::analysis::analyse(&flac, &[]).unwrap()));
-    measure("analysis (signals, a page's visuals)", &mut || drop(cratarr_media::analysis::analyse_with_signals(&flac, &[], None).unwrap()));
-    measure("analysis (band waves)", &mut || drop(cratarr_media::analysis::band_wave::work_out(&flac).unwrap()));
+    measure("analysis (the pass: analyse)", &mut || drop(cratarr_analyses::analysis::analyse(&flac, &[]).unwrap()));
+    measure("analysis (signals, a page's visuals)", &mut || drop(cratarr_analyses::analysis::analyse_with_signals(&flac, &[], None).unwrap()));
+    measure("analysis (band waves)", &mut || drop(cratarr_analyses::analysis::band_wave::work_out(&flac).unwrap()));
     let _ = std::fs::write("/proc/self/clear_refs", "5");
     let (before, _) = resident();
     let lookup = |_| async { Ok::<Vec<cratarr_outside::acoustid::Found>, anyhow::Error>(Vec::new()) };

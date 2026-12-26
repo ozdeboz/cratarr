@@ -13,20 +13,28 @@ use std::sync::Arc;
 use anyhow::Result;
 use serde::Serialize;
 
-use cratarr_store::app::error::ToggleError;
-use cratarr_served::serve::playlists_row::PlaylistRow;
+use cratarr_core::app::error::ToggleError;
+use cratarr_playlists::row::PlaylistRow;
 use cratarr_playlists::{
-    app::playlists::account_of, app::playlists::asking_account, app::playlists::asking_user, app::playlists::PlaylistService,
+    app::playlists::account_of, app::playlists::asking_account, app::playlists::PlaylistService,
     app::playlists::songs_by_line,
 };
+use crate::app::playlists::CrateStores;
 use std::collections::{HashMap, HashSet};
 
-use cratarr_store::crates;
+use crate::crates;
 use cratarr_rules::{crates::by_fit, crates::CrateDef};
 use cratarr_rules::lists::{self, TrackOrderKey};
 use cratarr_store::journal::Change;
 #[cfg(test)]
 use cratarr_base::app::playlists_base::natural;
+use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use crate::app::crates_moved::CratesMoved;
+use cratarr_base::app::base_journal::BaseJournal;
+use cratarr_index::index_data::IndexData;
+use crate::app::crates_data::CratesData;
 
 /// What crates are worked out on (see `CrateService::crate_library`).
 /// A page of a crate's rows: the crate's size, and (on the first page) its genres, most shared first.
@@ -55,7 +63,7 @@ pub struct CratePage {
     /// A word's crate (`genre:`, `style:`, `mood:`, `tag:`): the word and every source that says it (decision 0097).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(any(test, feature = "test-utils"), ts(optional))]
-    pub word: Option<cratarr_base::app::words::WordOf>,
+    pub word: Option<cratarr_records::app::words::WordOf>,
     /// Its records asked (`CrateLook::records`): how many records it holds; the page's rows every track of its records.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(any(test, feature = "test-utils"), ts(optional))]
@@ -67,7 +75,7 @@ pub struct CratePage {
     pub record_sizes: Option<Vec<usize>>,
 }
 
-/// A Sounds like curve (lib/LikeCurve): how alike the closest are, closest first, and the profile at every step its
+/// A Sounds like curve (lib/lists/LikeCurve): how alike the closest are, closest first, and the profile at every step its
 /// handle can stop at.
 #[derive(Debug, serde::Serialize)]
 #[cfg_attr(any(test, feature = "test-utils"), derive(ts_rs::TS))]
@@ -88,20 +96,21 @@ pub struct LikeStep {
 
 /// What sounds like a track or an album (`like:<item>[@<count>]`, `crates::like_crate`): named after it, an album's
 /// seeds its songs. An artist's too (0.11, quick crates: `ar-…`, seeded by their id, their own tracks left out).
-async fn like_crate(served: Option<Arc<cratarr_served::serve::Serve>>, id: &CrateId, item: &str, count: usize, acting: &cratarr_core::serve::who::Acting) -> Result<CrateDef, ToggleError> {
-    let served = served.ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+async fn like_crate(library: Option<Arc<cratarr_index::serve::library::Library>>, userdata: Option<Arc<cratarr_store::userdata::UserData>>, id: &CrateId, item: &str, count: usize, acting: &cratarr_domain::serve::who::Acting) -> Result<CrateDef, ToggleError> {
+    let library = library.ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+    let userdata = userdata.ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
     if item == cratarr_rules::crates::WEEK {
-        let me = asking_user(Some(&*served), acting).ok_or_else(|| ToggleError::Refused("Sounds like your week is an account's own: sign in.".into()))?;
-        let now = cratarr_store::app::moment::now_secs();
+        let me = acting.account().cloned().ok_or_else(|| ToggleError::Refused("Sounds like your week is an account's own: sign in.".into()))?;
+        let now = cratarr_core::app::moment::now_secs();
         let since = now - cratarr_rules::crates::WEEK_SECS;
         // The history's week (decision 0064): how often and how lately each was heard; skipped ones left out too. Until
         // the log reaches back a week: the songs last played within it, alike.
         let week = cratarr_core::run::spawn_blocking(move || -> Result<Vec<(String, f32)>> {
-            if let Some(heard) = cratarr_base::app::history::since(&served.userdata, &me, since, now)? {
+            if let Some(heard) = cratarr_listening::app::history::since(&userdata, &me, since, now)? {
                 return Ok(heard);
             }
             // One's own last plays: none heard while following (the owner, 2026-10-30).
-            let played = served.userdata.used(&me, cratarr_store::userdata::Kind::Song)?;
+            let played = userdata.used(&me, cratarr_store::userdata::Kind::Song)?;
             let mut week: Vec<(String, f32)> =
                 played.into_iter().filter(|(_, a)| a.own_date.is_some_and(|d| d >= since)).map(|(song, _)| (song, 1.0)).collect();
             week.sort_by(|a, b| a.0.cmp(&b.0));
@@ -113,21 +122,21 @@ async fn like_crate(served: Option<Arc<cratarr_served::serve::Serve>>, id: &Crat
     }
     if item == cratarr_rules::crates::NOW {
         // The asking account's time of day, by its own page's clock; a guest's as Home Assistant's or the last page's gave it.
-        let m = match asking_user(Some(&*served), acting) {
-            Some(me) => cratarr_store::app::moment::now_for(&me),
-            None => cratarr_store::app::moment::now(),
+        let m = match acting.account().cloned() {
+            Some(me) => crate::app::moment::now_for(&me),
+            None => crate::app::moment::now(),
         };
         return Ok(cratarr_rules::crates::moment_crate(id.as_str(), &m.name, m.target, count));
     }
     let item = item.to_string();
     let found = cratarr_core::run::spawn_blocking(move || -> Result<Option<(String, Vec<String>)>> {
         if cratarr_rules::ids::track_of(&item).is_some() {
-            return Ok(served.library.songs_by_id(std::slice::from_ref(&item))?.pop().map(|s| (s.title, vec![s.id])));
+            return Ok(library.songs_by_id(std::slice::from_ref(&item))?.pop().map(|s| (s.title, vec![s.id])));
         }
         if item.starts_with(cratarr_rules::ids::ARTIST) {
-            return Ok(served.library.artist(&item)?.map(|a| (a.name, vec![item.clone()])));
+            return Ok(library.artist(&item)?.map(|a| (a.name, vec![item.clone()])));
         }
-        Ok(served.library.album(&item)?.map(|a| (a.name, a.song.unwrap_or_default().into_iter().map(|s| s.id).collect())))
+        Ok(library.album(&item)?.map(|a| (a.name, a.song.unwrap_or_default().into_iter().map(|s| s.id).collect())))
     })
     .await
     .map_err(|e| anyhow::anyhow!("{e}"))??;
@@ -144,22 +153,22 @@ fn gone() -> ToggleError {
 /// What a user did with each line (the crates' Play count, Last played and Rating): the songs' plays and last plays,
 /// and their stars: a song's own, else its album's (the filter API, 2026-10-29: one Rating, as the Library's tracks'
 /// 4 stars and up reads it), by the files' lines. Blocking.
-fn uses_of(serve: Option<&cratarr_served::serve::Serve>, user: &str, files: &[cratarr_rules::crates::Facts]) -> anyhow::Result<HashMap<String, cratarr_rules::crates::Use>> {
-    let Some(serve) = serve else { return Ok(HashMap::new()) };
+fn uses_of(library: Option<&Arc<cratarr_index::serve::library::Library>>, userdata: Option<&Arc<cratarr_store::userdata::UserData>>, user: &str, files: &[cratarr_rules::crates::Facts]) -> anyhow::Result<HashMap<String, cratarr_rules::crates::Use>> {
+    let Some((library, userdata)) = library.zip(userdata) else { return Ok(HashMap::new()) };
     let line_of: HashMap<i64, &str> = files.iter().filter_map(|f| Some((f.track?, f.rel.as_str()))).collect();
     let line = |song: &str| cratarr_rules::ids::track_of(song).and_then(|t| line_of.get(&t).copied());
     let mut out: HashMap<String, cratarr_rules::crates::Use> = HashMap::new();
-    for (song, (plays, last)) in serve.userdata.song_plays(&AccountId::from_raw(user) /* I2: crates next */)? {
+    for (song, (plays, last)) in userdata.song_plays(&AccountId::from_raw(user) /* I2: crates next */)? {
         if let Some(l) = line(&song) {
             let u = out.entry(l.to_string()).or_default();
             (u.plays, u.last) = (plays, last);
         }
     }
     let stars = |kind| -> anyhow::Result<HashMap<String, u8>> {
-        Ok(serve.userdata.used(&AccountId::from_raw(user) /* I2: crates next */, kind)?.into_iter().filter(|(_, a)| a.rating > 0).map(|(id, a)| (id, a.rating)).collect())
+        Ok(userdata.used(&AccountId::from_raw(user) /* I2: crates next */, kind)?.into_iter().filter(|(_, a)| a.rating > 0).map(|(id, a)| (id, a.rating)).collect())
     };
     // Skips as the taste counts them (`sources_in`): plays that ended skipped before they counted.
-    for l in cratarr_base::app::history::own(serve.userdata.heard_since(&AccountId::from_raw(user) /* I2: crates next */, 0)?) {
+    for l in cratarr_listening::app::history::own(userdata.heard_since(&AccountId::from_raw(user) /* I2: crates next */, 0)?) {
         if l.ended == cratarr_store::userdata::Ended::Skipped
             && !l.counted
             && let Some(line) = line(&l.song)
@@ -169,7 +178,7 @@ fn uses_of(serve: Option<&cratarr_served::serve::Serve>, user: &str, files: &[cr
     }
     let (own, rated) = (stars(cratarr_store::userdata::Kind::Song)?, stars(cratarr_store::userdata::Kind::Album)?);
     if !own.is_empty() || !rated.is_empty() {
-        for (song, album) in serve.library.song_albums()? {
+        for (song, album) in library.song_albums()? {
             if let (Some(r), Some(l)) = (own.get(&song).or_else(|| rated.get(&album)), line(&song)) {
                 out.entry(l.to_string()).or_default().rating = Some(*r);
             }
@@ -206,8 +215,8 @@ fn heard_share(tracks: impl IntoIterator<Item = (u64, u32)>) -> bool {
 
 /// Whether one of Cratarr's own albums was heard (`heard_share`), by these plays (a song's own count first); `None`
 /// for an album the library does not have. Blocking.
-fn album_heard(serve: &cratarr_served::serve::Serve, plays: &HashMap<String, (u32, Option<i64>)>, album: &str) -> Result<Option<bool>, ToggleError> {
-    let Some(album) = serve.library.album(album)? else { return Ok(None) };
+fn album_heard(library: &cratarr_index::serve::library::Library, plays: &HashMap<String, (u32, Option<i64>)>, album: &str) -> Result<Option<bool>, ToggleError> {
+    let Some(album) = library.album(album)? else { return Ok(None) };
     let songs = album.song.unwrap_or_default();
     Ok(Some(heard_share(songs.iter().map(|s| (s.duration, plays.get(&s.id).map_or(0, |p| p.0))))))
 }
@@ -231,7 +240,7 @@ fn new_picks(mut page: impl FnMut(usize) -> Result<Vec<(String, String, bool, bo
             if everywhere {
                 continue;
             }
-            let key = if compilation || artist.is_empty() || artist == cratarr_store::serve::library::UNKNOWN_ARTIST { String::new() } else { cratarr_rules::names::loose(artist) };
+            let key = if compilation || artist.is_empty() || artist == cratarr_index::serve::library::UNKNOWN_ARTIST { String::new() } else { cratarr_rules::names::loose(artist) };
             // An artist with their share already: the walk does not ask whether this one was heard.
             if !key.is_empty() && of.get(&key).is_some_and(|&n| n >= NEW_PER_ARTIST) {
                 continue;
@@ -259,7 +268,7 @@ fn new_picks(mut page: impl FnMut(usize) -> Result<Vec<(String, String, bool, bo
 /// what it excluded, on `lib`'s libraries switched on; a source the account switched off adds nothing (decision 0094,
 /// `taste::off_of`). Blocking.
 fn taste_in(lib: &CrateLibrary, ud: &cratarr_store::userdata::UserData, user: &AccountId, excluded: &[String]) -> Result<cratarr_rules::similarity::Profile, ToggleError> {
-    Ok(cratarr_base::app::taste::profiles(lib.alike(), &sources_in(lib, ud, user.as_str(), excluded)?, &cratarr_base::app::taste::off_of(ud, user.as_str())).0)
+    Ok(cratarr_listening::app::taste::profiles(lib.alike(), &sources_in(lib, ud, user.as_str(), excluded)?, &cratarr_listening::app::taste::off_of(ud, user.as_str())).0)
 }
 
 /// An account's profile of some of its taste's sources (`taste_in`, `skipped_in`). Blocking.
@@ -268,19 +277,19 @@ type ProfileOf = fn(&CrateLibrary, &cratarr_store::userdata::UserData, &AccountI
 /// What an account skips, as a profile (decision 0094: skips keep tracks away in Radio and Autoplay): the avoid
 /// profile of its skips alone (excluding is a hard no of its own), none while its skipped source is off. Blocking.
 fn skipped_in(lib: &CrateLibrary, ud: &cratarr_store::userdata::UserData, user: &AccountId, excluded: &[String]) -> Result<cratarr_rules::similarity::Profile, ToggleError> {
-    let mut off = cratarr_base::app::taste::off_of(ud, user.as_str());
+    let mut off = cratarr_listening::app::taste::off_of(ud, user.as_str());
     off.push("excluded");
-    Ok(cratarr_base::app::taste::profiles(lib.alike(), &sources_in(lib, ud, user.as_str(), excluded)?, &off).1)
+    Ok(cratarr_listening::app::taste::profiles(lib.alike(), &sources_in(lib, ud, user.as_str(), excluded)?, &off).1)
 }
 
 /// An account's taste's sources (`taste::Sources`), on `lib`'s libraries switched on. Blocking.
-fn sources_in(lib: &CrateLibrary, ud: &cratarr_store::userdata::UserData, user: &str, excluded: &[String]) -> Result<cratarr_base::app::taste::Sources, ToggleError> {
+fn sources_in(lib: &CrateLibrary, ud: &cratarr_store::userdata::UserData, user: &str, excluded: &[String]) -> Result<cratarr_listening::app::taste::Sources, ToggleError> {
     let alike = lib.alike();
     let place = |song: &str| cratarr_rules::ids::track_of(song).and_then(|t| alike.place_of_track(t)).filter(|&i| lib.on(i));
     let starred = ud.starred(&AccountId::from_raw(user) /* I2: crates next */, cratarr_store::userdata::Kind::Song)?;
     let mut skips: HashMap<usize, u32> = HashMap::new();
     let mut played: HashMap<usize, u32> = HashMap::new();
-    for l in cratarr_base::app::history::own(ud.heard_since(&AccountId::from_raw(user) /* I2: crates next */, 0)?) {
+    for l in cratarr_listening::app::history::own(ud.heard_since(&AccountId::from_raw(user) /* I2: crates next */, 0)?) {
         let Some(i) = place(&l.song) else { continue };
         if l.ended == cratarr_store::userdata::Ended::Skipped && !l.counted {
             *skips.entry(i).or_default() += 1;
@@ -288,7 +297,7 @@ fn sources_in(lib: &CrateLibrary, ud: &cratarr_store::userdata::UserData, user: 
             *played.entry(i).or_default() += 1;
         }
     }
-    Ok(cratarr_base::app::taste::Sources {
+    Ok(cratarr_listening::app::taste::Sources {
         favourites: starred.iter().filter_map(|s| place(s)).collect(),
         playlists: lib.membership().iter().filter_map(|(line, lists)| Some((alike.place_of_line(line).filter(|&i| lib.on(i))?, lists.len()))).collect(),
         plays: played.into_iter().collect(),
@@ -299,7 +308,7 @@ fn sources_in(lib: &CrateLibrary, ud: &cratarr_store::userdata::UserData, user: 
 
 /// Whether an album is left out everywhere (decision 0083, the owner 2026-10-30; NAMES.17): one of its album artists by id, the
 /// record kept in an entry's own list, or an album artist an entry by name names.
-fn album_out(a: &cratarr_store::serve::api::Album, artists: &HashSet<String>) -> bool {
+fn album_out(a: &cratarr_index::serve::api::Album, artists: &HashSet<String>) -> bool {
     let (ids, names): (Vec<&str>, Vec<&str>) = a.artists.iter().map(|r| (r.id.as_str(), r.name.as_str())).unzip();
     cratarr_rules::excluded_artists::out_of(&ids, &names, Some(a.id.as_str()), artists)
 }
@@ -433,7 +442,7 @@ pub fn noted_at(site: &str) -> Vec<bool> {
 /// built with the facts by their job, `core`; else one made here) and the playlists' layer over it, kept by their stamp. 0.9.7's
 /// lesson stands: one core of every file at a time (two at once is what 768 MB cannot hold); a layer holds only the tracks in
 /// playlists, each a copy, and its words' tables.
-pub(super) fn shared_alike(files: &Arc<Vec<cratarr_rules::crates::Facts>>, core: Option<&Arc<cratarr_rules::crates::AlikeCore>>, membership: &HashMap<String, Vec<String>>) -> Arc<cratarr_rules::crates::Alike> {
+pub fn shared_alike(files: &Arc<Vec<cratarr_rules::crates::Facts>>, core: Option<&Arc<cratarr_rules::crates::AlikeCore>>, membership: &HashMap<String, Vec<String>>) -> Arc<cratarr_rules::crates::Alike> {
     noted("alike layer");
     let core = core.cloned().unwrap_or_else(|| core_of(files));
     let layer = LAYERS.lock().unwrap_or_else(|p| p.into_inner()).of(&core, files, membership);
@@ -442,24 +451,24 @@ pub(super) fn shared_alike(files: &Arc<Vec<cratarr_rules::crates::Facts>>, core:
 
 /// The accounts' layers kept, most recently asked last, each by its playlists' stamp: the server's accounts, each with its playlists
 /// as they stand (an account whose playlists change has a new stamp, so a new layer).
-pub(super) struct Layers(pub(super) Vec<(u64, Arc<cratarr_rules::crates::AlikeLayer>)>);
+pub struct Layers(pub Vec<(u64, Arc<cratarr_rules::crates::AlikeLayer>)>);
 
 /// How many layers are kept at once (the server's accounts; each is small, the tracks in its playlists).
 const LAYERS_KEPT: usize = 8;
 
 /// The accounts' layers, kept across requests (`shared_alike`).
-pub(super) static LAYERS: std::sync::Mutex<Layers> = std::sync::Mutex::new(Layers(Vec::new()));
+pub static LAYERS: std::sync::Mutex<Layers> = std::sync::Mutex::new(Layers(Vec::new()));
 
 /// The layers over a core gone let go now, as a new version of the facts is swapped in (the catalogue's `on_facts_swapped`): a
 /// layer's library shares its core's sounds, so one kept over a gone core holds that version's sounds until the next ask.
-pub(super) fn let_go_of_gone_layers() {
+pub fn let_go_of_gone_layers() {
     LAYERS.lock().unwrap_or_else(|p| p.into_inner()).let_go_of_gone();
 }
 
 impl Layers {
     /// The layer of these playlists over `core`: kept, or made (its size logged) and kept. One over a core gone (a version before) is
     /// let go: the pair is never mixed.
-    pub(super) fn of(&mut self, core: &Arc<cratarr_rules::crates::AlikeCore>, files: &[cratarr_rules::crates::Facts], membership: &HashMap<String, Vec<String>>) -> Arc<cratarr_rules::crates::AlikeLayer> {
+    pub fn of(&mut self, core: &Arc<cratarr_rules::crates::AlikeCore>, files: &[cratarr_rules::crates::Facts], membership: &HashMap<String, Vec<String>>) -> Arc<cratarr_rules::crates::AlikeLayer> {
         self.let_go_of_gone();
         let stamp = membership_stamp(membership);
         if let Some(at) = self.0.iter().position(|(s, l)| *s == stamp && l.is_over(core)) {
@@ -522,7 +531,7 @@ fn core_of(files: &Arc<Vec<cratarr_rules::crates::Facts>>) -> Arc<cratarr_rules:
 
 pub struct CrateLibrary {
     pub source: String,
-    /// Every library's files (`Catalogue::crate_facts`); `files()` leaves out those switched off.
+    /// Every library's files (`Catalogue::crate_facts_kept`); `files()` leaves out those switched off.
     files: Arc<Vec<cratarr_rules::crates::Facts>>,
     /// The catalogue folders of the libraries switched off (decision 0024, amended 2026-10-23).
     switched_off: HashSet<i64>,
@@ -532,7 +541,7 @@ pub struct CrateLibrary {
     membership: HashMap<String, Vec<String>>,
     /// The server it was read for, its request's: what a crate's seeds are asked of (`one_spelling`: an artist joined into another).
     /// None in a test's library, which asks none.
-    served: Option<Arc<cratarr_served::serve::Serve>>,
+    catalogue: Option<Arc<cratarr_store::catalogue::Catalogue>>,
     favourites: Option<HashSet<String>>,
     /// The lines of the viewer's favourite albums (decision 0024, amended 2026-10-19), when asked for.
     favourite_albums: Option<HashSet<String>>,
@@ -587,7 +596,7 @@ impl CrateLibrary {
     /// `conditions` as this library works them out: in one spelling (`one_spelling`), the tracks it reads twice left out.
     fn asked(&self, conditions: &[cratarr_rules::crates::Condition]) -> Vec<cratarr_rules::crates::Condition> {
         let songs: Vec<String> = self.superseded.iter().copied().map(cratarr_rules::ids::song).collect();
-        cratarr_rules::crates::leaving_out(&songs, &one_spelling(self.served.as_deref(), conditions))
+        cratarr_rules::crates::leaving_out(&songs, &one_spelling(self.catalogue.as_ref(), conditions))
     }
 
     /// This library as the rules work its crate out over it.
@@ -613,7 +622,7 @@ impl CrateLibrary {
             favourites: self.favourites.as_ref(),
             favourite_albums: self.favourite_albums.as_ref(),
             uses: self.uses.as_ref(),
-            now: cratarr_store::app::moment::now_secs(),
+            now: cratarr_core::app::moment::now_secs(),
             fits: self.fits.as_ref(),
         }
     }
@@ -667,7 +676,7 @@ impl CrateLibrary {
     }
 }
 
-/// What keeps each track out (`crates::Judged`), the page's search (`queries`, any of them: lib/search's, on the row's
+/// What keeps each track out (`crates::Judged`), the page's search (`queries`, any of them: lib/core/search's, on the row's
 /// title or file, artist and album) one more cause when it asks one; `passing` the lines the crate shows, `rows` each
 /// line's row.
 fn what_blocks(judged: cratarr_rules::crates::Judged, passing: &[String], queries: &[String], rows: &HashMap<String, PlaylistRow>) -> cratarr_rules::crates::Blocked {
@@ -679,7 +688,7 @@ fn what_blocks(judged: cratarr_rules::crates::Judged, passing: &[String], querie
     judged.searched(passing, |line| !found(line)).blocked()
 }
 
-/// Whether any of `queries` meets these texts as the page's search meets a row (lib/search `matches`, lib/matcher's
+/// Whether any of `queries` meets these texts as the page's search meets a row (lib/core/search `matches`, lib/core/matcher's
 /// TextMatcher: the texts not blank, all as one name and each also its own).
 fn words_find(queries: &[&str], texts: &[&str]) -> bool {
     use cratarr_rules::matcher::{Index, Name};
@@ -694,10 +703,10 @@ fn words_find(queries: &[&str], texts: &[&str]) -> bool {
 
 /// Conditions on words as the store spells them (decision 0097, rule 4: one spelling everywhere): "Hip-Hop" or "hip
 /// hop" asked finds the Hip Hop the tracks carry. A word the store does not know is asked as written.
-fn one_spelling(served: Option<&cratarr_served::serve::Serve>, conditions: &[cratarr_rules::crates::Condition]) -> Vec<cratarr_rules::crates::Condition> {
+fn one_spelling(catalogue: Option<&Arc<cratarr_store::catalogue::Catalogue>>, conditions: &[cratarr_rules::crates::Condition]) -> Vec<cratarr_rules::crates::Condition> {
     // A seed of an artist joined into another plays that one (MATCH.8: `like:ar-262` plays `ar-261`), in the caller's server.
-    let merged = served.filter(|s| s.has_catalogue()).and_then(|s| s.catalogue().merged_artists().ok()).unwrap_or_default();
-    let stored = cratarr_base::app::words::stored_now();
+    let merged = catalogue.and_then(|catalogue| catalogue.merged_artists().ok()).unwrap_or_default();
+    let stored = catalogue.and_then(|catalogue| cratarr_records::app::words::stored_now(catalogue));
     conditions
         .iter()
         .map(|c| {
@@ -713,8 +722,8 @@ fn one_spelling(served: Option<&cratarr_served::serve::Serve>, conditions: &[cra
                 }
                 cratarr_rules::crates::Value::Like { of, .. } if !merged.is_empty() => {
                     for seed in of.iter_mut() {
-                        if let Some(into) = cratarr_library::ids::artist_number(seed).and_then(|a| merged.get(&a)) {
-                            *seed = cratarr_library::ids::artist(*into);
+                        if let Some(into) = cratarr_domain::ids::served::artist_number(seed).and_then(|a| merged.get(&a)) {
+                            *seed = cratarr_domain::ids::served::artist(*into);
                         }
                     }
                 }
@@ -877,14 +886,14 @@ pub struct CoverRef {
 fn crate_stats(
     lines: &[String],
     facts: &HashMap<&str, &cratarr_rules::crates::Facts>,
-    songs: &HashMap<String, cratarr_store::serve::library::RelSong>,
+    songs: &HashMap<String, cratarr_index::serve::library::RelSong>,
     played: Option<&HashSet<String>>,
     now: i64,
 ) -> CrateStats {
     const WEEK: i64 = 7 * 86_400;
     // What Cratarr's first look at the library found was there before it: not new, however young Cratarr is.
     let first_look = songs.values().filter_map(|s| s.created).min().unwrap_or(0) + 86_400;
-    let known: Vec<&cratarr_store::serve::library::RelSong> = lines.iter().filter_map(|l| songs.get(l)).collect();
+    let known: Vec<&cratarr_index::serve::library::RelSong> = lines.iter().filter_map(|l| songs.get(l)).collect();
     let mut genres: Vec<(String, usize)> = Vec::new();
     for f in lines.iter().filter_map(|l| facts.get(l.as_str())) {
         for g in &f.genres {
@@ -917,7 +926,7 @@ fn crate_stats(
         covers: albums
             .into_iter()
             .take(4)
-            .map(|(a, _, _)| CoverRef { source: cratarr_base::source::cratarr::KIND.id.to_string(), album_id: a.to_string() })
+            .map(|(a, _, _)| CoverRef { source: cratarr_core::source::cratarr::KIND.id.to_string(), album_id: a.to_string() })
             .collect(),
     }
 }
@@ -949,15 +958,16 @@ const SORTED_KEEP: std::time::Duration = std::time::Duration::from_secs(30);
 /// The lines whose album has the asking account's heart on (decision 0024, amended 2026-10-19): the Library's album
 /// favourites, the viewer's own whoever's crate it is, and Cratarr's own library telling each line's album, whatever
 /// server the crate is shown for. `None` when they cannot be read (no library, no account).
-async fn favourite_album_lines(served: Option<Arc<cratarr_served::serve::Serve>>, cat: Arc<cratarr_store::catalogue::Catalogue>, acting: &cratarr_core::serve::who::Acting) -> Option<HashSet<String>> {
-    let serve = served?;
-    let me = serve.account_for(acting)?;
+async fn favourite_album_lines(library: Option<Arc<cratarr_index::serve::library::Library>>, userdata: Option<Arc<cratarr_store::userdata::UserData>>, cat: Arc<cratarr_store::catalogue::Catalogue>, acting: &cratarr_domain::serve::who::Acting) -> Option<HashSet<String>> {
+    let library = library?;
+    let userdata = userdata?;
+    let me = acting.account().cloned()?;
     cratarr_core::run::spawn_blocking(move || {
-        let albums: HashSet<String> = serve.userdata.starred(&me, cratarr_store::userdata::Kind::Album).ok()?.into_iter().collect();
+        let albums: HashSet<String> = userdata.starred(&me, cratarr_store::userdata::Kind::Album).ok()?.into_iter().collect();
         if albums.is_empty() {
             return Some(HashSet::new());
         }
-        let songs = songs_by_line(&serve, &cat);
+        let songs = songs_by_line(&library, &cat);
         Some(songs.into_iter().filter(|(_, s)| albums.contains(&s.album)).map(|(line, _)| line).collect())
     })
     .await
@@ -988,14 +998,14 @@ async fn listed_lines(lib: CrateLibrary, listed: Vec<(Vec<cratarr_rules::crates:
 #[cfg(any(test, feature = "test-utils"))]
 pub static SELECTED_ON_POOL: std::sync::Mutex<Vec<bool>> = std::sync::Mutex::new(Vec::new());
 
-async fn tracks_of_albums(served: Option<Arc<cratarr_served::serve::Serve>>, cat: Arc<cratarr_store::catalogue::Catalogue>, albums: HashSet<String>) -> HashMap<String, Vec<String>> {
+async fn tracks_of_albums(library: Option<Arc<cratarr_index::serve::library::Library>>, cat: Arc<cratarr_store::catalogue::Catalogue>, albums: HashSet<String>) -> HashMap<String, Vec<String>> {
     if albums.is_empty() {
         return HashMap::new();
     }
-    let Some(serve) = served else { return HashMap::new() };
+    let Some(library) = library else { return HashMap::new() };
     cratarr_core::run::spawn_blocking(move || {
         let mut tracks: HashMap<String, Vec<String>> = HashMap::new();
-        for s in songs_by_line(&serve, &cat).into_values() {
+        for s in songs_by_line(&library, &cat).into_values() {
             if albums.contains(&s.album) {
                 tracks.entry(s.album).or_default().push(s.song);
             }
@@ -1038,12 +1048,12 @@ fn edited(before: &[String], items: impl IntoIterator<Item = String>, add: bool)
 }
 
 /// Albums of Cratarr's own library by id (those it has).
-async fn library_albums(served: Option<Arc<cratarr_served::serve::Serve>>, ids: Vec<String>) -> Result<Vec<cratarr_store::serve::api::Album>, ToggleError> {
+async fn library_albums(library: Option<Arc<cratarr_index::serve::library::Library>>, ids: Vec<String>) -> Result<Vec<cratarr_index::serve::api::Album>, ToggleError> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let serve = served.ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
-    Ok(cratarr_core::run::spawn_blocking(move || serve.library.albums_by_id(&ids)).await.map_err(|e| anyhow::anyhow!("{e}"))??)
+    let library = library.ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+    Ok(cratarr_core::run::spawn_blocking(move || library.albums_by_id(&ids)).await.map_err(|e| anyhow::anyhow!("{e}"))??)
 }
 
 /// An album left out of a crate, for its editor's list: its title and artist none once it is gone from the library.
@@ -1059,9 +1069,10 @@ pub struct LeftOutAlbum {
 /// Crates over the playlists (the crates' half of the service that held both, SP3-U): what Home, the Crates page, Play,
 /// Radio, search and the devices ask of crates. App builds it on the playlist service.
 pub struct CrateService {
-    /// The playlists, the crates' stores, the journal and its Undo, the favourites heard, the rows: what the crates are
-    /// worked out over.
+    /// The playlists, the journal, the favourites heard, the rows: what the crates are worked out over.
     playlists: Arc<PlaylistService>,
+    /// Each account's crates' stores: Crates' own (OWN-1 S5), their changes put back by Crates' part of the Undo (`reverse_crates`).
+    stores: Arc<CrateStores>,
     /// The last crate put in an order other than its own (see `crate_in_order`).
     sorted: SortedKept,
     /// The last crate shown as records (see `crate_records`).
@@ -1073,8 +1084,44 @@ pub struct CrateService {
     facts_reads: std::sync::atomic::AtomicUsize,
 }
 
-/// The tests here read the playlist service's own through the crate service, as they did when it was one.
-#[cfg(test)]
+/// Crates' suggestions follow the playlists 0.15 knew by their key to their ids (core's `PlaylistsMoved`, OWN-1 S4), as the top tells
+/// them once at the start: each playlist's suggestions' crate (`like:list:<key>`, in its owner's crates), what was turned down there
+/// and its fit, moved to its id's.
+impl cratarr_core::serve::notices::PlaylistsMoved for CrateService {
+    fn playlists_moved<'a>(&'a self, moved: &'a [(Option<String>, String, String)]) -> std::pin::Pin<Box<dyn std::future::Future<Output = usize> + Send + 'a>> {
+        Box::pin(async move {
+            let like = |key: &str| CrateId::from_raw(format!("{}{}{key}", cratarr_rules::crates::LIKE, cratarr_rules::crates::LIST));
+            let mut suggestions = 0;
+            for (owner, name, id) in moved {
+                let Ok(store) = self.crate_stores().of(owner.as_deref()) else { continue };
+                let (old, new) = (like(name), like(id));
+                let followed = async {
+                    let (left, fit) = (store.left_out(&old).await?, store.fit(&old).await?);
+                    let any = !left.is_empty() || !fit.is_empty();
+                    if !left.is_empty() {
+                        store.set_left_out(&new, left).await?;
+                        store.set_left_out(&old, cratarr_rules::crates::LeftOut::default()).await?;
+                    }
+                    if !fit.is_empty() {
+                        store.set_fit(&new, fit).await?;
+                        store.set_fit(&old, cratarr_rules::crates::Fit::default()).await?;
+                    }
+                    anyhow::Ok(any)
+                };
+                match followed.await {
+                    Ok(true) => suggestions += 1,
+                    Ok(false) => {}
+                    Err(e) => tracing::warn!("{}: what was turned down for it not moved to {}: {e:#}", old.as_str(), new.as_str()),
+                }
+            }
+            suggestions
+        })
+    }
+}
+
+/// The tests here and the crates' above (test-utils) read the playlist service's own through the crate service, as
+/// they did when it was one.
+#[cfg(any(test, feature = "test-utils"))]
 impl std::ops::Deref for CrateService {
     type Target = PlaylistService;
 
@@ -1083,16 +1130,50 @@ impl std::ops::Deref for CrateService {
     }
 }
 
+/// The favourites' changes Cratarr made itself, as Crates logs them (`crates::favourite_changed`): read by the playlist service's
+/// kept favourites through base's `FavouriteChanges` (OWN-1 S5).
+struct FavouritesLog;
+
+impl cratarr_base::app::crates_base::FavouriteChanges for FavouritesLog {
+    fn made(&self) -> u64 {
+        crates::favourite_changes_made()
+    }
+
+    fn held(&self, account: Option<&cratarr_domain::ids::AccountId>, source: &str, upto: u64) {
+        crates::favourite_changes_held(account, source, upto);
+    }
+
+    fn since(&self, account: Option<&cratarr_domain::ids::AccountId>, source: &str, after: u64) -> Vec<(String, bool)> {
+        crates::favourite_changes_since(account, source, after)
+    }
+}
+
+/// Who asks to leave an artist out everywhere (`artist_lister`): Cratarr's own library and the account.
+struct Lister {
+    catalogue: Arc<cratarr_store::catalogue::Catalogue>,
+    userdata: Arc<cratarr_store::userdata::UserData>,
+    user: String,
+}
+
 impl CrateService {
     pub fn new(playlists: Arc<PlaylistService>) -> Self {
+        // The crates' stores are Crates' (OWN-1 S5): made here.
+        let stores = Arc::new(CrateStores::new(playlists.lib().data_dir(), playlists.userdata(), playlists.accounts()));
+        playlists.hear_favourite_changes(Arc::new(FavouritesLog));
         Self {
             playlists,
+            stores,
             sorted: SortedKept::default(),
             records: RecordsKept::default(),
             fits: FitsKept::default(),
             #[cfg(any(test, feature = "test-utils"))]
             facts_reads: Default::default(),
         }
+    }
+
+    /// Each account's crates' stores, as the crates read and write them.
+    pub fn crate_stores(&self) -> &CrateStores {
+        &self.stores
     }
 
     /// How many times a call read the facts for a crate library so far (CU19, CR6).
@@ -1108,11 +1189,11 @@ impl CrateService {
 
     /// Ask the media server for the favourites once, at start, when a crate shows by them: the first visit to Crates
     /// then need not wait the minute that may take.
-    pub async fn warm_favourites(&self, acting: &cratarr_core::serve::who::Acting) {
+    pub async fn warm_favourites(&self, acting: &cratarr_domain::serve::who::Acting) {
         if let Err(e) = self.favourites_into_conditions(acting).await {
             tracing::warn!(target: "library", reason = %e, "own crates' toggles not written into their conditions");
         }
-        let first = self.playlists.crate_stores().first().clone();
+        let first = self.crate_stores().first().clone();
         let Ok(set) = first.all_favourites().await else { return };
         let needed = cratarr_rules::crates::permanent().into_iter().chain(first.list().await.unwrap_or_default()).any(|c| {
             cratarr_rules::crates::needs_favourites(&c.conditions) || set.get(&c.id).copied().unwrap_or(cratarr_rules::crates::Favourites::All) != cratarr_rules::crates::Favourites::All
@@ -1127,7 +1208,7 @@ impl CrateService {
     /// cannot be read stops no other, and says so: the next check goes over them all.
     pub async fn follow_tracks(&self, moved: &cratarr_store::moved::Moved) -> Result<()> {
         let mut followed = Ok(());
-        for (account, store) in self.playlists.crate_stores().every() {
+        for (account, store) in self.crate_stores().every() {
             match store.follow(moved).await {
                 Ok(false) => {}
                 Ok(true) => self.playlists.excluded_tracks_moved(account.as_deref()),
@@ -1145,7 +1226,7 @@ impl CrateService {
                 moved.images(&pictures, &mut Default::default())?;
             }
         }
-        self.playlists.journal().move_changes(moved)?;
+        self.playlists.journal().write_blocking(|tx| self.playlists.journal().move_changes(tx, moved))?;
         Ok(())
     }
 
@@ -1154,7 +1235,7 @@ impl CrateService {
     /// Every track in one of the account's own crates (not Unlisted: the one that is about what no playlist has), as
     /// each shows it (its favourites settings, what it leaves out), from the libraries not in `without`: Insights'
     /// Listed (the owner, 2026-10-23).
-    pub async fn crated_lines(&self, want: Option<&str>, without: &[String], acting: &cratarr_core::serve::who::Acting) -> Result<HashSet<String>, ToggleError> {
+    pub async fn crated_lines(&self, want: Option<&str>, without: &[String], acting: &cratarr_domain::serve::who::Acting) -> Result<HashSet<String>, ToggleError> {
         let own = self.own_crates(acting)?.list().await?;
         if own.is_empty() {
             return Ok(HashSet::new());
@@ -1162,7 +1243,7 @@ impl CrateService {
         let set = self.own_crates(acting)?.all_favourites().await?;
         let albums_set = self.own_crates(acting)?.all_favourite_albums().await?;
         let left_set = self.own_crates(acting)?.all_left_out().await?;
-        let album_tracks = tracks_of_albums(self.playlists.served(), self.playlists.lib().catalogue(), left_set.values().flat_map(|l| l.albums.iter().cloned()).collect()).await;
+        let album_tracks = tracks_of_albums(self.playlists.library(), self.playlists.lib().catalogue(), left_set.values().flat_map(|l| l.albums.iter().cloned()).collect()).await;
         let moved = moved_tracks(self.playlists.lib().catalogue()).await;
         let excluded = self.own_crates(acting)?.excluded().await?;
         let artists = self.artists_out(acting).await?;
@@ -1186,7 +1267,7 @@ impl CrateService {
         listed_lines(lib, listed).await
     }
 
-    pub async fn crates(&self, want: Option<&str>, without: &[String], acting: &cratarr_core::serve::who::Acting) -> Result<Vec<CrateView>, ToggleError> {
+    pub async fn crates(&self, want: Option<&str>, without: &[String], acting: &cratarr_domain::serve::who::Acting) -> Result<Vec<CrateView>, ToggleError> {
         let own = self.own_crates(acting)?.list().await?;
         // The built-in crates (0.9.3, the owner's word): Home's that are crates beside the permanent Unlisted, each made as
         // Home makes it (one that cannot be made now, an account's week without sign-in say, is left out); none removable.
@@ -1203,7 +1284,7 @@ impl CrateService {
         let albums_set = self.own_crates(acting)?.all_favourite_albums().await?;
         let albums_of = |id: &str| if cratarr_rules::crates::is_fixed(id) { albums_set.get(id).copied().unwrap_or(cratarr_rules::crates::Favourites::All) } else { cratarr_rules::crates::Favourites::All };
         let left_set = self.own_crates(acting)?.all_left_out().await?;
-        let album_tracks = tracks_of_albums(self.playlists.served(), self.playlists.lib().catalogue(), left_set.values().flat_map(|l| l.albums.iter().cloned()).collect()).await;
+        let album_tracks = tracks_of_albums(self.playlists.library(), self.playlists.lib().catalogue(), left_set.values().flat_map(|l| l.albums.iter().cloned()).collect()).await;
         let moved = moved_tracks(self.playlists.lib().catalogue()).await;
         // Out of every crate too (decision 0024, amended 2026-10-19): the tracks excluded everywhere, and every track
         // crediting an artist excluded everywhere (decision 0083).
@@ -1225,12 +1306,12 @@ impl CrateService {
         // over this one read of the facts: each varies only its folders off (CR6).
         let rows_of: Vec<HashSet<i64>> = all.iter().map(|(_, c)| self.playlists.lib().folders_off(&c.off).into_iter().collect()).collect();
         // The cards' facts: the songs of every folder by their lines, and what the account asking has played.
-        let songs_played = match self.playlists.served() {
-            Some(serve) => {
-                let (me, c) = (serve.account_for(acting), self.playlists.lib().catalogue());
+        let songs_played = match self.playlists.open_library().map(|own| (own.stores.library.clone(), own.stores.userdata.clone())) {
+            Some((library, userdata)) => {
+                let (me, c) = (acting.account().cloned(), self.playlists.lib().catalogue());
                 cratarr_core::run::spawn_blocking(move || {
-                let songs = songs_by_line(&serve, &c);
-                let played = me.and_then(|me| serve.userdata.played(&me).ok());
+                let songs = songs_by_line(&library, &c);
+                let played = me.and_then(|me| userdata.played(&me).ok());
                 (songs, played)
                 })
                 .await
@@ -1248,7 +1329,7 @@ impl CrateService {
             let left_of = |id: &str| left_set.get(id).unwrap_or(&none);
             let count = |lib: &CrateLibrary, rows: &HashSet<i64>, conditions: Vec<cratarr_rules::crates::Condition>| lib.knows(&conditions).then(|| lib.select_rows(&conditions, rows).len());
             let facts = cratarr_rules::crates::by_line(lib.files.iter());
-            let now = cratarr_store::app::moment::now_secs();
+            let now = cratarr_core::app::moment::now_secs();
             all.into_iter()
                 .zip(rows_of)
                 .map(|((permanent, mut c), rows)| {
@@ -1293,8 +1374,8 @@ impl CrateService {
     /// Where the asking account's pictures of crates are kept, in the data folder (SCENARIOS-DC1b CT4, T-DC1b-31: each account's
     /// picture of a crate is its own, a fixed crate's included); `None` without one. 0.17's shared folder moves to the accounts at
     /// 0.18's step (UG4).
-    fn crate_images(&self, acting: &cratarr_core::serve::who::Acting) -> Option<std::path::PathBuf> {
-        let account = asking_user(self.playlists.served().as_deref(), acting).map(|a| a.to_string()).unwrap_or_default() /* I2: '' = no account */;
+    fn crate_images(&self, acting: &cratarr_domain::serve::who::Acting) -> Option<std::path::PathBuf> {
+        let account = acting.account().map(|a| a.to_string()).unwrap_or_default() /* I2: '' = no account */;
         let folder = crates::image_file(&account);
         self.images_root().map(|root| root.join(folder.trim_end_matches(".jpg")))
     }
@@ -1305,7 +1386,7 @@ impl CrateService {
     }
 
     /// Sets a crate's own picture: any picture Cratarr can read, kept as JPEG at most 800 px on its longer side.
-    pub async fn set_crate_image(&self, id: &CrateId, data: Vec<u8>, acting: &cratarr_core::serve::who::Acting) -> Result<(), ToggleError> {
+    pub async fn set_crate_image(&self, id: &CrateId, data: Vec<u8>, acting: &cratarr_domain::serve::who::Acting) -> Result<(), ToggleError> {
         self.crate_def(id, acting).await?;
         let Some(dir) = self.crate_images(acting) else { return Err(ToggleError::SettingsReadOnly) };
         let file = dir.join(crates::image_file(id.as_str()));
@@ -1326,11 +1407,11 @@ impl CrateService {
 
     /// A crate's picture changed (set or removed): the change log's `crate` row of it, the asking account's (CT6: a picture is kept
     /// of the crate, so its open sheets and cards read again). One not logged is logged as a warning; the picture stays changed.
-    async fn picture_told(&self, id: &CrateId, acting: &cratarr_core::serve::who::Acting) {
-        let Some(serve) = self.playlists.served() else { return };
-        let (user, id) = (cratarr_playlists::app::playlists::crate_logger(&serve, acting), id.as_str().to_string());
+    async fn picture_told(&self, id: &CrateId, acting: &cratarr_domain::serve::who::Acting) {
+        let Some((userdata, accounts)) = self.playlists.open_library().map(|own| (own.stores.userdata.clone(), own.stores.accounts.clone())) else { return };
+        let (user, id) = (cratarr_playlists::app::playlists::crate_logger(&accounts, acting), id.as_str().to_string());
         let told = cratarr_core::run::spawn_blocking(move || {
-            serve.userdata.crates_changed(&user, &[(id.clone(), cratarr_library::change_log::Op::Changed)]).map_err(|e| (user, id, e))
+            userdata.file().write_blocking(|ud_tx| userdata.crates_changed(ud_tx, &user, &[(id.clone(), cratarr_index::change_log::Op::Changed)])).map_err(|e| (user, id, e))
         })
         .await;
         if let Ok(Err((user, id, e))) = told {
@@ -1339,7 +1420,7 @@ impl CrateService {
     }
 
     /// A crate's own picture and when it was set; `None` when it has none.
-    pub async fn crate_image(&self, id: &CrateId, acting: &cratarr_core::serve::who::Acting) -> Option<(Vec<u8>, std::time::SystemTime)> {
+    pub async fn crate_image(&self, id: &CrateId, acting: &cratarr_domain::serve::who::Acting) -> Option<(Vec<u8>, std::time::SystemTime)> {
         self.crate_def(id, acting).await.ok()?;
         let file = self.crate_images(acting)?.join(crates::image_file(id.as_str()));
         cratarr_core::run::spawn_blocking(move || {
@@ -1352,7 +1433,7 @@ impl CrateService {
     }
 
     /// The crate shows its albums' covers again.
-    pub async fn remove_crate_image(&self, id: &CrateId, acting: &cratarr_core::serve::who::Acting) -> Result<(), ToggleError> {
+    pub async fn remove_crate_image(&self, id: &CrateId, acting: &cratarr_domain::serve::who::Acting) -> Result<(), ToggleError> {
         self.crate_def(id, acting).await?;
         if let Some(file) = self.crate_images(acting).map(|d| d.join(crates::image_file(id.as_str()))) {
             match tokio::fs::remove_file(&file).await {
@@ -1365,7 +1446,7 @@ impl CrateService {
     }
 
     /// Every crate the account sees, by id and name: the built-in ones and its own (search, decision 0072).
-    pub async fn crate_names(&self, acting: &cratarr_core::serve::who::Acting) -> Result<Vec<(String, String)>, ToggleError> {
+    pub async fn crate_names(&self, acting: &cratarr_domain::serve::who::Acting) -> Result<Vec<(String, String)>, ToggleError> {
         let mut out: Vec<(String, String)> = cratarr_rules::crates::permanent().into_iter().map(|c| (c.id, c.name)).collect();
         for (id, name) in [(cratarr_rules::crates::HOME_NEW, "New for you"), (cratarr_rules::crates::HOME_WEEK, "Sounds like your week"), (cratarr_rules::crates::HOME_GRAVES, "Grave digging")] {
             out.push((id.to_string(), name.to_string()));
@@ -1376,7 +1457,7 @@ impl CrateService {
 
     /// Every crate the account sees with the lines it shows now, as the Crates page shows them from every library
     /// (built-in and its own; one that cannot be made now left out): search finds a crate by its tracks (decision 0072).
-    pub async fn crate_members(&self, without: &[String], acting: &cratarr_core::serve::who::Acting) -> Result<Vec<(String, String, Vec<String>)>, ToggleError> {
+    pub async fn crate_members(&self, without: &[String], acting: &cratarr_domain::serve::who::Acting) -> Result<Vec<(String, String, Vec<String>)>, ToggleError> {
         let mut all = self.permanent_crates(acting).await?;
         for id in [cratarr_rules::crates::HOME_NEW, cratarr_rules::crates::HOME_WEEK, cratarr_rules::crates::HOME_GRAVES].map(CrateId::from_raw) {
             match self.crate_def(&id, acting).await {
@@ -1388,7 +1469,7 @@ impl CrateService {
         let set = self.own_crates(acting)?.all_favourites().await?;
         let albums_set = self.own_crates(acting)?.all_favourite_albums().await?;
         let left_set = self.own_crates(acting)?.all_left_out().await?;
-        let album_tracks = tracks_of_albums(self.playlists.served(), self.playlists.lib().catalogue(), left_set.values().flat_map(|l| l.albums.iter().cloned()).collect()).await;
+        let album_tracks = tracks_of_albums(self.playlists.library(), self.playlists.lib().catalogue(), left_set.values().flat_map(|l| l.albums.iter().cloned()).collect()).await;
         let moved = moved_tracks(self.playlists.lib().catalogue()).await;
         let excluded = self.own_crates(acting)?.excluded().await?;
         let artists = self.artists_out(acting).await?;
@@ -1418,7 +1499,7 @@ impl CrateService {
 
     /// A crate's definition: a permanent one, or one's own; a fixed one with the conditions the account added to it
     /// (decision 0083: Not in this crate).
-    pub async fn crate_def(&self, id: &CrateId, acting: &cratarr_core::serve::who::Acting) -> Result<CrateDef, ToggleError> {
+    pub async fn crate_def(&self, id: &CrateId, acting: &cratarr_domain::serve::who::Acting) -> Result<CrateDef, ToggleError> {
         let id = self.like_now(id).await.unwrap_or_else(|| id.clone());
         let mut def = self.made_def(&id, acting).await?;
         if cratarr_rules::crates::is_fixed(id.as_str()) {
@@ -1429,7 +1510,7 @@ impl CrateService {
 
     /// A Sounds like as a link from before 0.16 names it: its seed went, so the crate is the one of what the seed became, its count
     /// kept. None for any other.
-    async fn like_now(&self, id: &CrateId) -> Option<CrateId> {
+    pub async fn like_now(&self, id: &CrateId) -> Option<CrateId> {
         let (seed, _) = cratarr_rules::crates::like_of(id.as_str())?;
         let (catalogue, old) = (self.playlists.lib().catalogue(), seed.to_string());
         let now = cratarr_core::run::spawn_blocking(move || catalogue.named_now(&old)).await.ok()??;
@@ -1441,15 +1522,13 @@ impl CrateService {
     /// lookup. An id the library does not have is left out; none without Cratarr's own library.
     pub async fn condition_names(&self, conditions: &[cratarr_rules::crates::Condition]) -> Result<std::collections::BTreeMap<String, cratarr_rules::crates::Named>, ToggleError> {
         let ids = cratarr_rules::crates::named_ids(conditions);
-        let Some(serve) = self.playlists.served().filter(|_| !ids.is_empty()) else { return Ok(Default::default()) };
+        let Some((library, catalogue)) = self.playlists.open_library().filter(|_| !ids.is_empty()).map(|own| (own.stores.library.clone(), own.stores.catalogue.clone())) else { return Ok(Default::default()) };
         let found = cratarr_core::run::spawn_blocking(move || -> anyhow::Result<HashMap<String, String>> {
-            let mut found = serve.library.names_of(&ids)?;
+            let mut found = library.names_of(&ids)?;
             // An artist by its one name, numbered where another has it (UPG.4: "Salamanda (1)"), as its Out entry shows it.
-            if serve.has_catalogue() {
-                for (id, name) in found.iter_mut() {
-                    if let Some(shown) = cratarr_domain::ids::ArtistId::of_served(id).map(|a| out::shown_name(&serve, a)).transpose()?.flatten() {
-                        *name = shown;
-                    }
+            for (id, name) in found.iter_mut() {
+                if let Some(shown) = cratarr_domain::ids::ArtistId::of_served(id).map(|a| out::shown_name(&catalogue, a)).transpose()?.flatten() {
+                    *name = shown;
                 }
             }
             Ok(found)
@@ -1466,7 +1545,7 @@ impl CrateService {
     }
 
     /// The permanent crates, each with the conditions the account added to it (decision 0083).
-    async fn permanent_crates(&self, acting: &cratarr_core::serve::who::Acting) -> Result<Vec<CrateDef>, ToggleError> {
+    pub async fn permanent_crates(&self, acting: &cratarr_domain::serve::who::Acting) -> Result<Vec<CrateDef>, ToggleError> {
         let store = self.own_crates(acting)?;
         let mut all = cratarr_rules::crates::permanent();
         for c in &mut all {
@@ -1476,7 +1555,7 @@ impl CrateService {
     }
 
     /// A crate's definition as made: a permanent one, a genre's, Home's, a Sounds like, or one's own.
-    async fn made_def(&self, id: &CrateId, acting: &cratarr_core::serve::who::Acting) -> Result<CrateDef, ToggleError> {
+    async fn made_def(&self, id: &CrateId, acting: &cratarr_domain::serve::who::Acting) -> Result<CrateDef, ToggleError> {
         if let Some(c) = cratarr_rules::crates::permanent().into_iter().find(|c| c.id == id.as_str()).or_else(|| cratarr_rules::crates::genre_crate(id.as_str())) {
             return Ok(c);
         }
@@ -1486,7 +1565,7 @@ impl CrateService {
         if let Some((item, count)) = cratarr_rules::crates::like_of(id.as_str()) {
             let mut def = match item.strip_prefix(cratarr_rules::crates::LIST) {
                 Some(list) => self.playlist_like(id, list, count, acting).await?,
-                None => like_crate(self.playlists.served(), id, item, count, acting).await?,
+                None => like_crate(self.playlists.library(), self.playlists.userdata(), id, item, count, acting).await?,
             };
             let (fit, avoid, _) = self.fit_of(item, acting).await?;
             for c in &mut def.conditions {
@@ -1503,19 +1582,20 @@ impl CrateService {
 
     /// Home's shelf as a crate (`crates::HOME_NEW`): New for you, the shelf's albums (`new_for_you`); Grave digging,
     /// `digging`'s albums. Their tracks album by album, in the shelf's order.
-    async fn home_crate(&self, id: &CrateId, acting: &cratarr_core::serve::who::Acting) -> Result<CrateDef, ToggleError> {
-        let serve = self.playlists.served().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+    async fn home_crate(&self, id: &CrateId, acting: &cratarr_domain::serve::who::Acting) -> Result<CrateDef, ToggleError> {
+        let library = self.playlists.library().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+        let catalogue = self.playlists.catalogue().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
         let (name, albums) = if id.as_str() == cratarr_rules::crates::HOME_NEW {
             ("New for you", self.new_for_you(acting).await?)
         } else {
             ("Grave digging", self.digging(None, &[], acting).await?.graves.into_iter().map(|g| g.id).collect())
         };
         let lines = cratarr_core::run::spawn_blocking(move || -> Result<Vec<String>> {
-            let cat = serve.catalogue();
+            let cat = &catalogue;
             let mut lines = Vec::new();
             for id in &albums {
-                let Some(album) = serve.library.album(id)? else { continue };
-                lines.extend(album.song.unwrap_or_default().iter().filter_map(|s| cratarr_served::serve::playlists::line_of_song(cat, &s.id)));
+                let Some(album) = library.album(id)? else { continue };
+                lines.extend(album.song.unwrap_or_default().iter().filter_map(|s| cratarr_playlists::serve::playlists::line_of_song(cat, &s.id)));
             }
             Ok(lines)
         })
@@ -1525,12 +1605,12 @@ impl CrateService {
     }
 
     /// A playlist's suggestions (`crates::playlist_crate`): its tracks the seeds, named after it.
-    async fn playlist_like(&self, id: &CrateId, list: &str, count: usize, acting: &cratarr_core::serve::who::Acting) -> Result<CrateDef, ToggleError> {
-        let serve = self.playlists.served().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+    async fn playlist_like(&self, id: &CrateId, list: &str, count: usize, acting: &cratarr_domain::serve::who::Acting) -> Result<CrateDef, ToggleError> {
+        let catalogue = self.playlists.catalogue().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
         let lines = self.playlists.entries(list, acting).await?;
         let songs = cratarr_core::run::spawn_blocking(move || {
-            let cat = serve.catalogue();
-            lines.iter().filter_map(|l| cratarr_served::serve::playlists::song_of_line(cat, l)).collect::<Vec<_>>()
+            let cat = &catalogue;
+            lines.iter().filter_map(|l| cratarr_playlists::serve::playlists::song_of_line(cat, l)).collect::<Vec<_>>()
         })
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -1543,7 +1623,7 @@ impl CrateService {
     /// without a count): its rules and dismissals as kept, what it should not be like (the traits learned from what was
     /// turned down for it, its left-out tracks and albums', those dismissed left out), and every trait learned with how
     /// many were turned down.
-    async fn fit_of(&self, item: &str, acting: &cratarr_core::serve::who::Acting) -> Result<(cratarr_rules::crates::Fit, cratarr_rules::crates::Avoid, (Vec<cratarr_rules::crates::Trait>, usize)), ToggleError> {
+    async fn fit_of(&self, item: &str, acting: &cratarr_domain::serve::who::Acting) -> Result<(cratarr_rules::crates::Fit, cratarr_rules::crates::Avoid, (Vec<cratarr_rules::crates::Trait>, usize)), ToggleError> {
         let base = CrateId::from_raw(format!("{}{item}", cratarr_rules::crates::LIKE));
         let store = self.own_crates(acting)?;
         let fit = store.fit(&base).await?;
@@ -1551,7 +1631,7 @@ impl CrateService {
         if left.is_empty() {
             return Ok((fit, cratarr_rules::crates::Avoid::default(), (Vec::new(), 0)));
         }
-        let album_tracks = tracks_of_albums(self.playlists.served(), self.playlists.lib().catalogue(), left.albums.iter().cloned().collect()).await;
+        let album_tracks = tracks_of_albums(self.playlists.library(), self.playlists.lib().catalogue(), left.albums.iter().cloned().collect()).await;
         let moved = moved_tracks(self.playlists.lib().catalogue()).await;
         let down: HashSet<String> = left_tracks(&left, &album_tracks, &[], &moved).into_iter().collect();
         let lib = self.crate_library(None, false, false, &[], acting).await?;
@@ -1568,7 +1648,7 @@ impl CrateService {
     }
 
     /// Why a crate that is not a Sounds like crate has no fit: one's own not there is gone (T-DC1b-7), any other learns none.
-    async fn only_like(&self, id: &CrateId, acting: &cratarr_core::serve::who::Acting) -> ToggleError {
+    async fn only_like(&self, id: &CrateId, acting: &cratarr_domain::serve::who::Acting) -> ToggleError {
         match cratarr_rules::crates::is_fixed(id.as_str()) || !matches!(self.own_crate(id, acting).await, Ok(None)) {
             true => ToggleError::Refused("Only a Sounds like crate learns what does not fit.".into()),
             false => gone(),
@@ -1578,10 +1658,10 @@ impl CrateService {
     /// A ranked crate's fit as its Not for sheet shows it: every trait learned (whether dismissed), its rules, how many
     /// were turned down.
     /// A Sounds like crate's fit. The same ask in flight is worked out once (SCENARIOS-0181.5), as a crate's rows are.
-    pub async fn crate_fit(&self, id: &CrateId, acting: &cratarr_core::serve::who::Acting) -> Result<FitView, ToggleError> {
+    pub async fn crate_fit(&self, id: &CrateId, acting: &cratarr_domain::serve::who::Acting) -> Result<FitView, ToggleError> {
         static FITS: std::sync::LazyLock<cratarr_core::run::join::Joining<FitView, ToggleError>> = std::sync::LazyLock::new(Default::default);
         // By this service too: two servers in one process (the tests) never join each other's ask over a crate of the same id.
-        let key = format!("{:p} {}", self, cratarr_core::run::join::ask_key(asking_account(self.playlists.served().as_deref(), acting).as_ref().map(AccountId::as_str), "crate fit", &id));
+        let key = format!("{:p} {}", self, cratarr_core::run::join::ask_key(asking_account(self.playlists.accounts().as_ref(), acting).as_ref().map(AccountId::as_str), "crate fit", &id));
         let (answer, joined) = FITS.join(&key, self.crate_fit_once(id, acting)).await;
         if let Some(waiting) = joined {
             tracing::info!(target: "crates", id = id.as_str(), waiting, "crate ask joined");
@@ -1589,7 +1669,7 @@ impl CrateService {
         answer.map(|fit| (*fit).clone()).map_err(|e| e.again())
     }
 
-    async fn crate_fit_once(&self, id: &CrateId, acting: &cratarr_core::serve::who::Acting) -> Result<FitView, ToggleError> {
+    async fn crate_fit_once(&self, id: &CrateId, acting: &cratarr_domain::serve::who::Acting) -> Result<FitView, ToggleError> {
         let Some((item, _)) = cratarr_rules::crates::like_of(id.as_str()) else { return Err(self.only_like(id, acting).await) };
         let (fit, _, (learned, turned_down)) = self.fit_of(item, acting).await?;
         let learned = learned.into_iter().map(|t| FitTrait { dismissed: fit.dismissed.contains(&t.key()), key: t.key(), r#trait: t }).collect();
@@ -1600,7 +1680,7 @@ impl CrateService {
     /// account's, for Settings' Musical taste (76): each with its name, what it avoids (the traits
     /// learned, those dismissed left out), its rules and how many were turned down. A crate that no longer resolves (a
     /// playlist gone) is left out.
-    pub async fn crate_fits(&self, acting: &cratarr_core::serve::who::Acting) -> Result<Vec<FitSummary>, ToggleError> {
+    pub async fn crate_fits(&self, acting: &cratarr_domain::serve::who::Acting) -> Result<Vec<FitSummary>, ToggleError> {
         let store = self.own_crates(acting)?;
         let mut ids: std::collections::BTreeSet<String> = store.all_fits().await?.into_keys().collect();
         ids.extend(store.all_left_out().await?.into_iter().filter(|(id, l)| id.starts_with(cratarr_rules::crates::LIKE) && !l.is_empty()).map(|(id, _)| id));
@@ -1612,7 +1692,7 @@ impl CrateService {
                     Ok(r) => format!("Sounds like {}", r.name),
                     Err(_) => continue,
                 },
-                None => match like_crate(self.playlists.served(), &CrateId::from_raw(id.as_str()), item, count, acting).await {
+                None => match like_crate(self.playlists.library(), self.playlists.userdata(), &CrateId::from_raw(id.as_str()), item, count, acting).await {
                     Ok(def) => def.name,
                     Err(_) => continue,
                 },
@@ -1625,7 +1705,7 @@ impl CrateService {
     }
 
     /// Its rules and dismissals, as the sheet leaves them.
-    pub async fn set_crate_fit(&self, id: &CrateId, fit: cratarr_rules::crates::Fit, acting: &cratarr_core::serve::who::Acting) -> Result<(), ToggleError> {
+    pub async fn set_crate_fit(&self, id: &CrateId, fit: cratarr_rules::crates::Fit, acting: &cratarr_domain::serve::who::Acting) -> Result<(), ToggleError> {
         let Some((item, _)) = cratarr_rules::crates::like_of(id.as_str()) else { return Err(self.only_like(id, acting).await) };
         if let Some(c) = fit.rules.iter().find(|c| !cratarr_rules::crates::is_axis(&c.axis)) {
             return Err(ToggleError::Refused(format!("Unknown axis: {}.", c.axis)));
@@ -1638,7 +1718,7 @@ impl CrateService {
 
     /// The lines these conditions select from the crate's own rows (`rows`, `CrateDef.off`: CU19), then the libraries not in `without`
     /// (SCENARIOS-DC1b CU20.2), newest first, and the server they are for.
-    pub(super) async fn crate_lines_of(&self, conditions: &[cratarr_rules::crates::Condition], want: Option<&str>, without: &[String], rows: &[String], acting: &cratarr_core::serve::who::Acting) -> Result<(String, Vec<String>), ToggleError> {
+    pub(super) async fn crate_lines_of(&self, conditions: &[cratarr_rules::crates::Condition], want: Option<&str>, without: &[String], rows: &[String], acting: &cratarr_domain::serve::who::Acting) -> Result<(String, Vec<String>), ToggleError> {
         let (lib, lines) = self.crate_selection(conditions, want, without, rows, acting).await?;
         Ok((lib.source, lines))
     }
@@ -1646,7 +1726,7 @@ impl CrateService {
     /// The profile of what these conditions select from the libraries not in `without` (0.17, the owner: a crate being made or
     /// changed shows its profile only when asked, folded until its pill opens it), as a saved crate's is counted (`filter`).
     /// `rows`: the crate's own rows being edited (CU20.1), then the switch.
-    pub async fn crate_profile(&self, conditions: &[cratarr_rules::crates::Condition], want: Option<&str>, without: &[String], rows: &[String], acting: &cratarr_core::serve::who::Acting) -> Result<cratarr_rules::crates::Profile, ToggleError> {
+    pub async fn crate_profile(&self, conditions: &[cratarr_rules::crates::Condition], want: Option<&str>, without: &[String], rows: &[String], acting: &cratarr_domain::serve::who::Acting) -> Result<cratarr_rules::crates::Profile, ToggleError> {
         let (lib, lines) = self.crate_selection(conditions, want, without, rows, acting).await?;
         // The profile is counted over the whole library: off the async workers (SCENARIOS-0181.11).
         off_the_workers(move || {
@@ -1659,7 +1739,7 @@ impl CrateService {
     }
 
     /// The library a crate is worked out from (of its own rows, `rows`: CU19), and its lines.
-    async fn crate_selection(&self, conditions: &[cratarr_rules::crates::Condition], want: Option<&str>, without: &[String], rows: &[String], acting: &cratarr_core::serve::who::Acting) -> Result<(CrateLibrary, Vec<String>), ToggleError> {
+    async fn crate_selection(&self, conditions: &[cratarr_rules::crates::Condition], want: Option<&str>, without: &[String], rows: &[String], acting: &cratarr_domain::serve::who::Acting) -> Result<(CrateLibrary, Vec<String>), ToggleError> {
         let lib = self.crate_library_rows(conditions, want, without, rows, None, acting).await?;
         // The selection, the whole library read: off the async workers (SCENARIOS-0181.11).
         let conditions = conditions.to_vec();
@@ -1672,7 +1752,7 @@ impl CrateService {
 
     /// `crate_library_for` of a crate leaving out the libraries `rows` names (`CrateDef.off`; CU19, R8). A key naming no library
     /// now (one removed) leaves out nothing; a library added since is in it. `stop`: a filter's build's (FB1).
-    pub async fn crate_library_rows(&self, conditions: &[cratarr_rules::crates::Condition], want: Option<&str>, without: &[String], rows: &[String], stop: Option<&cratarr_core::run::builds::Stop>, acting: &cratarr_core::serve::who::Acting) -> Result<CrateLibrary, ToggleError> {
+    pub async fn crate_library_rows(&self, conditions: &[cratarr_rules::crates::Condition], want: Option<&str>, without: &[String], rows: &[String], stop: Option<&cratarr_core::run::builds::Stop>, acting: &cratarr_domain::serve::who::Acting) -> Result<CrateLibrary, ToggleError> {
         let mut lib = self.crate_library_for(conditions, want, without, stop, acting).await?;
         lib.crate_off = self.playlists.lib().folders_off(rows).into_iter().collect();
         Ok(lib)
@@ -1680,7 +1760,7 @@ impl CrateService {
 
     /// The library these conditions are worked out on, with what they need of the favourites (refused when those
     /// cannot be read): a crate's, a filter's (decision 0061; `stop`: its build's, FB1).
-    pub async fn crate_library_for(&self, conditions: &[cratarr_rules::crates::Condition], want: Option<&str>, without: &[String], stop: Option<&cratarr_core::run::builds::Stop>, acting: &cratarr_core::serve::who::Acting) -> Result<CrateLibrary, ToggleError> {
+    pub async fn crate_library_for(&self, conditions: &[cratarr_rules::crates::Condition], want: Option<&str>, without: &[String], stop: Option<&cratarr_core::run::builds::Stop>, acting: &cratarr_domain::serve::who::Acting) -> Result<CrateLibrary, ToggleError> {
         // Refused before any work (0.13, decision 0088): all of on an axis a track has one value on.
         if let Some(why) = cratarr_rules::crates::not_taken(conditions) {
             return Err(ToggleError::Unanswerable(why));
@@ -1708,10 +1788,10 @@ impl CrateService {
 
     /// A page of a crate's rows. The same ask in flight is worked out once (SCENARIOS-0181.1): an ask that comes while it works waits
     /// for its answer, said in the log; an ask after it answered works it out anew.
-    pub async fn crate_rows(&self, id: &CrateId, want: Option<&str>, offset: usize, limit: usize, look: &CrateLook, acting: &cratarr_core::serve::who::Acting) -> Result<CratePage, ToggleError> {
+    pub async fn crate_rows(&self, id: &CrateId, want: Option<&str>, offset: usize, limit: usize, look: &CrateLook, acting: &cratarr_domain::serve::who::Acting) -> Result<CratePage, ToggleError> {
         static ROWS: std::sync::LazyLock<cratarr_core::run::join::Joining<CratePage, ToggleError>> = std::sync::LazyLock::new(Default::default);
         // By this service too, as `crate_fit`'s: a crate's id is the clock's, and two servers in one process can make the same one.
-        let key = format!("{:p} {}", self, Self::crate_rows_key(asking_account(self.playlists.served().as_deref(), acting).as_ref().map(AccountId::as_str), id, want, offset, limit, look));
+        let key = format!("{:p} {}", self, Self::crate_rows_key(asking_account(self.playlists.accounts().as_ref(), acting).as_ref().map(AccountId::as_str), id, want, offset, limit, look));
         let (answer, joined) = ROWS.join(&key, self.crate_rows_once(id, want, offset, limit, look, acting)).await;
         if let Some(waiting) = joined {
             tracing::info!(target: "crates", id = id.as_str(), waiting, "crate ask joined");
@@ -1719,30 +1799,30 @@ impl CrateService {
         answer.map(|page| (*page).clone()).map_err(|e| e.again())
     }
 
-    async fn crate_rows_once(&self, id: &CrateId, want: Option<&str>, offset: usize, limit: usize, look: &CrateLook, acting: &cratarr_core::serve::who::Acting) -> Result<CratePage, ToggleError> {
+    async fn crate_rows_once(&self, id: &CrateId, want: Option<&str>, offset: usize, limit: usize, look: &CrateLook, acting: &cratarr_domain::serve::who::Acting) -> Result<CratePage, ToggleError> {
         let (shown, causes, rows) = self.crate_causes(id, look, acting).await?;
         let look = CrateLook { rows, ..look.clone() };
         let mut page = self.crate_page_saying(&shown, &causes, want, offset, limit, &look, acting).await?;
         // A word's crate names the word and its sources (decision 0097: its menu's header).
         if let Some((kind, name)) = id.as_str().split_once(':')
             && cratarr_base::app::words::store::Kind::of(kind).is_some()
-            && let Some(served) = self.playlists.served()
+            && let Some(catalogue) = self.playlists.catalogue()
         {
             let (kind, name) = (kind.to_string(), name.trim().to_string());
-            page.word = cratarr_core::run::spawn_blocking(move || cratarr_base::app::words::stored(&served).ok().and_then(|s| s.word(&kind, &name))).await.ok().flatten();
+            page.word = cratarr_core::run::spawn_blocking(move || cratarr_records::app::words::stored(&catalogue).ok().and_then(|s| s.word(&kind, &name))).await.ok().flatten();
         }
         Ok(page)
     }
 
     /// A crate's conditions as its toggles show it (as given, else as saved), with its left-out tracks and the filter on
     /// it.
-    pub async fn crate_shown(&self, id: &CrateId, look: &CrateLook, acting: &cratarr_core::serve::who::Acting) -> Result<Vec<cratarr_rules::crates::Condition>, ToggleError> {
+    pub async fn crate_shown(&self, id: &CrateId, look: &CrateLook, acting: &cratarr_domain::serve::who::Acting) -> Result<Vec<cratarr_rules::crates::Condition>, ToggleError> {
         Ok(self.crate_causes(id, look, acting).await?.0)
     }
 
     /// `crate_shown`, with the crate's own rows (`CrateDef.off`, CU19): what a reader of it draws from before the switch narrows it
     /// (SCENARIOS-DC1b CU20.2: the Filter sheet's axes and profile of a crate).
-    pub async fn crate_shown_with_rows(&self, id: &CrateId, look: &CrateLook, acting: &cratarr_core::serve::who::Acting) -> Result<(Vec<cratarr_rules::crates::Condition>, Vec<String>), ToggleError> {
+    pub async fn crate_shown_with_rows(&self, id: &CrateId, look: &CrateLook, acting: &cratarr_domain::serve::who::Acting) -> Result<(Vec<cratarr_rules::crates::Condition>, Vec<String>), ToggleError> {
         let (shown, _, rows) = self.crate_causes(id, look, acting).await?;
         Ok((shown, rows))
     }
@@ -1750,7 +1830,7 @@ impl CrateService {
     /// `crate_shown`'s conditions, and which of them each cause added (decision 0095): its own and its left-out list
     /// first (what the crate is), then its toggles, what is excluded everywhere and each condition of the filter; and its own rows
     /// (`CrateDef.off`, CU19).
-    async fn crate_causes(&self, id: &CrateId, look: &CrateLook, acting: &cratarr_core::serve::who::Acting) -> Result<(Vec<cratarr_rules::crates::Condition>, Vec<cratarr_rules::crates::Cause>, Vec<String>), ToggleError> {
+    async fn crate_causes(&self, id: &CrateId, look: &CrateLook, acting: &cratarr_domain::serve::who::Acting) -> Result<(Vec<cratarr_rules::crates::Condition>, Vec<cratarr_rules::crates::Cause>, Vec<String>), ToggleError> {
         let def = self.crate_def(id, acting).await?;
         // An own crate's toggles are its conditions (one truth): a built-in's as the page shows them, else as kept.
         let (fav, albums) = match cratarr_rules::crates::is_fixed(id.as_str()) {
@@ -1767,7 +1847,7 @@ impl CrateService {
             false => (cratarr_rules::crates::Favourites::All, cratarr_rules::crates::Favourites::All),
         };
         let left = self.own_crates(acting)?.left_out(id).await?;
-        let album_tracks = tracks_of_albums(self.playlists.served(), self.playlists.lib().catalogue(), left.albums.iter().cloned().collect()).await;
+        let album_tracks = tracks_of_albums(self.playlists.library(), self.playlists.lib().catalogue(), left.albums.iter().cloned().collect()).await;
         let moved = moved_tracks(self.playlists.lib().catalogue()).await;
         let excluded = cratarr_rules::crates::following(&self.own_crates(acting)?.excluded().await?, &moved);
         let artists = self.artists_out(acting).await?;
@@ -1777,16 +1857,18 @@ impl CrateService {
 
     /// What a device holds of `user`'s beside its marks (`index::own`), read as a request of theirs reads it: every crate it has, as it
     /// would be made now, and what those and a pick read.
-    pub async fn device_own(&self, user: &str, acting: &cratarr_core::serve::who::Acting) -> Result<cratarr_rules::index::own::Own, ToggleError> {
+    pub async fn device_own(&self, user: &str, acting: &cratarr_domain::serve::who::Acting) -> Result<cratarr_rules::index::own::Own, ToggleError> {
         use cratarr_rules::index::own::{Kept, List, Own};
-        let serve = self.playlists.served().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+        let library = self.playlists.library().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+        let catalogue = self.playlists.catalogue().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+        let userdata = self.playlists.userdata().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
         let cat = self.playlists.lib().catalogue();
         let c = cat.clone();
         let files = cratarr_core::run::spawn_blocking(move || c.crate_facts_for_request()).await.map_err(|e| anyhow::anyhow!("{e}"))??;
 
         let store = self.own_crates(acting)?;
         let (saved_tracks, saved_albums, left_out) = (store.all_favourites().await?, store.all_favourite_albums().await?, store.all_left_out().await?);
-        let album_tracks = tracks_of_albums(self.playlists.served(), cat.clone(), left_out.values().flat_map(|l| l.albums.iter().cloned()).collect()).await;
+        let album_tracks = tracks_of_albums(self.playlists.library(), cat.clone(), left_out.values().flat_map(|l| l.albums.iter().cloned()).collect()).await;
         let moved = moved_tracks(cat.clone()).await;
         // What the Crates page lists, then every fixed crate the account set something on: those are made on a device with it kept.
         let own: Vec<String> = store.list().await?.into_iter().map(|c| c.id).collect();
@@ -1816,7 +1898,7 @@ impl CrateService {
         let (sid, source) = self.playlists.source_of(None)?;
         let hearted = self.playlists.favourite_lines(&sid, &source, acting).await.unwrap_or_default();
         let excluded = store.excluded().await?;
-        let (s, who) = (serve.clone(), user.to_string());
+        let (library, catalogue, userdata, who) = (library.clone(), catalogue.clone(), userdata.clone(), user.to_string());
         // The index itself, every crate's tracks and the lists' by their lines, with the account's reads: off the async workers
         // (SCENARIOS-S3 (d), S4.3; a crate's picture is a file looked for). `spawn_blocking` by its name, as ST1.6's scan reads it.
         cratarr_core::run::spawn_blocking(move || -> Result<Own, ToggleError> {
@@ -1835,7 +1917,7 @@ impl CrateService {
                         });
                         lines.unwrap_or_default()
                     });
-                    let conditions = one_spelling(Some(&*s), &def.conditions).into_iter().filter(|c| !matches!(c.value, cratarr_rules::crates::Value::Within { .. })).collect();
+                    let conditions = one_spelling(Some(&catalogue), &def.conditions).into_iter().filter(|c| !matches!(c.value, cratarr_rules::crates::Value::Within { .. })).collect();
                     let left = left_out.get(&id).unwrap_or(&none);
                     Kept {
                         conditions,
@@ -1857,14 +1939,14 @@ impl CrateService {
             let lists = own_lists.into_iter().map(|(id, name, lines)| List { id, tracks: tracks_of(&lines), name }).collect();
             let together = together_lines.iter().map(|lines| tracks_of(lines)).collect();
             let favourites = files.iter().filter(|f| f.every_line().any(|l| hearted.contains(l))).filter_map(|f| f.track).collect();
-            let albums = s.userdata.starred(&AccountId::from_raw(who.clone()) /* I2: crates next */, cratarr_store::userdata::Kind::Album)?;
+            let albums = userdata.starred(&AccountId::from_raw(who.clone()) /* I2: crates next */, cratarr_store::userdata::Kind::Album)?;
             // The device reads the same entries as the server (decision 0083; LBL.7): the artists' and the labels' by id, the index's
             // records saying their labels.
-            let mut artists_out: Vec<String> = s.userdata.excluded_artists(&AccountId::from_raw(who.clone()) /* I2: crates next */)?.into_iter().collect();
-            let mut labels_out: Vec<String> = s.userdata.excluded_labels(&AccountId::from_raw(who.clone()) /* I2: crates next */)?.into_iter().collect();
+            let mut artists_out: Vec<String> = userdata.excluded_artists(&AccountId::from_raw(who.clone()) /* I2: crates next */)?.into_iter().collect();
+            let mut labels_out: Vec<String> = userdata.excluded_labels(&AccountId::from_raw(who.clone()) /* I2: crates next */)?.into_iter().collect();
             artists_out.sort();
             labels_out.sort();
-            let recent = super::crates_from_radio::recent_of(&s, &who)?;
+            let recent = super::crates_from_radio::recent_of(&userdata, &who)?;
             Ok(Own {
                 favourites,
                 favourite_albums: albums.iter().filter_map(|a| a.strip_prefix(cratarr_rules::ids::ALBUM)?.parse().ok()).collect(),
@@ -1873,8 +1955,8 @@ impl CrateService {
                 labels_out,
                 lists,
                 together,
-                similar_by: super::crates_from_radio::similar_by_of(&s, &who),
-                libraries: super::crates_from_radio::folders_of(&s, &who),
+                similar_by: cratarr_base::app::crates_from_radio::similar_by_of(&userdata, &who),
+                libraries: super::crates_from_radio::folders_of(&library, &userdata, &who),
                 crates: kept,
                 recent: recent.into_iter().filter_map(|(song, at)| Some((cratarr_rules::ids::track_of(&song)?, at))).collect(),
             })
@@ -1887,12 +1969,12 @@ impl CrateService {
     /// own crate gets it in its own conditions, as one would set it by hand (its undo the crate's); a fixed crate, which
     /// has no filter of one's own, among the conditions the account added to it. Returns the artists the crate leaves
     /// out so, and the undo token (none when it left them out already).
-    pub async fn crate_not_artist(&self, id: &CrateId, name: &str, acting: &cratarr_core::serve::who::Acting) -> Result<(Vec<NotArtist>, Option<String>), ToggleError> {
+    pub async fn crate_not_artist(&self, id: &CrateId, name: &str, acting: &cratarr_domain::serve::who::Acting) -> Result<(Vec<NotArtist>, Option<String>), ToggleError> {
         // Kept by artist (UPG.4): the artist a bare name or an id is (`out::entry_of`, NAMES.17's way), else the name as said.
-        let entry = match self.playlists.served() {
-            Some(serve) => {
+        let entry = match self.playlists.catalogue() {
+            Some(catalogue) => {
                 let said = name.to_string();
-                let (key, _) = cratarr_core::run::spawn_blocking(move || out::entry_of(&serve, &said, "")).await.map_err(|e| anyhow::anyhow!("{e}"))??;
+                let (key, _) = cratarr_core::run::spawn_blocking(move || out::entry_of(&catalogue, &said, "")).await.map_err(|e| anyhow::anyhow!("{e}"))??;
                 if cratarr_rules::excluded_artists::by_id(&key) { key } else { name.trim().to_string() }
             }
             None => name.trim().to_string(),
@@ -1922,7 +2004,7 @@ impl CrateService {
 
     /// An artist a crate leaves out taken back (by their key): its "Artist is not" rows no longer name them. Returns the
     /// artists it still leaves out so, and the undo token (none when it named them nowhere).
-    pub async fn crate_not_artist_back(&self, id: &CrateId, key: &str, acting: &cratarr_core::serve::who::Acting) -> Result<(Vec<NotArtist>, Option<String>), ToggleError> {
+    pub async fn crate_not_artist_back(&self, id: &CrateId, key: &str, acting: &cratarr_domain::serve::who::Acting) -> Result<(Vec<NotArtist>, Option<String>), ToggleError> {
         let key = cratarr_rules::excluded_artists::entry_key(key);
         let undo = if cratarr_rules::crates::is_fixed(id.as_str()) {
             let (store, kept) = (self.own_crates(acting)?, CrateId::from_raw(cratarr_rules::crates::kept_id(id.as_str())));
@@ -1944,7 +2026,7 @@ impl CrateService {
 
     /// The artists a crate leaves out by its "Artist is not" rows (decision 0083), as its view lists them: one's own
     /// crate's in its conditions, a fixed crate's among those the account added to it.
-    pub async fn crate_not_artists(&self, id: &CrateId, acting: &cratarr_core::serve::who::Acting) -> Result<Vec<NotArtist>, ToggleError> {
+    pub async fn crate_not_artists(&self, id: &CrateId, acting: &cratarr_domain::serve::who::Acting) -> Result<Vec<NotArtist>, ToggleError> {
         let conditions = if cratarr_rules::crates::is_fixed(id.as_str()) {
             self.own_crates(acting)?.added(&CrateId::from_raw(cratarr_rules::crates::kept_id(id.as_str()))).await?
         } else {
@@ -1952,10 +2034,10 @@ impl CrateService {
         };
         let listed = cratarr_rules::crates::not_artists(&conditions);
         // An artist kept by id shown by its one name (C55's number where another has it).
-        let names = match self.playlists.served().filter(|s| s.has_catalogue()) {
-            Some(serve) => {
+        let names = match self.playlists.catalogue() {
+            Some(catalogue) => {
                 let ids: Vec<cratarr_domain::ids::ArtistId> = listed.iter().filter_map(|(k, _)| cratarr_domain::ids::ArtistId::of_served(k)).collect();
-                cratarr_core::run::spawn_blocking(move || ids.into_iter().map(|a| Ok((a.number(), out::shown_name(&serve, a)?))).collect::<anyhow::Result<HashMap<i64, Option<String>>>>())
+                cratarr_core::run::spawn_blocking(move || ids.into_iter().map(|a| Ok((a.number(), out::shown_name(&catalogue, a)?))).collect::<anyhow::Result<HashMap<i64, Option<String>>>>())
                     .await
                     .map_err(|e| anyhow::anyhow!("{e}"))??
             }
@@ -1964,68 +2046,69 @@ impl CrateService {
         Ok(listed
             .into_iter()
             .map(|(key, name)| {
-                let shown = cratarr_library::ids::artist_number(&key).and_then(|a| names.get(&a).cloned().flatten());
+                let shown = cratarr_domain::ids::served::artist_number(&key).and_then(|a| names.get(&a).cloned().flatten());
                 NotArtist { name: shown.unwrap_or(name), key }
             })
             .collect())
     }
 
     /// The keys of the artists the asking account excluded everywhere (decision 0083), read once per pick.
-    async fn artists_out(&self, acting: &cratarr_core::serve::who::Acting) -> Result<HashSet<String>, ToggleError> {
-        self.artists_out_of(asking_user(self.playlists.served().as_deref(), acting).map(|a| a.to_string())).await
+    pub async fn artists_out(&self, acting: &cratarr_domain::serve::who::Acting) -> Result<HashSet<String>, ToggleError> {
+        self.artists_out_of(acting.account().map(|a| a.to_string())).await
     }
 
-    /// What `user` left out everywhere, as every pick reads it (`Serve::out_everywhere`): the artists' entries, the labels' ids and the
+    /// What `user` left out everywhere, as every pick reads it (`UserData::out_everywhere`): the artists' entries, the labels' ids and the
     /// records tied to those labels now (LBL.7); none without Cratarr's own library or an account.
     async fn artists_out_of(&self, user: Option<String>) -> Result<HashSet<String>, ToggleError> {
-        let (Some(serve), Some(user)) = (self.playlists.served(), user) else { return Ok(HashSet::new()) };
-        Ok(cratarr_core::run::spawn_blocking(move || serve.out_everywhere(&user)).await.map_err(|e| anyhow::anyhow!("{e}"))??)
+        let (Some(catalogue), Some(userdata), Some(user)) = (self.playlists.catalogue(), self.playlists.userdata(), user) else { return Ok(HashSet::new()) };
+        Ok(cratarr_core::run::spawn_blocking(move || userdata.out_everywhere(&user, &catalogue)).await.map_err(|e| anyhow::anyhow!("{e}"))??)
     }
 
     /// The account the everywhere list is the asking one's of, and Cratarr's own library: refused without either.
-    fn artist_lister(&self, acting: &cratarr_core::serve::who::Acting) -> Result<(Arc<cratarr_served::serve::Serve>, String), ToggleError> {
-        let serve = self.playlists.served().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
-        let user = asking_user(Some(&*serve), acting).ok_or_else(|| ToggleError::Refused("Sign in first: what is excluded is an account's own.".into()))?;
-        Ok((serve, user.to_string()))
+    fn artist_lister(&self, acting: &cratarr_domain::serve::who::Acting) -> Result<Lister, ToggleError> {
+        let catalogue = self.playlists.catalogue().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+        let userdata = self.playlists.userdata().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+        let user = acting.account().cloned().ok_or_else(|| ToggleError::Refused("Sign in first: what is excluded is an account's own.".into()))?;
+        Ok(Lister { catalogue, userdata, user: user.to_string() })
     }
 
     /// Exclude everywhere (decision 0083, the owner 2026-10-30): the asking account's every automatic pick (every crate,
     /// Radio and Autoplay, the shuffles, Discover, Home's shelves) leaves out a track crediting the artist anywhere and
     /// an album whose album artist they are. Played by hand, they play. Returns them as listed, and the undo token (none
     /// when they were listed already).
-    pub async fn exclude_artist(&self, name: &str, acting: &cratarr_core::serve::who::Acting) -> Result<(cratarr_store::userdata::ExcludedArtist, Option<String>), ToggleError> {
-        let (serve, user) = self.artist_lister(acting)?;
+    pub async fn exclude_artist(&self, name: &str, acting: &cratarr_domain::serve::who::Acting) -> Result<(cratarr_store::userdata::ExcludedArtist, Option<String>), ToggleError> {
+        let Lister { catalogue, userdata, user } = self.artist_lister(acting)?;
         if name.trim().is_empty() {
             return Err(ToggleError::Refused("Which artist?".into()));
         }
         // Kept by artist, shown by name (NAMES.17): the artist the name opens, else the name's key.
-        let (s, said) = (serve.clone(), name.trim().to_string());
-        let (key, name) = cratarr_core::run::spawn_blocking(move || out::entry_of(&s, &said, "")).await.map_err(|e| anyhow::anyhow!("{e}"))??;
+        let (catalogue2, said) = (catalogue.clone(), name.trim().to_string());
+        let (key, name) = cratarr_core::run::spawn_blocking(move || out::entry_of(&catalogue2, &said, "")).await.map_err(|e| anyhow::anyhow!("{e}"))??;
         if key.is_empty() {
             return Err(ToggleError::Refused("Which artist?".into()));
         }
         let (u, k, n) = (user.clone(), key.clone(), name.clone());
         let (new, listed) = cratarr_core::run::spawn_blocking(move || -> anyhow::Result<_> {
-            let new = serve.userdata.exclude_artist(&AccountId::from_raw(u.clone()) /* I2: crates next */, &k, &n)?;
-            Ok((new, out::named_list(&serve, &u)?.into_iter().find(|a| a.key == k)))
+            let new = userdata.file().write_blocking(|ud_tx| userdata.exclude_artist(ud_tx, &AccountId::from_raw(u.clone()) /* I2: crates next */, &k, &n))?;
+            Ok((new, out::named_list(&catalogue, &userdata, &u)?.into_iter().find(|a| a.key == k)))
         })
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))??;
-        let listed = listed.unwrap_or(cratarr_store::userdata::ExcludedArtist { key: key.clone(), name: name.clone(), at: cratarr_base::app::library::epoch_now(), records: None });
+        let listed = listed.unwrap_or(cratarr_store::userdata::ExcludedArtist { key: key.clone(), name: name.clone(), at: cratarr_core::app::library::epoch_now(), records: None });
         let undo = new.then(|| self.playlists.keep(Change::ArtistOut { user, entries: vec![cratarr_store::journal::OutEntry::of(&key)], name, out: true }, acting)).flatten();
         Ok((listed, undo))
     }
 
     /// An artist taken back off the asking account's everywhere list (by their key): picked again. Their key, and the
     /// undo token (none when they were not on it).
-    pub async fn include_artist(&self, key: &str, acting: &cratarr_core::serve::who::Acting) -> Result<(String, Option<String>), ToggleError> {
-        let (serve, user) = self.artist_lister(acting)?;
-        let (s, said) = (serve.clone(), key.trim().to_string());
-        let (key, _) = cratarr_core::run::spawn_blocking(move || out::entry_of(&s, &said, "")).await.map_err(|e| anyhow::anyhow!("{e}"))??;
+    pub async fn include_artist(&self, key: &str, acting: &cratarr_domain::serve::who::Acting) -> Result<(String, Option<String>), ToggleError> {
+        let Lister { catalogue, userdata, user } = self.artist_lister(acting)?;
+        let (catalogue2, said) = (catalogue.clone(), key.trim().to_string());
+        let (key, _) = cratarr_core::run::spawn_blocking(move || out::entry_of(&catalogue2, &said, "")).await.map_err(|e| anyhow::anyhow!("{e}"))??;
         let (u, k) = (user.clone(), key.clone());
         let gone = cratarr_core::run::spawn_blocking(move || -> anyhow::Result<_> {
-            let was = serve.userdata.excluded_artist_list(&AccountId::from_raw(u.clone()) /* I2: crates next */)?.into_iter().find(|a| a.key == k);
-            serve.userdata.include_artist(&AccountId::from_raw(u.clone()) /* I2: crates next */, &k)?;
+            let was = userdata.excluded_artist_list(&AccountId::from_raw(u.clone()) /* I2: crates next */)?.into_iter().find(|a| a.key == k);
+            userdata.file().write_blocking(|ud_tx| userdata.include_artist(ud_tx, &AccountId::from_raw(u.clone()) /* I2: crates next */, &k))?;
             Ok(was)
         })
         .await
@@ -2034,20 +2117,68 @@ impl CrateService {
         Ok((key, undo))
     }
 
+    /// Crates' part of the one Undo, which the top runs (`App::undo_change`, OWN-1): a crate's change put back in `account`'s crates
+    /// (`Change::Crate`, `LeftOut`, `Excluded`, `Added`), or an artist back on or off the account's everywhere list
+    /// (`Change::ArtistOut`), after checking that everything it left is still there. Returns the change that undoes this undo.
+    pub async fn reverse_crates(&self, change: Change, account: Option<&str>, acting: &cratarr_domain::serve::who::Acting) -> Result<Change, ToggleError> {
+        let changed = || ToggleError::Refused("It changed since; nothing was undone.".into());
+        match change {
+            // A crate's change, put back in the crates' stores; an exclusion's tells the playlists, as one made here does.
+            change @ (Change::Crate { .. } | Change::LeftOut { .. } | Change::Excluded { .. } | Change::Added { .. }) => {
+                let excluded = matches!(change, Change::Excluded { .. });
+                let back = self.stores.reverse(change, account).await?;
+                if excluded {
+                    self.playlists.excluded_tracks_changed(acting);
+                }
+                Ok(back)
+            }
+            Change::ArtistOut { user, entries, name, out } => {
+                // Every entry as the change left it (on the list, or off it), by its key; then each back as it was.
+                let userdata = self.playlists.userdata().ok_or_else(changed)?;
+                let (u, e, n) = (user.clone(), entries.clone(), name.clone());
+                cratarr_core::run::spawn_blocking(move || -> Result<(), ToggleError> {
+                    let listed: std::collections::HashSet<String> = userdata.excluded_artist_list(&AccountId::from_raw(u.clone()) /* I2: crates next */)?.into_iter().map(|a| a.key).collect();
+                    if e.is_empty() || e.iter().any(|x| listed.contains(&x.key) != out) {
+                        return Err(changed());
+                    }
+                    for x in &e {
+                        match (out, &x.records) {
+                            (true, _) => {
+                                userdata.file().write_blocking(|ud_tx| userdata.include_artist(ud_tx, &AccountId::from_raw(u.clone()) /* I2: crates next */, &x.key))?;
+                            }
+                            (false, Some(records)) => {
+                                userdata.file().write_blocking(|ud_tx| userdata.exclude_listed(ud_tx, &AccountId::from_raw(u.clone()) /* I2: crates next */, &x.key, &n, records))?;
+                            }
+                            (false, None) => {
+                                userdata.file().write_blocking(|ud_tx| userdata.exclude_artist(ud_tx, &AccountId::from_raw(u.clone()) /* I2: crates next */, &x.key, &n))?;
+                            }
+                        }
+                    }
+                    Ok(())
+                })
+                .await
+                .map_err(|e| anyhow::anyhow!("{e}"))??;
+                Ok(Change::ArtistOut { user, entries, name, out: !out })
+            }
+            // Not Crates': nothing of theirs to put back.
+            _ => Err(changed()),
+        }
+    }
+
     /// The asking account's everywhere list, the newest first (Settings › Listening).
-    pub async fn excluded_artist_list(&self, acting: &cratarr_core::serve::who::Acting) -> Result<Vec<cratarr_store::userdata::ExcludedArtist>, ToggleError> {
-        let (serve, user) = self.artist_lister(acting)?;
-        Ok(cratarr_core::run::spawn_blocking(move || out::named_list(&serve, &user)).await.map_err(|e| anyhow::anyhow!("{e}"))??)
+    pub async fn excluded_artist_list(&self, acting: &cratarr_domain::serve::who::Acting) -> Result<Vec<cratarr_store::userdata::ExcludedArtist>, ToggleError> {
+        let Lister { catalogue, userdata, user } = self.artist_lister(acting)?;
+        Ok(cratarr_core::run::spawn_blocking(move || out::named_list(&catalogue, &userdata, &user)).await.map_err(|e| anyhow::anyhow!("{e}"))??)
     }
 
     /// Tracks taken out of a crate by hand, or put back (`out` false), by their ids on a server, and whole albums by
     /// their ids (decision 0024, amended 2026-10-19): kept in the crate's left-out list, the tracks by their song ids, an
     /// album as a rule. Returns how many it holds now (tracks and albums) and the undo token.
-    pub async fn crate_leave_out(&self, id: &CrateId, want: Option<&str>, ids: &[String], albums: &[String], out: bool, acting: &cratarr_core::serve::who::Acting) -> Result<(usize, Option<String>), ToggleError> {
+    pub async fn crate_leave_out(&self, id: &CrateId, want: Option<&str>, ids: &[String], albums: &[String], out: bool, acting: &cratarr_domain::serve::who::Acting) -> Result<(usize, Option<String>), ToggleError> {
         self.crate_def(id, acting).await?;
         let tracks = self.playlists.tracks_of(want, ids, out).await?;
         // Only albums the library has go in; any comes back out.
-        let albums: Vec<String> = if out { library_albums(self.playlists.served(), albums.to_vec()).await?.into_iter().map(|a| a.id).collect() } else { albums.to_vec() };
+        let albums: Vec<String> = if out { library_albums(self.playlists.library(), albums.to_vec()).await?.into_iter().map(|a| a.id).collect() } else { albums.to_vec() };
         // Worked out from what the crate leaves out as it changes, in one hold of the store: a change made meanwhile stays.
         let store = self.own_crates(acting)?;
         let (before, after) = store.edit_left_out(id, |left| cratarr_rules::crates::LeftOut { tracks: edited(&left.tracks, tracks, out), albums: edited(&left.albums, albums, out) }).await?;
@@ -2059,11 +2190,11 @@ impl CrateService {
     }
 
     /// A crate's tracks left out by hand, as rows on a server, and its albums left out, for its editor to put back.
-    pub async fn crate_left_out(&self, id: &CrateId, want: Option<&str>, acting: &cratarr_core::serve::who::Acting) -> Result<(String, Vec<PlaylistRow>, Vec<LeftOutAlbum>), ToggleError> {
+    pub async fn crate_left_out(&self, id: &CrateId, want: Option<&str>, acting: &cratarr_domain::serve::who::Acting) -> Result<(String, Vec<PlaylistRow>, Vec<LeftOutAlbum>), ToggleError> {
         self.crate_def(id, acting).await?;
         let (sid, _) = self.playlists.source_of(want)?;
         let left = self.own_crates(acting)?.left_out(id).await?;
-        let found = library_albums(self.playlists.served(), left.albums.clone()).await?;
+        let found = library_albums(self.playlists.library(), left.albums.clone()).await?;
         let albums = left
             .albums
             .iter()
@@ -2080,7 +2211,7 @@ impl CrateService {
     /// amended 2026-10-19: global exclusions), the asking account's: out of every crate as a crate's left-out tracks
     /// are, and never picked by Radio, Autoplay, or a shuffle of the library or the favourites; played by hand, they
     /// play. Returns how many there are now and the undo token.
-    pub async fn exclude(&self, want: Option<&str>, ids: &[String], out: bool, acting: &cratarr_core::serve::who::Acting) -> Result<(usize, Option<String>), ToggleError> {
+    pub async fn exclude(&self, want: Option<&str>, ids: &[String], out: bool, acting: &cratarr_domain::serve::who::Acting) -> Result<(usize, Option<String>), ToggleError> {
         let tracks = self.playlists.tracks_of(want, ids, out).await?;
         let store = self.own_crates(acting)?;
         let (before, after) = store.edit_excluded(|excluded| edited(excluded, tracks, out)).await?;
@@ -2093,7 +2224,7 @@ impl CrateService {
     }
 
     /// The tracks excluded everywhere, how many and as rows on a server, for the Library's list to put back.
-    pub async fn excluded_rows(&self, want: Option<&str>, acting: &cratarr_core::serve::who::Acting) -> Result<(String, usize, Vec<PlaylistRow>), ToggleError> {
+    pub async fn excluded_rows(&self, want: Option<&str>, acting: &cratarr_domain::serve::who::Acting) -> Result<(String, usize, Vec<PlaylistRow>), ToggleError> {
         let (sid, _) = self.playlists.source_of(want)?;
         let tracks = self.own_crates(acting)?.excluded().await?;
         let n = tracks.len();
@@ -2104,32 +2235,32 @@ impl CrateService {
     /// gone are left out.
     pub async fn song_rows(&self, ids: Vec<String>) -> Result<Vec<PlaylistRow>, ToggleError> {
         let cat = self.playlists.lib().catalogue();
-        let lines = cratarr_core::run::spawn_blocking(move || ids.iter().filter_map(|id| cratarr_served::serve::playlists::line_of_song(&cat, id)).collect::<Vec<_>>())
+        let lines = cratarr_core::run::spawn_blocking(move || ids.iter().filter_map(|id| cratarr_playlists::serve::playlists::line_of_song(&cat, id)).collect::<Vec<_>>())
             .await
             .map_err(|e| anyhow::anyhow!("{e}"))?;
-        self.playlists.rows_of(lines, cratarr_base::source::cratarr::KIND.id).await
+        self.playlists.rows_of(lines, cratarr_core::source::cratarr::KIND.id).await
     }
 
     /// The Cratarr song ids of the tracks `user` excluded everywhere (`None`: the first administrator), for the picks
     /// that leave them out: Radio's and Autoplay's, the shuffles of the library and the favourites, Subsonic's random songs.
     /// With them every song crediting an artist `user` excluded everywhere (decision 0083), by the crates' facts.
     pub async fn excluded_songs_of(&self, user: Option<&str>) -> Result<HashSet<String>, ToggleError> {
-        let account = user.and_then(|u| account_of(self.playlists.served().as_deref(), u));
-        let mut songs: HashSet<String> = self.playlists.crate_stores().of(account.as_deref())?.excluded().await?.into_iter().collect();
-        let whose = user.map(str::to_string).or_else(|| self.playlists.served().as_ref().and_then(|s| s.users.owner()));
+        let account = user.and_then(|u| account_of(self.playlists.accounts().as_ref(), u));
+        let mut songs: HashSet<String> = self.crate_stores().of(account.as_deref())?.excluded().await?.into_iter().collect();
+        let whose = user.map(str::to_string).or_else(|| self.playlists.accounts().as_ref().and_then(|accounts| accounts.users.owner()));
         let artists = self.artists_out_of(whose).await?;
         if artists.is_empty() {
             return Ok(songs);
         }
-        let (cat, served) = (self.playlists.lib().catalogue(), self.playlists.served());
+        let (cat, library) = (self.playlists.lib().catalogue(), self.playlists.library());
         Ok(cratarr_core::run::spawn_blocking(move || -> Result<HashSet<String>, ToggleError> {
-            songs.extend(songs_crediting(&super::facts_job::facts_for_request(&cat)?, &artists));
+            songs.extend(songs_crediting(&cratarr_catalogue::app::facts_job::facts_for_request(&cat)?, &artists));
             // A record tied to an out label now (`out_everywhere`'s `al-<n>`): its songs from the library as it stands, so one tied
             // after the facts' last build is out of Radio from the moment it is tied, not at their next build (the owner, 11-29,
             // question tool: "Radio checks the label itself"; credits' rebuilds are spaced).
-            let records: Vec<String> = artists.iter().filter(|k| cratarr_library::ids::record_number(k).is_some()).cloned().collect();
-            if let (Some(s), false) = (served.as_ref(), records.is_empty()) {
-                songs.extend(s.library.songs_of_albums(&records)?.into_iter().map(|song| song.id));
+            let records: Vec<String> = artists.iter().filter(|k| cratarr_domain::ids::served::record_number(k).is_some()).cloned().collect();
+            if let (Some(library), false) = (library.as_ref(), records.is_empty()) {
+                songs.extend(library.songs_of_albums(&records)?.into_iter().map(|song| song.id));
             }
             Ok(songs)
         })
@@ -2139,7 +2270,7 @@ impl CrateService {
 
     /// A crate's tempo spread (decision 0041), its tracks chosen as its rows are (as it is looked at): counted here, so
     /// a genre of thousands of tracks does not send them all to be counted.
-    pub async fn crate_tempo(&self, id: &CrateId, want: Option<&str>, look: &CrateLook, acting: &cratarr_core::serve::who::Acting) -> Result<cratarr_rules::crates::TempoBands, ToggleError> {
+    pub async fn crate_tempo(&self, id: &CrateId, want: Option<&str>, look: &CrateLook, acting: &cratarr_domain::serve::who::Acting) -> Result<cratarr_rules::crates::TempoBands, ToggleError> {
         let (shown, _, rows) = self.crate_causes(id, look, acting).await?;
         let (lib, lines) = self.crate_selection(&shown, want, &look.without, &rows, acting).await?;
         let chosen: HashSet<&str> = lines.iter().map(String::as_str).collect();
@@ -2147,23 +2278,23 @@ impl CrateService {
     }
 
     /// A crate's favourites toggle as set; all of them where it was not, as the Crates page shows it (`CrateStore::favourites`).
-    async fn crate_favourites(&self, id: &CrateId, acting: &cratarr_core::serve::who::Acting) -> Result<cratarr_rules::crates::Favourites, ToggleError> {
+    async fn crate_favourites(&self, id: &CrateId, acting: &cratarr_domain::serve::who::Acting) -> Result<cratarr_rules::crates::Favourites, ToggleError> {
         Ok(self.own_crates(acting)?.favourites(id).await?)
     }
 
     /// Sets a crate's favourites toggle (decision 0024, amended): an own crate's is its Favourite condition (the owner,
     /// 2026-11-02: one truth), saved as the crate is, with its Undo; a built-in's one setting per crate, for every device,
     /// not journaled (a tap undoes it by tapping again).
-    pub async fn set_crate_favourites(&self, id: &CrateId, fav: cratarr_rules::crates::Favourites, acting: &cratarr_core::serve::who::Acting) -> Result<Option<String>, ToggleError> {
+    pub async fn set_crate_favourites(&self, id: &CrateId, fav: cratarr_rules::crates::Favourites, acting: &cratarr_domain::serve::who::Acting) -> Result<Option<String>, ToggleError> {
         self.set_toggle(id, "favourite", fav, acting).await
     }
 
     /// Sets a crate's favourite albums toggle (decision 0024, amended 2026-10-19), as the favourites toggle is set.
-    pub async fn set_crate_favourite_albums(&self, id: &CrateId, albums: cratarr_rules::crates::Favourites, acting: &cratarr_core::serve::who::Acting) -> Result<Option<String>, ToggleError> {
+    pub async fn set_crate_favourite_albums(&self, id: &CrateId, albums: cratarr_rules::crates::Favourites, acting: &cratarr_domain::serve::who::Acting) -> Result<Option<String>, ToggleError> {
         self.set_toggle(id, "favourite_album", albums, acting).await
     }
 
-    async fn set_toggle(&self, id: &CrateId, axis: &str, to: cratarr_rules::crates::Favourites, acting: &cratarr_core::serve::who::Acting) -> Result<Option<String>, ToggleError> {
+    async fn set_toggle(&self, id: &CrateId, axis: &str, to: cratarr_rules::crates::Favourites, acting: &cratarr_domain::serve::who::Acting) -> Result<Option<String>, ToggleError> {
         let def = self.crate_def(id, acting).await?;
         if !cratarr_rules::crates::is_fixed(id.as_str()) {
             return Ok(self.crate_save(Some(id), &def.name, cratarr_rules::crates::with_toggle(&def.conditions, axis, to), acting).await?.1);
@@ -2177,10 +2308,10 @@ impl CrateService {
 
     /// Own crates' toggles kept apart before 0.14 written into their conditions, once (the owner, 2026-11-02: one
     /// truth): each as it showed (a crate never set showed no favourites), the setting kept apart then all.
-    pub async fn favourites_into_conditions(&self, acting: &cratarr_core::serve::who::Acting) -> Result<(), ToggleError> {
+    pub async fn favourites_into_conditions(&self, acting: &cratarr_domain::serve::who::Acting) -> Result<(), ToggleError> {
         const DONE: &str = "crates:favourites-in-conditions";
-        let Some(served) = self.playlists.served() else { return Ok(()) };
-        if served.userdata.blocking(move |ud| ud.import_choice(DONE)).await.ok().flatten().is_some_and(|c| c == "1") {
+        let Some(userdata) = self.playlists.userdata() else { return Ok(()) };
+        if userdata.blocking(move |ud| ud.import_choice(DONE)).await.ok().flatten().is_some_and(|c| c == "1") {
             return Ok(());
         }
         let store = self.own_crates(acting)?;
@@ -2194,7 +2325,7 @@ impl CrateService {
             store.set_favourites(&id, cratarr_rules::crates::Favourites::All).await?;
             store.set_favourite_albums(&id, cratarr_rules::crates::Favourites::All).await?;
         }
-        served.userdata.blocking(move |ud| ud.set_import_choice(DONE, "1")).await?;
+        userdata.blocking(move |ud| ud.file().write_blocking(|ud_tx| ud.set_import_choice(ud_tx, DONE, "1"))).await?;
         tracing::info!(target: "library", "own crates' favourites toggles are their conditions now");
         Ok(())
     }
@@ -2202,7 +2333,7 @@ impl CrateService {
     /// A page of the rows these conditions select (a crate's, as `crate_shown` gives them; the builder's live preview,
     /// decision 0024, issue 6), from the libraries not in `look.without`, in `look`'s order (its toggles and filter are
     /// in the conditions already).
-    pub async fn crate_page(&self, conditions: &[cratarr_rules::crates::Condition], want: Option<&str>, offset: usize, limit: usize, look: &CrateLook, acting: &cratarr_core::serve::who::Acting) -> Result<CratePage, ToggleError> {
+    pub async fn crate_page(&self, conditions: &[cratarr_rules::crates::Condition], want: Option<&str>, offset: usize, limit: usize, look: &CrateLook, acting: &cratarr_domain::serve::who::Acting) -> Result<CratePage, ToggleError> {
         self.crate_page_saying(conditions, &[], want, offset, limit, look, acting).await
     }
 
@@ -2218,7 +2349,7 @@ impl CrateService {
     }
 
     /// `crate_page`, saying which of `causes` (and the libraries switched off) left what out (decision 0095).
-    async fn crate_page_saying(&self, conditions: &[cratarr_rules::crates::Condition], causes: &[cratarr_rules::crates::Cause], want: Option<&str>, offset: usize, limit: usize, look: &CrateLook, acting: &cratarr_core::serve::who::Acting) -> Result<CratePage, ToggleError> {
+    async fn crate_page_saying(&self, conditions: &[cratarr_rules::crates::Condition], causes: &[cratarr_rules::crates::Cause], want: Option<&str>, offset: usize, limit: usize, look: &CrateLook, acting: &cratarr_domain::serve::who::Acting) -> Result<CratePage, ToggleError> {
         let lib = self.crate_library_rows(conditions, want, &look.without, &look.rows, None, acting).await?;
         // The selection (for a Sounds like, the whole library ranked) and the first page's genres and styles, off the async workers
         // (0181.11).
@@ -2278,7 +2409,7 @@ impl CrateService {
 
     /// The lines these conditions select, in `look`'s order, and the server they are for: what Play plays as the list
     /// shows it.
-    pub async fn crate_lines_in_order(&self, conditions: &[cratarr_rules::crates::Condition], want: Option<&str>, look: &CrateLook, acting: &cratarr_core::serve::who::Acting) -> Result<(String, Vec<String>), ToggleError> {
+    pub async fn crate_lines_in_order(&self, conditions: &[cratarr_rules::crates::Condition], want: Option<&str>, look: &CrateLook, acting: &cratarr_domain::serve::who::Acting) -> Result<(String, Vec<String>), ToggleError> {
         let (lib, lines) = self.crate_selection(conditions, want, &look.without, &look.rows, acting).await?;
         let lib = Arc::new(lib);
         if let Some(by) = look.records {
@@ -2295,7 +2426,7 @@ impl CrateService {
 
     /// A crate's lines (in its own order) in `look`'s order. By a field, every row of it is read and sorted (by Best
     /// match, every line's fit), and the answer kept a little while for the next pages (`SORTED_KEEP`).
-    async fn crate_in_order(&self, lib: &Arc<CrateLibrary>, mut lines: Vec<String>, conditions: &[cratarr_rules::crates::Condition], look: &CrateLook, acting: &cratarr_core::serve::who::Acting) -> Result<Arc<Vec<String>>, ToggleError> {
+    async fn crate_in_order(&self, lib: &Arc<CrateLibrary>, mut lines: Vec<String>, conditions: &[cratarr_rules::crates::Condition], look: &CrateLook, acting: &cratarr_domain::serve::who::Acting) -> Result<Arc<Vec<String>>, ToggleError> {
         if look.order == TrackOrderKey::Own {
             if look.down {
                 lines.reverse();
@@ -2305,7 +2436,7 @@ impl CrateService {
         // What the order was worked out from: the conditions, the server, the libraries, the order, who asks (their
         // plays), and the library's facts as read (a new reading after any change).
         // The crate's own rows too (CU20.2: two crates of one set of conditions and other rows are two lists).
-        let key = format!("{conditions:?}\n{}\n{:?} {:?}\n{:?} {}\n{:?}\n{:p}", lib.source, look.without, look.rows, look.order, look.down, asking_user(self.playlists.served().as_deref(), acting), Arc::as_ptr(&lib.files));
+        let key = format!("{conditions:?}\n{}\n{:?} {:?}\n{:?} {}\n{:?}\n{:p}", lib.source, look.without, look.rows, look.order, look.down, acting.account(), Arc::as_ptr(&lib.files));
         if let Some((k, at, kept)) = self.sorted.lock().unwrap_or_else(|p| p.into_inner()).as_ref()
             && *k == key
             && at.elapsed() < SORTED_KEEP
@@ -2314,7 +2445,7 @@ impl CrateService {
         }
         let sorted = if look.order == TrackOrderKey::BestMatch {
             // By fit to the asking account's taste; no one asking: its own order.
-            let fit = match asking_user(self.playlists.served().as_deref(), acting) {
+            let fit = match acting.account().cloned() {
                 Some(user) => self.taste_fits(&user, &look.without, acting).await?,
                 None => HashMap::new(),
             };
@@ -2378,18 +2509,18 @@ impl CrateService {
     /// A crate's rows with what its list orders by besides the files' tags (decision 0060): the asking account's plays
     /// of each track and when it last played it (Cratarr's own plays, by the line's song, whatever server the crate is
     /// shown for), and when it came into the library (the catalogue's first sight of it).
-    async fn with_plays_and_added(&self, rows: &mut [PlaylistRow], lib: &CrateLibrary, acting: &cratarr_core::serve::who::Acting) {
+    async fn with_plays_and_added(&self, rows: &mut [PlaylistRow], lib: &CrateLibrary, acting: &cratarr_domain::serve::who::Acting) {
         let facts = cratarr_rules::crates::by_line(lib.files.iter());
         for r in rows.iter_mut() {
             r.added = facts.get(r.entry.as_str()).and_then(|f| f.born);
         }
-        let Some(serve) = self.playlists.served() else { return };
-        let Some(me) = serve.account_for(acting) else { return };
+        let Some(userdata) = self.playlists.userdata() else { return };
+        let Some(me) = acting.account().cloned() else { return };
         let (c, lines) = (self.playlists.lib().catalogue(), rows.iter().map(|r| r.entry.clone()).collect::<Vec<_>>());
         let plays = cratarr_core::run::spawn_blocking(move || {
-            let songs: Vec<Option<String>> = lines.iter().map(|l| cratarr_served::serve::playlists::song_of_line(&c, l)).collect();
+            let songs: Vec<Option<String>> = lines.iter().map(|l| cratarr_playlists::serve::playlists::song_of_line(&c, l)).collect();
             let known: Vec<String> = songs.iter().flatten().cloned().collect();
-            let stats = serve.userdata.play_stats(&me, &known).unwrap_or_default();
+            let stats = userdata.play_stats(&me, &known).unwrap_or_default();
             songs.into_iter().map(|s| s.and_then(|s| stats.get(&s).copied())).collect::<Vec<_>>()
         })
         .await
@@ -2405,7 +2536,7 @@ impl CrateService {
     /// Make playlist: the crate's tracks now, as a new, ordinary playlist (a snapshot; decision 0024).
     /// The crate as its toggles are saved, from the libraries not in `without`. Returns how many tracks it got, and the
     /// undo token.
-    pub async fn crate_to_playlist(&self, id: &CrateId, want: Option<&str>, name: &str, without: &[String], acting: &cratarr_core::serve::who::Acting) -> Result<(usize, Option<String>), ToggleError> {
+    pub async fn crate_to_playlist(&self, id: &CrateId, want: Option<&str>, name: &str, without: &[String], acting: &cratarr_domain::serve::who::Acting) -> Result<(usize, Option<String>), ToggleError> {
         // "Change playlists" before the crate is read (SCENARIOS-DC1b RI2).
         self.playlists.may_change_playlists(acting)?;
         // Its own rows, then the switch (CU20.2): the copy holds what the crate shows.
@@ -2419,18 +2550,18 @@ impl CrateService {
     }
 
     /// One's own crate, if there is one with that id.
-    async fn own_crate(&self, id: &CrateId, acting: &cratarr_core::serve::who::Acting) -> Result<Option<CrateDef>> {
+    async fn own_crate(&self, id: &CrateId, acting: &cratarr_domain::serve::who::Acting) -> Result<Option<CrateDef>> {
         Ok(self.own_crates(acting)?.list().await?.into_iter().find(|c| c.id == id.as_str()))
     }
 
     /// Saves one's own crate (a new one without `id`); returns its id and the undo token.
-    pub async fn crate_save(&self, id: Option<&CrateId>, name: &str, conditions: Vec<cratarr_rules::crates::Condition>, acting: &cratarr_core::serve::who::Acting) -> Result<(String, Option<String>), ToggleError> {
+    pub async fn crate_save(&self, id: Option<&CrateId>, name: &str, conditions: Vec<cratarr_rules::crates::Condition>, acting: &cratarr_domain::serve::who::Acting) -> Result<(String, Option<String>), ToggleError> {
         self.crate_save_with(id, name, conditions, None, acting).await
     }
 
     /// `crate_save` with the libraries the crate leaves out (`CrateDef.off`; CU19, R8): `None` keeps a known crate's as they were.
     /// The Undo puts back the crate whole, its rows with it.
-    pub async fn crate_save_with(&self, id: Option<&CrateId>, name: &str, conditions: Vec<cratarr_rules::crates::Condition>, off: Option<Vec<String>>, acting: &cratarr_core::serve::who::Acting) -> Result<(String, Option<String>), ToggleError> {
+    pub async fn crate_save_with(&self, id: Option<&CrateId>, name: &str, conditions: Vec<cratarr_rules::crates::Condition>, off: Option<Vec<String>>, acting: &cratarr_domain::serve::who::Acting) -> Result<(String, Option<String>), ToggleError> {
         self.crate_save_checked(id, name, conditions, off, &|| Ok(()), acting).await
     }
 
@@ -2443,7 +2574,7 @@ impl CrateService {
         conditions: Vec<cratarr_rules::crates::Condition>,
         off: Option<Vec<String>>,
         check: &(dyn Fn() -> Result<(), String> + Send + Sync),
-        acting: &cratarr_core::serve::who::Acting,
+        acting: &cratarr_domain::serve::who::Acting,
     ) -> Result<(String, Option<String>), ToggleError> {
         if id.is_some_and(|id| cratarr_rules::crates::is_permanent(id.as_str())) {
             return Err(ToggleError::Refused("A permanent crate cannot be changed.".into()));
@@ -2473,8 +2604,8 @@ impl CrateService {
             }
         };
         let names: Vec<String> = conditions.iter().flat_map(said).collect();
-        let Some(serve) = self.playlists.served().filter(|s| !names.is_empty() && s.has_catalogue()) else { return Ok(conditions) };
-        let artists = cratarr_core::run::spawn_blocking(move || serve.catalogue().artists_shown()).await.map_err(|e| anyhow::anyhow!("{e}"))??;
+        let Some(catalogue) = self.playlists.catalogue().filter(|_| !names.is_empty()) else { return Ok(conditions) };
+        let artists = cratarr_core::run::spawn_blocking(move || catalogue.artists_shown()).await.map_err(|e| anyhow::anyhow!("{e}"))??;
         let keyed: Vec<(String, String)> = names.iter().map(|n| (n.clone(), cratarr_rules::excluded_artists::key(n))).collect();
         let keys: Vec<String> = keyed.iter().map(|(_, k)| k.clone()).collect();
         let found = cratarr_rules::excluded_artists::resolved(&keys, &artists);
@@ -2498,19 +2629,20 @@ impl CrateService {
     /// One's own crate edited in its editor, read at `read` (the change log's rev its answer carried; SCENARIOS-DC1b CT6, T-DC1b-19):
     /// refused, nothing written, where the crate changed after it, as a playlist's stale edit is (decision 0023's `expected`). Its
     /// id, the undo token, and the change log's rev after it.
-    pub async fn crate_edit(&self, id: &CrateId, read: i64, name: &str, conditions: Vec<cratarr_rules::crates::Condition>, off: Option<Vec<String>>, acting: &cratarr_core::serve::who::Acting) -> Result<(String, Option<String>, i64), ToggleError> {
-        let serve = self.playlists.served();
-        let check = stale_check(serve.as_ref(), id, read, acting);
+    pub async fn crate_edit(&self, id: &CrateId, read: i64, name: &str, conditions: Vec<cratarr_rules::crates::Condition>, off: Option<Vec<String>>, acting: &cratarr_domain::serve::who::Acting) -> Result<(String, Option<String>, i64), ToggleError> {
+        let userdata = self.playlists.userdata();
+        let accounts = self.playlists.accounts();
+        let check = stale_check(userdata.as_ref(), accounts.as_ref(), id, read, acting);
         let (id, undo) = self.crate_save_checked(Some(id), name, conditions, off, &*check, acting).await?;
-        let rev = match serve {
-            Some(s) => cratarr_core::run::spawn_blocking(move || s.userdata.change_rev()).await.map_err(|e| anyhow::anyhow!("{e}"))??,
+        let rev = match userdata {
+            Some(userdata) => cratarr_core::run::spawn_blocking(move || userdata.change_rev()).await.map_err(|e| anyhow::anyhow!("{e}"))??,
             None => 0,
         };
         Ok((id, undo, rev))
     }
 
     /// Returns the undo token.
-    pub async fn crate_delete(&self, id: &CrateId, acting: &cratarr_core::serve::who::Acting) -> Result<Option<String>, ToggleError> {
+    pub async fn crate_delete(&self, id: &CrateId, acting: &cratarr_domain::serve::who::Acting) -> Result<Option<String>, ToggleError> {
         if cratarr_rules::crates::is_permanent(id.as_str()) {
             return Err(ToggleError::Refused("A permanent crate cannot be deleted.".into()));
         }
@@ -2524,7 +2656,7 @@ impl CrateService {
 
     /// How alike the tracks that sound most like these seeds (song ids; 0.11, quick crates: an album's or an artist's,
     /// `crates::Alike::seed_places`) are, closest first, 0 to 100 (the scale of a Sounds like's `min`, so the page shows
-    /// where that cut falls), at most `crates::LIKE_MOST` of them: the Sounds like curve (lib/LikeCurve), cut where the
+    /// where that cut falls), at most `crates::LIKE_MOST` of them: the Sounds like curve (lib/lists/LikeCurve), cut where the
     /// crate ends.
     /// Over what a seed crate may show, as its tracks are picked (`CrateLibrary::resolved`): the libraries not in
     /// `without`, less the tracks excluded everywhere. With the profile at every step its handle can stop at
@@ -2546,7 +2678,7 @@ impl CrateService {
         own: Option<bool>,
         records: bool,
         conditions: &[cratarr_rules::crates::Condition],
-        acting: &cratarr_core::serve::who::Acting,
+        acting: &cratarr_domain::serve::who::Acting,
     ) -> Result<LikeCurve, ToggleError> {
         let lib = self.crate_library_for(conditions, want, without, None, acting).await?;
         let excluded: HashSet<String> = self.own_crates(acting)?.excluded().await?.into_iter().collect();
@@ -2571,10 +2703,10 @@ impl CrateService {
 
     /// The axes and their domains in the libraries not in `without`, for the builder (decision 0024, issue 4).
     /// `rows`: the crate's own rows being edited (`CrateDef.off`, SCENARIOS-DC1b CU20.1), then the switch.
-    pub async fn crate_axes(&self, want: Option<&str>, without: &[String], rows: &[String], conditions: &[cratarr_rules::crates::Condition], acting: &cratarr_core::serve::who::Acting) -> Result<Vec<cratarr_rules::crates::AxisView>, ToggleError> {
+    pub async fn crate_axes(&self, want: Option<&str>, without: &[String], rows: &[String], conditions: &[cratarr_rules::crates::Condition], acting: &cratarr_domain::serve::who::Acting) -> Result<Vec<cratarr_rules::crates::AxisView>, ToggleError> {
         let mut lib = self.crate_library_for(conditions, want, without, None, acting).await?;
         lib.crate_off = self.playlists.lib().folders_off(rows).into_iter().collect();
-        let (names, now) = (self.playlists.own_playlist_names(acting).await?, cratarr_store::app::moment::now_secs());
+        let (names, now) = (self.playlists.own_playlist_names(acting).await?, cratarr_core::app::moment::now_secs());
         let files: Vec<&cratarr_rules::crates::Facts> = lib.files().collect();
         let count = |some: &[&cratarr_rules::crates::Facts]| {
             let items: Vec<&[&cratarr_rules::crates::Facts]> = some.iter().map(std::slice::from_ref).collect();
@@ -2587,16 +2719,16 @@ impl CrateService {
     /// What a crate is worked out on: every library's files newest first with their facts, less the folders of those in
     /// `without` (decision 0024, amended 2026-10-23), which playlists hold each line, and (when needed) the favourites,
     /// kept for a minute (decision 0024, issue 5).
-    async fn crate_library(&self, want: Option<&str>, favourites: bool, albums: bool, without: &[String], acting: &cratarr_core::serve::who::Acting) -> Result<CrateLibrary, ToggleError> {
+    async fn crate_library(&self, want: Option<&str>, favourites: bool, albums: bool, without: &[String], acting: &cratarr_domain::serve::who::Acting) -> Result<CrateLibrary, ToggleError> {
         self.crate_library_until(want, favourites, albums, without, None, acting).await
     }
 
     /// `crate_library`, for a filter's build: stopped before the facts are read when a newer ask from its place came (FB1).
-    async fn crate_library_until(&self, want: Option<&str>, favourites: bool, albums: bool, without: &[String], stop: Option<&cratarr_core::run::builds::Stop>, acting: &cratarr_core::serve::who::Acting) -> Result<CrateLibrary, ToggleError> {
+    async fn crate_library_until(&self, want: Option<&str>, favourites: bool, albums: bool, without: &[String], stop: Option<&cratarr_core::run::builds::Stop>, acting: &cratarr_domain::serve::who::Acting) -> Result<CrateLibrary, ToggleError> {
         let (sid, source) = self.playlists.source_of(want)?;
         // First, so a request waiting for them holds nothing large meanwhile.
         let favourites = if favourites { self.playlists.favourite_lines(&sid, &source, acting).await } else { None };
-        let favourite_albums = if albums { favourite_album_lines(self.playlists.served(), self.playlists.lib().catalogue(), acting).await } else { None };
+        let favourite_albums = if albums { favourite_album_lines(self.playlists.library(), self.playlists.userdata(), self.playlists.lib().catalogue(), acting).await } else { None };
         let c = self.playlists.lib().catalogue();
         let switched_off = self.playlists.lib().folders_off(without).into_iter().collect();
         if let Some(stop) = stop {
@@ -2608,9 +2740,9 @@ impl CrateService {
         // (SCENARIOS-S4 S4.3, S3 (b)): the facts, the last complete version at once, or "being prepared" before the first (S3.1:
         // never built in a request), with their core; which playlists hold each line; the account's Similar by and its uses.
         let lists = self.playlists.own_store(acting)?.snapshot().await?;
-        let (user, served) = (asking_user(self.playlists.served().as_deref(), acting), self.playlists.served());
+        let (user, library, userdata) = (acting.account().cloned(), self.playlists.library(), self.playlists.userdata());
         let (files, core, membership, by, uses, superseded) = cratarr_core::run::spawn_blocking(move || {
-            super::facts_job::facts_for_request(&c).map(|files| {
+            cratarr_catalogue::app::facts_job::facts_for_request(&c).map(|files| {
                 let core = c.crate_core_of(&files);
                 noted("membership");
                 let mut membership: HashMap<String, Vec<String>> = HashMap::new();
@@ -2619,8 +2751,8 @@ impl CrateService {
                         membership.entry(line).or_default().push(name.clone());
                     }
                 }
-                let by = user.as_ref().map(AccountId::as_str).and_then(|u| served.as_deref().and_then(|s| super::crates_from_radio::similar_by_of(s, u))).map_or(cratarr_rules::similarity::Weights::EQUAL, |o| cratarr_rules::similarity::Weights::ranked(&o));
-                let uses = user.and_then(|user| uses_of(served.as_deref(), user.as_str(), &files).ok());
+                let by = user.as_ref().map(AccountId::as_str).and_then(|u| userdata.as_ref().and_then(|userdata| cratarr_base::app::crates_from_radio::similar_by_of(userdata, u))).map_or(cratarr_rules::similarity::Weights::EQUAL, |o| cratarr_rules::similarity::Weights::ranked(&o));
+                let uses = user.and_then(|user| uses_of(library.as_ref(), userdata.as_ref(), user.as_str(), &files).ok());
                 let moved = c.moved_tracks().unwrap_or_default();
                 let superseded = cratarr_rules::crates::superseded(&files, &moved).iter().filter_map(|s| cratarr_rules::ids::track_of(s)).collect();
                 (files, core, membership, by, uses, superseded)
@@ -2628,12 +2760,12 @@ impl CrateService {
         })
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))??;
-        Ok(CrateLibrary { source: sid, files, switched_off, crate_off: HashSet::new(), membership, served: self.playlists.served(), favourites, favourite_albums, alike: Default::default(), core, uses, by, fits: None, superseded })
+        Ok(CrateLibrary { source: sid, files, switched_off, crate_off: HashSet::new(), membership, catalogue: self.playlists.catalogue(), favourites, favourite_albums, alike: Default::default(), core, uses, by, fits: None, superseded })
     }
 
     /// The asking account's own crates.
-    fn own_crates(&self, acting: &cratarr_core::serve::who::Acting) -> Result<Arc<crates::CrateStore>, ToggleError> {
-        self.playlists.crate_stores().of(asking_account(self.playlists.served().as_deref(), acting).as_ref().map(AccountId::as_str))
+    fn own_crates(&self, acting: &cratarr_domain::serve::who::Acting) -> Result<Arc<crates::CrateStore>, ToggleError> {
+        self.crate_stores().of(asking_account(self.playlists.accounts().as_ref(), acting).as_ref().map(AccountId::as_str))
     }
 
     /// The asking account's taste and what it avoids (app::taste; Insights › Listening › Profile): from its favourites,
@@ -2641,23 +2773,23 @@ impl CrateService {
     /// libraries switched on (`without`: those off, Insights' switches), over the whole library's rarity. `period`
     /// (Insights' one) narrows the plays and skips; favourites, playlists and exclusions have no time.
     /// The sources the account switched off add nothing (decision 0094, `taste::off_of`).
-    pub async fn taste(&self, want: Option<&str>, without: &[String], period: cratarr_base::app::history::Period, acting: &cratarr_core::serve::who::Acting) -> Result<cratarr_base::app::taste::TasteView, ToggleError> {
-        let now = cratarr_store::app::moment::now_secs();
+    pub async fn taste(&self, want: Option<&str>, without: &[String], period: cratarr_listening::app::history::Period, acting: &cratarr_domain::serve::who::Acting) -> Result<cratarr_listening::app::taste::TasteView, ToggleError> {
+        let now = cratarr_core::app::moment::now_secs();
         let since = period.since(now).unwrap_or(0);
-        let user = asking_user(self.playlists.served().as_deref(), acting).ok_or_else(|| ToggleError::Refused("A taste is an account's own: sign in.".into()))?;
-        let serve = self.playlists.served().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+        let user = acting.account().cloned().ok_or_else(|| ToggleError::Refused("A taste is an account's own: sign in.".into()))?;
+        let userdata = self.playlists.userdata().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
         let lib = self.crate_library(want, false, false, without, acting).await?;
         let excluded = self.own_crates(acting)?.excluded().await?;
-        cratarr_core::run::spawn_blocking(move || -> Result<cratarr_base::app::taste::TasteView, ToggleError> {
+        cratarr_core::run::spawn_blocking(move || -> Result<cratarr_listening::app::taste::TasteView, ToggleError> {
             let alike = lib.alike();
             let place = |song: &str| cratarr_rules::ids::track_of(song).and_then(|t| alike.place_of_track(t)).filter(|&i| lib.on(i));
-            let ud = &serve.userdata;
+            let ud = &userdata;
             let favourites = ud.starred(&user, cratarr_store::userdata::Kind::Song)?.iter().filter_map(|s| place(s)).collect();
             let playlists = lib.membership().iter().filter_map(|(line, lists)| Some((alike.place_of_line(line).filter(|&i| lib.on(i))?, lists.len()))).collect();
             // Plays from the log (the counts have no times), finished or counted.
             let mut played: HashMap<usize, u32> = HashMap::new();
             // What was heard while following another is not one's taste (the owner, 2026-10-30).
-            let heard = cratarr_base::app::history::own(ud.heard_since(&user, since)?);
+            let heard = cratarr_listening::app::history::own(ud.heard_since(&user, since)?);
             for l in heard.iter().filter(|l| l.counted || l.ended == cratarr_store::userdata::Ended::Finished) {
                 if let Some(i) = place(&l.song) {
                     *played.entry(i).or_default() += 1;
@@ -2671,8 +2803,8 @@ impl CrateService {
                     *skips.entry(i).or_default() += 1;
                 }
             }
-            let sources = cratarr_base::app::taste::Sources { favourites, playlists, plays, excluded, skipped: skips.into_iter().collect() };
-            Ok(cratarr_base::app::taste::taste(alike, &sources, &cratarr_base::app::taste::off_of(ud, user.as_str())))
+            let sources = cratarr_listening::app::taste::Sources { favourites, playlists, plays, excluded, skipped: skips.into_iter().collect() };
+            Ok(cratarr_listening::app::taste::taste(alike, &sources, &cratarr_listening::app::taste::off_of(ud, user.as_str())))
         })
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?
@@ -2681,14 +2813,15 @@ impl CrateService {
     /// Of these albums (Cratarr's own), those the asking account has heard a good part of (`HEARD_SHARE` of their length,
     /// by their tracks' own plays times their lengths, none heard while following, `album_heard`): what New for you
     /// leaves out (the owner, 2026-10-23).
-    pub async fn heard_albums(&self, ids: Vec<String>, acting: &cratarr_core::serve::who::Acting) -> Result<Vec<String>, ToggleError> {
-        let user = asking_user(self.playlists.served().as_deref(), acting).ok_or_else(|| ToggleError::Refused("What was heard is an account's own: sign in.".into()))?;
-        let serve = self.playlists.served().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+    pub async fn heard_albums(&self, ids: Vec<String>, acting: &cratarr_domain::serve::who::Acting) -> Result<Vec<String>, ToggleError> {
+        let user = acting.account().cloned().ok_or_else(|| ToggleError::Refused("What was heard is an account's own: sign in.".into()))?;
+        let library = self.playlists.library().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+        let userdata = self.playlists.userdata().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
         cratarr_core::run::spawn_blocking(move || -> Result<Vec<String>, ToggleError> {
-            let plays = serve.userdata.own_song_plays(&user)?;
+            let plays = userdata.own_song_plays(&user)?;
             let mut heard = Vec::new();
             for id in ids {
-                if album_heard(&serve, &plays, &id)? == Some(true) {
+                if album_heard(&library, &plays, &id)? == Some(true) {
                     heard.push(id);
                 }
             }
@@ -2704,19 +2837,20 @@ impl CrateService {
     /// heard while following), at most `NEW_PER_ARTIST` of one album artist (`new_picks`); none whose album artist
     /// the account excluded everywhere (decision 0083). Their ids, newest first. Without an account to ask about
     /// (sign-in off), none is heard.
-    pub async fn new_for_you(&self, acting: &cratarr_core::serve::who::Acting) -> Result<Vec<String>, ToggleError> {
-        let user = asking_user(self.playlists.served().as_deref(), acting);
-        let serve = self.playlists.served().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+    pub async fn new_for_you(&self, acting: &cratarr_domain::serve::who::Acting) -> Result<Vec<String>, ToggleError> {
+        let user = acting.account().cloned();
+        let library = self.playlists.library().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+        let userdata = self.playlists.userdata().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
         let artists = self.artists_out(acting).await?;
         cratarr_core::run::spawn_blocking(move || -> Result<Vec<String>, ToggleError> {
             let plays = match &user {
-                Some(user) => serve.userdata.own_song_plays(&user)?,
+                Some(user) => userdata.own_song_plays(&user)?,
                 None => HashMap::new(),
             };
-            let coverless = serve.library.coverless()?;
+            let coverless = library.coverless()?;
             new_picks(
                 |offset| {
-                    let page = serve.library.album_list(&cratarr_store::serve::read::AlbumOrder::Newest, NEW_PAGE, offset, None)?;
+                    let page = library.album_list(&cratarr_index::serve::read::AlbumOrder::Newest, NEW_PAGE, offset, None)?;
                     // Those the library has no date for come last, and none of them is new: the walk ends at the first.
                     Ok(page
                         .into_iter()
@@ -2728,7 +2862,7 @@ impl CrateService {
                         })
                         .collect())
                 },
-                |id| Ok(coverless.contains(id) || album_heard(&serve, &plays, id)? != Some(false)),
+                |id| Ok(coverless.contains(id) || album_heard(&library, &plays, id)? != Some(false)),
             )
         })
         .await
@@ -2739,9 +2873,11 @@ impl CrateService {
     /// tracks unplayed longest (played before: a favourite never played was never buried); Grave digging, the albums
     /// most like the taste (`taste::profiles`, the sources switched on) and furthest from the listening, never played
     /// furthest. Both read one's own plays, none heard while following (the owner, 2026-10-30).
-    pub async fn digging(&self, want: Option<&str>, without: &[String], acting: &cratarr_core::serve::who::Acting) -> Result<Digging, ToggleError> {
-        let user = asking_user(self.playlists.served().as_deref(), acting).ok_or_else(|| ToggleError::Refused("Home's looks back are an account's own: sign in.".into()))?;
-        let serve = self.playlists.served().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+    pub async fn digging(&self, want: Option<&str>, without: &[String], acting: &cratarr_domain::serve::who::Acting) -> Result<Digging, ToggleError> {
+        let user = acting.account().cloned().ok_or_else(|| ToggleError::Refused("Home's looks back are an account's own: sign in.".into()))?;
+        let library = self.playlists.library().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+        let catalogue = self.playlists.catalogue().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+        let userdata = self.playlists.userdata().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
         let lib = self.crate_library(want, false, false, without, acting).await?;
         let excluded = self.own_crates(acting)?.excluded().await?;
         // Neither shows what credits an artist excluded everywhere (decision 0083): a track by its credits, an album by
@@ -2753,7 +2889,7 @@ impl CrateService {
             // Grave digging is of every library, whatever is switched off: its crate is Home's (the owner's one exception,
             // 2026-11-02); Blast from the past of those switched on.
             let place_any = |song: &str| cratarr_rules::ids::track_of(song).and_then(|t| alike.place_of_track(t));
-            let ud = &serve.userdata;
+            let ud = &userdata;
             let plays = ud.own_song_plays(&user)?;
             let starred = ud.starred(&user, cratarr_store::userdata::Kind::Song)?;
             // Blast from the past: the favourites by their last play, the oldest first.
@@ -2764,11 +2900,11 @@ impl CrateService {
                 .collect();
             past.sort_by_key(|p| p.1);
             // Of albums with a cover only (Home shows none without, the owner 2026-10-24).
-            let coverless = serve.library.coverless()?;
-            let album_of: HashMap<String, String> = serve.library.albums_of(&past.iter().map(|p| p.0.clone()).collect::<Vec<_>>())?.into_iter().collect();
+            let coverless = library.coverless()?;
+            let album_of: HashMap<String, String> = library.albums_of(&past.iter().map(|p| p.0.clone()).collect::<Vec<_>>())?.into_iter().collect();
             past.retain(|(s, _)| album_of.get(s).is_none_or(|a| !coverless.contains(a)));
             past.truncate(DIG);
-            let songs: HashMap<String, cratarr_store::serve::api::Song> = serve.library.songs_by_id(&past.iter().map(|p| p.0.clone()).collect::<Vec<_>>())?.into_iter().map(|s| (s.id.clone(), s)).collect();
+            let songs: HashMap<String, cratarr_index::serve::api::Song> = library.songs_by_id(&past.iter().map(|p| p.0.clone()).collect::<Vec<_>>())?.into_iter().map(|s| (s.id.clone(), s)).collect();
             let mut past: Vec<DugTrack> = past
                 .into_iter()
                 .filter_map(|(id, last)| {
@@ -2778,7 +2914,7 @@ impl CrateService {
                 .collect();
             // GOTO.S1, S7: each with its record's type, one read for the answer (code-reads read this file whole: the old cut at its
             // first test gate hid it from no_track_answer_is_missed).
-            let types = serve.record_types(&past.iter().map(|t| t.album_id.clone()).collect::<Vec<_>>());
+            let types = cratarr_discography::facts::record_types(&library, &catalogue, &past.iter().map(|t| t.album_id.clone()).collect::<Vec<_>>());
             for t in &mut past {
                 if let Some((kind, secondary)) = types.get(&t.album_id) {
                     (t.album_type, t.album_secondary) = (kind.clone(), secondary.clone());
@@ -2789,9 +2925,9 @@ impl CrateService {
             let taste = taste_in(&lib, ud, &user, &excluded)?;
             // Every album of every library, its tracks' places; its last play, and how much its artist is played (of the
             // most played artist's plays).
-            let songs = serve.library.all_song_ids()?;
+            let songs = library.all_song_ids()?;
             let mut by_album: HashMap<String, Vec<(usize, f64)>> = HashMap::new();
-            for (song, album) in serve.library.albums_of(&songs)? {
+            for (song, album) in library.albums_of(&songs)? {
                 if let Some(i) = place_any(&song) {
                     by_album.entry(album).or_default().push((i, 1.0));
                 }
@@ -2800,10 +2936,10 @@ impl CrateService {
             let artist_plays: HashMap<String, u32> = ud.used(&user, cratarr_store::userdata::Kind::Artist)?.into_iter().map(|(id, a)| (id, a.own_count)).collect();
             let most = artist_plays.values().copied().max().unwrap_or(0).max(1) as f64;
             let ids: Vec<String> = by_album.keys().cloned().collect();
-            let found = serve.library.albums_by_id(&ids)?;
+            let found = library.albums_by_id(&ids)?;
             let out: HashSet<String> = found.iter().filter(|a| album_out(a, &artists)).map(|a| a.id.clone()).collect();
             let artist_of: HashMap<String, String> = found.into_iter().map(|a| (a.id, a.artist_id)).collect();
-            let now = cratarr_store::app::moment::now_secs();
+            let now = cratarr_core::app::moment::now_secs();
             // How far an album is from the listening (the owner, 2026-10-23: weigh the unplayed, "the albums that are
             // totally opposite our actual listening behaviour while matching our profile"): never played, 1; played,
             // nearer the more lately (half at UNPLAYED_HALF_DAYS); an artist played much pulls it nearer, up to half.
@@ -2819,7 +2955,7 @@ impl CrateService {
                 unplayed * (1.0 - 0.5 * familiar)
             };
             // Home shows no album without a cover (the owner, 2026-10-24).
-            let coverless = serve.library.coverless()?;
+            let coverless = library.coverless()?;
             let mut albums: Vec<(String, f64)> = by_album
                 .iter()
                 .filter(|(id, _)| !coverless.contains(*id) && !out.contains(*id))
@@ -2836,13 +2972,14 @@ impl CrateService {
         /// Home's moment (the owner, 2026-10-23; `moment::moment`): its name, and a few albums near it of the libraries
     /// switched on (their heard tracks, on average), one per artist, those played lately left out; a new draw of the
     /// nearest each day and each moment. `tz`: the page's clock (seconds east of UTC).
-    pub async fn moment(&self, want: Option<&str>, without: &[String], tz: Option<i64>, acting: &cratarr_core::serve::who::Acting) -> Result<MomentView, ToggleError> {
-        let user = asking_user(self.playlists.served().as_deref(), acting).ok_or_else(|| ToggleError::Refused("Home's moment is an account's own: sign in.".into()))?;
-        let serve = self.playlists.served().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+    pub async fn moment(&self, want: Option<&str>, without: &[String], tz: Option<i64>, acting: &cratarr_domain::serve::who::Acting) -> Result<MomentView, ToggleError> {
+        let user = acting.account().cloned().ok_or_else(|| ToggleError::Refused("Home's moment is an account's own: sign in.".into()))?;
+        let library = self.playlists.library().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+        let userdata = self.playlists.userdata().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
         if let Some(tz) = tz {
-            cratarr_store::app::moment::page_tz(&user, tz);
+            crate::app::moment::page_tz(&user, tz);
         }
-        let m = cratarr_store::app::moment::now_for(&user);
+        let m = crate::app::moment::now_for(&user);
         let lib = self.crate_library(want, false, false, without, acting).await?;
         let artists_out = self.artists_out(acting).await?;
         cratarr_core::run::spawn_blocking(move || -> Result<MomentView, ToggleError> {
@@ -2855,7 +2992,7 @@ impl CrateService {
             // Per album: how many of its tracks were measured, how far they are in all, and how many it has.
             let mut by_album: HashMap<String, (u32, f64, u32)> = HashMap::new();
             // Every song's album in one read (S4.12), not one read a song.
-            for (song, album) in serve.library.song_album_map()? {
+            for (song, album) in library.song_album_map()? {
                 let a = by_album.entry(album).or_default();
                 a.2 += 1;
                 if let Some(o) = off(&song) {
@@ -2863,21 +3000,21 @@ impl CrateService {
                     a.1 += o;
                 }
             }
-            let now = cratarr_store::app::moment::now_secs();
+            let now = cratarr_core::app::moment::now_secs();
             let rested = now - MOMENT_RESTED_DAYS * 86_400;
             // Played lately as one's own: what was heard while following leaves an album in (the owner, 2026-10-30).
-            let last: HashMap<String, i64> = serve.userdata.used(&user, cratarr_store::userdata::Kind::Album)?.into_iter().filter_map(|(id, a)| Some((id, a.own_date?))).collect();
+            let last: HashMap<String, i64> = userdata.used(&user, cratarr_store::userdata::Kind::Album)?.into_iter().filter_map(|(id, a)| Some((id, a.own_date?))).collect();
             let mut near: Vec<(String, f64)> = by_album
                 .into_iter()
                 .filter(|(id, (n, _, all))| *n >= MOMENT_TRACKS && *n * 2 >= *all && last.get(id).is_none_or(|&t| t < rested))
                 .map(|(id, (n, sum, _))| (id, sum / f64::from(n)))
                 .collect();
             // Home shows no album without a cover (the owner, 2026-10-24).
-            let coverless = serve.library.coverless()?;
+            let coverless = library.coverless()?;
             near.retain(|(id, _)| !coverless.contains(id));
             near.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
             near.truncate(MOMENT_POOL * 4);
-            let found = serve.library.albums_by_id(&near.iter().map(|a| a.0.clone()).collect::<Vec<_>>())?;
+            let found = library.albums_by_id(&near.iter().map(|a| a.0.clone()).collect::<Vec<_>>())?;
             // None whose album artist is excluded everywhere (decision 0083).
             let out: HashSet<&str> = found.iter().filter(|a| album_out(a, &artists_out)).map(|a| a.id.as_str()).collect();
             near.retain(|(id, _)| !out.contains(id.as_str()));
@@ -2894,7 +3031,7 @@ impl CrateService {
             pool.sort_by_key(|a| draw(&a.0));
             pool.truncate(MOMENT_ALBUMS);
             pool.sort_by(|a, b| a.1.total_cmp(&b.1));
-            Ok(MomentView { name: m.name, sky: m.sky, dark: m.dark, albums: pool.into_iter().map(|a| a.0).collect(), weather: cratarr_store::app::moment::told(now) })
+            Ok(MomentView { name: m.name, sky: m.sky, dark: m.dark, albums: pool.into_iter().map(|a| a.0).collect(), weather: crate::app::moment::told(now) })
         })
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?
@@ -2902,15 +3039,15 @@ impl CrateService {
 
     /// How well each track of the libraries not in `without` fits `user`'s taste (`taste_in`, `Alike::fit`; decision
     /// 0094: Best match, Radio's Your taste), by its song id; none while there is no taste.
-    pub async fn taste_fits(&self, user: &AccountId, without: &[String], acting: &cratarr_core::serve::who::Acting) -> Result<HashMap<String, f64>, ToggleError> {
+    pub async fn taste_fits(&self, user: &AccountId, without: &[String], acting: &cratarr_domain::serve::who::Acting) -> Result<HashMap<String, f64>, ToggleError> {
         self.fits_to(user, without, taste_in, acting).await
     }
 
     /// How well these tracks (song ids) fit the asking account's taste (decision 0094: Best match on every list; the
     /// lists the page orders itself, a playlist's, a record's, an artist's, order by these): those whose fit is known.
     /// Every library's, kept a little while (`SORTED_KEEP`). Signed out: refused.
-    pub async fn fits_of(&self, ids: &[String], acting: &cratarr_core::serve::who::Acting) -> Result<HashMap<String, f64>, ToggleError> {
-        let user = asking_user(self.playlists.served().as_deref(), acting).ok_or_else(|| ToggleError::Refused("Best match is an account's own: sign in.".into()))?;
+    pub async fn fits_of(&self, ids: &[String], acting: &cratarr_domain::serve::who::Acting) -> Result<HashMap<String, f64>, ToggleError> {
+        let user = acting.account().cloned().ok_or_else(|| ToggleError::Refused("Best match is an account's own: sign in.".into()))?;
         let kept = self.fits.lock().unwrap_or_else(|p| p.into_inner()).as_ref().filter(|(u, at, _)| *u == user.as_str() && at.elapsed() < SORTED_KEEP).map(|(_, _, f)| f.clone());
         let all = match kept {
             Some(all) => all,
@@ -2926,10 +3063,10 @@ impl CrateService {
     /// What `user` did with each track, by its id: the crates' Play count, Last played, Rating and Skips, as `uses_of` has them by
     /// line, for a device to count on when it cannot ask (0101's point 18).
     pub async fn uses_by_track(&self, user: &str) -> Result<HashMap<i64, cratarr_rules::crates::Use>, ToggleError> {
-        let (serve, cat, user) = (self.playlists.served(), self.playlists.lib().catalogue(), user.to_string());
+        let (library, userdata, cat, user) = (self.playlists.library(), self.playlists.userdata(), self.playlists.lib().catalogue(), user.to_string());
         cratarr_core::run::spawn_blocking(move || -> Result<HashMap<i64, cratarr_rules::crates::Use>, ToggleError> {
             let files = cat.crate_facts_for_request()?;
-            let by_line = uses_of(serve.as_deref(), &user, &files)?;
+            let by_line = uses_of(library.as_ref(), userdata.as_ref(), &user, &files)?;
             Ok(files.iter().filter_map(|f| Some((f.track?, *by_line.get(&f.rel)?))).collect())
         })
         .await
@@ -2938,15 +3075,15 @@ impl CrateService {
 
     /// How like each track of the libraries not in `without` is to what `user` skips (`skipped_in`; decision 0094:
     /// skips keep tracks away in Radio and Autoplay), by its song id; none while nothing is skipped or skips are off.
-    pub async fn skipped_fits(&self, user: &AccountId, without: &[String], acting: &cratarr_core::serve::who::Acting) -> Result<HashMap<String, f64>, ToggleError> {
+    pub async fn skipped_fits(&self, user: &AccountId, without: &[String], acting: &cratarr_domain::serve::who::Acting) -> Result<HashMap<String, f64>, ToggleError> {
         self.fits_to(user, without, skipped_in, acting).await
     }
 
     /// The lines of `lib`'s libraries switched on (those not in `without`) that fit the asking account's taste (Fits
     /// your taste): the best fitting `crates::FITS_SHARE` of those whose fit is known, as Best match orders them.
     /// Signed out, or no taste yet: refused.
-    async fn fitting(&self, lib: &CrateLibrary, without: &[String], acting: &cratarr_core::serve::who::Acting) -> Result<HashSet<String>, ToggleError> {
-        let user = asking_user(self.playlists.served().as_deref(), acting).ok_or_else(|| ToggleError::CannotPlay("Fits your taste is an account's own: sign in.".into()))?;
+    async fn fitting(&self, lib: &CrateLibrary, without: &[String], acting: &cratarr_domain::serve::who::Acting) -> Result<HashSet<String>, ToggleError> {
+        let user = acting.account().cloned().ok_or_else(|| ToggleError::CannotPlay("Fits your taste is an account's own: sign in.".into()))?;
         let fit = self.taste_fits(&user, without, acting).await?;
         if fit.is_empty() {
             return Err(ToggleError::CannotPlay("Fits your taste needs a taste: favourites, playlists or plays.".into()));
@@ -2966,13 +3103,13 @@ impl CrateService {
         .map_err(|e| ToggleError::from(anyhow::anyhow!("{e}")))
     }
 
-    async fn fits_to(&self, user: &AccountId, without: &[String], profile: ProfileOf, acting: &cratarr_core::serve::who::Acting) -> Result<HashMap<String, f64>, ToggleError> {
-        let serve = self.playlists.served().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+    async fn fits_to(&self, user: &AccountId, without: &[String], profile: ProfileOf, acting: &cratarr_domain::serve::who::Acting) -> Result<HashMap<String, f64>, ToggleError> {
+        let userdata = self.playlists.userdata().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
         let lib = self.crate_library(None, false, false, without, acting).await?;
         let excluded = self.own_crates(acting)?.excluded().await?;
         let user = user.clone();
         cratarr_core::run::spawn_blocking(move || -> Result<HashMap<String, f64>, ToggleError> {
-            let taste = profile(&lib, &serve.userdata, &user, &excluded)?;
+            let taste = profile(&lib, &userdata, &user, &excluded)?;
             let alike = lib.alike();
             Ok(lib.files.iter().enumerate().filter(|(i, _)| lib.on(*i)).filter_map(|(i, f)| Some((cratarr_rules::ids::song(f.track?), alike.fit(&taste, i, lib.by())?))).collect())
         })
@@ -2984,14 +3121,14 @@ impl CrateService {
     /// their most played): their tracks of the libraries switched on, those that fit the asking account's taste best
     /// first (`taste_in`, `Alike::fit`: as Best match), at most `count`, as song ids.
     /// `only`: their tracks by song id where the page knows the artist by id (G6), so a namesake's tracks are not theirs; else by name.
-    pub async fn artist_picks(&self, name: &str, without: &[String], count: usize, only: Option<std::collections::HashSet<String>>, acting: &cratarr_core::serve::who::Acting) -> Result<Vec<String>, ToggleError> {
-        let user = asking_user(self.playlists.served().as_deref(), acting).ok_or_else(|| ToggleError::Refused("Recommendations are an account's own: sign in.".into()))?;
-        let serve = self.playlists.served().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+    pub async fn artist_picks(&self, name: &str, without: &[String], count: usize, only: Option<std::collections::HashSet<String>>, acting: &cratarr_domain::serve::who::Acting) -> Result<Vec<String>, ToggleError> {
+        let user = acting.account().cloned().ok_or_else(|| ToggleError::Refused("Recommendations are an account's own: sign in.".into()))?;
+        let userdata = self.playlists.userdata().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
         let lib = self.crate_library(None, false, false, without, acting).await?;
         let excluded = self.own_crates(acting)?.excluded().await?;
         let name = name.to_string();
         cratarr_core::run::spawn_blocking(move || -> Result<Vec<String>, ToggleError> {
-            let taste = taste_in(&lib, &serve.userdata, &user, &excluded)?;
+            let taste = taste_in(&lib, &userdata, &user, &excluded)?;
             let alike = lib.alike();
             let mut fit: Vec<(String, f64)> = lib
                 .files
@@ -3013,11 +3150,11 @@ impl CrateService {
 /// A crate's save's check (crate_edit): whether it changed since `read`, heard inside the store's write, so no other save lands
 /// between it and this one (two saves at once never both pass). Whose the crate is, read here: the store's write does not carry
 /// the request's account. Built here, outside the async edit, as it runs on the blocking pool inside that write (ST1c2).
-fn stale_check(serve: Option<&Arc<cratarr_served::serve::Serve>>, id: &CrateId, read: i64, acting: &cratarr_core::serve::who::Acting) -> Box<dyn Fn() -> Result<(), String> + Send + Sync> {
-    let Some(serve) = serve else { return Box::new(|| Ok(())) };
-    let (s, crate_id, user) = (serve.clone(), id.as_str().to_string(), cratarr_playlists::app::playlists::crate_logger(serve, acting));
+fn stale_check(userdata: Option<&Arc<cratarr_store::userdata::UserData>>, accounts: Option<&Arc<cratarr_accounts::serve::accounts::Accounts>>, id: &CrateId, read: i64, acting: &cratarr_domain::serve::who::Acting) -> Box<dyn Fn() -> Result<(), String> + Send + Sync> {
+    let Some((userdata, accounts)) = userdata.zip(accounts) else { return Box::new(|| Ok(())) };
+    let (userdata, crate_id, user) = (userdata.clone(), id.clone(), cratarr_playlists::app::playlists::crate_logger(accounts, acting));
     Box::new(move || {
-        let (logged, floor) = s.userdata.crate_logged(&user, &crate_id).map_err(|e| {
+        let (logged, floor) = userdata.crate_logged(&user, &crate_id).map_err(|e| {
             tracing::warn!(target: "server", account = %user, reason = %format!("{e:#}"), "a crate's last change was not read");
             format!("{e:#}")
         })?;
@@ -3028,10 +3165,23 @@ fn stale_check(serve: Option<&Arc<cratarr_served::serve::Serve>>, id: &CrateId, 
     })
 }
 
+/// Test support, for the tests here and the crates' above (SPLIT-PLAN 5.4).
+#[cfg(any(test, feature = "test-utils"))]
+pub mod testing {
+    use super::*;
+
+    /// The change `token` names, put back by Crates' part of the one Undo (`reverse_crates`) as the top's Undo asks it
+    /// (`App::undo_change`, whose tests hold the token's own rules): the change that redoes it.
+    pub async fn crates_reverse_kept(s: &CrateService, token: &str, acting: &cratarr_domain::serve::who::Acting) -> Result<Change, ToggleError> {
+        let (change, _, account) = s.playlists.journal().change(token[1..].parse().unwrap()).unwrap().expect("a kept change");
+        s.reverse_crates(change, account.as_deref(), acting).await
+    }
+}
+
 #[cfg(test)]
 mod card_tests {
     use super::*;
-    use cratarr_store::serve::library::RelSong;
+    use cratarr_index::serve::library::RelSong;
 
     #[test]
     fn a_crates_card_counts_its_lines() {
@@ -3067,27 +3217,16 @@ mod card_tests {
 mod undo_tests {
     use super::*;
     use cratarr_base::app::library::Library;
-    use cratarr_playlists::app::playlists::testing::refused;
     use cratarr_store::journal::Journal;
     use std::path::PathBuf;
-
-    /// The playlists' tests' service (`playlists::testing`), with the crates over it.
-    async fn service() -> (PathBuf, CrateService) {
-        service_with(None).await
-    }
-
-    /// `service`, with Cratarr's own library as `main` hands it.
-    async fn service_with(served: Option<Arc<cratarr_served::serve::Serve>>) -> (PathBuf, CrateService) {
-        let (d, playlists) = cratarr_playlists::app::playlists::testing::service_with(served).await;
-        (d, CrateService::new(Arc::new(playlists)))
-    }
+    use super::testing::crates_reverse_kept;
 
     /// SCENARIOS-S4 S4.3: Insights' Listed works its own crates' selections on the blocking pool, never on an async worker (two
     /// workers, one taken for 40 s in the speed gate, left covers and health unbegun).
     #[tokio::test]
     async fn insights_listed_selects_off_the_async_workers() {
         let lib = CrateLibrary {
-            served: None,
+            catalogue: None,
             source: "s".into(),
             files: Arc::new(Vec::new()),
             switched_off: HashSet::new(),
@@ -3109,42 +3248,6 @@ mod undo_tests {
         assert_eq!(seen, vec![true], "one selection, on the blocking pool");
     }
 
-    #[tokio::test]
-    async fn a_bandcamp_preview_goes_in_no_playlist_and_seeds_no_crate() {
-        let (d, s) = service().await;
-        s.create("Chill", &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let preview = cratarr_outside::bandcamp::track_id("https://a.bandcamp.com/album/b", 1);
-        let added = s.append_tracks("Chill", cratarr_store::bandcamp_ids::SOURCE, std::slice::from_ref(&preview), false, &cratarr_core::serve::who::Acting::Cratarr).await;
-        assert!(matches!(added, Err(ToggleError::Refused(m)) if m == cratarr_store::bandcamp_ids::NOT_KEPT));
-        assert!(s.entries("Chill", &cratarr_core::serve::who::Acting::Cratarr).await.unwrap().is_empty());
-        let like = cratarr_rules::crates::like_crate("like", "Like it", vec![preview], cratarr_rules::crates::LIKE_COUNT).conditions;
-        assert!(matches!(s.crate_save(None, "Like it", like, &cratarr_core::serve::who::Acting::Cratarr).await, Err(ToggleError::Refused(m)) if m == cratarr_store::bandcamp_ids::NOT_KEPT));
-        std::fs::remove_dir_all(&d).ok();
-    }
-
-    #[tokio::test]
-    async fn crates_and_spoken_names_are_put_back() {
-        let (d, s) = service().await;
-        let cond = |v: &str| cratarr_rules::crates::Condition::new("genre", false, cratarr_rules::crates::Value::AnyOf { values: vec![v.into()] });
-        let (id, made) = s.crate_save(None, "Jazz", vec![cond("Jazz")], &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let (_, changed) = s.crate_save(Some(&cratarr_domain::ids::CrateId::from_raw(id.as_str())), "Jazzy", vec![cond("Bebop")], &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        s.undo(&changed.unwrap(), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(s.crate_def(&cratarr_domain::ids::CrateId::from_raw(id.as_str()), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap().name, "Jazz");
-        let gone = s.crate_delete(&cratarr_domain::ids::CrateId::from_raw(id.as_str()), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap().unwrap();
-        assert!(s.crate_def(&cratarr_domain::ids::CrateId::from_raw(id.as_str()), &cratarr_core::serve::who::Acting::Cratarr).await.is_err());
-        s.undo(&gone, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(s.crate_def(&cratarr_domain::ids::CrateId::from_raw(id.as_str()), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap().conditions, vec![cond("Jazz")], "back with its own id");
-        s.crate_save(Some(&cratarr_domain::ids::CrateId::from_raw(id.as_str())), "Jazz", vec![cond("Swing")], &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(refused(s.undo(&made.unwrap(), &cratarr_core::serve::who::Acting::Cratarr).await), "It changed since; nothing was undone.");
-
-        s.create("Chill", &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let said = s.set_spoken("Chill", &["calm".into()], &cratarr_core::serve::who::Acting::Cratarr).await.unwrap().unwrap();
-        assert_eq!(s.set_spoken("Chill", &["calm".into()], &cratarr_core::serve::who::Acting::Cratarr).await.unwrap(), None, "no change, no token");
-        s.undo(&said, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert!(s.sync().spoken().remove("Chill").unwrap_or_default().is_empty());
-        std::fs::remove_dir_all(&d).ok();
-    }
-
     /// `service` with its crates and pictures in a data folder, as a take finds them, and the take: `tr-5` went to `tr-1`.
     async fn before_a_take(name: &str) -> (PathBuf, CrateService, cratarr_store::moved::Moved) {
         let d = std::env::temp_dir().join(format!("cratarr-take-{name}-{}", std::process::id()));
@@ -3152,11 +3255,11 @@ mod undo_tests {
         std::fs::create_dir_all(&d).unwrap();
         let dir = d.to_string_lossy().into_owned();
         let db = Arc::new(cratarr_store::userdata::UserData::open(None).unwrap());
-        let lib = Library::new(Some(dir.clone()), Some(dir), Vec::new(), Default::default(), None, db, None, None).await.unwrap();
+        let lib = Library::new(Some(dir.clone()), Some(dir), Vec::new(), Default::default(), None, db, None, cratarr_discography::discography_catalogue::open_steps::testing::open_as_top(Some(&d.join("catalogue.sqlite"))), || Ok(false), cratarr_base::source::none_of_its_own()).await.unwrap();
         let journal = Arc::new(Journal::open(None).unwrap());
-        let sync = Arc::new(cratarr_base::app::sync::SyncService::new(lib.clone(), cratarr_store::sync_state::SyncState::open(None).unwrap(), journal.clone()));
+        let sync = Arc::new(cratarr_playlists::app::sync::SyncService::new(lib.clone(), cratarr_playlists::app::playlists::testing::stores_for_tests(&lib, None).await, cratarr_playlists::sync_state::SyncState::open(None).unwrap(), journal.clone()));
         let moved = cratarr_store::moved::Moved { ids: [("tr-5".to_string(), "tr-1".to_string())].into(), ..Default::default() };
-        (d, CrateService::new(Arc::new(PlaylistService::for_tests(lib, sync, journal, None))), moved)
+        (d, CrateService::new(Arc::new(PlaylistService::new(lib, sync, journal, None))), moved)
     }
 
     /// A take names no account, so one store's trouble is no reason to leave the others: each is followed, and the answer says one
@@ -3201,128 +3304,12 @@ mod undo_tests {
         let (d, s, taken) = before_a_take("undo").await;
         let (first, left) = (s.crate_stores().first().clone(), cratarr_rules::crates::LeftOut { tracks: vec!["tr-5".into()], albums: Vec::new() });
         first.set_left_out(&cratarr_domain::ids::CrateId::from_raw("c1"), left.clone()).await.unwrap();
-        let undo = s.keep(Change::LeftOut { crate_id: CrateId::from_raw("c1"), before: cratarr_rules::crates::LeftOut::default(), after: left }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
+        let undo = s.keep(Change::LeftOut { crate_id: CrateId::from_raw("c1"), before: cratarr_rules::crates::LeftOut::default(), after: left }, &cratarr_domain::serve::who::Acting::Cratarr).unwrap();
         s.follow_tracks(&taken).await.unwrap();
         assert_eq!(first.left_out(&cratarr_domain::ids::CrateId::from_raw("c1")).await.unwrap().tracks, ["tr-1"]);
-        s.undo(&undo, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
+        crates_reverse_kept(&s, &undo, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
         assert!(first.left_out(&cratarr_domain::ids::CrateId::from_raw("c1")).await.unwrap().is_empty());
         std::fs::remove_dir_all(&d).ok();
-    }
-
-    #[tokio::test]
-    async fn all_of_where_a_track_has_one_value_is_refused_saved_previewed_or_drawn() {
-        // 0.13, decision 0088: refused as unanswerable (422), naming the axis; on the axes of several values, kept.
-        let (d, s) = service().await;
-        let years = vec![cratarr_rules::crates::Condition::new("year", false, cratarr_rules::crates::Value::AllOf { values: vec!["1994".into(), "2005".into()] })];
-        let said = |e: Option<ToggleError>| match e {
-            Some(ToggleError::Unanswerable(m)) => m,
-            other => panic!("not refused as unanswerable: {other:?}"),
-        };
-        assert!(said(s.crate_save(None, "Years", years.clone(), &cratarr_core::serve::who::Acting::Cratarr).await.err()).contains("Year"));
-        assert!(said(s.crate_page(&years, None, 0, 50, &CrateLook::default(), &cratarr_core::serve::who::Acting::Cratarr).await.err()).contains("Year"));
-        assert!(said(s.crate_lines_in_order(&years, None, &CrateLook::default(), &cratarr_core::serve::who::Acting::Cratarr).await.err()).contains("Year"), "what Play plays");
-        assert!(said(s.crate_profile(&years, None, &[], &[], &cratarr_core::serve::who::Acting::Cratarr).await.err()).contains("Year"), "its profile, asked while it is made");
-        let curve = s.like_curve(&["tr-1".to_string()], &[], cratarr_rules::crates::LikeMode::Either, None, &[], false, None, false, &years, &cratarr_core::serve::who::Acting::Cratarr).await;
-        assert!(said(curve.err()).contains("Year"));
-        let jazz_funk = vec![cratarr_rules::crates::Condition::new("genre", false, cratarr_rules::crates::Value::AllOf { values: vec!["Jazz".into(), "Funk".into()] })];
-        let (id, _) = s.crate_save(None, "Jazz-funk", jazz_funk.clone(), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(s.crate_def(&cratarr_domain::ids::CrateId::from_raw(id.as_str()), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap().conditions, jazz_funk);
-        assert!(s.condition_names(&jazz_funk).await.unwrap().is_empty(), "no library ids, no names");
-        std::fs::remove_dir_all(&d).ok();
-    }
-
-    #[tokio::test]
-    async fn not_in_this_crate_goes_in_ones_own_crates_filter_once_and_is_taken_back() {
-        // Decision 0083: one's own crate's "Artist is not", as set by hand; its undo the crate's.
-        let (d, s) = service().await;
-        let cond = |v: &str| cratarr_rules::crates::Condition::new("genre", false, cratarr_rules::crates::Value::AnyOf { values: vec![v.into()] });
-        let not_air = cratarr_rules::crates::Condition::new("artist", true, cratarr_rules::crates::Value::AnyOf { values: vec!["Air".into()] });
-        let (id, _) = s.crate_save(None, "Jazz", vec![cond("Jazz")], &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let (other, _) = s.crate_save(None, "Bebop", vec![cond("Bebop")], &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let (listed, undo) = s.crate_not_artist(&cratarr_domain::ids::CrateId::from_raw(id.as_str()), "Air", &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(listed, [NotArtist { key: "air".into(), name: "Air".into() }]);
-        let (_, again) = s.crate_not_artist(&cratarr_domain::ids::CrateId::from_raw(id.as_str()), "AIR", &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert!(undo.is_some() && again.is_none(), "once");
-        assert_eq!(s.crate_def(&cratarr_domain::ids::CrateId::from_raw(id.as_str()), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap().conditions, vec![cond("Jazz"), not_air.clone()]);
-        assert_eq!(s.crate_def(&cratarr_domain::ids::CrateId::from_raw(other.as_str()), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap().conditions, vec![cond("Bebop")], "that crate only");
-        let (left, back) = s.crate_not_artist_back(&cratarr_domain::ids::CrateId::from_raw(id.as_str()), "air", &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert!(left.is_empty());
-        assert_eq!(s.crate_def(&cratarr_domain::ids::CrateId::from_raw(id.as_str()), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap().conditions, vec![cond("Jazz")], "taken back");
-        assert_eq!(s.crate_not_artist_back(&cratarr_domain::ids::CrateId::from_raw(id.as_str()), "air", &cratarr_core::serve::who::Acting::Cratarr).await.unwrap().1, None, "nothing left to take back");
-        s.undo(&back.unwrap(), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(s.crate_def(&cratarr_domain::ids::CrateId::from_raw(id.as_str()), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap().conditions, vec![cond("Jazz"), not_air], "the take-back undone");
-        assert!(matches!(s.crate_not_artist(&cratarr_domain::ids::CrateId::from_raw(id.as_str()), "  ", &cratarr_core::serve::who::Acting::Cratarr).await, Err(ToggleError::Refused(_))));
-        // A crate not there is gone, in a crate's words (DC1b.5, T-DC1b-7).
-        assert!(matches!(s.crate_not_artist(&cratarr_domain::ids::CrateId::from_raw("c-none"), "Air", &cratarr_core::serve::who::Acting::Cratarr).await, Err(ToggleError::NotFound(w)) if w == "That crate is gone."));
-        std::fs::remove_dir_all(&d).ok();
-    }
-
-    #[tokio::test]
-    async fn a_fixed_crate_keeps_the_artists_left_out_of_it_beside_it() {
-        // Decision 0083: a fixed crate has no filter of one's own; what is added is kept by its id, applied with its
-        // own conditions.
-        let (d, s) = service().await;
-        let not_air = cratarr_rules::crates::Condition::new("artist", true, cratarr_rules::crates::Value::AnyOf { values: vec!["Air".into()] });
-        let (listed, undo) = s.crate_not_artist(&cratarr_domain::ids::CrateId::from_raw("genre:Jazz"), "Air", &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(listed, [NotArtist { key: "air".into(), name: "Air".into() }]);
-        assert_eq!(s.crate_def(&cratarr_domain::ids::CrateId::from_raw("genre:Jazz"), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap().conditions[1..], [not_air]);
-        assert_eq!(s.crate_def(&cratarr_domain::ids::CrateId::from_raw("genre:Rock"), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap().conditions.len(), 1, "that crate only");
-        assert_eq!(s.crate_not_artist(&cratarr_domain::ids::CrateId::from_raw("genre:Jazz"), "air", &cratarr_core::serve::who::Acting::Cratarr).await.unwrap().1, None, "once");
-        assert_eq!(s.crate_not_artists(&cratarr_domain::ids::CrateId::from_raw("genre:Jazz"), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap().len(), 1);
-        // The permanent Unlisted, as the Crates page lists it.
-        s.crate_not_artist(&cratarr_domain::ids::CrateId::from_raw("unlisted"), "Bonobo", &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(s.permanent_crates(&cratarr_core::serve::who::Acting::Cratarr).await.unwrap()[0].conditions.len(), 2);
-        let (left, _) = s.crate_not_artist_back(&cratarr_domain::ids::CrateId::from_raw("unlisted"), "bonobo", &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert!(left.is_empty() && s.permanent_crates(&cratarr_core::serve::who::Acting::Cratarr).await.unwrap()[0].conditions.len() == 1, "taken back");
-        s.undo(&undo.unwrap(), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert!(s.crate_not_artists(&cratarr_domain::ids::CrateId::from_raw("genre:Jazz"), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap().is_empty(), "undone");
-        assert_eq!(s.crate_def(&cratarr_domain::ids::CrateId::from_raw("genre:Jazz"), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap().conditions.len(), 1);
-        std::fs::remove_dir_all(&d).ok();
-    }
-
-    /// `data` section 9: a Sounds like kept as a link goes to the crate of what its seed became, its count kept. Anything else is
-    /// what it says it is.
-    #[tokio::test]
-    async fn an_old_sounds_like_is_the_crate_of_what_its_seed_became() {
-        let (d, s) = service().await;
-        s.lib().catalogue().artist_for("Björk").unwrap();
-        s.lib().catalogue().note_artists_moved().unwrap();
-        let old = "ar-5vcUvYmuWJAgyxLXEUmaPz";
-        assert_eq!(s.like_now(&cratarr_domain::ids::CrateId::from_raw(format!("like:{old}@50"))).await.as_ref().map(CrateId::as_str), Some("like:ar-1@50"));
-        assert_eq!(s.like_now(&cratarr_domain::ids::CrateId::from_raw(format!("like:{old}"))).await.as_ref().map(CrateId::as_str), Some("like:ar-1"));
-        for stands in ["like:ar-1", "like:al-5vcUvYmuWJAgyxLXEUmaPz", "like:list:Chill", "genre:Dub", "c-mine"] {
-            assert_eq!(s.like_now(&cratarr_domain::ids::CrateId::from_raw(stands)).await, None, "{stands}");
-        }
-        std::fs::remove_dir_all(&d).ok();
-    }
-
-    #[tokio::test]
-    async fn an_artist_is_excluded_everywhere_once_per_account_and_taken_back() {
-        let served = cratarr_served::serve::Serve::open(None, cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
-        served.users.set("me", "pw").unwrap();
-        served.sessions.set_required(false).unwrap();
-        let (d, s) = service_with(Some(served.clone())).await;
-        // As a request while signing in is off: the owner's account (A3: Cratarr's own work is no one's).
-        let me = cratarr_core::serve::who::Acting::Account { account: cratarr_domain::ids::AccountId::from_raw("me"), admin: true, scope: cratarr_core::serve::who::Scope::Full, home: true };
-        let (a, undo) = s.exclude_artist("The Avalanches", &me).await.unwrap();
-        assert_eq!((a.key.as_str(), a.name.as_str()), ("avalanches", "The Avalanches"));
-        assert!(undo.is_some());
-        assert_eq!(s.exclude_artist("the avalanches", &me).await.unwrap().1, None, "once, by their key");
-        assert_eq!(s.artists_out(&me).await.unwrap(), HashSet::from(["avalanches".to_string()]), "what every pick reads");
-        assert_eq!(s.excluded_songs_of(Some("me")).await.unwrap(), HashSet::new(), "no file credits them here");
-        assert!(served.userdata.excluded_artists(&AccountId::from_raw("you")).unwrap().is_empty(), "each account its own");
-        let (key, back) = s.include_artist("avalanches", &me).await.unwrap();
-        assert!(key == "avalanches" && s.excluded_artist_list(&me).await.unwrap().is_empty(), "taken back");
-        assert_eq!(s.include_artist("avalanches", &me).await.unwrap().1, None, "not on it any more");
-        s.undo(&back.unwrap(), &me).await.unwrap();
-        assert_eq!(s.excluded_artist_list(&me).await.unwrap().len(), 1, "the take-back undone");
-        assert!(matches!(s.exclude_artist(" ", &me).await, Err(ToggleError::Refused(_))));
-        let (d2, none) = service().await;
-        assert!(matches!(none.exclude_artist("Air", &cratarr_core::serve::who::Acting::Cratarr).await, Err(ToggleError::Refused(_))), "Cratarr's own library is needed");
-        assert!(none.artists_out(&cratarr_core::serve::who::Acting::Cratarr).await.unwrap().is_empty());
-        for d in [d, d2] {
-            std::fs::remove_dir_all(&d).ok();
-        }
     }
 
     #[test]
@@ -3343,10 +3330,10 @@ mod undo_tests {
     fn an_album_is_out_when_its_album_artist_is() {
         // Its album artists as the catalogue credits them, by id (3a-3; NAMES.17): an entry by id, by a name no artist here has, or
         // a list's record.
-        let album = |id: &str, artist: &str, credited: &[&str]| cratarr_store::serve::api::Album {
+        let album = |id: &str, artist: &str, credited: &[&str]| cratarr_index::serve::api::Album {
             id: id.into(),
             artist: artist.into(),
-            artists: credited.iter().map(|n| cratarr_store::serve::api::ArtistRef { id: format!("ar-{}", n.to_lowercase()), name: n.to_string() }).collect(),
+            artists: credited.iter().map(|n| cratarr_index::serve::api::ArtistRef { id: format!("ar-{}", n.to_lowercase()), name: n.to_string() }).collect(),
             ..Default::default()
         };
         let out = HashSet::from(["ar-beck".to_string()]);
@@ -3395,7 +3382,7 @@ mod library_tests {
         let files = vec![f("../in/X/1.flac", 1, "Dub"), f("A/1.flac", 0, "Dub"), f("../in/X/2.flac", 1, "Jazz"), f("B/1.flac", 0, "Rock")];
         let membership = HashMap::from([("../in/X/1.flac".to_string(), vec!["Road".to_string()])]);
         CrateLibrary {
-            served: None,
+            catalogue: None,
             source: "cratarr".into(),
             files: Arc::new(files),
             switched_off: switched_off.iter().copied().collect(),
@@ -3435,7 +3422,7 @@ mod library_tests {
         let (facts, album_of) = (held(&[]).files, HashMap::from([("tr-4".to_string(), "al-1".to_string())]));
         let mut files = facts.to_vec();
         files[3].track = Some(4);
-        let words = |off: &[i64]| cratarr_base::app::words::index(&files, &album_of, &off.iter().copied().collect()).len();
+        let words = |off: &[i64]| cratarr_records::app::words::index(&files, &album_of, &off.iter().copied().collect()).len();
         assert_eq!((words(&[0]), words(&[0, 2])), (1, 0), "a word's count too");
     }
 
@@ -3509,7 +3496,7 @@ mod library_tests {
             }
         }
         let lib = CrateLibrary {
-            served: None,
+            catalogue: None,
             source: "cratarr".into(),
             files: Arc::new(files),
             switched_off: HashSet::new(),
@@ -3653,8 +3640,8 @@ mod new_for_you_tests {
         let marked: Vec<(String, String, bool, bool)> = albums
             .iter()
             .map(|(id, artist, compilation)| {
-                let artists = artist.split(" & ").filter(|n| !n.trim().is_empty()).map(|n| cratarr_store::serve::api::ArtistRef { id: format!("ar-{}", n.trim().to_lowercase()), name: n.to_string() }).collect();
-                let a = cratarr_store::serve::api::Album { id: id.clone(), artist: artist.clone(), artists, ..Default::default() };
+                let artists = artist.split(" & ").filter(|n| !n.trim().is_empty()).map(|n| cratarr_index::serve::api::ArtistRef { id: format!("ar-{}", n.trim().to_lowercase()), name: n.to_string() }).collect();
+                let a = cratarr_index::serve::api::Album { id: id.clone(), artist: artist.clone(), artists, ..Default::default() };
                 (id.clone(), artist.clone(), *compilation, album_out(&a, &out))
             })
             .collect();
@@ -3710,7 +3697,7 @@ mod new_for_you_tests {
 
     #[test]
     fn an_album_without_an_album_artist_counts_toward_no_one() {
-        let artists = ["", "", "", "", " ", cratarr_store::serve::library::UNKNOWN_ARTIST, cratarr_store::serve::library::UNKNOWN_ARTIST, ""];
+        let artists = ["", "", "", "", " ", cratarr_index::serve::library::UNKNOWN_ARTIST, cratarr_index::serve::library::UNKNOWN_ARTIST, ""];
         assert_eq!(walk(&newest(&artists), &[]).len(), artists.len());
     }
 

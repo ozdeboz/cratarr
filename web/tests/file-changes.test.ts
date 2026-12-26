@@ -1,10 +1,10 @@
-// One way to change files (decision 0092; lib/fileChangeRules): a field's change as the review sheet says it, a run's
+// One way to change files (decision 0092; lib/files/fileChangeRules): a field's change as the review sheet says it, a run's
 // line, the list's groups, a kept run taking its live one's place, the record's state line, and a row's name.
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { asideOf, changeOf, fieldLabel, fromWords, lackWords, planSheetTitle, rowLabel, runGroups, runLine, stateLine, withRun } = await import('../src/lib/fileChangeRules.ts');
+const { asideOf, changeOf, fieldLabel, fromWords, lackWords, planSheetTitle, rowLabel, runGroups, runLine, stateLine, withRun } = await import('../src/lib/files/fileChangeRules.ts');
 
 const run = (o: Record<string, unknown>) => ({ id: 'r1', what: 'types', title: 'Types into files', state: 'done', done: 0, of: 0, failed: [], undone: false, albums: 1, ...o }) as never;
 
@@ -78,7 +78,7 @@ test("a kept run under way again is its Undo: said so in the list and on the rec
 });
 
 test("a Keep's or a move's files moved: Adding to its library, where its title says", async () => {
-  const { runLine } = await import('../src/lib/fileChangeRules.ts');
+  const { runLine } = await import('../src/lib/files/fileChangeRules.ts');
   const run = { id: 'l1', what: 'keep', title: 'Kept into Music: Ignorance', state: 'adding' as const, done: 1, of: 1, failed: [], undone: false, albums: 1 };
   assert.equal(runLine(run), 'Adding to Music…');
   assert.equal(runLine({ ...run, title: 'Replaced: Ignorance' }), 'Adding to its library…');
@@ -114,7 +114,7 @@ test("a library the page has no name for goes unsaid: a row never shows a folder
 
 // The sheet does not run here, so this reads it.
 test("the sheet names its rows by that rule, from the Library's list, read there if nothing has yet", () => {
-  const sheet = readFileSync(new URL('../src/lib/FileChanges.svelte', import.meta.url), 'utf8');
+  const sheet = readFileSync(new URL('../src/lib/files/FileChanges.svelte', import.meta.url), 'utf8');
   assert.match(sheet, /\{rowLabel\(f, libraries\)\}/);
   assert.doesNotMatch(sheet, /f\.track \?\? fieldLabel/);
   assert.match(sheet, /const libraries = \$derived\(library\.view\?\.sources\.find\(\(s\) => s\.id === OWN\)\?\.library_info \?\? \[\]\);/);
@@ -131,7 +131,7 @@ test("F27.1: the record's state line names what its files lack, and Write", () =
   assert.equal(line({ state: 'changed' }), 'A file changed since it was planned · Review');
   assert.equal(line({ state: 'written', run: 'r3' }), 'Its files written · Undo');
   assert.equal(stateLine({ state: 'differs', facts: [{ field: 'date', values: ['2019'] }] } as never)?.act, 'review', 'a tap opens the review sheet, as today');
-  const view = readFileSync(new URL('../src/lib/PlaylistView.svelte', import.meta.url), 'utf8');
+  const view = readFileSync(new URL('../src/lib/playlists/PlaylistView.svelte', import.meta.url), 'utf8');
   assert.match(view, /\{l\.text\}\{#if l\.say\} · <b class="act">\{l\.say\}<\/b>\{\/if\}/, 'the line draws its word');
   assert.doesNotMatch(view, /Its files differ from Cratarr|<b class="act">Review<\/b>|<b class="act">Undo<\/b>/);
 });
@@ -141,13 +141,13 @@ test('F27.2: the sheet says what it does: its title, the field row, the button a
   assert.deepEqual(['run:r3', 'intake:al-1', 'renumber:al-2', 'fix:files-short', null].map(planSheetTitle), ['Written to files', 'Before adding', 'Renumber', 'Review the fixes', 'Review the fixes']);
   assert.equal(fromWords('the release type rule'), '(by the release type rule)');
   assert.equal(fromWords('set by hand'), '(set by hand)');
-  const sheet = readFileSync(new URL('../src/lib/FileChanges.svelte', import.meta.url), 'utf8');
+  const sheet = readFileSync(new URL('../src/lib/files/FileChanges.svelte', import.meta.url), 'utf8');
   assert.doesNotMatch(sheet, /<span class="to">\+<\/span>/, 'no bare "+"');
   assert.match(sheet, /\{#if c\.kind === 'set'\}<span class="to">→<\/span>\{\/if\}/, 'a changed value keeps its struck old value and the arrow');
   assert.match(sheet, /<span class="from">\{fromWords\(f\.from\)\}/);
   assert.match(sheet, /action=\{`Write \$\{plural\(filesTicked, 'file'\)\}`\}/, '"Write 10 files", for one record and for many');
   assert.match(sheet, /<p class="muted undoable">You can undo this\.<\/p>/);
-  assert.match(readFileSync(new URL('../src/lib/ReviewSheet.svelte', import.meta.url), 'utf8'), /planSheetTitle\(review\.thing\)/);
+  assert.match(readFileSync(new URL('../src/lib/files/ReviewSheet.svelte', import.meta.url), 'utf8'), /planSheetTitle\(review\.thing\)/);
 });
 
 test("F27.4: the line's facts are the sheet's rows: the same fields, the same names and values", () => {

@@ -1,0 +1,3 @@
+file	line	col	end_line	end_col	unit	how	why
+crates/listening/src/lib.rs	4	7	4	11	crates/store/src/userdata/parts/served.rs#userdata/parts/served/impl#[UserData]held().	use	the caller is the trait's crate
+crates/app/src/lib.rs	4	8	4	14	crates/store/src/userdata/parts/folders.rs#userdata/parts/folders/impl#[UserData]weight().	use	the caller is above the trait's crate

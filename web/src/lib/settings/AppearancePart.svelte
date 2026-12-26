@@ -4,17 +4,17 @@
   // 2026-10-25): a personal greeting in place of the moment's name, and a picture of one's own in place of the
   // weather's sky, on the account (lib/localCovers).
   import { slide } from 'svelte/transition';
-  import { inApp } from '../app.svelte';
-  import { prefs } from '../prefs.svelte';
+  import { inApp } from '../core/app.svelte';
+  import { prefs } from '../core/prefs.svelte';
   import AppearancePicker from './AppearancePicker.svelte';
   import BackdropPicker from './BackdropPicker.svelte';
-  import { BACKDROPS, DEFAULT_BACKDROP, nextBackdrop, shuffleNow } from '../backdrop.svelte';
-  import Group from './Group.svelte';
-  import ChoiceSheet from './ChoiceSheet.svelte';
-  import Item from './Item.svelte';
-  import { offerReset, pref } from './reset.svelte';
-  import { chooseHomePicture, dropHomePicture, HOME_HEADER, localCovers } from '../localCovers.svelte';
-  import { toast } from '../toast.svelte';
+  import { BACKDROPS, DEFAULT_BACKDROP, nextBackdrop, shuffleNow } from '../home/backdrop.svelte';
+  import Group from '../ui/Group.svelte';
+  import ChoiceSheet from '../ui/ChoiceSheet.svelte';
+  import Item from '../ui/Item.svelte';
+  import { offerReset, pref } from '../core/reset.svelte';
+  import { chooseHomePicture, dropHomePicture, HOME_HEADER, localCovers } from '../core/localCovers.svelte';
+  import { toast } from '../core/toast.svelte';
 
   // What Reset puts back (lib/settings/reset): each as its row names it, its default the prefs'.
   const THEMES: Record<string, string> = { auto: 'Automatic', light: 'Light', dark: 'Dark' };

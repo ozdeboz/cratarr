@@ -1,6 +1,6 @@
 // e2e: stand-in (it drives the stand-in through its own address or reads the stand-in's own data: a real Cratarr has neither)
 // The backdrop held from step to step (0.19; the owner): the panel moving from one record to the next mounts a fresh view
-// (lib/Hold, keyed on the panel's step), unseen until it is ready, the place's own ground showing meanwhile. The photo
+// (lib/ui/Hold, keyed on the panel's step), unseen until it is ready, the place's own ground showing meanwhile. The photo
 // behind the cover's place (--flow-photo, `.hero.flowing`) is not content: the old step's stays there until the next
 // step's shows, then crosses over to it; never a frame without it. A record's single cover in a short, wide window stands
 // in its flow, on the photo. Offline (the device's library), as e2e/offline does, so its records are there.
@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { device, inModule, PAGE, signIn } from './browser.mjs';
 
-const PREFS = '/src/lib/prefs.svelte.ts';
+const PREFS = '/src/lib/core/prefs.svelte.ts';
 const standin = (page, what) => page.evaluate((w) => fetch(`/api/standin/${w}`).then((r) => r.json()), what);
 async function until(ask, ok, what, ms = 45_000) {
   const end = Date.now() + ms;
@@ -29,7 +29,7 @@ before(async () => {
   page = await context.newPage();
   page.on('pageerror', (e) => d.errors.push(String(e)));
   await signIn(page, 'ann');
-  await until(() => inModule(page, '/src/lib/deviceSync.svelte.ts', (m) => [m.indexSync.rev, m.indexSync.covers]), ([index, covers]) => index !== null && index === covers, 'the index', 60_000);
+  await until(() => inModule(page, '/src/lib/core/deviceSync.svelte.ts', (m) => [m.indexSync.rev, m.indexSync.covers]), ([index, covers]) => index !== null && index === covers, 'the index', 60_000);
   await standin(page, 'down');
   await inModule(page, PREFS, (m) => void (m.prefs.albumLayout = 'rows'));
   await page.goto(`${PAGE}/#/library`);
@@ -75,7 +75,7 @@ test("from one record's panel to the next: the photo behind the cover's place ne
           }),
         );
       }
-      // What lib/Hold keeps there takes no pointer (elementsFromPoint passes it by): looked for by where it is.
+      // What lib/ui/Hold keeps there takes no pointer (elementsFromPoint passes it by): looked for by where it is.
       const held = [...document.querySelectorAll('.hold-backdrop')].some((e) => {
         const b = e.getBoundingClientRect();
         return b.left <= x && x <= b.right && b.top <= y && y <= b.bottom && Number(getComputedStyle(e).opacity) > 0.5 && getComputedStyle(e).backgroundImage.includes('url(');

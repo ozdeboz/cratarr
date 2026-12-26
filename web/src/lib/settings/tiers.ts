@@ -8,7 +8,7 @@
 // A row is named as it shows (its `name`); a row of a thing (a device, a sign-in, a library's folder) has its thing's name and
 // no tier: it shows wherever its group does. A group whose rows are things goes by its title. A thing's own page (a server, a
 // listening service, Spotify) always shows whole: it is opened from a row that shows.
-import type { SettingsSection } from '../settingsSections.svelte';
+import type { SettingsSection } from './settingsSections.svelte';
 
 export type Tier = 'basic' | 'advanced';
 

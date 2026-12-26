@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { discHeads } = await import('../src/lib/discHeads.ts');
+const { discHeads } = await import('../src/lib/records/discHeads.ts');
 
 const rows = (...discs: (number | null | undefined)[]) => discs.map((disc) => ({ disc }));
 

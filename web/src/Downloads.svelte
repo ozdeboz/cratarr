@@ -2,19 +2,19 @@
   // Downloads (decision 0033, step 4; 0038 amended 2026-10-24; laid out as Requests, Insights, Health and Settings, the
   // owner 2026-10-24: the page an index, its lists in its own panel, never the content panel): This device, Synced and
   // Downloaded once, each its icon, its name, how many in a line, and ›. A tap opens the list in the panel
-  // (lib/DownloadsPanel): beside the index on a roomy window, where one is always open (App), its row tinted; over it
+  // (lib/downloads/DownloadsPanel): beside the index on a roomy window, where one is always open (App), its row tinted; over it
   // on a phone. The pill: its search narrows the lists, and its button syncs now (two steps, a toast at the end).
-  import { panelBeside } from './lib/glass.svelte';
-  import { askDevice, askDownloads, downloads, inApp } from './lib/app.svelte';
-  import { library, readLibrary } from './lib/albums.svelte';
-  import { DOWNLOADS_LISTS, onceAlbums, WAITS, type DownloadsList } from './lib/downloadsLists.svelte';
-  import Icon from './lib/Icon.svelte';
-  import { askKept, kept, keptBusy, syncKept } from './lib/kept.svelte';
-  import PageLoading from './lib/PageLoading.svelte';
-  import { DOWNLOADS, downloadsOf, panel, viewPlaylist } from './lib/panel.svelte';
-  import { usePageAction } from './lib/pageView.svelte';
+  import { panelBeside } from './lib/ui/glass.svelte';
+  import { askDevice, askDownloads, downloads, inApp } from './lib/core/app.svelte';
+  import { library, readLibrary } from './lib/library/albums.svelte';
+  import { DOWNLOADS_LISTS, onceAlbums, WAITS, type DownloadsList } from './lib/search/downloadsLists.svelte';
+  import Icon from './lib/ui/Icon.svelte';
+  import { askKept, kept, keptBusy, syncKept } from './lib/core/kept.svelte';
+  import PageLoading from './lib/ui/PageLoading.svelte';
+  import { DOWNLOADS, downloadsOf, panel, viewPlaylist } from './lib/core/panel.svelte';
+  import { usePageAction } from './lib/lists/pageView.svelte';
   import { downloadedSize } from './lib/settings/editor.svelte';
-  import BrowserDownloads from './lib/BrowserDownloads.svelte';
+  import BrowserDownloads from './lib/downloads/BrowserDownloads.svelte';
 
   // The app's; the installed page's own are in this browser (lib/offline).
   if (inApp) {
@@ -58,7 +58,7 @@
 </script>
 
 <main>
-  <!-- The installed page's own (0.9.8, lib/BrowserDownloads); the app's lists below. -->
+  <!-- The installed page's own (0.9.8, lib/downloads/BrowserDownloads); the app's lists below. -->
   {#if !inApp}
     <BrowserDownloads />
   {:else if !downloads.known}

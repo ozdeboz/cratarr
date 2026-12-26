@@ -3,20 +3,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
+import '../harness/pageWindow.ts';
 
 const g = globalThis as Record<string, unknown>;
 const bridge: { postMessage(m: string): void; onmessage: ((e: { data: string }) => void) | null } = { postMessage() {}, onmessage: null };
 g.CratarrApp = bridge;
-g.window = globalThis;
-const every = setInterval;
-g.setInterval = (...args: Parameters<typeof setInterval>) => every(...args).unref();
-g.matchMedia = () => ({ matches: false, addEventListener() {} });
-g.screen = { width: 1000, height: 800 };
-Object.defineProperty(globalThis, 'navigator', { value: { onLine: true, serviceWorker: { addEventListener() {} } }, configurable: true });
 globalThis.fetch = (async () => new Response('{}', { headers: { 'content-type': 'application/json' } })) as typeof fetch;
 
-await import('../../src/lib/away.svelte.ts');
-const { readsNow } = await import('../../src/lib/deviceIndex.svelte.ts');
+await import('../../src/lib/core/away.svelte.ts');
+const { readsNow } = await import('../../src/lib/core/deviceIndex.svelte.ts');
 const fromApp = (m: Record<string, unknown>) => bridge.onmessage!({ data: JSON.stringify(m) });
 
 test('the app saying there is no network moves the reads at once', () => {

@@ -12,7 +12,7 @@ import java.io.File
  */
 class DeviceAnswersTest {
     private fun source(name: String) = File("src/main/java/app/cratarr/$name").readText().replace("\r\n", "\n")
-    private fun page(name: String) = File("../../web/src/lib/$name").readText().replace("\r\n", "\n")
+    private fun page(name: String) = File("../../web/src/lib/core/$name").readText().replace("\r\n", "\n")
 
     @Test
     fun when_autoplay_asks_and_how_many_are_the_rules() {

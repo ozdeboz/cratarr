@@ -5,7 +5,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { LOOP_GAP, LOOP_MAX, LOOP_MS, loopHeld } from '../src/lib/loopGuard.ts';
+import { LOOP_GAP, LOOP_MAX, LOOP_MS, loopHeld } from '../src/lib/core/loopGuard.ts';
+import { apiSource } from './api-source.ts';
 
 /** Asks `path` at each time, the ones that went out. */
 const sent = (path: string, times: number[]) => times.filter((t) => !loopHeld(path, undefined, t));
@@ -53,7 +54,7 @@ test('held asks do not count: once a loop stops, the next ask goes out when what
 });
 
 test('every JSON request goes through the guard', () => {
-  const api = readFileSync(new URL('../src/lib/api.ts', import.meta.url), 'utf8');
+  const api = apiSource();
   // Every ask, each try of it too (fetchJson asks again through fetchOnce while the server prepares, S3 a1): fetchOnce's first
   // statement, whatever else it takes after the path and init (RC01 added `background`).
   assert.match(api, /async function fetchOnce<T>\(path: string, init\?: RequestInit[^)]*\): Promise<T> \{\s*if \(loopHeld\(path, init\)\) throw/);

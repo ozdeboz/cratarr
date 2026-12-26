@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import '../harness/pageGlobals.ts';
 
 const source = (f: string) => readFileSync(new URL(`../../src/${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-const { DEFAULTS, fromSaved, prefs, resetPrefs } = await import('../../src/lib/prefs.svelte.ts');
+const { DEFAULTS, fromSaved, prefs, resetPrefs } = await import('../../src/lib/core/prefs.svelte.ts');
 
 test('off by default, and a saved true or a saved false reads back as it is', () => {
   assert.equal(DEFAULTS.sidebarStaysOpen, false);

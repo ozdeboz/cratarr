@@ -4,17 +4,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { apiSource } from './api-source.ts';
 
 const source = (file: string) => readFileSync(new URL(`../src/lib/${file}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 test("the artist's GET carries the switch's without", () => {
-  const api = source('api.ts');
+  const api = apiSource();
   assert.match(api, /export function getArtistEntity\(id: string, place: \{ without\?: readonly string\[\] \}\)/);
-  assert.match(api, /for \(const w of place\.without \?\? \[\]\) q\.append\('without', w\);\n\s*return quietly<import\('\.\/generated\/ArtistEntity'\)\.ArtistEntity>\(`\/api\/artists\/\$\{encodeURIComponent\(id\)\}\$\{q\.size \? `\?\$\{q\}` : ''\}`\)/);
+  assert.match(api, /for \(const w of place\.without \?\? \[\]\) q\.append\('without', w\);\n\s*return quietly<import\('\.\.\/generated\/ArtistEntity'\)\.ArtistEntity>\(withQuery\(route\('\/api\/artists\/\{source\}', id\), q\.size \? `\?\$\{q\}` : ''\)\)/);
 });
 
 test('the one cache asks under the place, the switch in it', () => {
-  const cache = source('cache.svelte.ts');
+  const cache = source('core/cache.svelte.ts');
   assert.match(cache, /new ArtistCache\(\(id, place\) => getArtistEntity\(id, place\), goneOf\)/);
   assert.match(cache, /export const artistPlace = \(\): Place => \(\{ \.\.\.ARTIST_PLACE, without: hiddenLibraries\(\) \?\? \[\] \}\);/);
   // The artist page and a chip ignore it (0.19.7, tests/artist-page-every-library): a row of artists keeps it.

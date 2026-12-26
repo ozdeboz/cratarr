@@ -28,14 +28,18 @@ use cratarr_rules::radio::DEFAULT_COUNT;
 use cratarr_rules::Rng;
 use cratarr_playing::app::radio::*;
 use crate::app::App;
-use cratarr_store::catalogue::AudioMuseRow;
+use cratarr_analyses::analyses_catalogue::analyses::AudioMuseRow;
 use cratarr_rules::{crates::Condition, crates::Value};
 use cratarr_served::serve::Serve;
-use cratarr_core::{serve::who::Scope, serve::who::Who};
-use cratarr_base::source::cratarr::KIND;
+use cratarr_domain::{serve::who::Scope, serve::who::Who};
+use cratarr_core::source::cratarr::KIND;
 use cratarr_store::{userdata::Ended, userdata::Heard, userdata::Kind};
-use cratarr_base::app::radio_base::Within;
+use cratarr_domain::app::radio_base::Within;
 use cratarr_rules::{radio::Ask, radio::choose, radio::Index, radio::Mode, radio::RadioBy};
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_analyses::analyses_catalogue::AnalysesCatalogue;
+use crate::app::app_catalogue::AppCatalogue;
 
 /// Radio's every way of asking: each mode, those from before the amendment too, and its inserts by all three.
 const ASKS: [(Mode, RadioBy); 11] = [
@@ -57,25 +61,24 @@ async fn open(data: &Path) -> (Arc<App>, Arc<Serve>) {
     let dir = data.to_string_lossy().into_owned();
     let env = |k: &str| (k == "CRATARR_DATA_DIR").then(|| dir.clone());
     let cfg = cratarr_core::config::Config::from_lookup(env).unwrap();
-    let mut saved = cratarr_store::settings::load(&data.join("settings.json"), &env).unwrap().expect("a data folder has its settings");
-    let served = Serve::open(Some(data), saved.tag_rules.clone(), &env).unwrap();
-    // 0.18's step, as a start runs it (main): every library of Cratarr's own named by its folder's id before anything places one.
-    cratarr_store::catalogue::library_ids::convert(data, &mut saved, &served.userdata, 0, &|_| Ok(())).unwrap();
+    let saved = cratarr_store::settings::load(&data.join("settings.json")).unwrap().expect("a data folder has its settings");
+    let served = Serve::open(Some(data), &env).unwrap();
     cratarr_store::app::switches::read_from(served.userdata.clone());
-    let app = App::new(cfg, saved, cratarr_store::settings::Origin::File, Some(served.clone())).await.unwrap();
-    served.attach_catalogue(app.library.catalogue());
-    served.set_playlists(app.crates.clone());
+    let app = App::new(cfg, saved, cratarr_store::settings::Origin::File, Some(served.clone()), served.catalogue().clone(), cratarr_store::userdata::open_steps::testing::for_tests()).await.unwrap();
+    // Its facts built at once where due, as the start's watcher builds them (none runs here): with none, the facts read
+    // answers Preparing (`testing::served_at_once`).
+    crate::app::testing::served_at_once(&app.library.catalogue(), &served);
     (app, served)
 }
 
 /// The library built from the catalogue, where it is not yet: a build of another layout starts with an empty one.
-async fn built(served: &Arc<Serve>) {
-    let s = served.clone();
-    cratarr_core::run::spawn_blocking(move || s.refresh(cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests()))).await.unwrap().unwrap();
+async fn built(app: &App) {
+    let builder = app.records.as_ref().unwrap().notices().clone();
+    cratarr_core::run::spawn_blocking(move || builder.library_changed(cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests()))).await.unwrap().unwrap();
 }
 
 fn who(served: &Serve, account: &str) -> Who {
-    Who { user: account.to_string(), admin: served.users.get(account).is_some_and(|u| u.admin), scope: Scope::Full, home: true }
+    Who { user: account.to_string(), admin: served.accounts.users.get(account).is_some_and(|u| u.admin), scope: Scope::Full, home: true }
 }
 
 fn crate_within(id: &str) -> cratarr_playing::app::play::Collection {
@@ -87,7 +90,7 @@ fn crate_within(id: &str) -> cratarr_playing::app::play::Collection {
 /// taste (Second chance). Then, as it plays, what is made when asked for: the genres, the moment, and the Sounds likes
 /// it keeps a fit or tracks left out of (gap Q41: what is listed or saved, plus `genre:*`). The lines, and the ids of the
 /// crates it sees.
-async fn crates_of(app: &Arc<App>, account: &str, acting: &cratarr_core::serve::who::Acting) -> (Vec<String>, Vec<String>) {
+async fn crates_of(app: &Arc<App>, account: &str, acting: &cratarr_domain::serve::who::Acting) -> (Vec<String>, Vec<String>) {
     let cat = app.library.catalogue();
     let (mut out, mut ids) = (Vec::new(), Vec::new());
     for (id, _, lines) in app.crates.crate_members(&[], acting).await.unwrap() {
@@ -142,10 +145,10 @@ impl Asking<'_> {
 
 /// Radio's picks for the account: through the real index and `ready`, after a spread of `tracks` tracks of the library,
 /// each with its album as Autoplay's seed, and inside each crate of `crates`, after its first track.
-async fn picks_of(app: &Arc<App>, account: &str, crates: &[String], seed: u64, tracks: usize, acting: &cratarr_core::serve::who::Acting) -> Vec<String> {
+async fn picks_of(app: &Arc<App>, account: &str, crates: &[String], seed: u64, tracks: usize, acting: &cratarr_domain::serve::who::Acting) -> Vec<String> {
     let served = app.served.clone().expect("its server");
-    let (index, recent) = ready(&served, acting).await.unwrap();
-    let asked = match as_asked(&served, NextRequest::default(), acting) {
+    let (index, recent) = ready(&served.library, &served.catalogue, &served.userdata, Some(&app.crates), acting).await.unwrap();
+    let asked = match as_asked(&served.library, &served.userdata, NextRequest::default(), acting) {
         Ok((req, _, _)) => req.ask,
         Err(e) => return vec![format!("{account}\tradio\trefused: {e:?}")],
     };
@@ -171,10 +174,10 @@ async fn picks_of(app: &Arc<App>, account: &str, crates: &[String], seed: u64, t
 /// What every account gets of this data folder, sorted.
 async fn answers(app: &Arc<App>, served: &Arc<Serve>, seed: u64, tracks: usize) -> Vec<String> {
     let mut out = Vec::new();
-    for account in served.users.names() {
-        let (crates, ids) = crates_of(app, &account, &cratarr_core::serve::who::Acting::of(&who(served, &account))).await;
+    for account in served.accounts.users.names() {
+        let (crates, ids) = crates_of(app, &account, &cratarr_domain::serve::who::Acting::of(&who(served, &account))).await;
         out.extend(crates);
-        out.extend(picks_of(app, &account, &ids, seed, tracks, &cratarr_core::serve::who::Acting::of(&who(served, &account))).await);
+        out.extend(picks_of(app, &account, &ids, seed, tracks, &cratarr_domain::serve::who::Acting::of(&who(served, &account))).await);
     }
     out.sort();
     out
@@ -189,12 +192,12 @@ fn var(name: &str) -> String {
 #[ignore = "a proof's run on a copy of a data folder: see this file's top"]
 async fn answers_of_a_data_folder() {
     let data = PathBuf::from(var("PROOF_DATA"));
-    cratarr_store::app::moment::PINNED.store(var("PROOF_NOW").parse().expect("PROOF_NOW: epoch seconds"), Ordering::Relaxed);
+    cratarr_core::app::moment::PINNED.store(var("PROOF_NOW").parse().expect("PROOF_NOW: epoch seconds"), Ordering::Relaxed);
     // What the last run heard of the favourites is only a head start, and asked again in the background: an answer that
     // lands whenever it lands. Gone, the first asking waits for it.
     std::fs::remove_file(data.join("favourites.json")).ok();
     let (app, served) = open(&data).await;
-    built(&served).await;
+    built(&app).await;
     let tracks = std::env::var("PROOF_TRACKS").map_or(300, |n| n.parse().expect("PROOF_TRACKS: how many"));
     let lines = answers(&app, &served, var("PROOF_SEED").parse().expect("PROOF_SEED: a number"), tracks).await;
     assert!(!lines.is_empty(), "no account here: an empty file would prove nothing");
@@ -214,24 +217,24 @@ fn heard_of(track: i64) -> AudioMuseRow {
 
 /// An account's listening on the fixture library, a turn apart from the other's: favourites, plays in the week and
 /// before it, skips, a playlist, crates of its own, what it left out and excluded.
-async fn listens(app: &Arc<App>, served: &Serve, account: &str, turn: usize, songs: &[String], albums: &HashMap<String, String>, now: i64, acting: &cratarr_core::serve::who::Acting) {
+async fn listens(app: &Arc<App>, served: &Serve, account: &str, turn: usize, songs: &[String], albums: &HashMap<String, String>, now: i64, acting: &cratarr_domain::serve::who::Acting) {
     let every = |n: usize| -> Vec<String> { songs.iter().enumerate().filter(|(i, _)| i % n == turn).map(|(_, s)| s.clone()).collect() };
     let ud = &served.userdata;
-    ud.set_starred(&AccountId::from_raw(account) /* I2: app next */, Kind::Song, &every(7), true).unwrap();
+    ud.file().write_blocking(|ud_tx| ud.set_starred(ud_tx, &AccountId::from_raw(account) /* I2: app next */, Kind::Song, &every(7), true)).unwrap();
     let album = albums[&songs[turn * 20]].clone();
-    ud.set_starred(&AccountId::from_raw(account) /* I2: app next */, Kind::Album, std::slice::from_ref(&album), true).unwrap();
+    ud.file().write_blocking(|ud_tx| ud.set_starred(ud_tx, &AccountId::from_raw(account) /* I2: app next */, Kind::Album, std::slice::from_ref(&album), true)).unwrap();
     // Enough of the week's for a sounds' grouping (`crates::GROUP_FROM`), and some from before it; the library's last
     // albums not at all, or nothing is new for anyone.
     let heard = every(2);
     for (k, song) in heard.iter().take(15).enumerate() {
-        ud.count_play(&AccountId::from_raw(account) /* I2: app next */, (song, song), &albums[song], &[], now - 3600 * 8 * (k as i64 + 1)).unwrap();
+        ud.file().write_blocking(|ud_tx| ud.count_play(ud_tx, &AccountId::from_raw(account) /* I2: app next */, (song, song), &albums[song], &[], now - 3600 * 8 * (k as i64 + 1))).unwrap();
     }
     for (k, song) in heard.iter().take(15).step_by(4).enumerate() {
-        ud.count_play(&AccountId::from_raw(account) /* I2: app next */, (song, song), &albums[song], &[], now - 86_400 * (30 + k as i64)).unwrap();
+        ud.file().write_blocking(|ud_tx| ud.count_play(ud_tx, &AccountId::from_raw(account) /* I2: app next */, (song, song), &albums[song], &[], now - 86_400 * (30 + k as i64))).unwrap();
     }
     let cat = app.library.catalogue();
     let list = ["Mix", "Road"][turn];
-    let lines: Vec<String> = every(4).iter().filter_map(|s| cratarr_served::serve::playlists::line_of_song(&cat, s)).collect();
+    let lines: Vec<String> = every(4).iter().filter_map(|s| cratarr_playlists::serve::playlists::line_of_song(&cat, s)).collect();
     app.playlists.create_with(list, &lines, acting).await.unwrap();
     // Skipped three times each: every fifth track, and the tracks that fit its taste best (its taste's share) that it neither
     // hearted nor listed, Second chance's own case, so that crate holds one however the words sort the library (GEN's sort
@@ -250,7 +253,7 @@ async fn listens(app: &Arc<App>, served: &Serve, account: &str, turn: usize, son
     for (k, song) in skipped.iter().enumerate() {
         for n in 0..3 {
             let skipped = Heard { ended: Ended::Skipped, counts: false, ..Heard::counted(now - 3600 * (3 * k as i64 + n + 1)) };
-            ud.record(&AccountId::from_raw(account) /* I2: app next */, (song, song), &albums[song], &[], &skipped).unwrap();
+            ud.file().write_blocking(|ud_tx| ud.record(ud_tx, &AccountId::from_raw(account) /* I2: app next */, (song, song), &albums[song], &[], &skipped)).unwrap();
         }
     }
     let calm = vec![Condition::new("energy", false, Value::Range { min: None, max: Some(60.0) })];
@@ -283,9 +286,10 @@ async fn a_data_folder_of_the_fixture_library() {
     std::fs::create_dir_all(&data).unwrap();
     let folder = music.to_string_lossy();
     let settings = serde_json::json!({
-        "version": 4,
+        "version": cratarr_store::settings::VERSION,
         "music_folder": folder,
-        "sources": [{ "id": KIND.id, "kind": KIND.id, "enabled": true, "libraries": [{ "id": folder, "kind": "main" }], "values": { "folders": [folder] } }],
+        "sources": [{ "id": KIND.id, "kind": KIND.id, "enabled": true,
+            "libraries": crate::catalogue::library_ids::chosen_for_tests(&data, &[(folder.as_ref(), "main")]), "values": { "folders": [folder] } }],
     });
     std::fs::write(data.join("settings.json"), serde_json::to_vec_pretty(&settings).unwrap()).unwrap();
     let (app, served) = open(&data).await;
@@ -294,33 +298,41 @@ async fn a_data_folder_of_the_fixture_library() {
     cratarr_core::run::spawn_blocking(move || {
         assert_eq!(c.walk_all(), Vec::<String>::new());
         while c.read_tags_batch(100).unwrap() > 0 {}
-        c.identify().unwrap();
+        c.file().write_blocking(|cat_tx| c.identify(cat_tx)).unwrap();
     })
     .await
     .unwrap();
-    built(&served).await;
+    built(&app).await;
     for (id, source) in app.library.connected_sources() {
-        cratarr_store::catalogue::link_source(&cat, &id, &source).await.unwrap();
+        cratarr_catalogue::catalogue_ext::folders::link_source(&cat, &id, &source).await.unwrap();
     }
     let songs = served.library.all_song_ids().unwrap();
     let albums = served.library.albums_of(&songs).unwrap();
     assert_eq!(songs.len(), 51, "the fixture library, built");
     // Not everything was heard: what is not known must not count.
     let heard: Vec<AudioMuseRow> = songs.iter().enumerate().filter(|(i, _)| i % 5 != 4).filter_map(|(_, s)| cratarr_rules::ids::track_of(s)).map(heard_of).collect();
-    cat.replace_audiomuse(&heard).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.replace_audiomuse(cat_tx, &heard)).unwrap();
+    // The crates' facts built again from the catalogue as it now is, its AudioMuse rows in: the answers read the facts so,
+    // and the tastes below must too. Written after the first build, the rows alone make the facts due only once quiet and
+    // spaced (`facts_due::QUIET`, `SPACED`), so the version a taste read here got hung on the clock and on any library build.
+    let (c, view) = (cat.clone(), app.facts_view.clone().unwrap() as Arc<dyn cratarr_index::serve::view::ServeView>);
+    cratarr_core::run::spawn_blocking(move || c.build_crate_facts(&Arc::downgrade(&view), &cratarr_core::run::job::Job::for_tests(), cratarr_domain::facts_due::Why::Writes).map(drop))
+        .await
+        .unwrap()
+        .unwrap();
     for (turn, account) in ["ann", "bob"].into_iter().enumerate() {
-        served.users.set(account, "pw").unwrap();
-        listens(&app, &served, account, turn, &songs, &albums, now, &cratarr_core::serve::who::Acting::of(&who(&served, account))).await;
+        served.accounts.users.set(account, "pw").unwrap();
+        listens(&app, &served, account, turn, &songs, &albums, now, &cratarr_domain::serve::who::Acting::of(&who(&served, account))).await;
     }
 }
 
 /// A device that fetched all it fetches of this account, the sounds as the server holds them: eight bits move a Sounds like a little
 /// (D11 says how far), and here the rules are what is compared.
 async fn device_of(app: &Arc<App>, served: &Arc<Serve>, account: &str) -> Device {
-    let libraries = app.library.index_libraries(served);
-    let (s, a) = (served.clone(), account.to_string());
-    let (index, facts) = cratarr_core::run::spawn_blocking(move || cratarr_playing::app::device_index::whole_of(&s, &libraries, Some(&a))).await.unwrap().unwrap();
-    let own = cratarr_playing::app::device_index::own(app, Some(account.to_string()), false, &cratarr_core::serve::who::Acting::of(&who(served, account))).await.unwrap();
+    let libraries = app.library.index_libraries(&served.accounts);
+    let (s, a, pictures) = (served.clone(), account.to_string(), app.pictures());
+    let (index, facts) = cratarr_core::run::spawn_blocking(move || crate::app::device_index::whole_of(&s, pictures.as_deref(), &libraries, Some(&a))).await.unwrap().unwrap();
+    let own = crate::app::device_index::own(app, Some(account.to_string()), false, &cratarr_domain::serve::who::Acting::of(&who(served, account))).await.unwrap();
     let marks = Marks::load(&own.bytes).unwrap();
     let heard: HashMap<i64, Arc<[f32]>> = facts.iter().filter_map(|f| Some((f.track?, f.sound.clone()?))).collect();
     let mut held = index.facts(None);
@@ -337,7 +349,7 @@ fn device_crate(device: &mut Device, id: &str, now: i64) -> Option<Vec<String>> 
 
 /// Every crate of `crates_of`'s and a Sounds like of a spread of tracks, records and artists, on a device and on the server. A moment
 /// is the weather's, and says nothing on a device. How many held tracks, and what differs, one line each.
-async fn crates_against(app: &Arc<App>, device: &mut Device, account: &str, now: i64, acting: &cratarr_core::serve::who::Acting) -> (usize, Vec<String>) {
+async fn crates_against(app: &Arc<App>, device: &mut Device, account: &str, now: i64, acting: &cratarr_domain::serve::who::Acting) -> (usize, Vec<String>) {
     let cat = app.library.catalogue();
     let facts = cat.crate_facts_for_request().unwrap();
     let mut ids: BTreeSet<String> = app.crates.crate_members(&[], acting).await.unwrap().into_iter().map(|(id, _, _)| id).collect();
@@ -361,7 +373,7 @@ async fn crates_against(app: &Arc<App>, device: &mut Device, account: &str, now:
 /// The Crates page on a device and on the server: the list, and each crate's card, sizes and toggles. A Sounds like's sizes at the
 /// settings it is not set to are the server's alone (one pass over the library is a device's): where a device has none, they are not
 /// compared. How many crates, and what differs, one line each.
-async fn list_against(app: &Arc<App>, device: &mut Device, account: &str, now: i64, acting: &cratarr_core::serve::who::Acting) -> (usize, Vec<String>) {
+async fn list_against(app: &Arc<App>, device: &mut Device, account: &str, now: i64, acting: &cratarr_domain::serve::who::Acting) -> (usize, Vec<String>) {
     let server = serde_json::to_value(app.crates.crates(None, &[], acting).await.unwrap()).unwrap();
     let asked = serde_json::json!({ "ask": "crates", "without": [], "now": now });
     let here: serde_json::Value = serde_json::from_str(&device.ask(&asked.to_string()).unwrap()).unwrap();
@@ -386,10 +398,10 @@ async fn list_against(app: &Arc<App>, device: &mut Device, account: &str, now: i
 
 /// `Asking::lines`' every way of asking after a spread of tracks, and inside each crate, on a device and with the server's index. How
 /// many picked anything, and what differs, one line each.
-async fn picks_against(app: &Arc<App>, device: &mut Device, account: &str, seed: u64, now: i64, acting: &cratarr_core::serve::who::Acting) -> (usize, Vec<String>) {
+async fn picks_against(app: &Arc<App>, device: &mut Device, account: &str, seed: u64, now: i64, acting: &cratarr_domain::serve::who::Acting) -> (usize, Vec<String>) {
     let served = app.served.clone().expect("its server");
-    let (index, recent) = ready(&served, acting).await.unwrap();
-    let asked = as_asked(&served, NextRequest::default(), acting).unwrap().0.ask;
+    let (index, recent) = ready(&served.library, &served.catalogue, &served.userdata, Some(&app.crates), acting).await.unwrap();
+    let asked = as_asked(&served.library, &served.userdata, NextRequest::default(), acting).unwrap().0.ask;
     let plain = with_taste(&**app, index.clone(), Some(account), false, acting).await.unwrap();
     let tasted = with_taste(&**app, index, Some(account), true, acting).await.unwrap();
     let (mut picked, mut out) = (0, Vec::new());
@@ -438,13 +450,13 @@ async fn picks_against(app: &Arc<App>, device: &mut Device, account: &str, seed:
 async fn a_device_against_a_data_folder() {
     let data = PathBuf::from(var("PROOF_DATA"));
     let now: i64 = var("PROOF_NOW").parse().expect("PROOF_NOW: epoch seconds");
-    cratarr_store::app::moment::PINNED.store(now, Ordering::Relaxed);
+    cratarr_core::app::moment::PINNED.store(now, Ordering::Relaxed);
     let (app, served) = open(&data).await;
-    built(&served).await;
+    built(&app).await;
     let mut differing = Vec::new();
-    for account in served.users.names() {
+    for account in served.accounts.users.names() {
         // As the account (its scope before A2): handed to each ask.
-        let as_account = cratarr_core::serve::who::Acting::of(&who(&served, &account));
+        let as_account = cratarr_domain::serve::who::Acting::of(&who(&served, &account));
         let ((listed, list), (held, crates), (picked, picks)) = async {
             let mut device = device_of(&app, &served, &account).await;
             let list = list_against(&app, &mut device, &account, now, &as_account).await;

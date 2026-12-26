@@ -1,5 +1,5 @@
 // Space plays and pauses everywhere in the page (the owner, 2026-11-08: "space should work everywhere"), where the arrows would
-// go, except on a button or link reached by the keyboard, which Space presses; one clicked keeps no Space (lib/keyWind, the real one).
+// go, except on a button or link reached by the keyboard, which Space presses; one clicked keeps no Space (lib/playing/keyWind, the real one).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -22,7 +22,7 @@ class Element {
 }
 (globalThis as Record<string, unknown>).Element = Element;
 
-const { keepsSpace } = await import('../../src/lib/keyWind.ts');
+const { keepsSpace } = await import('../../src/lib/playing/keyWind.ts');
 
 test("Space is the player's but where the focus keeps it", () => {
   assert.equal(keepsSpace(new Element([])), false, 'the page: play and pause');
@@ -40,12 +40,12 @@ test('Space types in every kind of field, a name written in as text too', () => 
   assert.equal(keepsSpace(new Element(['[contenteditable="plaintext-only"]'])), true, 'a name written in as text');
   assert.equal(keepsSpace(new Element(['[contenteditable="true"]'])), true);
   assert.equal(keepsSpace(new Element(['textarea'])), true);
-  const drag = readFileSync(new URL('../../src/lib/sheetDrag.ts', import.meta.url), 'utf8');
+  const drag = readFileSync(new URL('../../src/lib/ui/sheetDrag.ts', import.meta.url), 'utf8');
   assert.match(drag, /FIELDS/, "the sheet's drag reads the one list of fields");
 });
 
 test('Space plays and pauses, once per press, the page not scrolled, nor with a modifier or a sheet open', () => {
-  const src = readFileSync(new URL('../../src/lib/keyWind.ts', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../../src/lib/playing/keyWind.ts', import.meta.url), 'utf8');
   const space = src.slice(src.indexOf('const space = '), src.indexOf('const lift = '));
   assert.match(src, /if \(e\.key === ' '\) return space\(e\);/);
   for (const part of ['e.shiftKey', 'keepsSpace(e.target)', '!playing()', "'[aria-modal=\"true\"], dialog[open]'", 'e.preventDefault()', 'if (e.repeat) return;', 'playPause();']) {

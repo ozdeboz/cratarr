@@ -1,8 +1,8 @@
-// One row's layout in one place (lib/rowLayout; the owner, 2026-11-02): what shows and how wide, by rank, for every
+// One row's layout in one place (lib/ui/rowLayout; the owner, 2026-11-02): what shows and how wide, by rank, for every
 // piece of the row at once.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { layoutRow, RETURN, type Piece } from '../src/lib/rowLayout.ts';
+import { layoutRow, RETURN, type Piece } from '../src/lib/ui/rowLayout.ts';
 
 const ids = (d: { shown: Set<string> }) => [...d.shown].sort().join(',');
 // Back and Up (never go), Settings › Device ▾ › Appearance: a group goes first, then the place, the current one last.

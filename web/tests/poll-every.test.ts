@@ -1,10 +1,10 @@
 // RC01: the status poll can never stop (0.16.2 awaited each answer before asking again, so one request that never ended stopped it,
-// and the desktop app said "unreachable" for hours). lib/pollEvery on node:test's mock timers; App's status poll by its source.
+// and the desktop app said "unreachable" for hours). lib/core/pollEvery on node:test's mock timers; App's status poll by its source.
 // Red first: App.svelte at 7da786c91 chains `setTimeout(poll, 30_000)` after its await.
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { pollEvery, type Polled } from '../src/lib/pollEvery.ts';
+import { pollEvery, type Polled } from '../src/lib/core/pollEvery.ts';
 
 /** A promise and its ends. */
 function deferred<T>() {

@@ -56,7 +56,7 @@ pub enum Signal {
     Mood,
 }
 
-const SIGNALS: usize = 12;
+pub const SIGNALS: usize = 12;
 
 /// The kinds of words, in `Track::words`' order, and the signal each is.
 const WORDS: [Signal; 5] = [Signal::Playlists, Signal::Artists, Signal::Genres, Signal::Tags, Signal::Styles];
@@ -721,7 +721,7 @@ impl Signals {
 
 /// How much each signal counts.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Weights([f64; SIGNALS]);
+pub struct Weights(pub [f64; SIGNALS]);
 
 impl Weights {
     /// Every signal the same (the owner, 2026-10-16, for the radio's five; all, until they are weighed).

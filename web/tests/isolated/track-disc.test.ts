@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
 
 globalThis.fetch = (async () => new Response('{}', { headers: { 'content-type': 'application/json' } })) as typeof fetch;
-const { factsOf } = await import('../../src/lib/trackFacts.svelte.ts');
+const { factsOf } = await import('../../src/lib/library/trackFacts.svelte.ts');
 
 const tags = (...t: [string, string][]) => t.map(([name, value]) => ({ name, value }));
 const file = (more: object) =>

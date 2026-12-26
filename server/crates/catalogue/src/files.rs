@@ -8,12 +8,11 @@ use cratarr_core::db::owned::acting;
 use cratarr_domain::ids::{FolderId, FolderKey};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::{Mark, now, tags, walk};
-
-/// File states.
-pub const PENDING: i64 = 0;
-pub const READ: i64 = 1;
-pub const FAILED: i64 = 2;
+use crate::{tags, walk};
+use cratarr_core::now;
+use cratarr_store::catalogue::parts::identify::REMEMBER;
+use cratarr_store::files::FAILED;
+use cratarr_store::files::READ;
 
 /// A file read for its tags, and what came of it.
 pub type TagsRead = (i64, String, Result<(tags::FileTags, Option<(tags::Issue, String)>)>);
@@ -23,7 +22,7 @@ pub type TagsRead = (i64, String, Result<(tags::FileTags, Option<(tags::Issue, S
 pub fn covers_found(tx: &Connection, folder: FolderId, found: &[walk::Found]) -> Result<std::ops::ControlFlow<()>> {
     // A folder in use: its rows lie under its id (SCENARIOS-S3 I4).
     let folder = FolderKey::in_use(folder).number();
-    let _catalogue = acting::<Mark>();
+    let _catalogue = acting::<cratarr_core::db::marks::Catalogue>();
     let kept: HashMap<String, (i64, i64)> = {
         let mut st = tx.prepare_cached("SELECT rel, size, mtime FROM cover_files WHERE folder = ?1")?;
         st.query_map([folder], |r| Ok((r.get::<_, String>(0)?, (r.get(1)?, r.get(2)?))))?.collect::<rusqlite::Result<_>>()?
@@ -44,7 +43,7 @@ pub fn covers_found(tx: &Connection, folder: FolderId, found: &[walk::Found]) ->
 /// These files' tags as read, kept: how many read otherwise than kept. A file whose named tags read as they are kept keeps its
 /// rows (T-CRED-26: it owes no change-log row), and is due no re-read now.
 pub fn tags_read(tx: &Connection, results: &[TagsRead]) -> Result<usize> {
-    let _catalogue = acting::<Mark>();
+    let _catalogue = acting::<cratarr_core::db::marks::Catalogue>();
     let mut changed = 0usize;
     for (folder, rel, r) in results {
         tx.execute("DELETE FROM tags_due WHERE folder = ?1 AND rel = ?2", params![folder, rel])?;
@@ -105,7 +104,7 @@ pub fn tags_read(tx: &Connection, results: &[TagsRead]) -> Result<usize> {
 
 /// A server's tracks linked to files, `stamp` marking them seen in this pass.
 pub fn links_seen(tx: &Connection, source: &str, library: &str, links: &[(String, i64, String)], stamp: i64) -> Result<()> {
-    let _catalogue = acting::<Mark>();
+    let _catalogue = acting::<cratarr_core::db::marks::Catalogue>();
     {
         let mut st = tx.prepare_cached(
             "INSERT OR REPLACE INTO source_ids (source, track_id, library, folder, rel, seen) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -119,7 +118,7 @@ pub fn links_seen(tx: &Connection, source: &str, library: &str, links: &[(String
 
 /// What `tracks_to_follow` gave, followed. One taken again meanwhile has another row now, and waits.
 pub fn tracks_followed(tx: &Connection, moved: &[(i64, i64)]) -> Result<()> {
-    let _catalogue = acting::<Mark>();
+    let _catalogue = acting::<cratarr_core::db::marks::Catalogue>();
     for (old, id) in moved {
         tx.execute("UPDATE track_moved SET followed = 1 WHERE old = ?1 AND id = ?2", params![old, id])?;
     }
@@ -134,7 +133,7 @@ pub fn taken_by(db: &Connection, track: i64) -> rusqlite::Result<i64> {
 
 /// These files given these track ids (`None` lets go), each id as it is now (`taken_by`).
 pub fn tracks_set(tx: &Connection, files: &[((i64, String), Option<i64>)]) -> Result<()> {
-    let _catalogue = acting::<Mark>();
+    let _catalogue = acting::<cratarr_core::db::marks::Catalogue>();
     for ((folder, rel), track) in files {
         let track = track.map(|t| taken_by(tx, t)).transpose()?;
         tx.execute("UPDATE files SET track = ?3 WHERE folder = ?1 AND rel = ?2", params![folder, rel, track])?;
@@ -147,7 +146,7 @@ pub fn tracks_set(tx: &Connection, files: &[((i64, String), Option<i64>)]) -> Re
 pub fn handed_over(tx: &Connection, folder: FolderId, rel: &str, track: i64, replaces: Option<&str>) -> Result<()> {
     // A folder in use: its rows lie under its id (SCENARIOS-S3 I4).
     let folder = FolderKey::in_use(folder).number();
-    let _catalogue = acting::<Mark>();
+    let _catalogue = acting::<cratarr_core::db::marks::Catalogue>();
     tx.execute(
         "INSERT OR REPLACE INTO handovers (folder, rel, track, at, replaces) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![folder, rel, track, now(), replaces],
@@ -157,78 +156,43 @@ pub fn handed_over(tx: &Connection, folder: FolderId, rel: &str, track: i64, rep
 
 /// After a full listing: this library's links not seen in it forgotten; how many.
 pub fn links_unseen(tx: &Connection, source: &str, library: &str, stamp: i64) -> Result<usize> {
-    let _catalogue = acting::<Mark>();
+    let _catalogue = acting::<cratarr_core::db::marks::Catalogue>();
     Ok(tx.execute("DELETE FROM source_ids WHERE source = ?1 AND library = ?2 AND seen < ?3", params![source, library, stamp])?)
 }
 
-/// A newer tag reader's due files marked (each reader's note says which), and its version kept; `was` the reader before.
-pub fn read_again(tx: &Connection, was: Option<u32>) -> Result<()> {
-    let _catalogue = acting::<Mark>();
-    // A row with nothing read has no format to go by, or it is served as read, with no tags, until it is read.
-    tx.execute("UPDATE files SET state = ?1, format = NULL WHERE state = ?2", params![PENDING, FAILED])?;
-    // Reader 5 names ID3v2's TBPM and MP4's tmpo "bpm" as it already named Vorbis's BPM: the tags read before.
-    tx.execute("UPDATE tags SET name = 'bpm' WHERE raw IN ('TBPM', 'tmpo') AND name IS NULL", [])?;
-    // Reader 6 names a file's mood, style and grouping (0.9.7, the library's words), which no reader before kept:
-    // every file read before is read again, and served as it was read until then.
-    // Reader 7 names the release type (0.13, written into files by decision 0092) and reads the fields lofty has
-    // no key for (STYLE, unread since lofty 0.25): every file read again too.
-    if was.is_some_and(|v| v < 7) {
-        tx.execute("UPDATE files SET state = ?1 WHERE state = ?2", params![PENDING, READ])?;
+/// Track `goes` retired at `at` as another takes it for good: of no record any more, with what it was remembered
+/// (`REMEMBER`). One retired before (`retired`) keeps what it was then: its files are gone, it would be read from nothing.
+pub fn track_taken(tx: &Connection, goes: i64, retired: bool, at: i64) -> Result<()> {
+    let _catalogue = acting::<cratarr_core::db::marks::Catalogue>();
+    if retired {
+        tx.execute("UPDATE tracks SET record = NULL, back = NULL WHERE id = ?1", [goes])?;
+    } else {
+        tx.execute(&format!("UPDATE tracks SET retired_at = ?2, record = NULL, back = NULL, {REMEMBER} WHERE id = ?1"), params![goes, at])?;
     }
-    // Reader 8 checks a FLAC's seek table (0.14, a broken one ended tracks on a far seek): the FLACs read again.
-    if was.is_some_and(|v| v < 8) {
-        tx.execute("UPDATE files SET state = ?1 WHERE state = ?2 AND format = 'FLAC'", params![PENDING, READ])?;
-    }
-    // Reader 9 keeps bit depth and rate (0.16): only lossless copies rank by them, so only they are read again (an
-    // MP4 at a lossless rate is ALAC, as `export::kind_guessed` tells it). Served as read until then.
-    if was.is_some_and(|v| v < 9) {
-        tx.execute(
-            "UPDATE files SET state = ?1 WHERE state = ?2 AND (format IN ('FLAC', 'WAV', 'AIFF', 'APE', 'WAVPACK') OR (format = 'MP4' AND bitrate >= 500))",
-            params![PENDING, READ],
-        )?;
-    }
-    // Reader 10 names every role tag and reads ID3v2's TIPL, TMCL and IPLS pairs (CRED.4, T-CRED-25): every read file is due
-    // again, marked apart from its state, so one whose tags read the same owes nothing (T-CRED-26). Served as read until then.
-    if was.is_some_and(|v| v < 10) {
-        tx.execute("INSERT OR IGNORE INTO tags_due (folder, rel) SELECT folder, rel FROM files WHERE state = ?1", [READ])?;
-    }
-    // Reader 12 reads a field from the file's primary tag alone where it holds it (0.19.1: YIN YIN's v1 artist, Covert Coup's id read
-    // twice): the MP3s whose kept tags hold one field under two keys (two tags' names for it: ID3v2's, an APE tag's, the v1 trailer's) are
-    // due again, apart from their state as reader 10's are. A field with two values under one key is the file's own, and another
-    // format's two keys are one tag's (a FLAC's DATE and YEAR, 2,108 of production's): neither owes a read. Served as read until then.
-    if was.is_some_and(|v| v < 12) {
-        tx.execute(
-            "INSERT OR IGNORE INTO tags_due (folder, rel)
-             SELECT DISTINCT t.folder, t.rel FROM tags t JOIN files f ON f.folder = t.folder AND f.rel = t.rel
-             WHERE f.state = ?1 AND f.format = 'MP3' AND t.name IS NOT NULL GROUP BY t.folder, t.rel, t.name HAVING COUNT(DISTINCT t.raw) > 1",
-            [READ],
-        )?;
-    }
-    // Reader 13 (issue #4: a name in sort form folds as the plain one), as reader 12 did: the files whose kept tags give an artist
-    // field two values that fold alike are read again.
-    if was.is_some_and(|v| v < 13) {
-        // The files whose kept tags give an artist field two values that fold alike (The Age of Aquarius: a FLAC's ALBUMARTIST
-        // "Yin Yin" and "YĪN YĪN"), whatever their format: read again, their credit is worked out again as one artist. Two artists
-        // under one field (a joint credit's) owe nothing.
-        let mut st = tx.prepare(
-            "SELECT t.folder, t.rel, t.name, t.value FROM tags t
-             JOIN (SELECT folder, rel, name FROM tags WHERE name IN ('artist', 'albumartist', 'artists', 'albumartists')
-                   GROUP BY folder, rel, name HAVING COUNT(DISTINCT value) > 1) g ON g.folder = t.folder AND g.rel = t.rel AND g.name = t.name
-             JOIN files f ON f.folder = t.folder AND f.rel = t.rel WHERE f.state = ?1",
-        )?;
-        let mut said: HashMap<(i64, String, String), Vec<String>> = HashMap::new();
-        for row in st.query_map([READ], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))? {
-            let (folder, rel, name, value) = row?;
-            said.entry((folder, rel, name)).or_default().push(value);
-        }
-        for ((folder, rel, _), values) in said {
-            let mut seen: HashMap<String, &str> = HashMap::new();
-            let twice = values.iter().any(|v| seen.insert(cratarr_domain::identity::alike_key(v), v).is_some_and(|before| before != v));
-            if twice {
-                tx.execute("INSERT OR IGNORE INTO tags_due (folder, rel) VALUES (?1, ?2)", params![folder, rel])?;
-            }
-        }
-    }
-    tx.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('reader', ?1)", [tags::READER_VERSION.to_string()])?;
     Ok(())
+}
+
+/// Every file of track `goes` is `stays`'s, and what names `goes` leads there (`track_moved`).
+pub fn files_follow(tx: &Connection, goes: i64, stays: i64) -> Result<()> {
+    let _catalogue = acting::<cratarr_core::db::marks::Catalogue>();
+    tx.execute("UPDATE files SET track = ?2 WHERE track = ?1", params![goes, stays])?;
+    tx.execute("UPDATE track_moved SET id = ?2 WHERE id = ?1", params![goes, stays])?;
+    tx.execute("INSERT OR REPLACE INTO track_moved (old, id, followed) VALUES (?1, ?2, 0)", params![goes, stays])?;
+    // A link names one file a track: the next pass makes the one that stays its own.
+    tx.execute("DELETE FROM source_ids WHERE source = ?1 AND track_id = ?2", params![cratarr_core::source::CRATARR, cratarr_rules::ids::song(goes)])?;
+    Ok(())
+}
+
+/// Record `from`'s tracks are `into`'s, their ids as they were.
+pub fn tracks_to_record(tx: &Connection, from: i64, into: i64) -> Result<()> {
+    let _catalogue = acting::<cratarr_core::db::marks::Catalogue>();
+    tx.execute("UPDATE tracks SET record = ?2 WHERE record = ?1", params![from, into])?;
+    Ok(())
+}
+
+/// A living track's place in its record, written where it differs: how many rows did.
+pub fn track_placed(tx: &Connection, track: i64, disc: u32, number: Option<u32>) -> Result<usize> {
+    let _catalogue = acting::<cratarr_core::db::marks::Catalogue>();
+    let mut set = tx.prepare_cached("UPDATE tracks SET disc = ?2, number = ?3 WHERE id = ?1 AND retired_at IS NULL AND (disc IS NOT ?2 OR number IS NOT ?3)")?;
+    Ok(set.execute(params![track, disc, number])?)
 }

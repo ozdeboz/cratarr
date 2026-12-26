@@ -1,0 +1,5 @@
+# The calls a guard counts in production code, by the function holding them: FILE::FUNCTION | CALL | COUNT | WHY.
+crates/a/src/util.rs::apply | File::open( | 1 | state: the changes' file
+crates/a/src/util.rs::credit | File::open( | 1 | state: the credits, the method's
+crates/a/src/util.rs::size | File::open( | 2 | state: two methods of one name, parted
+crates/a/src/util.rs::song | File::open( | 1 | state: the song going

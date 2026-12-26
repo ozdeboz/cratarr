@@ -1,3 +1,4 @@
+// e2e: both (the real server's run and the stand-in's)
 // A record card placed by hand (APP-2, its 0.18.12 cut; the owner, 2026-12-03 and 2026-12-07): the View sheet at the account's
 // Advanced (settings_advanced, the one switch), its card editor (a live card whose places, beside the title, after the artist,
 // lines of their own and the cover, hold the chips, over the tray of hidden ones), each layout's own card with Reset to default,
@@ -9,10 +10,11 @@ import { after, before, test } from 'node:test';
 import { device, inModule, PAGE, signIn } from './browser.mjs';
 import { recordFoundByTrack } from './views.mjs';
 
-const PREFS = '/src/lib/prefs.svelte.ts';
-const { CHIP_NAMES } = await import('../src/lib/cardLayout.ts');
-/** A chip by its name in the editor (each pill's title). */
-const ID_OF = Object.fromEntries(Object.entries(CHIP_NAMES).map(([id, name]) => [name, id]));
+const PREFS = '/src/lib/core/prefs.svelte.ts';
+const CARD_LAYOUT = '/src/lib/library/cardLayout.ts';
+/** A chip by its name in the editor (each pill's title), read from the page's own module: Node loads a .ts file whole but
+ *  resolves no import of it without its extension (cardLayout's of lib/ui/coverZones), the page's bundler does. */
+let ID_OF;
 let d;
 let context;
 before(async () => {
@@ -25,6 +27,8 @@ before(async () => {
   await signIn(page, 'ann');
   await recordFoundByTrack(page);
   await inModule(page, PREFS, (m) => void ((m.prefs.albumLayout = 'rows'), (m.prefs.albumCards = {})));
+  const names = await inModule(page, CARD_LAYOUT, (m) => m.CHIP_NAMES);
+  ID_OF = Object.fromEntries(Object.entries(names).map(([id, name]) => [name, id]));
   await page.goto(`${PAGE}/#/library`);
   await page.locator('li[data-subject] button[aria-label^="View "]').first().waitFor({ state: 'visible', timeout: 20_000 });
   // Today's card, asserted first: the row says its track count and has its play button, or the test below proves nothing.

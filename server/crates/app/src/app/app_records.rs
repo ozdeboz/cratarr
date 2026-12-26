@@ -6,14 +6,6 @@ use super::App;
 use cratarr_records::app::records_host::RecordsHost;
 
 impl RecordsHost for App {
-    fn library(&self) -> &Arc<cratarr_base::app::library::Library> {
-        &self.library
-    }
-
-    fn served(&self) -> &Option<Arc<cratarr_served::serve::Serve>> {
-        &self.served
-    }
-
     fn collection(&self) -> &Arc<cratarr_base::app::collection::CollectionService> {
         &self.collection
     }
@@ -29,12 +21,17 @@ impl RecordsHost for App {
     fn lidarr(&self) -> Option<cratarr_fetchers::lidarr::Lidarr> {
         self.incoming.lidarr_state().1
     }
+
+    fn records(&self) -> &Option<Arc<cratarr_discography::app::discography_db::DiscographyDb>> {
+        &self.records
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use cratarr_records::app::records_catalogue::RecordsCatalogue;
 
     /// LOOKUPS Found 10 (RI.10, LK.A1): a link pasted on a record (`PUT /api/albums/{s}/{a}/references`) begins the record's read
     /// as its open does, a Cratarr job of `record:read` keyed by the record, and answers at once from what is kept, with the read's
@@ -45,20 +42,19 @@ mod tests {
         // The process's one runner keys a record's read by its id, and another test's catalogue numbers its records from 1 too
         // (GEN's `bandcamp_words_are_kept_by_the_records_job_only`): one at a time, or one follows the other's read and fails.
         let _state = cratarr_records::app::references::TestState::set().await;
-        let serve =cratarr_served::serve::Serve::open(None, cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
-        serve.attach_catalogue(Arc::new(cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap()));
+        let serve = crate::app::app_serve::testing::with_empty_catalogue();
         let cat = serve.catalogue().clone();
         let record = cat.record_for_tests("Answered", 0);
-        let album = cratarr_library::ids::record(record);
+        let album = cratarr_domain::ids::served::record(record);
         let d = std::env::temp_dir().join(format!("cratarr-choose-read-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let cfg = cratarr_core::config::Config::from_lookup(|_| None).unwrap();
         let saved = cratarr_store::settings::Saved { music_folder: Some(d.to_string_lossy().into_owned()), ..Default::default() };
-        let app = crate::app::App::new(cfg, saved, cratarr_store::settings::Origin::Env, Some(serve.clone())).await.unwrap();
+        let app = crate::app::App::new(cfg, saved, cratarr_store::settings::Origin::Env, Some(serve.clone()), cratarr_discography::discography_catalogue::open_steps::testing::open_as_top(None), cratarr_store::userdata::open_steps::testing::for_tests()).await.unwrap();
         let (gate, asked) = (Arc::new(tokio::sync::Semaphore::new(0)), Arc::new(AtomicUsize::new(0)));
         let read = {
             let (gate, asked) = (gate.clone(), asked.clone());
-            move |_: cratarr_store::catalogue::records::Ref| {
+            move |_: cratarr_catalogue::catalogue::identity::Ref| {
                 let (gate, asked) = (gate.clone(), asked.clone());
                 async move {
                     let _open = gate.acquire().await.unwrap();

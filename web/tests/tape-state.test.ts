@@ -1,9 +1,9 @@
-// The tape's state (lib/player/tape): its phase as read from what the player holds, over a hold's press, wind, let-go
+// The tape's state (lib/playing/player/tape): its phase as read from what the player holds, over a hold's press, wind, let-go
 // and brake, a ramp, a plain hold and a glide.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { phaseOf } = await import('../src/lib/player/tape.ts');
+const { phaseOf } = await import('../src/lib/playing/player/tape.ts');
 type V = Parameters<typeof phaseOf>[0];
 const still: V = { committed: null, rewinding: null, holding: null, plainHold: null, glide: null, shownRamp: null, knob: 'forward' };
 

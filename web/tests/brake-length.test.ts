@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { brakeLengthMs, DECEL_X } = await import('../src/lib/startStop.ts');
+const { brakeLengthMs, DECEL_X } = await import('../src/lib/playing/startStop.ts');
 
 test('from a high speed the brake takes longer, at one deceleration', () => {
   assert.equal(DECEL_X, 64);

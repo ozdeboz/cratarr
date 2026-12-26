@@ -1,0 +1,3 @@
+# The server's warnings (0.20, decision 0114): cargo's, per file and lint, dead code among them. Written by the tool, never
+# by hand: `node scripts/gate/lists.mjs start|shrink warnings <report> warnings.txt`. The list only shrinks.
+# file	lint	count

@@ -1,0 +1,4 @@
+test	file	how	crate	methods	why
+crates/a/src/hub_tests.rs#hub/tests/one_doubled().	crates/a/src/hub_tests.rs	move	b		its function goes to b
+crates/a/src/hub_tests.rs#hub/tests/two_written().	crates/a/src/hub_tests.rs	stay			reads nothing moved
+crates/a/src/hub.rs#hub/words/a_word_is_as_it_is().	crates/a/src/hub.rs	stay			reads nothing moved

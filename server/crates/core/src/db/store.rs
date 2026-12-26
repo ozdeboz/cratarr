@@ -186,9 +186,39 @@ pub struct Store {
     /// before taking it again (`hand_over`, H3).
     waiting: AtomicUsize,
     taken: AtomicU64,
+    /// What the write now open asked to run once it commits ([`AfterCommit`]).
+    after: AfterCommit,
     /// A test's fence on its statements, while one is up (K3, `fence_for_tests`).
     #[cfg(any(test, feature = "test-utils"))]
     fence: super::fence::Slot,
+}
+
+/// What a write asks to run once it has committed, never before and never when it does not (Django's `transaction.on_commit`,
+/// Rails' `after_commit`): work outside the file that must follow its rows, as telling the readers they changed. Asked by a
+/// write function through the transaction it was handed ([`super::file::Tx::after_commit`]), so a top that joins several
+/// writes in one transaction runs all their work after its one commit. Run in the order asked, once the writer is given
+/// back, so work that writes again waits for no one; dropped when the write fails, is rolled back or is a dry run. Only the
+/// thread holding the writer touches it.
+#[derive(Default)]
+pub struct AfterCommit(Mutex<Vec<Box<dyn FnOnce() + Send>>>);
+
+impl AfterCommit {
+    /// `f`, to run once the open write commits.
+    pub(crate) fn push(&self, f: Box<dyn FnOnce() + Send>) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).push(f);
+    }
+
+    /// What the open write asked, taken: as it commits, to run; as it begins or fails, to drop.
+    fn take(&self) -> Vec<Box<dyn FnOnce() + Send>> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// The work a committed write asked, run in its order (`AfterCommit`), the writer given back.
+fn run_after(work: Vec<Box<dyn FnOnce() + Send>>) {
+    for f in work {
+        f();
+    }
 }
 
 /// How a write in turns went (`write_in_turns`): its parts, and the turns they took.
@@ -243,6 +273,7 @@ impl Store {
             changed: AtomicU64::new(u64::try_from(changed).unwrap_or(0)),
             waiting: AtomicUsize::new(0),
             taken: AtomicU64::new(0),
+            after: AfterCommit::default(),
             #[cfg(any(test, feature = "test-utils"))]
             fence,
         })
@@ -257,6 +288,11 @@ impl Store {
     /// Which store this is.
     pub fn name(&self) -> StoreName {
         self.name
+    }
+
+    /// The file it is on (`None`: in memory).
+    pub fn file(&self) -> Option<&Path> {
+        self.file.as_deref()
     }
 
     /// The writer, taken here (blocking: from the blocking pool only). The store's own: every write outside goes through
@@ -311,6 +347,18 @@ impl Store {
         let r = self.reader_turn(what);
         crate::run::cost::store_waited(asked.elapsed());
         r
+    }
+
+    /// A reader for `what` apart from the kept ones, closed after it (OWN-5: a store's file is opened by its owner alone): for a read
+    /// of a whole table, seconds long, which would keep one of the few from everyone else. In memory the writer, as every read there.
+    #[track_caller]
+    pub fn reader_apart(&self, what: &'static str) -> Result<Reading<'_>> {
+        let (at, since) = (std::panic::Location::caller(), Instant::now());
+        let conn = match self.file {
+            Some(_) => Lent::Extra(Some(self.open_reader()?)),
+            None => Lent::Writer(self.writer_blocking()),
+        };
+        Ok(Reading { conn, store: self, what, at, since, _mark: Mark::of(self) })
     }
 
     #[track_caller]
@@ -420,28 +468,17 @@ impl Store {
         Ok(conn)
     }
 
-    /// Its writer held bare, for the tests alone (a job holding it, SQL a test plants): never a store's own writes (SE1). What it
-    /// writes is planted, whoever owns the table (SE2's check lets it through while it is held).
-    #[cfg(any(test, feature = "test-utils"))]
-    #[track_caller]
-    pub fn writer_for_tests(&self) -> Writing<'_> {
-        let mut w = self.writer_blocking();
-        w._planting = Some(super::owned::Planting::now());
-        w
-    }
-
     /// [`Store::write_blocking`] only if the writer is free now; none while another holds it, and nothing written (a mark that
     /// may be skipped, as a record's page opened: Z11).
     #[track_caller]
     pub fn try_write_blocking<R>(&self, f: impl FnOnce(&Transaction) -> Result<R>) -> Option<Result<R>> {
         let mut w = self.try_writer_blocking()?;
-        Some((|| {
-            let tx = w.transaction()?;
-            let out = f(&tx)?;
-            tx.commit()?;
-            self.committed(&w);
-            Ok(out)
-        })())
+        let out = self.commit_on(&mut w, f);
+        drop(w);
+        Some(out.map(|(out, after)| {
+            run_after(after);
+            out
+        }))
     }
 
     /// One step of a change that crosses a boundary (SE1b, SCENARIOS-S3: a store step exactly once, by its receipt in its own
@@ -477,10 +514,10 @@ impl Store {
     #[track_caller]
     pub fn write_blocking<R>(&self, f: impl FnOnce(&Transaction) -> Result<R>) -> Result<R> {
         let mut w = self.writer_blocking();
-        let tx = w.transaction()?;
-        let out = f(&tx)?;
-        tx.commit()?;
-        self.committed(&w);
+        let out = self.commit_on(&mut w, f);
+        drop(w);
+        let (out, after) = out?;
+        run_after(after);
         Ok(out)
     }
 
@@ -496,6 +533,7 @@ impl Store {
             let mut w = self.writer_blocking();
             let began = Instant::now();
             let mine = self.taken.load(Ordering::SeqCst);
+            drop(self.after.take());
             let tx = w.transaction()?;
             let mut more = true;
             while more {
@@ -507,7 +545,9 @@ impl Store {
             }
             tx.commit()?;
             self.committed(&w);
+            let after = self.after.take();
             drop(w);
+            run_after(after);
             self.hand_over(mine);
             done.turns += 1;
             let held_ms = ms(began);
@@ -530,12 +570,36 @@ impl Store {
         }
     }
 
+    /// A transaction begun on writer `w`, the work a write before it asked after a commit that never came dropped.
+    fn begin<'w>(&self, w: &'w mut Connection) -> Result<Transaction<'w>> {
+        drop(self.after.take());
+        Ok(w.transaction()?)
+    }
+
+    /// `f` in one transaction on writer `w`, committed when it returns `Ok`: what it returned, and the work it asked after its
+    /// commit (`AfterCommit`), for its caller to run once the writer is given back.
+    #[track_caller]
+    fn commit_on<R>(&self, w: &mut Connection, f: impl FnOnce(&Transaction) -> Result<R>) -> Result<(R, Vec<Box<dyn FnOnce() + Send>>)> {
+        let tx = self.begin(w)?;
+        let out = f(&tx);
+        let after = self.after.take();
+        let out = out?;
+        tx.commit()?;
+        self.committed(w);
+        Ok((out, after))
+    }
+
     /// Where its writer stands, noted after a commit: SQLite's `total_changes()`, which only the writer's own connection counts
     /// (H1: read by `changes_made` without the writer).
     fn committed(&self, w: &Connection) {
         if let Ok(n) = w.query_row("SELECT total_changes()", [], |r| r.get::<_, i64>(0)) {
             self.changed.store(u64::try_from(n).unwrap_or(0), Ordering::Relaxed);
         }
+    }
+
+    /// What the write now open asks to run once it commits: the transaction's hand to it ([`super::file::Tx`]).
+    pub(crate) fn after(&self) -> &AfterCommit {
+        &self.after
     }
 
     /// The rows its writer has changed since it opened, as its last committed write left them: moved by every write, read
@@ -548,8 +612,10 @@ impl Store {
     /// doing it (SE1: every write in a transaction, and this one keeps nothing).
     pub fn dry_run_blocking<R>(&self, f: impl FnOnce(&Transaction) -> Result<R>) -> Result<R> {
         let mut w = self.writer_blocking();
-        let tx = w.transaction()?;
+        let tx = self.begin(&mut w)?;
         let out = f(&tx);
+        // Nothing kept, so nothing follows it.
+        drop(self.after.take());
         tx.rollback()?;
         out
     }
@@ -702,6 +768,24 @@ impl Drop for Reading<'_> {
                 self.store.freed.notify_one();
             }
         }
+    }
+}
+
+/// Test support, for the tests here and the crates' above (SPLIT-PLAN 5.4).
+#[cfg(any(test, feature = "test-utils"))]
+pub mod testing {
+    use super::*;
+
+    impl Store {
+        /// Its writer held bare, for the tests alone (a job holding it, SQL a test plants): never a store's own writes (SE1). What it
+        /// writes is planted, whoever owns the table (SE2's check lets it through while it is held).
+        #[track_caller]
+        pub fn writer_for_tests(&self) -> Writing<'_> {
+            let mut w = self.writer_blocking();
+            w._planting = Some(super::super::owned::Planting::now());
+            w
+        }
+
     }
 }
 

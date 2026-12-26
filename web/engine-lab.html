@@ -12,7 +12,7 @@
 </head>
 <body>
 <!-- Development only (Vite builds index.html alone). Plays lab playlists through the real local player engine
-     (lib/localPlayer.svelte.ts) and records its output silently for tools/gapless-lab/analyse.py.
+     (lib/playing/localPlayer.svelte.ts) and records its output silently for tools/gapless-lab/analyse.py.
      Unattended on a PC: ?auto=lab-flac|lab-mp3|lab-mixed (headless browser with autoplay allowed).
      On a device: open it, tap Start once, keep it in front; jobs {"id", "playlist"} then come from the lab server
      (?lab=http://<host>:5180, default: this host on port 5180). -->
@@ -20,7 +20,7 @@
 <button id="start">Start</button>
 <pre id="log"></pre>
 <script type="module">
-  import { playQueue, local, engineAudio } from '/src/lib/localPlayer.svelte.ts';
+  import { playQueue, local, engineAudio } from '/src/lib/playing/localPlayer.svelte.ts';
   const log = (s) => { const el = document.getElementById('log'); el.textContent = s + '\n' + el.textContent; };
   window.addEventListener('error', (e) => log('error: ' + e.message));
   window.addEventListener('unhandledrejection', (e) => log('error: ' + (e.reason?.message ?? e.reason)));

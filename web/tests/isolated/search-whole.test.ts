@@ -16,9 +16,9 @@ globalThis.fetch = (async (input: string) => {
   return json({});
 }) as typeof fetch;
 
-const { capabilities } = await import('../../src/lib/capabilities.svelte.ts');
-const { pageView } = await import('../../src/lib/pageView.svelte.ts');
-const { globalAsked, globalSearch } = await import('../../src/lib/globalSearch.svelte.ts');
+const { capabilities } = await import('../../src/lib/core/capabilities.svelte.ts');
+const { pageView } = await import('../../src/lib/lists/pageView.svelte.ts');
+const { globalAsked, globalSearch } = await import('../../src/lib/search/globalSearch.svelte.ts');
 const reading = effects.find((e) => String(e).includes('readLine('))!;
 const settle = async () => {
   for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));

@@ -4,16 +4,17 @@
 use std::sync::Arc;
 
 use super::filter_builds_tests::fixture_app;
-use cratarr_core::serve::who::Acting;
+use cratarr_domain::serve::who::Acting;
 use cratarr_playing::app::radio::ready;
 
 /// Who asks while it is made waits for that one.
 #[tokio::test]
 async fn who_asks_at_once_gets_one_index() {
-    let served = fixture_app("radio-one-index").await.served.clone().unwrap();
+    let app = fixture_app("radio-one-index").await;
+    let served = app.served.clone().unwrap();
     let asks = Vec::from_iter((0..8).map(|_| {
-        let served = served.clone();
-        cratarr_core::run::spawn(async move { ready(&served, &Acting::Cratarr).await })
+        let (served, app) = (served.clone(), app.clone());
+        cratarr_core::run::spawn(async move { ready(&served.library, &served.catalogue, &served.userdata, Some(&app.crates), &Acting::Cratarr).await })
     }));
     let mut made = Vec::new();
     for ask in asks {

@@ -1,10 +1,10 @@
-// What a search result's match line says (lib/search matchLine; the owner, 2026-10-31: "Hip Hop Music · 5 tracks" said
+// What a search result's match line says (lib/core/search matchLine; the owner, 2026-10-31: "Hip Hop Music · 5 tracks" said
 // neither where it was found nor why another line had no count), and when a searched list may say none match (listShows:
 // never before the server's answer for the words as they are now).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { matchLine, listShows } = await import('../src/lib/search.ts');
+const { matchLine, listShows } = await import('../src/lib/core/search.ts');
 
 test('the line names where the words were found', () => {
   assert.equal(matchLine([{ on: 'album', text: 'Hip Hop Music', count: 5 }], 'crate'), 'Album: Hip Hop Music · 5 tracks');

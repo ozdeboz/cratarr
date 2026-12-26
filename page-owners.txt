@@ -1,0 +1,5 @@
+# The page's owner map (APP-5, docs/reference/spec/apps.md): each file or folder of web/src/lib not yet in its owner's
+# folder, and the owner it moves to (core, ui, or an owner of APP-5's tiers). The import check judges it as moved; the
+# move script takes one owner's lines a landing and drops them, so the map only shrinks. A folder's line ends in a slash;
+# a file's line inside an owner's folder takes it out of that folder. Its third field says why: what the file means to that
+# owner, never who reads it (the page meaning check, scripts/gate/meaning.mjs); the mover writes it into page-placements.txt.

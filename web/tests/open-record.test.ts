@@ -1,10 +1,10 @@
-// An album not in the library opened (W9, lib/openRecord): its record's page; a row no record holds made one by what its
+// An album not in the library opened (W9, lib/library/openRecord): its record's page; a row no record holds made one by what its
 // sources know it by (`POST /api/records/open`), never by its names; else its Bandcamp album; else nothing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { howToOpen } = await import('../src/lib/openRecord.ts');
+const { howToOpen } = await import('../src/lib/library/openRecord.ts');
 
 const GROUP = '3cceaac3-ebe4-464d-ad70-76c74b4ae9d4';
 const names = { title: 'Further', artist: 'GROUCH' };
@@ -29,6 +29,6 @@ test('names alone never open a record: its Bandcamp album where it has one, else
 test("a row of an artist's \"Not in your library\" is opened for them (SCENARIOS-CI CI.5): `of`, their id", () => {
   assert.deepEqual(howToOpen({ ...names, release_group: GROUP }, null, 'ar-1286'), { open: { release_group: GROUP, title: 'Further', artist: 'GROUCH', of: 'ar-1286' } });
   assert.deepEqual(howToOpen({ ...names, release_group: GROUP }, null, 'Garden City Movement'), { open: { release_group: GROUP, title: 'Further', artist: 'GROUCH' } }, 'a name is no id');
-  const body = readFileSync(new URL('../src/lib/ArtistBody.svelte', import.meta.url), 'utf8');
+  const body = readFileSync(new URL('../src/lib/records/ArtistBody.svelte', import.meta.url), 'utf8');
   assert.match(body, /openNotHad\(missingOpenable\(m\), null, missing\?\.artist \?\? id\)/);
 });

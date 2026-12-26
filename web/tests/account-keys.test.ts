@@ -1,9 +1,9 @@
-// Whose the device's stores are (lib/account.ts, decision 0101): an account's key as the page's stores name it, the
+// Whose the device's stores are (lib/core/account.ts, decision 0101): an account's key as the page's stores name it, the
 // same as the app's (android Who.kt): `@name`, `@` with sign-in off, `-` for nobody; nobody learnt yet is nobody.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { accountKey, accountForgotten, accountLearnt, perAccount, whenAccount, whoOf } = await import('../src/lib/account.ts');
+const { accountKey, accountForgotten, accountLearnt, perAccount, whenAccount, whoOf } = await import('../src/lib/core/account.ts');
 
 test('an account, the one user, nobody: as the app names them', () => {
   assert.equal(whoOf('ann'), '@ann');

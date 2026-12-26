@@ -1,0 +1,3 @@
+file	line	col	end_line	end_col	unit	how	why
+crates/listening/src/lib.rs	4	7	4	14	crates/store/src/userdata.rs#userdata/impl#[UserData]doubled().	use	the caller is the trait's crate
+crates/app/src/lib.rs	14	36	14	42	crates/store/src/userdata.rs#userdata/impl#[UserData]weight().	use	a test staying in app sees the trait

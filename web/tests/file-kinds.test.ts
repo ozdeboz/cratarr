@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { FILE_KINDS } = await import('../src/lib/fileKinds.ts');
+const { FILE_KINDS } = await import('../src/lib/files/fileKinds.ts');
 const generated = readFileSync(new URL('../src/lib/generated/FileProblemKind.ts', import.meta.url), 'utf8');
 const union = generated.match(/export type FileProblemKind = ([^;]+);/)?.[1] ?? '';
 const kinds = [...union.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]);

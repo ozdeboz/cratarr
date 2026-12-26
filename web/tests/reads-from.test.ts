@@ -1,8 +1,8 @@
-// Where reads come from (lib/deviceIndexRule): the one decision, and how Cratarr's reach settles before it moves them.
+// Where reads come from (lib/core/deviceIndexRule): the one decision, and how Cratarr's reach settles before it moves them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { answered, indexShows, lookedAgain, LOOK_AGAIN_MS, notReached, readsFrom } = await import('../src/lib/deviceIndexRule.ts');
+const { answered, indexShows, lookedAgain, LOOK_AGAIN_MS, notReached, readsFrom } = await import('../src/lib/core/deviceIndexRule.ts');
 
 const part = { whole: false, stopped: false, paused: false, asks: false };
 

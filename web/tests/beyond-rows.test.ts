@@ -1,9 +1,9 @@
-// Beyond in the search (W12, C57; lib/beyondRows): each row by its record, else its release group, else its Discogs master; left
+// Beyond in the search (W12, C57; lib/search/beyondRows): each row by its record, else its release group, else its Discogs master; left
 // out where the library has it or what Cratarr knows lists it already by record or group, never by its name.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { beyondFound, beyondKey, beyondSubject, knownOf } = await import('../src/lib/beyondRows.ts');
+const { beyondFound, beyondKey, beyondSubject, knownOf } = await import('../src/lib/search/beyondRows.ts');
 
 const row = (r: Record<string, unknown>) => ({ title: 'Further', artist: 'GROUCH', ...r });
 

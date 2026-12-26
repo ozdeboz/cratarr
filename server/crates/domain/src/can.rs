@@ -852,6 +852,28 @@ mod tests {
         assert!(can(&root, &Action::Play, &with_rights(moved(), vec![(MUSIC, read_only())])));
     }
 
+    /// SCENARIOS-WR WR2, K11: a Replace in a main library (`ReplaceIn`, the record's copy there given another's place) takes the
+    /// old files away and makes the new, so that folder's no to either hides it, a half right too; another folder's no, or none
+    /// tested, never does.
+    #[test]
+    fn a_replace_in_a_library_needs_its_folder_to_take_and_give_files() {
+        use crate::writability::{Answer, CANNOT_REMOVE, Rights};
+        let root = root();
+        let held = || record(vec![copy(main_lib(MUSIC), 10)], Some(0), &root);
+        let replace_in = Action::ReplaceIn { into: main_lib(MUSIC) };
+        let no = || Answer::No("cannot create a file here: Permission denied (os error 13)".into());
+        assert_eq!(decide(&root, &replace_in, &held()), Decision::Allow, "never tested: offered (WR3)");
+        assert_eq!(decide(&root, &replace_in, &with_rights(held(), vec![(MUSIC, Rights::both(Answer::Yes))])), Decision::Allow);
+        assert_eq!(decide(&root, &replace_in, &with_rights(held(), vec![(MORE, read_only())])), Decision::Allow, "another folder's no");
+        for (rights, what) in [
+            (read_only(), "a read-only mount"),
+            (Rights { create: Answer::Yes, remove: Answer::No(CANNOT_REMOVE.into()) }, "the old files cannot go"),
+            (Rights { create: no(), remove: Answer::Yes }, "the new cannot be made"),
+        ] {
+            assert_eq!(decide(&root, &replace_in, &with_rights(held(), vec![(MUSIC, rights)])), cant_write(), "{what}");
+        }
+    }
+
     /// SCENARIOS-WR WR23: a record held only in another server's folders has no copy of ours (rules::holding::Library is Main,
     /// Incoming or Own), so no Move or Delete is offered for it. WR24: each user's own folder is its own fact, so one user's
     /// read-only folder hides Save for that user only.

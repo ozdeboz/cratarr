@@ -1,0 +1,12 @@
+{
+  "about": "Known failures (0.20's flakes tracked, the browser half): a failed step's log read against each entry, as Jenkins' Build Failure Analyzer and Chromium's LUCI Analysis do. An entry matches a step it names when every one of its signs (a regular expression, over the whole log) is found. Its cause is test, product or environment (GitLab's quarantine types); `do` says what to do. The gate names each match in the step's failure lines and the tree's note (scripts/gate/known.mjs).",
+  "known": [
+    {
+      "id": "page-proxy-refused",
+      "steps": ["browser", "contract"],
+      "signs": ["\\[vite\\] http proxy error: /api/\\S*\\s+Error: connect ECONNREFUSED", "waitForURL: Timeout \\d+ms exceeded"],
+      "cause": "environment",
+      "do": "The page's dev server could not reach the server's port, so the page stays on Home and every sign-in times out (0.19.2 and 0.19.3, 2026-12-10 and 12-11). Not the change: check the server container is up and its port published on 127.0.0.1, then run the step again."
+    }
+  ]
+}

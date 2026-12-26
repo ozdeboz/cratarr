@@ -330,7 +330,7 @@ g.setInterval = (run: () => void) => {
   return 0;
 };
 
-const player = await import('../../src/lib/localPlayer.svelte.ts');
+const player = await import('../../src/lib/playing/localPlayer.svelte.ts');
 // Tracks added by hand are placed by rules.wasm, made ready as the page starts: here, before any test.
 await (await import('../../src/lib/wasm/queuePlace.ts')).queueRulesReady;
 export { player };

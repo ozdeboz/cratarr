@@ -1,18 +1,19 @@
 // A request's sheet tells its whole story (RQ01; the owner, preview 1's F4: "a lot more could be displayed"): where it stands,
 // each fetcher's part, what was set aside and why, when it was asked and delivered and where, in the sheet's own pieces; users
-// read all of it on their own requests, only administrators act (lib/requestStory, lib/RequestsPanel). RQ01.8 (d), RQ01.9 and
+// read all of it on their own requests, only administrators act (lib/requests/requestStory, lib/requests/RequestsPanel). RQ01.8 (d), RQ01.9 and
 // RQ01.10 of SCENARIOS-P1-FIX; the stories are in the server's form (`GET /api/requests/{id}`).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import type { RequestStory, StorySoulseek } from '../src/lib/api.ts';
-import type { StoryItem, StoryRow, StorySheet } from '../src/lib/requestStory.ts';
+import type { RequestStory, StorySoulseek } from '../src/lib/core/api.ts';
+import type { StoryItem, StoryRow, StorySheet } from '../src/lib/requests/requestStory.ts';
+import { apiSource } from './api-source.ts';
 
-const { requestStory, storyAgainIn, tickOf } = await import('../src/lib/requestStory.ts');
-const { standing, standingTone } = await import('../src/lib/requestState.ts');
-const { folderLine, itemLine } = await import('../src/lib/soulseekRules.ts');
-const { roomLine } = await import('../src/lib/room.ts');
-const { when } = await import('../src/lib/settings/when.ts');
+const { requestStory, storyAgainIn, tickOf } = await import('../src/lib/requests/requestStory.ts');
+const { standing, standingTone } = await import('../src/lib/requests/requestState.ts');
+const { folderLine, itemLine } = await import('../src/lib/requests/soulseekRules.ts');
+const { roomLine } = await import('../src/lib/requests/room.ts');
+const { when } = await import('../src/lib/ui/when.ts');
 
 const NOW = 1_800_000_000;
 const DAY = 86_400;
@@ -174,12 +175,12 @@ test('else every 30 s: found, waiting, stuck, placed, held, Lidarr alone, a clos
 });
 
 // The panel's use of them, read from the source, as the sheet does not run here.
-const panel = readFileSync(new URL('../src/lib/RequestsPanel.svelte', import.meta.url), 'utf8');
-const api = readFileSync(new URL('../src/lib/api.ts', import.meta.url), 'utf8');
+const panel = readFileSync(new URL('../src/lib/requests/RequestsPanel.svelte', import.meta.url), 'utf8');
+const api = apiSource();
 const sheet = panel.slice(panel.indexOf('{#if opened}'), panel.indexOf('{#if slskOpen}'));
 
 test('the sheet reads its story when it opens, again by storyAgainIn while it shows, and no more once it closes', () => {
-  assert.ok(api.includes('export const getRequestStory = (id: number) => quietly<RequestStory>(`/api/requests/${id}`);'));
+  assert.ok(api.includes("export const getRequestStory = (id: number) => quietly<RequestStory>(route('/api/requests/{id}', id));"));
   assert.match(
     panel,
     /\$effect\(\(\) => \{\s*const r = opened;\s*const gen = \+\+storyGen;\s*story = null;\s*storyError = null;\s*storyPick = null;\s*if \(r && readsStory\(r\)\) readStory\(r\.id, gen\);\s*return \(\) => \(storyGen\+\+, clearTimeout\(storyTimer\)\);\s*\}\);/,
@@ -238,14 +239,14 @@ test("Lidarr's own words are the administrators', beside Stuck and Not handed ov
 });
 
 test("no state's word is worked out again in the page: the sheet's words come from the shared rules", () => {
-  const code = readFileSync(new URL('../src/lib/requestStory.ts', import.meta.url), 'utf8')
+  const code = readFileSync(new URL('../src/lib/requests/requestStory.ts', import.meta.url), 'utf8')
     .split(/\r?\n/)
     .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l))
     .join('\n');
   assert.match(code, /import \{[^}]*\bstanding\b[^}]*\} from '\.\/requestState';/);
   assert.match(code, /import \{[^}]*\bitemLine\b[^}]*\bfolderLine\b[^}]*\} from '\.\/soulseekRules';|import \{[^}]*\bfolderLine\b[^}]*\bitemLine\b[^}]*\} from '\.\/soulseekRules';/);
   const theirs = ['Being fetched', 'Waits for room', 'short of space', 'Taken back', 'Partly there', 'In the library', 'Not found', 'To be fetched', 'Checking its files', 'In Incoming', 'Fetching ·', 'again in', 'again tomorrow', 'free slot', 'MB/s', 'extra file', 'set aside'];
-  for (const w of theirs) assert.ok(!code.includes(w), `"${w}" is said by lib/requestState or lib/soulseekRules`);
+  for (const w of theirs) assert.ok(!code.includes(w), `"${w}" is said by lib/requests/requestState or lib/requests/soulseekRules`);
 });
 
 // --- RQ01.10: what users and administrators get ---

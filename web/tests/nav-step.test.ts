@@ -1,9 +1,9 @@
-// Navigation as one step (lib/navStep): what a tap leaves goes when where it goes shows, never before, and not at all
+// Navigation as one step (lib/core/navStep): what a tap leaves goes when where it goes shows, never before, and not at all
 // when it never shows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { arm, merge, step, MOVE_MS } = await import('../src/lib/navStep.ts');
+const { arm, merge, step, MOVE_MS } = await import('../src/lib/core/navStep.ts');
 const lib = { page: 'library', viewed: null };
 const album = { page: 'library', viewed: 'album:x' };
 
@@ -50,7 +50,7 @@ test('back to a search: its words come back, over emptying them', () => {
 });
 
 test("a search's answers kept by their words, the newest few", async () => {
-  const { keep } = await import('../src/lib/searchKept.ts');
+  const { keep } = await import('../src/lib/search/searchKept.ts');
   const m = new Map<string, number>();
   for (let i = 0; i < 5; i++) keep(m, `q${i}`, i, 3);
   assert.deepEqual([...m.keys()], ['q2', 'q3', 'q4']);

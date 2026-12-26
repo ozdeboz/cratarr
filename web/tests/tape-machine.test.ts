@@ -1,15 +1,15 @@
-// The deck's machine as the page calls it in tape.wasm (lib/tape/deck: the rules crate's deck::next): what the
+// The deck's machine as the page calls it in tape.wasm (lib/playing/tape/deck: the rules crate's deck::next): what the
 // page sends in and reads out says what the rules crate's own tests say, through the engine's numbers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { machine } = await import('../src/lib/tape/deck.ts');
-type Settings = import('../src/lib/tape/deck.ts').Settings;
-type Here = import('../src/lib/tape/deck.ts').Here;
-type Event = import('../src/lib/tape/deck.ts').Event;
-type DeckWasm = import('../src/lib/tape/deck.ts').DeckWasm;
-type TapeWasm = import('../src/lib/tape/head.ts').TapeWasm;
+const { machine } = await import('../src/lib/playing/tape/deck.ts');
+type Settings = import('../src/lib/playing/tape/deck.ts').Settings;
+type Here = import('../src/lib/playing/tape/deck.ts').Here;
+type Event = import('../src/lib/playing/tape/deck.ts').Event;
+type DeckWasm = import('../src/lib/playing/tape/deck.ts').DeckWasm;
+type TapeWasm = import('../src/lib/playing/tape/head.ts').TapeWasm;
 
 const bytes = readFileSync(new URL('../src/lib/wasm/tape.wasm', import.meta.url));
 const x = (await WebAssembly.instantiate(bytes)).instance.exports as unknown as DeckWasm & TapeWasm;

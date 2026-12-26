@@ -6,13 +6,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::App;
-use cratarr_incoming::app::file_runs;
+use cratarr_file_changes::app::file_runs;
 use cratarr_base::app::file_runs_base::Proposal;
 use cratarr_domain::list_values::Alias;
-use cratarr_store::catalogue::Catalogue;
 use cratarr_domain::list_values::Rules;
 use cratarr_served::serve::Serve;
-use cratarr_store::serve::copies::Kind;
+use cratarr_domain::settings::LibraryKind as Kind;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use crate::app::app_serve::AppServe;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
 
 const KEPT: [(&str, &str); 2] = [("Kept/01 One", "One"), ("Kept/02 Two", "Two")];
 const WAITING: [(&str, &str); 2] = [("Waiting/one", "One"), ("Waiting/two", "Two")];
@@ -60,8 +62,8 @@ fn tagged(path: &Path, title: &str, number: &str) {
             t.insert_text(key, value.to_string());
         }
     };
-    cratarr_gate::retag::rewrite(&cratarr_gate::turn::Turn::for_tests(), path, set, |_| Ok(())).unwrap();
-    cratarr_gate::retag::set_bpm(&cratarr_gate::turn::Turn::for_tests(), path, Some(120)).unwrap();
+    cratarr_file_changes::retag::rewrite(&cratarr_base::turn::Turn::for_tests(), path, set, |_| Ok(())).unwrap();
+    cratarr_file_changes::retag::set_bpm(&cratarr_base::turn::Turn::for_tests(), path, Some(120)).unwrap();
 }
 
 fn made(root: &Path, library: &str, names: &[(&str, &str)], ext: &str) -> Vec<PathBuf> {
@@ -90,23 +92,28 @@ fn made(root: &Path, library: &str, names: &[(&str, &str)], ext: &str) -> Vec<Pa
 /// The record on disk, read and built. `shared`: both copies on one track each before the first build, by `set_tracks` (CR9);
 /// else each comes with its own, and the build's take makes them one.
 pub(super) fn two_copies(name: &str, shared: bool) -> Copies {
+    two_copies_with(name, shared, cratarr_outside::app::outside::Outside::new())
+}
+
+/// `two_copies`, its server's outside services `outside` (a test's fake: `Outside::faked`).
+pub(super) fn two_copies_with(name: &str, shared: bool, outside: Arc<cratarr_outside::app::outside::Outside>) -> Copies {
     let root = cratarr_catalogue::tags::fixtures::dir(&format!("every-copy-{name}"));
     let (flacs, mp3s) = (made(&root, "music", &KEPT, "flac"), made(&root, "incoming", &WAITING, "mp3"));
     let data = root.join("data");
     std::fs::create_dir_all(&data).unwrap();
-    let cat = Arc::new(Catalogue::open(None, vec![root.join("music"), root.join("incoming")]).unwrap());
+    let cat = Arc::new(cratarr_catalogue::catalogue::testing::open_with_folders(None, vec![root.join("music"), root.join("incoming")]).unwrap());
     cat.walk_all();
     cat.reread(&[flacs.clone(), mp3s.clone()].concat()).unwrap();
-    cat.identify().unwrap();
+    cat.file().write_blocking(|cat_tx| cat.identify(cat_tx)).unwrap();
     if shared {
         let tracks: Vec<_> = KEPT.iter().map(|(rel, _)| cat.track_of(FolderKey::of_row(0), &format!("{rel}.flac")).unwrap()).collect();
         let files: Vec<_> = WAITING.iter().zip(tracks).map(|((rel, _), track)| ((1, format!("{rel}.mp3")), Some(track))).collect();
-        cat.set_tracks(&files).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.set_tracks(cat_tx, &files)).unwrap();
     }
     let rules = Rules { genre_aliases: vec![Alias { from: vec!["Rock and Roll".into()], to: "Rock".into() }], ..Rules::default() };
-    let serve = Serve::open(Some(&data), rules, &|_| None).unwrap();
+    cat.set_folder_rules(cratarr_store::catalogue::FolderRules::from(rules));
+    let serve = Serve::open_made(Some(&data), &|_| None, cratarr_served::serve::Made { outside, ..cratarr_served::serve::testing::made(Some(&data), cat) }).unwrap();
     serve.library.set_kinds(vec![(0, Kind::Main), (1, Kind::Incoming)]);
-    serve.attach_catalogue(cat);
     serve.refresh(cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests())).unwrap();
     let album = serve.library.album_in(FolderKey::of_row(0), "Kept").unwrap().expect("the copy that plays is built");
     assert_eq!(serve.library.copies_of(&album).unwrap().len(), 2, "one record, two copies");
@@ -118,14 +125,14 @@ pub(super) fn two_copies(name: &str, shared: bool) -> Copies {
 /// An `App` with no server, for its journal and its runs.
 pub(super) async fn app(tag: &str) -> Arc<App> {
     let d = cratarr_catalogue::tags::fixtures::dir(&format!("every-copy-app-{tag}"));
-    std::fs::create_dir_all(d.join(cratarr_store::playlists::PLAYLIST_DIR)).unwrap();
+    std::fs::create_dir_all(d.join(cratarr_playlists::playlists::PLAYLIST_DIR)).unwrap();
     let cfg = cratarr_core::config::Config::from_lookup(|_| None).unwrap();
     let saved = cratarr_store::settings::Saved { music_folder: Some(d.to_string_lossy().into_owned()), ..Default::default() };
-    App::new(cfg, saved, cratarr_store::settings::Origin::Env, None).await.unwrap()
+    App::new(cfg, saved, cratarr_store::settings::Origin::Env, None, cratarr_discography::discography_catalogue::open_steps::testing::open_as_top(None), cratarr_store::userdata::open_steps::testing::for_tests()).await.unwrap()
 }
 
 /// A proposal run to its end: its token. What it set aside is refused here, as every file should be written.
-pub(super) async fn written(app: &Arc<App>, p: Proposal, acting: &cratarr_core::serve::who::Acting) -> String {
+pub(super) async fn written(app: &Arc<App>, p: Proposal, acting: &cratarr_domain::serve::who::Acting) -> String {
     ended(app, file_runs::start(app, p, acting)).await
 }
 
@@ -144,7 +151,7 @@ pub(super) async fn ended(app: &Arc<App>, first: cratarr_base::app::file_runs_ba
 }
 
 /// A run's Undo, to its end.
-pub(super) async fn undone(app: &Arc<App>, token: &str, acting: &cratarr_core::serve::who::Acting) {
+pub(super) async fn undone(app: &Arc<App>, token: &str, acting: &cratarr_domain::serve::who::Acting) {
     let id: i64 = token[1..].parse().unwrap();
     file_runs::undo(app, token, None, acting).await.unwrap();
     for _ in 0..600 {
@@ -161,6 +168,22 @@ pub(super) fn tag(path: &Path, name: &str) -> Vec<String> {
     file_runs::fields_of(path, &[name]).unwrap().remove(name).unwrap()
 }
 
+/// A certain cover fix of the record `album`: its cover from `to`, as the Cover Art Archive gives it.
+fn cover_fix(album: &str, to: &str) -> cratarr_base::app::fixes_base::Fix {
+    cratarr_base::app::fixes_base::Fix {
+        id: format!("cover:{album}"),
+        album: album.to_string(),
+        field: "cover",
+        from: None,
+        to: to.into(),
+        source: "Cover Art Archive".into(),
+        certainty: cratarr_domain::release_match::Certainty::Certain,
+        why: String::new(),
+        writes: Vec::new(),
+        candidates: Vec::new(),
+    }
+}
+
 fn paths(p: &Proposal) -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> = p.files.iter().map(|f| f.path.clone()).collect();
     all.sort();
@@ -169,12 +192,12 @@ fn paths(p: &Proposal) -> Vec<PathBuf> {
 
 /// A rule's fix of the record, as Health's sheet makes it.
 fn rule_fix(c: &Copies, at: Option<&(i64, String)>) -> Proposal {
-    let fix = cratarr_incoming::app::fixes::rule_fix(&c.serve, &c.album, at).unwrap().expect("the rule names the genre otherwise");
-    cratarr_incoming::app::fix_plans::proposal(&c.serve, "fix:library:rules", &[fix], at).unwrap().0
+    let fix = cratarr_health::app::fixes::rule_fix(&c.serve.library, &c.serve.catalogue, &c.album, at).unwrap().expect("the rule names the genre otherwise");
+    crate::app::fix_plans::proposal(&c.serve.library, &c.serve.catalogue, "fix:library:rules", &[fix], at).unwrap().0
 }
 
 /// Written, read back from each file, and put back: what every writer below must do.
-async fn written_and_undone(tag_name: &str, app: &Arc<App>, c: &Copies, p: Proposal, want: &[&str], acting: &cratarr_core::serve::who::Acting) {
+async fn written_and_undone(tag_name: &str, app: &Arc<App>, c: &Copies, p: Proposal, want: &[&str], acting: &cratarr_domain::serve::who::Acting) {
     assert_eq!(paths(&p), c.files(), "every file of every copy");
     let was: Vec<Vec<String>> = c.files().iter().map(|f| tag(f, tag_name)).collect();
     let token = written(app, p, acting).await;
@@ -190,7 +213,7 @@ async fn a_fix_reaches_every_copy() {
     let (c, app) = (two_copies("fix", true), app("fix").await);
     let p = rule_fix(&c, None);
     assert_eq!(paths(&p), c.files());
-    written(&app, p, &cratarr_core::serve::who::Acting::Cratarr).await;
+    written(&app, p, &cratarr_domain::serve::who::Acting::Cratarr).await;
     for f in c.files() {
         assert_eq!(tag(&f, "genre"), ["Rock"], "{}", f.display());
     }
@@ -199,7 +222,7 @@ async fn a_fix_reaches_every_copy() {
 #[tokio::test(flavor = "multi_thread")]
 async fn undo_takes_a_fix_out_of_every_copy() {
     // A test of no request: Cratarr's own work, as the account read outside one was (none).
-    let acting = &cratarr_core::serve::who::Acting::Cratarr;
+    let acting = &cratarr_domain::serve::who::Acting::Cratarr;
     let (c, app) = (two_copies("undo", true), app("undo").await);
     let token = written(&app, rule_fix(&c, None), acting).await;
     undone(&app, &token, acting).await;
@@ -216,7 +239,7 @@ async fn a_fix_for_one_copy_stays_in_that_copy() {
     let mut wanted = c.mp3s.clone();
     wanted.sort();
     assert_eq!(paths(&p), wanted);
-    written(&app, p, &cratarr_core::serve::who::Acting::Cratarr).await;
+    written(&app, p, &cratarr_domain::serve::who::Acting::Cratarr).await;
     assert!(c.flacs.iter().all(|f| tag(f, "genre") == ["Rock and Roll"]), "the kept copy left alone");
 }
 
@@ -224,7 +247,7 @@ async fn a_fix_for_one_copy_stays_in_that_copy() {
 #[test]
 fn a_writers_files_are_every_copys_track_by_track() {
     let c = two_copies("order", true);
-    let files = cratarr_base::app::renumber_base::files_in(&c.serve, &c.album, None).unwrap();
+    let files = cratarr_base::app::renumber_base::files_in(&c.serve.library, &c.serve.catalogue, &c.album, None).unwrap();
     assert_eq!(files.iter().map(|t| (t.title.as_str(), t.file.as_str())).collect::<Vec<_>>(), [("One", "01 One.flac"), ("One", "one.mp3"), ("Two", "02 Two.flac"), ("Two", "two.mp3")]);
     assert_eq!(files[0].id, files[1].id);
     assert_ne!(files[0].id, files[2].id);
@@ -234,7 +257,7 @@ fn a_writers_files_are_every_copys_track_by_track() {
 #[tokio::test(flavor = "multi_thread")]
 async fn renumber_reaches_every_copy() {
     // A test of no request: Cratarr's own work, as the account read outside one was (none).
-    let acting = &cratarr_core::serve::who::Acting::Cratarr;
+    let acting = &cratarr_domain::serve::who::Acting::Cratarr;
     let (c, app) = (two_copies("renumber", true), app("renumber").await);
     let songs = c.songs();
     let preview = serde_json::json!({
@@ -243,7 +266,7 @@ async fn renumber_reaches_every_copy() {
         "release": {},
         "tracks": [{ "id": songs[0], "to": { "disc": 1, "track": 4 } }, { "id": songs[1], "to": { "disc": 1, "track": 5 } }],
     });
-    let p = cratarr_incoming::app::renumber::proposal(&c.serve, &c.album, &preview).unwrap();
+    let p = cratarr_record_writes::app::renumber::proposal(&c.serve.library, &c.serve.catalogue, &c.album, &preview).unwrap();
     assert_eq!(paths(&p), c.files());
     let token = written(&app, p, acting).await;
     let numbers = |files: &[PathBuf]| files.iter().map(|f| tag(f, "tracknumber")).collect::<Vec<_>>();
@@ -258,7 +281,7 @@ async fn renumber_reaches_every_copy() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_match_reaches_every_copy_by_its_track_not_its_file_name() {
     // A test of no request: Cratarr's own work, as the account read outside one was (none).
-    let acting = &cratarr_core::serve::who::Acting::Cratarr;
+    let acting = &cratarr_domain::serve::who::Acting::Cratarr;
     let (c, app) = (two_copies("match", true), app("match").await);
     let m = cratarr_domain::release_match::Match {
         release: "11111111-1111-1111-1111-111111111111".into(),
@@ -277,8 +300,8 @@ async fn a_match_reaches_every_copy_by_its_track_not_its_file_name() {
         format: String::new(),
         fits: 0,
     };
-    let fix = cratarr_requests::app::matching::fix_of(&c.serve, "library:musicbrainz", &c.album, &m, None).unwrap().unwrap();
-    let (p, _) = cratarr_incoming::app::fix_plans::proposal(&c.serve, "fix:library:musicbrainz", &[fix], None).unwrap();
+    let fix = cratarr_records::app::matching::fix_of(&c.serve.library, &c.serve.catalogue, "library:musicbrainz", &c.album, &m, None).unwrap().unwrap();
+    let (p, _) = crate::app::fix_plans::proposal(&c.serve.library, &c.serve.catalogue, "fix:library:musicbrainz", &[fix], None).unwrap();
     assert_eq!(paths(&p), c.files());
     let token = written(&app, p, acting).await;
     let ids = |files: &[PathBuf]| files.iter().map(|f| tag(f, "musicbrainz_trackid")).collect::<Vec<_>>();
@@ -287,31 +310,19 @@ async fn a_match_reaches_every_copy_by_its_track_not_its_file_name() {
     undone(&app, &token, acting).await;
     assert!(c.files().iter().all(|f| tag(f, "musicbrainz_trackid").is_empty()));
 
-    let fix = cratarr_requests::app::matching::fix_of(&c.serve, "library:musicbrainz", &c.album, &m, Some(&(1, "Waiting".to_string()))).unwrap().unwrap();
+    let fix = cratarr_records::app::matching::fix_of(&c.serve.library, &c.serve.catalogue, "library:musicbrainz", &c.album, &m, Some(&(1, "Waiting".to_string()))).unwrap().unwrap();
     assert_eq!(fix.writes.iter().map(|w| w.0.clone()).collect::<Vec<_>>(), c.mp3s, "one copy's alone, found by the track");
-}
-
-/// A tempo is the track's: Adjust BPM on it is every copy's.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_tempo_reaches_every_copy() {
-    // A test of no request: Cratarr's own work, as the account read outside one was (none).
-    let acting = &cratarr_core::serve::who::Acting::Cratarr;
-    let (c, app) = (two_copies("tempo", true), app("tempo").await);
-    let (p, tempos) = cratarr_base::app::tempo::proposal(&c.serve, &c.songs(), cratarr_base::app::tempo::Adjust::Half).unwrap();
-    assert_eq!(tempos.iter().map(|t| t.bpm).collect::<Vec<_>>(), [Some(60), Some(60)]);
-    assert_eq!(p.title, "Tempo halved · 2 tracks", "tracks, not files");
-    written_and_undone("bpm", &app, &c, p, &["60"], acting).await;
 }
 
 /// The album's facts into the files: its year, by the switch's sheet, on either kind of copy.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_records_facts_reach_every_copy() {
     // A test of no request: Cratarr's own work, as the account read outside one was (none).
-    let acting = &cratarr_core::serve::who::Acting::Cratarr;
+    let acting = &cratarr_domain::serve::who::Acting::Cratarr;
     for shared in [true, false] {
         let (c, app) = (two_copies(&format!("facts-{shared}"), shared), app(&format!("facts-{shared}")).await);
         c.serve.library.writer_for_tests().execute("UPDATE albums SET year = 1999", []).unwrap();
-        let p = cratarr_incoming::app::file_facts::proposal(&c.serve, Some(std::slice::from_ref(&c.album))).unwrap();
+        let p = cratarr_record_writes::app::file_facts::proposal(&c.serve.library, c.serve.catalogue(), &c.serve.userdata, Some(std::slice::from_ref(&c.album))).unwrap();
         written_and_undone("date", &app, &c, p, &["1999"], acting).await;
     }
 }
@@ -322,7 +333,7 @@ async fn a_records_facts_reach_every_copy() {
 fn a_copys_own_problem_is_the_records() {
     let c = two_copies("problem", true);
     c.serve.catalogue().issue_for_tests(FolderKey::of_row(1), "Waiting/two.mp3", "broken", "It stops early");
-    let wrong = cratarr_health::app::health::files_wrong(&c.serve, &c.album).unwrap();
+    let wrong = cratarr_health::app::health::files_wrong(&c.serve.library, &c.serve.catalogue, &c.album).unwrap();
     assert_eq!(wrong.len(), 1, "{wrong:?}");
     assert_eq!((wrong[0].0.as_str(), wrong[0].1.title.as_str(), wrong[0].1.files.as_slice()), ("broken", "Two", ["two.mp3".to_string()].as_slice()));
     assert_eq!(wrong[0].1.track.as_deref(), Some(c.songs()[1].as_str()));
@@ -350,7 +361,7 @@ fn kept_of(f: &cratarr_store::journal::FileWrite) -> &Path {
 fn the_kept_copy_has_a_cover(c: &Copies) -> Vec<u8> {
     let old = picture(10);
     std::fs::write(c.flacs[0].parent().unwrap().join("cover.jpg"), &old).unwrap();
-    assert!(cratarr_gate::covers_inside::replace(&cratarr_gate::turn::Turn::for_tests(), &c.flacs, Some((&old, "image/jpeg"))).is_empty());
+    assert!(cratarr_file_changes::covers_inside::replace(&cratarr_base::turn::Turn::for_tests(), &c.flacs, Some((&old, "image/jpeg"))).is_empty());
     old
 }
 
@@ -359,13 +370,13 @@ fn a_cover_reaches_every_copy() {
     let c = two_copies("cover", true);
     the_kept_copy_has_a_cover(&c);
     let new = picture(200);
-    let p = cratarr_incoming::app::covers::proposal(&c.serve, &c.album, &new, "uploaded").unwrap();
+    let p = cratarr_record_writes::app::covers::proposal(&c.serve.library, &c.serve.data_dir, &c.album, &new, "uploaded").unwrap();
     let dirs: Vec<&Path> = [&c.flacs[0], &c.mp3s[0]].map(|t| t.parent().unwrap()).to_vec();
     assert_eq!(p.files.iter().map(|f| f.path.as_path()).collect::<Vec<_>>(), dirs, "a file of the run a copy, the one that plays first");
     assert_eq!(p.files.iter().map(|f| f.before[0].1[0].as_str()).collect::<Vec<_>>(), ["its cover", "none"], "each as it stands");
     assert_ne!(kept_of(&p.files[0]), kept_of(&p.files[1]), "each copy's old pictures kept apart, however fast they are made");
     for f in &p.files {
-        cratarr_incoming::app::covers::write_kept(&cratarr_gate::turn::Turn::for_tests(), None, kept_of(f), || ()).unwrap();
+        cratarr_record_writes::app::covers::write_kept(&cratarr_base::turn::Turn::for_tests(), None, kept_of(f), || ()).unwrap();
     }
     for dir in dirs {
         assert_eq!(std::fs::read(dir.join("cover.jpg")).unwrap(), new, "{}", dir.display());
@@ -380,12 +391,12 @@ fn a_cover_reaches_every_copy() {
 fn undo_takes_a_cover_out_of_every_copy() {
     let c = two_copies("cover-undo", true);
     let old = the_kept_copy_has_a_cover(&c);
-    let p = cratarr_incoming::app::covers::proposal(&c.serve, &c.album, &picture(200), "uploaded").unwrap();
+    let p = cratarr_record_writes::app::covers::proposal(&c.serve.library, &c.serve.data_dir, &c.album, &picture(200), "uploaded").unwrap();
     for f in &p.files {
-        cratarr_incoming::app::covers::write_kept(&cratarr_gate::turn::Turn::for_tests(), None, kept_of(f), || ()).unwrap();
+        cratarr_record_writes::app::covers::write_kept(&cratarr_base::turn::Turn::for_tests(), None, kept_of(f), || ()).unwrap();
     }
     for f in &p.files {
-        cratarr_incoming::app::covers::undo_kept(&cratarr_gate::turn::Turn::for_tests(), None, kept_of(f), &f.path).unwrap();
+        cratarr_record_writes::app::covers::undo_kept(&cratarr_base::turn::Turn::for_tests(), None, None, kept_of(f), &f.path).unwrap();
     }
     assert_eq!(std::fs::read(c.flacs[0].parent().unwrap().join("cover.jpg")).unwrap(), old);
     assert!(c.flacs.iter().all(|t| inside(t) == [old.clone()]), "the kept copy's own back");
@@ -401,9 +412,9 @@ fn a_cover_goes_into_its_copys_own_files_alone() {
     std::fs::create_dir_all(&dir).unwrap();
     cratarr_catalogue::tags::fixtures::mp3(&dir.join("three.mp3"));
     let other = std::fs::read(dir.join("three.mp3")).unwrap();
-    let p = cratarr_incoming::app::covers::proposal(&c.serve, &c.album, &picture(200), "uploaded").unwrap();
+    let p = cratarr_record_writes::app::covers::proposal(&c.serve.library, &c.serve.data_dir, &c.album, &picture(200), "uploaded").unwrap();
     for f in &p.files {
-        cratarr_incoming::app::covers::write_kept(&cratarr_gate::turn::Turn::for_tests(), None, kept_of(f), || ()).unwrap();
+        cratarr_record_writes::app::covers::write_kept(&cratarr_base::turn::Turn::for_tests(), None, kept_of(f), || ()).unwrap();
     }
     assert_eq!(std::fs::read(dir.join("three.mp3")).unwrap(), other);
 }
@@ -434,41 +445,29 @@ fn every_file(c: &Copies) -> Vec<(PathBuf, Vec<u8>)> {
 /// Red first: the plan wrote the picture into the waiting copy's tracks and beside them as its cover file (the 12-10 audit).
 #[tokio::test(flavor = "multi_thread")]
 async fn the_cover_before_adding_is_kept_in_the_store_by_its_run() {
-    let c = two_copies("intake-cover", false);
     let (url, new) = ("https://coverartarchive.org/release/2c9d-intake/front.jpg", picture(200));
-    let fake = cratarr_outside::app::fake::Fake::new(Arc::new(|_: &cratarr_outside::app::fake::Asked| Some((404, String::new()))));
+    let fake = cratarr_outside::app::fake::Fake::new(Arc::new(|_: &cratarr_core::app::reach::stand_ins::Asked| Some((404, String::new()))));
     fake.answer_file(url, "image/jpeg", new.clone());
-    assert!(c.serve.attach_outside(cratarr_outside::app::outside::Outside::faked(fake)), "the fake attached before their first use");
+    let c = two_copies_with("intake-cover", false, cratarr_outside::app::outside::Outside::faked(fake));
     let d = cratarr_catalogue::tags::fixtures::dir("every-copy-intake-cover-app");
-    std::fs::create_dir_all(d.join(cratarr_store::playlists::PLAYLIST_DIR)).unwrap();
+    std::fs::create_dir_all(d.join(cratarr_playlists::playlists::PLAYLIST_DIR)).unwrap();
     let cfg = cratarr_core::config::Config::from_lookup(|_| None).unwrap();
     let saved = cratarr_store::settings::Saved { music_folder: Some(d.to_string_lossy().into_owned()), ..Default::default() };
-    let app = App::new(cfg, saved, cratarr_store::settings::Origin::Env, Some(c.serve.clone())).await.unwrap();
-    let record = cratarr_library::ids::record_number(&c.album).expect("a record of the catalogue");
+    let app = App::new(cfg, saved, cratarr_store::settings::Origin::Env, Some(c.serve.clone()), cratarr_discography::discography_catalogue::open_steps::testing::open_as_top(None), cratarr_store::userdata::open_steps::testing::for_tests()).await.unwrap();
+    let record = cratarr_domain::ids::served::record_number(&c.album).expect("a record of the catalogue");
     let before = every_file(&c);
-    let fix = cratarr_base::app::fixes_base::Fix {
-        id: format!("cover:{}", c.album),
-        album: c.album.clone(),
-        field: "cover",
-        from: None,
-        to: url.into(),
-        source: "Cover Art Archive".into(),
-        certainty: cratarr_domain::release_match::Certainty::Certain,
-        why: String::new(),
-        writes: Vec::new(),
-        candidates: Vec::new(),
-    };
-    let acting = cratarr_core::serve::who::Acting::Cratarr;
-    let by = cratarr_outside::app::outside::By::job(&c.serve.outside(), &cratarr_core::run::job::Job::for_tests());
+    let fix = cover_fix(&c.album, url);
+    let acting = cratarr_domain::serve::who::Acting::Cratarr;
+    let by = cratarr_outside::app::outside::By::job(&c.serve.outside, &cratarr_core::run::job::Job::for_tests());
     let (kind, at) = (format!("intake:{}", c.album), Some((1, "Waiting".to_string())));
-    let first = cratarr_incoming::app::fix_plans::apply_found(&app, &kind, at, vec![fix], vec![c.album.clone()], None, Default::default(), &acting, by).await.unwrap();
+    let first = crate::app::fix_plans::apply_found(app.clone(), &kind, at, vec![fix], vec![c.album.clone()], None, Default::default(), &acting, by).await.unwrap();
     let token = ended(&app, first).await;
     assert_eq!(every_file(&c), before, "no file of either copy changes, and none is written beside them");
     let kept = c.serve.catalogue().kept_cover(record).unwrap().expect("kept in Cratarr's store");
     let run: i64 = token[1..].parse().unwrap();
     assert_eq!((kept.bytes == new, kept.chosen(), kept.run), (true, true, Some(run)), "the record's chosen cover, its run's");
     undone(&app, &token, &acting).await;
-    assert_eq!(c.serve.catalogue().kept_cover(record).unwrap().filter(cratarr_store::catalogue::covers::Cover::chosen), None, "Undo: the cover shown before");
+    assert_eq!(c.serve.catalogue().kept_cover(record).unwrap().filter(cratarr_discography::discography_catalogue::covers::Cover::chosen), None, "Undo: the cover shown before");
     assert_eq!(every_file(&c), before, "its Undo changes no file either");
 }
 
@@ -477,24 +476,13 @@ async fn the_cover_before_adding_is_kept_in_the_store_by_its_run() {
 #[test]
 fn a_cover_fix_is_one_entry_of_its_record() {
     let c = two_copies("cover-fix", true);
-    let fix = cratarr_base::app::fixes_base::Fix {
-        id: format!("cover:{}", c.album),
-        album: c.album.clone(),
-        field: "cover",
-        from: None,
-        to: "https://coverartarchive.org/x.jpg".into(),
-        source: "Cover Art Archive".into(),
-        certainty: cratarr_domain::release_match::Certainty::Certain,
-        why: String::new(),
-        writes: Vec::new(),
-        candidates: Vec::new(),
-    };
+    let fix = cover_fix(&c.album, "https://coverartarchive.org/x.jpg");
     let dir_of = |t: &PathBuf| t.parent().unwrap().to_path_buf();
-    let every = cratarr_incoming::app::fix_plans::proposal(&c.serve, "fix:library:cover", std::slice::from_ref(&fix), None).unwrap().0;
+    let every = crate::app::fix_plans::proposal(&c.serve.library, &c.serve.catalogue, "fix:library:cover", std::slice::from_ref(&fix), None).unwrap().0;
     let entries = every.files.iter().map(|f| (f.path.clone(), f.whole.as_ref().map(|w| w.op.clone()))).collect::<Vec<_>>();
-    assert_eq!(entries, [(dir_of(&c.flacs[0]), Some(cratarr_incoming::app::covers::PICK.to_string()))], "one entry, the store's");
+    assert_eq!(entries, [(dir_of(&c.flacs[0]), Some(cratarr_file_changes::app::covers::PICK.to_string()))], "one entry, the store's");
     assert_eq!(every.records.len(), 1, "one record");
-    let one = cratarr_incoming::app::fix_plans::proposal(&c.serve, "intake:al-1", &[fix], Some(&(1, "Waiting".to_string()))).unwrap().0;
+    let one = crate::app::fix_plans::proposal(&c.serve.library, &c.serve.catalogue, "intake:al-1", &[fix], Some(&(1, "Waiting".to_string()))).unwrap().0;
     assert_eq!(one.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>(), [dir_of(&c.mp3s[0])]);
 }
 
@@ -504,11 +492,11 @@ fn a_length_fix_stays_in_its_file() {
     for shared in [true, false] {
         let c = two_copies(&format!("length-{shared}"), shared);
         let (mp3, flac) = (&c.mp3s[1], &c.flacs[1]);
-        let fix = cratarr_incoming::app::length_fixes::fix(&c.serve, "length", cratarr_domain::ids::FolderKey::of_row(1), "Waiting/two.mp3").unwrap().expect("an MP3 that gives no length");
-        let w = cratarr_incoming::app::length_fixes::file_write(&c.serve, &fix).unwrap().unwrap();
+        let fix = cratarr_health::app::length_fixes::fix(&c.serve.library, &c.serve.catalogue, "length", cratarr_domain::ids::FolderKey::of_row(1), "Waiting/two.mp3").unwrap().expect("an MP3 that gives no length");
+        let w = cratarr_health::app::length_fixes::file_write(&c.serve.library, &c.serve.catalogue, &fix).unwrap().unwrap();
         assert_eq!((&w.path, w.album.as_str()), (mp3, c.album.as_str()), "the file found wrong, not the row copy's");
         let (was, other) = (std::fs::read(mp3).unwrap(), std::fs::read(flac).unwrap());
-        cratarr_incoming::app::length_fixes::write(&cratarr_gate::turn::Turn::for_tests(), "length", &w.path, None, |_| Ok(())).unwrap();
+        cratarr_health::app::length_fixes::write(&cratarr_base::turn::Turn::for_tests(), "length", &w.path, None, |_| Ok(())).unwrap();
         assert_ne!(std::fs::read(mp3).unwrap(), was, "written");
         assert_eq!(std::fs::read(flac).unwrap(), other, "the other copy left alone");
     }

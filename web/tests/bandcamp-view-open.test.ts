@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { handOn, handedOn, givenOf } = await import('../src/lib/handedOn.ts');
+const { handOn, handedOn, givenOf } = await import('../src/lib/records/handedOn.ts');
 const source = (file: string) => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const MBID = '00000000-0000-4000-8000-000000000612';
 
@@ -25,9 +25,9 @@ test("a card's artists are handed on to the view it opens, and sent by id alone"
 });
 
 test("the view's open, its re-read and its chips", () => {
-  const api = source('lib/api.ts');
-  assert.match(api, /export const openAlbumView = \(source: string, album: string, artists: \(\{ id: string \} \| \{ mbid: string \}\)\[\]\) =>\s*post<OpenAlbumAnswer>\(`\/api\/albums\/\$\{encodeURIComponent\(source\)\}\/\$\{encodeURIComponent\(album\)\}\/open`, \{ artists \}\)/);
-  const view = source('lib/PlaylistView.svelte');
+  const api = source('lib/records/calls.ts');
+  assert.match(api, /export const openAlbumView = \(source: string, album: string, artists: \(\{ id: string \} \| \{ mbid: string \}\)\[\]\) =>\s*post<OpenAlbumAnswer>\(route\('\/api\/albums\/\{source\}\/\{album\}\/open', source, album\), \{ artists \}\)/);
+  const view = source('lib/playlists/PlaylistView.svelte');
   assert.match(view, /openAlbumView\(a\.source, a\.id, givenOf\(handedOn\(albumSubject\(a\.source, a\.id\)\)\)\)/, 'its open, with what was handed on');
   assert.match(view, /area === 'bandcamp' && album\?\.source === BANDCAMP && \(!page \|\| samePage\(page, previewPage\(album\.id\) \?\? ''\)\) && bandcampChanged\+\+/, 'read again when its page changed');
   assert.match(view, /void bandcampChanged;/, 'its read follows it');

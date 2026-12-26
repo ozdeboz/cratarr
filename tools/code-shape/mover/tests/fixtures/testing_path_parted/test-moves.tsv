@@ -1,0 +1,3 @@
+test	file	how	crate	methods	why
+crates/a/src/hub.rs#hub/tests/served_over_stores().	crates/a/src/hub.rs	move	b		its helpers go to b
+crates/a/src/hub.rs#hub/tests/counts_one().	crates/a/src/hub.rs	stay			reads nothing moved

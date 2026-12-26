@@ -1,0 +1,21 @@
+// knip on the page (0.20, decision 0114; the gate's knip step reads its report against knip.txt, a list that only
+// shrinks). Its entries beside those its plugins find (Vite's pages, the tests the package's scripts run): the browser
+// suite's files and helpers, run by node from scripts/browser-e2e.sh; the page's scripts; the harness's two tools run by
+// hand; and what the lab pages (*-lab.html) import. The server's generated types are the generator's, not the page's.
+// lint-staged is run by the tracked pre-commit hook (scripts/hooks/pre-commit, decision 0117), outside the page's folder,
+// where no plugin of knip's looks.
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "e2e/**/*.mjs",
+    "scripts/*.mjs",
+    "tests/harness/golden-make.ts",
+    "tests/harness/shape-sheet.ts",
+    "src/lib/visuals/PatchGraphLab.svelte",
+    "src/lib/visuals/sources/index.ts",
+    "src/lib/visuals/sources/knob.ts",
+    "src/lib/playing/localPlayer.svelte.ts"
+  ],
+  "ignore": ["src/lib/generated/**"],
+  "ignoreDependencies": ["lint-staged"]
+}

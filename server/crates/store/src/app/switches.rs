@@ -34,9 +34,6 @@ pub fn background_paused() -> bool {
     !is_on(BACKGROUND)
 }
 
-/// What a background read refused while background reading is paused says (Y7).
-pub const PAUSED: &str = "Background reading is paused";
-
 static KNOWN: Mutex<Option<HashMap<&'static str, bool>>> = Mutex::new(None);
 
 /// The user data the switches are read from and written to: the server's, named once at its start (`read_from`). The one
@@ -89,7 +86,7 @@ pub static TEST_STATE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(
 /// A connection switched on or off. Blocking.
 pub fn set_on(name: &'static str, on: bool) -> Result<()> {
     let ud = FROM.get().ok_or_else(|| anyhow::anyhow!("Cratarr's own library is not open"))?;
-    ud.set_import_choice(&key(name), if on { "" } else { "1" })?;
+    ud.file().write_blocking(|ud_tx| ud.set_import_choice(ud_tx, &key(name), if on { "" } else { "1" }))?;
     KNOWN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(name, on);
     Ok(())
 }

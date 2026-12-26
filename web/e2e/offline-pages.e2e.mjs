@@ -1,7 +1,7 @@
 // e2e: stand-in (it drives the stand-in through views.mjs's standin(): a real Cratarr has no switch to go out of reach)
 // One offline mode and one way of waiting (plans.md, decision 0112's point-release item): with Cratarr out of reach, what each page
 // does. A report, not a test of a rule yet: it asserts nothing but that it ran, and logs per page its waits (the mark and the line
-// it says), the one line it says where it can't answer (lib/Notice's away), its notices, its empty words, the rows it shows from
+// it says), the one line it says where it can't answer (lib/ui/Notice's away), its notices, its empty words, the rows it shows from
 // the device, and any toast. Its table confirms or corrects OFFLINE-LEFT.md's reading; each gap it shows becomes a red of its own.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';

@@ -1,0 +1,18 @@
+# The page owner of the server's routes where no area's name gives it (0.20's gate lines, the page's meaning check,
+# scripts/gate/meaning.mjs; the owner, 2026-12-16, by question: "One rule: route's owner": a call lives with the page owner
+# of the server route it reaches, a short table where the names differ). A key is a server file, the one registering its
+# routes (server/crates/…; an api/src/api/<area>.rs is named by its page owner and needs no line), or a route prefix
+# (/api/…, its route and those under it), the most specific prefix going before its file's line; after the server's B1,
+# the handler's owner crate. Each line says why, by meaning: what its routes are to the page. When the server moves or
+# renames what a key names, the key follows it (node scripts/gate/lists.mjs move placements page-route-owners.txt <from>
+# <to>); a key naming nothing the server registers, and a call reaching a route no line or name gives an owner, fail.
+# key	owner	why
+/api/requests	requests	an account's album requests, their lists, story and Lidarr's watching: the requests page's (the owner, 2026-12-20, by question: "Nine ruled, two moved"; the server keeps them in its requests crate)
+/api/soulseek	requests	Soulseek's fetching list, approvals and tracks: a request's fetching, the requests page's (the owner, 2026-12-20, by question: "Nine ruled, two moved"; the server's Soulseek is its requests crate's)
+/api/subsonic/import	listening	the import "reads another server's users' listening into an account" (its routes' own words; decision 0067's one import): the plays it adds are listening's
+server/crates/api/src/serve/accounts.rs	settings	an account's own and the users': passwords, sessions, devices, history, permissions, rooms
+server/crates/api/src/serve/along.rs	playing	listening along and a queue's requests: the player's following and its queue
+server/crates/api/src/serve/library_api.rs	library	the library's albums, tracks and tags
+server/crates/api/src/serve/routes.rs	settings	the Subsonic accounts and their passwords, a server setting
+server/crates/api/src/serve/access.rs	settings	who must sign in, the API keys and the connections: the server's access, a setting
+server/crates/api/src/serve/ldap.rs	settings	the directory sign-in, the server's access, a setting

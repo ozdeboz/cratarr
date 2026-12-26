@@ -219,7 +219,8 @@ pub fn listed_apart(values: &[String], ids: &[String], line: &str) -> Vec<String
     if parts.len() <= values.len() {
         return values.to_vec();
     }
-    let numbered = ids.len() > values.len() && parts.len() == ids.len();
+    // The parts outnumber the values here: ids numbering the parts exactly are more than the values.
+    let numbered = parts.len() == ids.len();
     // Compared with every space dropped and case folded: "cos / mes" is the name "Cos/Mes" as its line, never a list it leads.
     let fold = |v: &str| v.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase();
     let (line, first) = (fold(line), fold(&parts[0]));
@@ -436,6 +437,8 @@ mod tests {
         assert_eq!(listed_apart(&s(&["AC/DC"]), &[], "AC/DC"), s(&["AC/DC"]), "no ids, the line itself: one name");
         assert_eq!(listed_apart(&s(&["KEYAH/BLU"]), &two[..1], "Joy Orbison"), s(&["KEYAH/BLU"]), "a line not led by its first part");
         assert_eq!(listed_apart(&s(&["A / B"]), &two, "A & B"), s(&["A", "B"]), "spaces around the slash: trimmed");
+        let line = "Q-Tip & Roc Marciano";
+        assert_eq!(listed_apart(&s(&["Roc Marciano/Q-Tip"]), &two, line), s(&["Roc Marciano", "Q-Tip"]), "the ids alone: a line led by another");
         assert_eq!(listed_apart(&s(&["Swindle/JME"]), &[], "swindle "), s(&["Swindle", "JME"]), "the line's case and spaces folded");
         assert_eq!(listed_apart(&s(&["Cos/Mes"]), &[], "cos / mes"), s(&["Cos/Mes"]), "a spaced line is the same name: whole");
     }

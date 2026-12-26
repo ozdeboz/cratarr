@@ -1,11 +1,11 @@
-// This device's settings, one owner each (lib/deviceSettings; the architecture audit, 2026-10-29): the registry, and
+// This device's settings, one owner each (lib/core/deviceSettings; the architecture audit, 2026-10-29): the registry, and
 // that nothing reads a second copy: Start and stop and levelling come from the owner's copy through one way only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-const { DEVICE_SETTINGS, ownCopy, ownerOf } = await import('../src/lib/deviceSettings.ts');
+const { DEVICE_SETTINGS, ownCopy, ownerOf } = await import('../src/lib/core/deviceSettings.ts');
 const SRC = new URL('../src/', import.meta.url).pathname.replace(/^\/(\w:)/, '$1');
 const CODE = /\.(ts|svelte)$/;
 function files(dir: string): string[] {
@@ -31,7 +31,7 @@ test('each setting once, with an owner on each kind of device it exists on', () 
 });
 
 test("what the app keeps is what setDevice sends it", () => {
-  const app = readFileSync(join(SRC, 'lib/app.svelte.ts'), 'utf8');
+  const app = readFileSync(join(SRC, 'lib/core/app.svelte.ts'), 'utf8');
   const sent = app.slice(app.indexOf('export const setDevice'), app.indexOf("toApp({ type: 'device-set'"));
   for (const s of DEVICE_SETTINGS.filter((x) => x.app === 'app'))
     for (const k of s.appKeys ?? []) assert.ok(sent.includes(` ${k}?:`), `${s.id}: setDevice has no ${k}`);
@@ -40,9 +40,9 @@ test("what the app keeps is what setDevice sends it", () => {
 test('no second copy: Start and stop and levelling read and changed through their one way', () => {
   const forks = /inApp \? appInfo\.(startStop|levelling|levelUnknown)\b/;
   const writes = /\b(appInfo|prefs)\.(startStop|levelling|levelUnknown) = /;
-  // Who may write a copy: the app's answer (lib/app), the one way (lib/device, lib/level), and this browser's own
+  // Who may write a copy: the app's answer (lib/app), the one way (lib/core/device, lib/level), and this browser's own
   // player where a command or its switch sets this browser's (lib/localPlayer).
-  const writers = new Set(['lib/app.svelte.ts', 'lib/device.svelte.ts', 'lib/level.svelte.ts', 'lib/localPlayer.svelte.ts']);
+  const writers = new Set(['lib/core/app.svelte.ts', 'lib/core/device.svelte.ts', 'lib/playing/level.svelte.ts', 'lib/playing/localPlayer.svelte.ts']);
   for (const f of files(SRC)) {
     const src = readFileSync(f, 'utf8');
     assert.ok(!forks.test(src), `${rel(f)}: picks between the app's copy and this browser's itself`);
@@ -59,6 +59,6 @@ test("Sync's Mobile data: one choice of three in place of the download switch, t
   assert.ok(sync.includes("{ name: 'Mobile data', now: () => appInfo.mobileData, def: 'notDownloads',"), 'its Reset puts back Not downloads');
   assert.equal(DEVICE_SETTINGS.find((s) => s.id === 'sync')?.appKeys?.includes('mobileData'), true);
   for (const f of files(SRC)) assert.ok(!/downloadOverMobile|Download over mobile data/.test(readFileSync(f, 'utf8')), `${rel(f)}: the switch it replaces`);
-  const app = readFileSync(join(SRC, 'lib/app.svelte.ts'), 'utf8');
+  const app = readFileSync(join(SRC, 'lib/core/app.svelte.ts'), 'utf8');
   assert.ok(app.includes("appInfo.mobileData = m.mobileData === 'all' ? 'all' : m.mobileData === 'none' ? 'none' : 'notDownloads';"));
 });

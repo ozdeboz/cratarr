@@ -6,7 +6,6 @@ uniffi::setup_scaffolding!();
 
 mod device;
 mod device_index;
-mod fresh;
 
 /// How long a brake from `v0` to `to` lasts (ms), never shorter than `brake_ms`.
 #[uniffi::export]
@@ -79,6 +78,19 @@ fn neighbour(x: &Option<LevelNeighbour>) -> Option<cratarr_rules::level::Neighbo
 #[uniffi::export]
 pub fn level_switch_ms() -> u32 {
     cratarr_rules::level::SWITCH_MS
+}
+
+/// What one stretch of playing adds to what was listened (ms): the position moved from `from_ms` to `to_ms` while `wall_ms`
+/// passed; a seek or a pause adds nothing of its own (decision 0022, amended).
+#[uniffi::export]
+pub fn play_heard_ms(from_ms: f64, to_ms: f64, wall_ms: f64) -> f64 {
+    cratarr_rules::plays::heard_ms(from_ms, to_ms, wall_ms)
+}
+
+/// Whether `listened_ms` counts a play of a track `length_ms` long (None: not known): half of it or four minutes.
+#[uniffi::export]
+pub fn play_counts(listened_ms: f64, length_ms: Option<f64>) -> bool {
+    cratarr_rules::plays::counts(listened_ms, length_ms)
 }
 
 /// One entry of a credit as its text reads it (CRED.27): the artist's name and the phrase printed after it, if any.

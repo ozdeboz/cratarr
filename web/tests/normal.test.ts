@@ -4,9 +4,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FLOOR, MOST, WARM_S, newNormalState, signalsFor, typicalOf, type MusicNow } from '../src/lib/visuals/normal.ts';
 import { B, BAND_SIGNALS, T, TRACK_SIGNALS } from '../src/lib/visuals/routes.ts';
-import { ID } from '../src/lib/visuals/signal-ids.ts';
-import type { Signals } from '../src/lib/visuals/signals.ts';
-import type { Beats } from '../src/lib/visuals/beats.ts';
+import { ID } from '../src/lib/playing/signal-ids.ts';
+import type { Signals } from '../src/lib/playing/signals.ts';
+import type { Beats } from '../src/lib/playing/beats.ts';
 
 const BANDS = 6;
 const near = (a: number, b: number, eps = 0.02) => assert.ok(Math.abs(a - b) <= eps, `${a} is not near ${b}`);

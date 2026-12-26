@@ -9,9 +9,12 @@ repository.workspace = true
 
 [features]
 # Test helpers (`playlists::testing`), for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
-test-utils = []
+# It turns on what those helpers use, so the crate builds alone with it: the catalogue's and user data's (store), a test's
+# library and its servers' handles (base, served's with it), a job's handle (core).
+test-utils = ["cratarr-core/test-utils", "tokio/test-util", "cratarr-store/test-utils", "cratarr-discography/test-utils", "cratarr-index/test-utils", "cratarr-domain/test-utils", "cratarr-domain/ts", "cratarr-rules/ts", "dep:ts-rs", "cratarr-media/test-utils", "cratarr-catalogue/test-utils"]
 
 [dependencies]
+cratarr-discography.workspace = true
 # Who may change a playlist (SCENARIOS-DC1b RI1, RI2): `can::subjects::decide_playlist`, pure.
 cratarr-domain.workspace = true
 anyhow.workspace = true
@@ -20,23 +23,37 @@ serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 # SE3: named directly, the re-export chain gone
+# The other accounts a shared playlist's going is told to (`playlist_gone_for_others`).
+cratarr-accounts.workspace = true
 cratarr-base.workspace = true
 cratarr-core.workspace = true
-cratarr-gate.workspace = true
 cratarr-media.workspace = true
 cratarr-rules.workspace = true
-cratarr-served.workspace = true
 cratarr-store.workspace = true
-cratarr-library.workspace = true
+cratarr-index.workspace = true
+cratarr-catalogue.workspace = true
+cratarr-outside.workspace = true
+axum.workspace = true
+getrandom.workspace = true
+rusqlite.workspace = true
+ts-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The tests' own helpers in the crates below: a job's handle (`Job::for_tests`), a catalogue's files read (`pretend_read_for_tests`).
 cratarr-core = { workspace = true, features = ["test-utils"] }
 cratarr-store = { workspace = true, features = ["test-utils"] }
+# A test's library and its servers' test handles (`serve::testing::attached`, through base's test-utils).
+cratarr-base = { workspace = true, features = ["test-utils"] }
 # The lower crates' test helpers move time on (`tokio::time::advance`).
 tokio = { workspace = true, features = ["test-util"] }
 # ops.rs's answers are among the page's types the tests write.
 ts-rs.workspace = true
+cratarr-catalogue = { workspace = true, features = ["test-utils"] }
+cratarr-discography = { workspace = true, features = ["test-utils"] }
+cratarr-index = { workspace = true, features = ["test-utils"] }
+cratarr-media = { workspace = true, features = ["test-utils"] }
+zip.workspace = true
+lofty.workspace = true
 
 [lints]
 workspace = true

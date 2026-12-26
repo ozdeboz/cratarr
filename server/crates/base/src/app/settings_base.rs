@@ -26,5 +26,5 @@ pub trait SettingsIncoming: Send + Sync {
 
 pub trait SettingsPlaylists: Send + Sync {
     /// 0 when there is no Music folder.
-    fn count<'a>(&'a self, acting: &'a cratarr_core::serve::who::Acting) -> Later<'a, Result<usize>>;
+    fn count<'a>(&'a self, acting: &'a cratarr_domain::serve::who::Acting) -> Later<'a, Result<usize>>;
 }

@@ -5,14 +5,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
 import '../harness/pageGlobals.ts';
+import '../harness/pageWindow.ts';
+import '../harness/mediaSource.ts';
 
 const g = globalThis as Record<string, unknown>;
-g.window = globalThis;
-const every = setInterval;
-g.setInterval = (...args: Parameters<typeof setInterval>) => every(...args).unref();
-g.matchMedia = () => ({ matches: false, addEventListener() {} });
-g.screen = { width: 1000, height: 800 };
-g.MediaSource = { isTypeSupported: () => true };
 Object.assign(g.location as object, { assign() {}, reload() {} });
 /** The page's `beforeunload`, as the browser would call it: whether it asks "Leave site?". */
 let beforeUnload: ((e: Event) => void) | null = null;
@@ -22,7 +18,6 @@ const asksToStay = () => {
   beforeUnload!(e);
   return e.defaultPrevented;
 };
-Object.defineProperty(globalThis, 'navigator', { value: { onLine: true, serviceWorker: { addEventListener() {} } }, configurable: true });
 
 /** What was asked of whom, and when each was answered. Cratarr is out of reach until the sign-out: any answer would have the
  *  stores send what waits, and that is the sign-out's to do here. */
@@ -49,13 +44,13 @@ localStorage.setItem('cratarr-kept-plays', JSON.stringify([{ id: 'p1', source: '
 localStorage.setItem('cratarr.scrobblers@ann', JSON.stringify({ listenbrainz: { token: 'hers', name: 'ann-lb' } }));
 localStorage.setItem('cratarr.scrobbleQueue@ann', JSON.stringify({ plays: [{ id: 's1', at: Math.floor(at / 1000), artist: 'a', title: 't', album: null, duration_secs: 100 }], sent: { listenbrainz: [], lastfm: [] } }));
 
-const { pageGoing } = await import('../../src/lib/account.ts');
-const { reach } = await import('../../src/lib/reach.svelte.ts');
+const { pageGoing } = await import('../../src/lib/core/account.ts');
+const { reach } = await import('../../src/lib/core/reach.svelte.ts');
 reach.away = true;
-await import('../../src/lib/output.svelte.ts');
-const { local } = await import('../../src/lib/localPlayer.svelte.ts');
-await import('../../src/lib/scrobbles.svelte.ts');
-const { signOut } = await import('../../src/lib/signOut.svelte.ts');
+await import('../../src/lib/playing/output.svelte.ts');
+const { local } = await import('../../src/lib/playing/localPlayer.svelte.ts');
+await import('../../src/lib/listening/scrobbles.svelte.ts');
+const { signOut } = await import('../../src/lib/core/signOut.svelte.ts');
 await wait(20);
 
 test('music playing, closing the page asks first', () => {

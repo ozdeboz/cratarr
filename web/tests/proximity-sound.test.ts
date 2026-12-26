@@ -1,9 +1,9 @@
 // The map's fourth closeness, Sound (0.15; the owner, 2026-11-02): two playlists that share no track or artist sit
-// close when they sound alike; a switch beside shared tracks, genre and artists (lib/proximity).
+// close when they sound alike; a switch beside shared tracks, genre and artists (lib/listening/proximity).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { key, rankers, weigh } = await import('../src/lib/proximity.ts');
+const { key, rankers, weigh } = await import('../src/lib/listening/proximity.ts');
 
 const playlists = ['Deep', 'Warm', 'Loud'].map((name) => ({ name, tracks: 10, genres: [], focus: null }));
 const link = (a: number, b: number, sound: number) => ({ a, b, tracks: 0, genre: 0, artists: 0, sound, shared_tracks: 0, shared_artists: 0 });

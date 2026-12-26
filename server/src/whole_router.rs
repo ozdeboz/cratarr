@@ -12,6 +12,9 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use tower::ServiceExt;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
 
 /// Each route the source names: its path (each `{param}` a plain value) and its methods.
 fn named_routes() -> Vec<(String, Vec<Method>)> {
@@ -43,6 +46,17 @@ fn named_routes() -> Vec<(String, Vec<Method>)> {
     out
 }
 
+/// The names a test of the whole router with stand-ins for the outside services uses, at one `use`.
+pub(crate) mod with_stand_ins {
+    pub(crate) use std::sync::Arc;
+
+    pub(crate) use axum::http::{Method, StatusCode};
+    pub(crate) use cratarr_core::app::reach::stand_ins::{Asked, StandIns};
+    pub(crate) use serde_json::{Value, json};
+
+    pub(crate) use super::Whole;
+}
+
 /// The server as `main` serves it, signing in required, with one account, the administrator `me`, and a folder of its own (Home
 /// Assistant's contract, `home_assistant`, asks it too).
 pub(crate) struct Whole {
@@ -57,6 +71,15 @@ pub(crate) struct Whole {
 impl Whole {
     pub(crate) async fn open(name: &str) -> Self {
         Self::opened(name, false).await
+    }
+
+    /// As `open`, with alice and bob (users) beside its administrator `me`, each signing in with "<name> pw".
+    pub(crate) async fn open_with_users(name: &str) -> Self {
+        let w = Self::open(name).await;
+        for user in ["alice", "bob"] {
+            w.served.accounts.users.create(user, &format!("{user} pw"), false).unwrap();
+        }
+        w
     }
 
     /// As `open`, with Cratarr's own source connected over its Music folder, its one main library, as an install has it: an
@@ -110,9 +133,9 @@ impl Whole {
 
     async fn opened_faked(name: &str, own: bool, data: bool, incoming: bool, more: bool, fake: Option<Arc<cratarr_outside::app::fake::Fake>>) -> Self {
         // The device index built fresh at each read (S4.1a keeps it 30 s): these tests read it right after a change.
-        cratarr_playing::app::device_index::keep_nothing();
+        cratarr_app::app::device_index::keep_nothing();
         let dir = std::env::temp_dir().join(format!("cratarr-whole-router-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join(crate::playlists::PLAYLIST_DIR)).unwrap();
+        std::fs::create_dir_all(dir.join(cratarr_playlists::playlists::PLAYLIST_DIR)).unwrap();
         let inc = dir.with_file_name(format!("cratarr-whole-router-{name}-{}-in", std::process::id()));
         if incoming {
             std::fs::create_dir_all(&inc).unwrap();
@@ -122,45 +145,43 @@ impl Whole {
             std::fs::create_dir_all(&d).unwrap();
             d
         });
-        let served = cratarr_served::serve::Serve::open(data.as_deref(), cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
-        // The App's fake, its outside services' transport before anything asks (the App's start makes them at their first use).
-        if let Some(fake) = fake {
-            assert!(served.attach_outside(cratarr_outside::app::outside::Outside::faked(fake)), "the fake attached before their first use");
-        }
-        served.users.set("me", "pw").unwrap();
-        served.sessions.set_required(true).unwrap();
+        // The App's fake, its outside services' transport, given as they are made.
+        let outside = fake.map_or_else(cratarr_outside::app::outside::Outside::new, cratarr_outside::app::outside::Outside::faked);
+        let served = crate::open_server(data.as_deref(), &|_| None, outside).unwrap();
+        served.accounts.users.set("me", "pw").unwrap();
+        served.accounts.sessions.set_required(true).unwrap();
         // The app on the same data folder, as `main` opens both (UPG.1: the stores it keeps there, every account's crates and the
         // queues, written there and kept as `.017` beside).
         let data_dir = data.as_ref().map(|d| d.to_string_lossy().into_owned());
         let cfg = crate::config::Config::from_lookup(|k| (k == "CRATARR_DATA_DIR").then(|| data_dir.clone()).flatten()).unwrap();
         let music = dir.to_string_lossy().into_owned();
         let sources = if own {
-            use crate::settings::{Libraries, LibraryKind, LibrarySetting, SourceConfig};
+            use crate::settings::{Libraries, LibrarySetting, SourceConfig};
+            use cratarr_domain::settings::LibraryKind;
             let inc = inc.to_string_lossy().into_owned();
             let folders = if incoming { serde_json::json!([music, inc]) } else { serde_json::json!([music]) };
-            let values: cratarr_store::source::Values = [("folders".to_string(), folders)].into();
+            let values: cratarr_core::source::Values = [("folders".to_string(), folders)].into();
             // None chosen yet: the start gives the folder its id for life and names its one main library by it (CU17; 0101's first
             // run), as an install's settings name it after 0.18's step. Never a library by its path. With an Incoming library beside
             // it, each folder is given its id for life first, as 0.18's step gives them, and the two libraries are chosen by id, at
             // their paths.
             let libraries = if incoming {
-                let at = data.as_deref().expect("a data folder: its catalogue gives the ids").join("catalogue.sqlite");
-                let cat = crate::catalogue::Catalogue::open_as_is(Some(&at)).unwrap();
-                cat.give_ids(&[music.clone(), inc.clone()]).unwrap();
-                let ids = cat.ids_by_path().unwrap();
+                let catalogue = served.catalogue();
+                catalogue.file().write_blocking(|cat_tx| catalogue.give_ids(cat_tx, &[music.clone(), inc.clone()])).unwrap();
+                let ids = catalogue.ids_by_path().unwrap();
                 let chosen = |path: &str, kind| LibrarySetting { path: Some(path.to_string()), ..LibrarySetting::new(ids[path.trim_end_matches('/')].to_string(), kind) };
                 Libraries(vec![chosen(&music, LibraryKind::Main), chosen(&inc, if more { LibraryKind::Main } else { LibraryKind::Incoming })])
             } else {
                 Libraries::default()
             };
-            vec![SourceConfig { id: crate::source::cratarr::KIND.id.into(), kind: crate::source::cratarr::KIND.id.into(), enabled: true, libraries, values }]
+            vec![SourceConfig { id: cratarr_core::source::cratarr::KIND.id.into(), kind: cratarr_core::source::cratarr::KIND.id.into(), enabled: true, libraries, values }]
         } else {
             Vec::new()
         };
         let saved = crate::settings::Saved { music_folder: Some(music), sources, ..Default::default() };
-        let app = crate::app::App::new(cfg, saved, crate::settings::Origin::Env, Some(Arc::clone(&served))).await.unwrap();
-        // As `main` does: the server answers from the app's catalogue (requests, the record pages).
-        served.attach_catalogue(app.library.catalogue());
+        let app = crate::app::App::new(cfg, saved, crate::settings::Origin::Env, Some(Arc::clone(&served)), served.catalogue().clone(), crate::open_steps::userdata()).await.unwrap();
+        // Its facts built at once where due, as the start's watcher builds them (none runs here).
+        cratarr_app::app::testing::served_at_once(&app.library.catalogue(), &served);
         // Its library's first check counted as done, as a start's check of an empty folder ends: the crates' facts wait for it.
         // The marks alone, not `refresh()`: these tests plant their files after the open, and a build of the empty folder here
         // would run a start's once-only work before them.
@@ -183,24 +204,49 @@ impl Whole {
     /// Its Music folder's library as the page names it, `cratarr/<folder id>` (CU17): a switch's key, a `from`.
     pub(crate) fn music_library(&self) -> String {
         let id = self.app.library.catalogue().folders().id_of(&self.dir).expect("its Music folder, a library of its own source");
-        format!("{}/{}", crate::source::cratarr::KIND.id, id.number())
+        format!("{}/{}", cratarr_core::source::cratarr::KIND.id, id.number())
     }
 
     /// A sign-in of `user`, as the cookie a browser sends.
     pub(crate) fn session(&self, user: &str) -> String {
-        let (token, _) = self.served.sessions.create(user, "the sweep", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64).unwrap();
-        format!("{}={token}", cratarr_served::serve::signin::COOKIE)
+        let (token, _) = self.served.accounts.sessions.create(user, "the sweep", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64).unwrap();
+        format!("{}={token}", cratarr_accounts::serve::signin::COOKIE)
     }
 
     /// An API key of `user`'s, as the `authorization` header a client sends.
     pub(crate) fn key(&self, user: &str, scope: &str) -> String {
-        let (key, _) = self.served.sessions.new_key("a client", Some(user), scope, None, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64).unwrap();
+        let (key, _) = self.served.accounts.sessions.new_key("a client", Some(user), scope, None, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64).unwrap();
         format!("Bearer {key}")
     }
 
     /// `path` asked with that cookie: the answer's status, and its body as JSON (null where it is none).
     async fn ask(&self, cookie: &str, method: Method, path: &str) -> (StatusCode, serde_json::Value) {
         self.send(("cookie", cookie), method, path, Body::empty()).await
+    }
+
+    /// `path` asked with that cookie, `body` as JSON: the answer as [`Whole::send`] gives it.
+    pub(crate) async fn json(&self, cookie: &str, method: Method, path: &str, body: serde_json::Value) -> (StatusCode, serde_json::Value) {
+        self.send(("cookie", cookie), method, path, Body::from(body.to_string())).await
+    }
+
+    /// `path` read with that cookie, answered 200: its body.
+    pub(crate) async fn read(&self, cookie: &str, path: &str) -> serde_json::Value {
+        let (status, answer) = self.ask(cookie, Method::GET, path).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {answer}");
+        answer
+    }
+
+    /// A task of `cookie`'s once finished (ten seconds at most): its row as `GET /api/tasks` lists it.
+    pub(crate) async fn finished(&self, cookie: &str, id: &serde_json::Value) -> serde_json::Value {
+        for _ in 0..100 {
+            let (_, tasks) = self.ask(cookie, Method::GET, "/api/tasks").await;
+            let task = tasks["tasks"].as_array().unwrap().iter().find(|t| &t["id"] == id).cloned().unwrap_or_default();
+            if !task["finished"].is_null() {
+                return task;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        panic!("task {id} never finished");
     }
 
     /// `path` asked that way, with `body`: the answer as `ask` gives it.
@@ -235,7 +281,7 @@ async fn put(w: &Whole, cookie: &str, path: &str, body: serde_json::Value) -> (S
 async fn a_room_or_floor_must_be_a_number_of_gb() {
     let w = Whole::open("gb").await;
     let me = w.session("me");
-    w.served.users.create("ann", "ann pw", false).unwrap();
+    w.served.accounts.users.create("ann", "ann pw", false).unwrap();
     assert!(put(&w, &me, "/api/users/ann/room", serde_json::json!({ "gb": 50 })).await.0.is_success());
     assert!(put(&w, &me, "/api/settings/floor", serde_json::json!({ "gb": 300 })).await.0.is_success());
     for bad in [serde_json::json!({ "gb": "x" }), serde_json::json!({ "gb": null }), serde_json::json!({ "gb": "50" }), serde_json::json!({}), serde_json::json!({ "gb": -1 })] {
@@ -246,7 +292,7 @@ async fn a_room_or_floor_must_be_a_number_of_gb() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "floor {bad}: {answer}");
         assert!(answer["error"].as_str().is_some_and(|e| e.starts_with("Give the floor in GB, from 0")), "floor {bad}: {answer}");
     }
-    assert_eq!(w.served.users.get("ann").unwrap().room_bytes, Some(50 * cratarr_requests::app::room::GB), "the old room kept");
+    assert_eq!(w.served.accounts.users.get("ann").unwrap().room_bytes, Some(50 * cratarr_requests::app::room::GB), "the old room kept");
     assert_eq!(cratarr_requests::app::room::saved_floor(&w.served.userdata), Some(300 * cratarr_requests::app::room::GB), "the old floor kept");
 }
 
@@ -264,13 +310,13 @@ async fn every_kind_of_want_takes_its_record_over_http() {
     // The stand-ins held, refusing, for its length: the lookups its wants begin (MusicBrainz's group, Bandcamp's page) are never
     // sent, and never counted in another test's stand-ins (the process's, one test's at a time: 3a-3's NAMES.16 test counted them,
     // test-1122-222041 and test-1122-223711).
-    let _quiet = cratarr_store::app::reach::stand_ins::StandIns::set(Arc::new(|_: &cratarr_store::app::reach::stand_ins::Asked| None)).await;
+    let _quiet = cratarr_core::app::reach::stand_ins::StandIns::set(Arc::new(|_: &cratarr_core::app::reach::stand_ins::Asked| None)).await;
     let me = w.session("me");
     let cat = w.served.catalogue().clone();
     let record_of = |answer: &serde_json::Value| answer["request"]["record"].as_i64();
-    let set = |record: i64, source: &str, kind: &str, value: &str| assert!(cat.set_reference(&cratarr_library::ids::record(record), &crate::catalogue::records::Ref::new(source, kind, value), "link").unwrap());
+    let set = |record: i64, source: &str, kind: &str, value: &str| assert!(cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &cratarr_domain::ids::served::record(record), &cratarr_catalogue::catalogue::identity::Ref::new(source, kind, value), "link")).unwrap());
     let shown = cat.record_for_tests("Tide Tables (Deluxe)", 0);
-    let (status, answer) = post(&w, &me, "/api/requests/want", serde_json::json!({ "record": cratarr_library::ids::record(shown) })).await;
+    let (status, answer) = post(&w, &me, "/api/requests/want", serde_json::json!({ "record": cratarr_domain::ids::served::record(shown) })).await;
     assert_eq!((status, record_of(&answer)), (StatusCode::OK, Some(shown)), "by its id: {answer}");
     for other in [serde_json::json!({ "record": "ar-1" }), serde_json::json!({ "record": shown })] {
         assert!(!post(&w, &me, "/api/requests/want", other.clone()).await.0.is_success(), "{other}");
@@ -335,23 +381,23 @@ async fn the_bandcamp_album_view_names_the_record_that_holds_its_page() {
         tags: Vec::new(),
     });
     let held = w.served.catalogue().record_for_tests("Night Walks", 0);
-    assert!(w.served.catalogue().set_reference(&cratarr_library::ids::record(held), &crate::catalogue::records::Ref::new("bandcamp", "album", page), "link").unwrap());
+    assert!({ let cat = w.served.catalogue(); cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &cratarr_domain::ids::served::record(held), &cratarr_catalogue::catalogue::identity::Ref::new("bandcamp", "album", page), "link")) }.unwrap());
     let (status, view) = w.ask(&me, Method::GET, &format!("/api/albums/bandcamp/{}", crate::bandcamp::track_id(page, 0))).await;
-    assert_eq!((status, view["record"].as_str()), (StatusCode::OK, Some(cratarr_library::ids::record(held).as_str())), "{view}");
+    assert_eq!((status, view["record"].as_str()), (StatusCode::OK, Some(cratarr_domain::ids::served::record(held).as_str())), "{view}");
 }
 
 #[tokio::test]
 async fn show_all_past_two_hundred_results_answers() {
     // The audit's request, on as many tracks as it takes to reach it: a fifth page of 50.
     let w = Whole::open("show-all").await;
-    let cloud = |n: i64| crate::catalogue::ServedRow {
+    let cloud = |n: i64| cratarr_catalogue::catalogue_ext::served::ServedRow {
         rel: format!("The Orb/Adventures (1991)/{n:03} Cloud.flac"),
         track: Some(n),
         tags: [("title".into(), format!("Cloud {n}")), ("artist".into(), "The Orb".into()), ("album".into(), "Adventures".into()), ("tracknumber".into(), n.to_string())].into_iter().collect(),
         ..Default::default()
     };
     let rows = (1..=260).map(cloud).collect();
-    w.served.library.refresh(&[cratarr_store::serve::library::FolderRows { folder: FolderKey::of_row(0), root: "/music".into(), rows }], &Default::default()).unwrap();
+    cratarr_discography::serve::served_library::refresh(&w.served.library, &[cratarr_discography::serve::served_library::FolderRows { folder: FolderKey::of_row(0), root: "/music".into(), rows }], &Default::default()).unwrap();
     let me = w.session("me");
     let (status, found) = w.ask(&me, Method::GET, "/api/search?q=cloud&kinds=track&limit=50&offset=200").await;
     assert_eq!(status, StatusCode::OK);
@@ -363,7 +409,7 @@ async fn show_all_gives_every_track_once_where_the_ranking_is_not_the_index_s_or
     // The index's order is by how often the word comes, in how little text: an artist that says it eight times goes before a
     // long title that says it once. The ranking is the other way round: a word in the title is a direct hit.
     let w = Whole::open("show-all-mixed").await;
-    let row = |n: i64, title: String, artist: &str| crate::catalogue::ServedRow {
+    let row = |n: i64, title: String, artist: &str| cratarr_catalogue::catalogue_ext::served::ServedRow {
         rel: format!("Various/Adventures (1991)/{n:03} Track.flac"),
         track: Some(n),
         tags: [("title".into(), title), ("artist".into(), artist.into()), ("album".into(), "Adventures".into()), ("tracknumber".into(), n.to_string())].into_iter().collect(),
@@ -372,8 +418,8 @@ async fn show_all_gives_every_track_once_where_the_ranking_is_not_the_index_s_or
     let by_the_artist = (1..=230).map(|n| row(n, format!("Track {n}"), "Cloud Cloud Cloud Cloud Cloud Cloud Cloud Cloud"));
     let by_the_title = (231..=260).map(|n| row(n, format!("Cloud over the long grey water of a river with no name and no end at all {n}"), "The Orb"));
     let rows = by_the_artist.chain(by_the_title).collect();
-    w.served.library.refresh(&[cratarr_store::serve::library::FolderRows { folder: FolderKey::of_row(0), root: "/music".into(), rows }], &Default::default()).unwrap();
-    let first = w.served.library.find(&crate::search::words("cloud"), 200).unwrap();
+    cratarr_discography::serve::served_library::refresh(&w.served.library, &[cratarr_discography::serve::served_library::FolderRows { folder: FolderKey::of_row(0), root: "/music".into(), rows }], &Default::default()).unwrap();
+    let first = w.served.library.find(&cratarr_domain::search::words("cloud"), 200).unwrap();
     assert!(first.tracks.iter().all(|t| !t.title.starts_with("Cloud")), "the case: the index's first 200 hold no direct hit");
 
     let me = w.session("me");
@@ -400,7 +446,7 @@ async fn show_all_gives_every_track_once_where_the_ranking_is_not_the_index_s_or
 #[tokio::test]
 async fn activity_is_administrators() {
     let w = Whole::open("activity").await;
-    w.served.users.from_directory("alice", false, None).unwrap();
+    w.served.accounts.users.from_directory("alice", false, None).unwrap();
     let import = crate::runner::runner().begin("import:lastfm", "alice", false).unwrap();
     import.step("Reading scrobbles", 120, Some(400));
     let (alice, me) = (w.session("alice"), w.session("me"));
@@ -421,7 +467,7 @@ async fn activity_is_administrators() {
 #[tokio::test]
 async fn sharing_playlists_in_a_batch_is_behind_the_administrators_fence() {
     let w = Whole::open("link").await;
-    w.served.users.from_directory("ann", false, None).unwrap();
+    w.served.accounts.users.from_directory("ann", false, None).unwrap();
     let share = || Body::from(serde_json::json!({ "ids": ["Mine"], "on": true }).to_string());
     let path = "/api/batch/playlists/link";
     let (ann, me) = (w.session("ann"), w.session("me"));
@@ -439,8 +485,8 @@ async fn a_group_s_sound_answers_only_a_player_of_the_group_and_nothing_else_mak
     let snap = crate::snapcast::Snapcast::new(on.clone(), 1000);
     assert!(w.app.snapcast.set(snap.clone()).is_ok());
     on.serve_sync_play(1704, 1000, None);
-    let (_tablet, _page, _kitchen) = (on.connect("tablet", &cratarr_core::serve::who::Acting::Cratarr).unwrap(), on.connect_browser("page", Some("tab-1"), &cratarr_core::serve::who::Acting::Cratarr).unwrap(), on.connect("kitchen", &cratarr_core::serve::who::Acting::Cratarr).unwrap());
-    on.command("page", cratarr_base::app::playon_base::Command::Join { to: "tablet".into() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
+    let (_tablet, _page, _kitchen) = (on.connect("tablet", &cratarr_domain::serve::who::Acting::Cratarr).unwrap(), on.connect_browser("page", Some("tab-1"), &cratarr_domain::serve::who::Acting::Cratarr).unwrap(), on.connect("kitchen", &cratarr_domain::serve::who::Acting::Cratarr).unwrap());
+    on.command("page", cratarr_base::app::playon_base::Command::Join { to: "tablet".into() }, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
     let me = w.session("me");
     // The status alone: the answer that passes never ends.
     let status = async |path: String| {
@@ -482,7 +528,7 @@ async fn every_route_is_behind_the_sign_in_and_is_there() {
         for m in methods {
             let req = Request::builder().method(m.clone()).uri(path.as_str()).header("accept", "application/json").body(Body::empty()).unwrap();
             let status = router.clone().oneshot(req).await.unwrap().status();
-            if cratarr_served::serve::access::public(path) {
+            if cratarr_accounts::serve::access::public(path) {
                 open.push(path.clone());
             } else {
                 assert_eq!(status, StatusCode::UNAUTHORIZED, "{m} {path} without a way in");
@@ -524,12 +570,12 @@ async fn health_answers_without_a_count_of_playlists() {
 async fn a_user_may_undo_their_own_incoming_action_and_no_one_elses() {
     let w = Whole::open("undo").await;
     for user in ["ann", "bo"] {
-        w.served.users.from_directory(user, false, None).unwrap();
+        w.served.accounts.users.from_directory(user, false, None).unwrap();
     }
     let journal = w.app.incoming.journal_for_tests();
     let deleted = |title: &str| crate::journal::Event::AlbumRejected { source: "cratarr".into(), album_id: "al-1".into(), title: title.into(), folder: FolderKey::of_row(1), dir: "X/A".into(), token: "t".into(), release_group: None };
-    let anns = journal.record(1, &deleted("Ann's"), Some(&AccountId::from_raw("ann"))).unwrap();
-    let bos = journal.record(1, &deleted("Bo's"), Some(&AccountId::from_raw("bo"))).unwrap();
+    let anns = journal.write_blocking(|tx| journal.record(tx, 1, &deleted("Ann's"), Some(&AccountId::from_raw("ann")))).unwrap();
+    let bos = journal.write_blocking(|tx| journal.record(tx, 1, &deleted("Bo's"), Some(&AccountId::from_raw("bo")))).unwrap();
     let ann = w.session("ann");
     let undo = |id: i64| serde_json::json!({ "tokens": [id.to_string()] });
     assert_eq!(post(&w, &ann, "/api/undo", undo(bos)).await.0, StatusCode::FORBIDDEN, "another's");

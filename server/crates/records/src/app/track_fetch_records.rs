@@ -44,7 +44,7 @@ pub struct ReleaseTrack {
 /// Whether a requested recording has fingerprints at AcoustID (`track/list_by_mbid`, SKR1.5), as its request keeps it: unknown until
 /// asked, asked at most once. A track's clones share it, so what the gate learns reaches the request that keeps it.
 #[derive(Debug, Clone, Default)]
-pub struct PrintsKnown(std::sync::Arc<std::sync::Mutex<Option<bool>>>);
+pub struct PrintsKnown(pub std::sync::Arc<std::sync::Mutex<Option<bool>>>);
 
 impl PrintsKnown {
     /// As kept: known or not.
@@ -76,7 +76,7 @@ pub struct ReleaseView {
     /// Every credit its answer gives (CRED.5 (b), T-CRED-8, T-CRED-12: the works pass's one question, its credits kept for any
     /// opener), as the credits store keeps them.
     #[serde(skip)]
-    pub credits: Vec<cratarr_store::catalogue::credits::CreditRow>,
+    pub credits: Vec<cratarr_catalogue::catalogue::credits::CreditRow>,
     /// What matching reads of it besides (CU15's door, `references_door::About`): its first artist credit's id, its first medium's
     /// format, its release group.
     #[serde(skip)]

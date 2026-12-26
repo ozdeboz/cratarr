@@ -10,12 +10,12 @@ use serde::{Deserialize, Serialize};
 
 use cratarr_rules::radio::{Mode as RadioMode, RadioBy};
 
-use cratarr_store::app::error::ToggleError;
+use cratarr_core::app::error::ToggleError;
 use super::along_base::FollowTarget;
 use super::queue_base::{PlayedOn, Repeat};
-use super::radio_base::{AutoMode, AutoplayMode, Within};
+use cratarr_domain::app::radio_base::{AutoMode, AutoplayMode, Within};
 
-/// A track as players hold it: the page's own description (`LocalTrack` in web/src/lib/localPlayer.svelte.ts).
+/// A track as players hold it: the page's own description (`LocalTrack` in web/src/lib/playing/localPlayer.svelte.ts).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "test-utils"), derive(ts_rs::TS))]
 pub struct QueueTrack {
@@ -631,6 +631,10 @@ pub struct Notice {
     pub track: String,
 }
 
+/// The log's words when Cratarr stops a Kodi stuck on a run-out link of its own (kodi.rs's `unstick_due`), the player named:
+/// Health's players' check names the player from them (0.19.2). Here, below both, as Health shares Play On's tier (OWN-1).
+pub const STOPPED_STUCK: &str = "stopped: stuck on a run-out link of Cratarr's";
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[cfg_attr(test, ts(export, rename = "PlayOnPlayer"))]
@@ -801,10 +805,10 @@ pub struct QueueItem {
 /// follows, a line of them all, and a command. Play On implements it (`playon_players`) and sets itself as the one, as it
 /// sets its own instance.
 pub trait Players: Send + Sync {
-    fn get(&self, name: &str, acting: &cratarr_core::serve::who::Acting) -> Option<PlayerView>;
-    fn followed(&self, acting: &cratarr_core::serve::who::Acting) -> Option<PlayerView>;
-    fn summary(&self, acting: &cratarr_core::serve::who::Acting) -> String;
-    fn command<'a>(&'a self, name: &'a str, command: Command, acting: &'a cratarr_core::serve::who::Acting) -> Pin<Box<dyn Future<Output = Result<(), ToggleError>> + Send + 'a>>;
+    fn get(&self, name: &str, acting: &cratarr_domain::serve::who::Acting) -> Option<PlayerView>;
+    fn followed(&self, acting: &cratarr_domain::serve::who::Acting) -> Option<PlayerView>;
+    fn summary(&self, acting: &cratarr_domain::serve::who::Acting) -> String;
+    fn command<'a>(&'a self, name: &'a str, command: Command, acting: &'a cratarr_domain::serve::who::Acting) -> Pin<Box<dyn Future<Output = Result<(), ToggleError>> + Send + 'a>>;
 }
 
 static PLAYERS: OnceLock<Arc<dyn Players>> = OnceLock::new();
@@ -817,6 +821,36 @@ pub fn players() -> Option<Arc<dyn Players>> {
 /// Play On as it starts: the players there are, the first one set (as `PlayOn::instance` keeps its first).
 pub fn set_players(on: Arc<dyn Players>) {
     let _ = PLAYERS.set(on);
+}
+
+/// Play On's players as the work below it hears of them, a watch Play On tells on every change (OWN-1 base tier, a notice):
+/// the look ahead and carry-on read it in place of asking Play On.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Queues {
+    /// Each player's account, by its name.
+    pub owners: std::collections::BTreeMap<String, String>,
+    /// The account of a player with none of its own (the first administrator's, for one from before accounts).
+    pub first_owner: Option<String>,
+    /// The queue of each player playing or paused.
+    pub playing: Vec<QueueAhead>,
+}
+
+impl Queues {
+    /// The account a player is a device of, as Play On's `owner_of` says.
+    pub fn owner_of(&self, player: &str) -> Option<String> {
+        self.owners.get(player).or(self.first_owner.as_ref()).cloned()
+    }
+}
+
+/// One playing or paused player's queue, as `Queues` tells it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct QueueAhead {
+    /// Whose player it is: what plays is the copy they hear.
+    pub owner: Option<String>,
+    /// The place playing in it (-1: none yet).
+    pub index: i64,
+    /// Its tracks as source and id.
+    pub tracks: Vec<(String, String)>,
 }
 
 // The Play On answers as types (TYPED-CONTRACT-T1 §4, ranks 2, 3, 14, 15, 18-20): the wire they had as `json!`, named so

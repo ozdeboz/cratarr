@@ -24,14 +24,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+#[cfg(test)]
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
 
-use cratarr_served::serve::Serve;
-use cratarr_store::userdata::Queued;
+use crate::app::listening_data::parts_scrobbles::Queued;
 // A person's scrobble, "now playing" or sign-in is asked through the gate (OS1) on its service's kept client (O5): for someone, so
 // the background pause never holds it; Last.fm's with the person's own key (`Source::LastFmAccount`), so its switch never does.
 use cratarr_outside::app::outside::{Source, ask};
+use cratarr_outside::app::scrobble::signature;
+use crate::app::listening_data::ListeningData;
+use cratarr_index::index_data::IndexData;
 
 pub const LISTENBRAINZ: &str = "listenbrainz";
 pub const LASTFM: &str = "lastfm";
@@ -76,20 +79,6 @@ pub async fn listenbrainz_user(token: &str, by: cratarr_outside::app::outside::B
     }
 }
 
-/// Last.fm's signature over a call's parameters: each name and value in name order, then the secret, md5 in hex.
-pub fn signature(params: &BTreeMap<&str, String>, secret: &str) -> String {
-    let mut s = String::new();
-    for (k, v) in params {
-        if *k == "format" || *k == "callback" {
-            continue;
-        }
-        s.push_str(k);
-        s.push_str(v);
-    }
-    s.push_str(secret);
-    Md5::digest(s.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
-}
-
 /// A sign-in at Last.fm under way: whose account it is for, and whether it began in the Android app (then the way back
 /// is the app's own link, `cratarr://connected/lastfm`). Found by a one-time code in the address Last.fm comes back to,
 /// so the way back needs no sign-in to Cratarr: it may end in a browser that has none (the app opens Last.fm there).
@@ -109,9 +98,7 @@ fn pending_list() -> &'static std::sync::Mutex<std::collections::HashMap<String,
 
 /// A new sign-in's one-time code.
 pub fn pending(p: Pending) -> String {
-    let mut b = [0u8; 16];
-    getrandom::fill(&mut b).expect("the operating system's random source");
-    let code: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    let code = cratarr_core::random::random_hex(16);
     let mut list = pending_list().lock().unwrap_or_else(|e| e.into_inner());
     list.retain(|_, (at, _)| at.elapsed() < PENDING_FOR);
     list.insert(code.clone(), (std::time::Instant::now(), p));
@@ -158,10 +145,10 @@ pub async fn lastfm_session(api_key: &str, api_secret: &str, token: &str, by: cr
 }
 
 /// A queued play with its song's names, ready to send.
-struct Play {
+pub struct Play {
     at: i64,
     artist: String,
-    title: String,
+    pub title: String,
     album: String,
     length_secs: u64,
     album_artist: Option<String>,
@@ -171,11 +158,11 @@ struct Play {
 
 impl Play {
     /// A play of a library song (SCENARIOS-MN MN.5, decision 0110): its names as the read model shows them, for every track.
-    fn of_song(at: i64, s: &cratarr_store::serve::api::Song) -> Self {
+    pub fn of_song(at: i64, s: &cratarr_index::serve::api::Song) -> Self {
         Play { at, artist: s.artist.clone(), title: s.title.clone(), album: s.album.clone(), length_secs: s.duration, album_artist: None, mbid: None }
     }
 
-    fn named(at: i64, n: cratarr_store::userdata::scrobbles::Named) -> Self {
+    fn named(at: i64, n: crate::app::listening_data::userdata_scrobbles::Named) -> Self {
         Self { at, artist: n.artist, title: n.title, album: n.album, length_secs: n.duration_secs.unwrap_or(0), album_artist: n.album_artist, mbid: n.mbid }
     }
 }
@@ -304,24 +291,24 @@ fn later(tries: i64) -> i64 {
     60i64.saturating_mul(1 << tries.clamp(0, 9)).min(6 * 3600)
 }
 
-fn now() -> i64 {
+pub fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
 /// One pass over the queue: each account's due plays to each of its services, a batch at a time.
-async fn pass(serve: &Arc<Serve>, by: cratarr_outside::app::outside::By) -> Result<()> {
-    let ud = serve.userdata.clone();
-    for (user, target) in cratarr_core::run::spawn_blocking(move || ud.keys_sent()).await?? {
+pub async fn pass(library: &Arc<cratarr_index::serve::library::Library>, userdata: &Arc<cratarr_store::userdata::UserData>, by: cratarr_outside::app::outside::By) -> Result<()> {
+    let ud = userdata.clone();
+    for (user, target) in cratarr_core::run::spawn_blocking(move || ud.file().write_blocking(|ud_tx| ud.keys_sent(ud_tx))).await?? {
         tracing::info!(target: "scrobble", user = %user, to = %target, "scrobbling moved to the devices: the queue sent, the keys gone");
     }
-    let ud = serve.userdata.clone();
+    let ud = userdata.clone();
     let due: Vec<Queued> = cratarr_core::run::spawn_blocking(move || ud.due_scrobbles(now(), 500)).await??;
     if due.is_empty() {
         return Ok(());
     }
     // No songs is a library being built (a new layout drops them all at the first start), not every song gone: its plays
     // wait, or the ones kept safe through an outage would go here unsent. A device's plays name themselves.
-    let lib = serve.library.clone();
+    let lib = library.clone();
     let building = cratarr_core::run::spawn_blocking(move || lib.counts()).await??.0 == 0;
     let mut groups: BTreeMap<(String, String), Vec<Queued>> = BTreeMap::new();
     for q in due.into_iter().filter(|q| !building || q.named.is_some()) {
@@ -329,11 +316,11 @@ async fn pass(serve: &Arc<Serve>, by: cratarr_outside::app::outside::By) -> Resu
     }
     for ((user, target), rows) in groups {
         // Queued before the account switched its play history off (0.9.5): never sent.
-        let (ud, u) = (serve.userdata.clone(), user.clone());
+        let (ud, u) = (userdata.clone(), user.clone());
         if cratarr_core::run::spawn_blocking(move || -> Result<bool> {
             let off = !ud.tracking(&AccountId::from_raw(u.clone()) /* I2: listening next */);
             if off {
-                ud.forget_scrobbles(&AccountId::from_raw(u.clone()) /* I2: listening next */)?;
+                ud.file().write_blocking(|ud_tx| ud.forget_scrobbles(ud_tx, &AccountId::from_raw(u.clone()) /* I2: listening next */))?;
             }
             Ok(off)
         })
@@ -341,13 +328,13 @@ async fn pass(serve: &Arc<Serve>, by: cratarr_outside::app::outside::By) -> Resu
         {
             continue;
         }
-        let (ud, u, t) = (serve.userdata.clone(), user.clone(), target.clone());
+        let (ud, u, t) = (userdata.clone(), user.clone(), target.clone());
         let Some(secret) = cratarr_core::run::spawn_blocking(move || ud.scrobble_secret(&AccountId::from_raw(u.clone()) /* I2: listening next */, &t)).await?? else { continue };
         let secret: Secret = serde_json::from_str(&secret).unwrap_or_default();
         for chunk in rows.chunks(BATCH) {
-            let (lib, ids) = (serve.library.clone(), chunk.iter().filter(|q| q.named.is_none()).map(|q| q.song.clone()).collect::<Vec<_>>());
+            let (lib, ids) = (library.clone(), chunk.iter().filter(|q| q.named.is_none()).map(|q| q.song.clone()).collect::<Vec<_>>());
             let songs = cratarr_core::run::spawn_blocking(move || lib.songs_by_id(&ids)).await??;
-            let songs_by_id: std::collections::HashMap<&str, &cratarr_store::serve::api::Song> = songs.iter().map(|s| (s.id.as_str(), s)).collect();
+            let songs_by_id: std::collections::HashMap<&str, &cratarr_index::serve::api::Song> = songs.iter().map(|s| (s.id.as_str(), s)).collect();
             // Another server's play carries its names; a song gone from the library since has nothing to name it by,
             // so it goes, as does a handed-over play whose names no longer read.
             let mut plays = Vec::new();
@@ -372,7 +359,7 @@ async fn pass(serve: &Arc<Serve>, by: cratarr_outside::app::outside::By) -> Resu
             } else {
                 send_lastfm(&secret, &plays, by.clone()).await
             };
-            let ud = serve.userdata.clone();
+            let ud = userdata.clone();
             let ids: Vec<i64> = chunk.iter().map(|q| q.id).collect();
             let gone: Vec<i64> = gone.iter().map(|q| q.id).collect();
             let tries = chunk.iter().map(|q| q.tries).max().unwrap_or(0);
@@ -380,20 +367,20 @@ async fn pass(serve: &Arc<Serve>, by: cratarr_outside::app::outside::By) -> Resu
             match sent {
                 Ok(()) => {
                     tracing::info!(target: "scrobble", user = %user, to = %target, plays = plays.len(), "scrobbled");
-                    cratarr_core::run::spawn_blocking(move || ud.scrobbled(&ids)).await??;
+                    cratarr_core::run::spawn_blocking(move || ud.file().write_blocking(|ud_tx| ud.scrobbled(ud_tx, &ids))).await??;
                 }
                 Err(Failed::Later(why)) => {
                     tracing::warn!(target: "scrobble", user = %user, to = %target, reason = %why, "scrobbles wait");
                     cratarr_core::run::spawn_blocking(move || {
-                        ud.scrobbled(&gone)?;
-                        ud.scrobbles_wait(&ids, now() + later(tries), &why)
+                        ud.file().write_blocking(|ud_tx| ud.scrobbled(ud_tx, &gone))?;
+                        ud.file().write_blocking(|ud_tx| ud.scrobbles_wait(ud_tx, &ids, now() + later(tries), &why))
                     })
                     .await??;
                     break;
                 }
                 Err(Failed::Login(why)) => {
                     tracing::warn!(target: "scrobble", user = %user, to = %target, reason = %why, "scrobbling stopped until connected again");
-                    cratarr_core::run::spawn_blocking(move || ud.scrobble_broken(&AccountId::from_raw(u.clone()) /* I2: listening next */, &t, &why)).await??;
+                    cratarr_core::run::spawn_blocking(move || ud.file().write_blocking(|ud_tx| ud.scrobble_broken(ud_tx, &AccountId::from_raw(u.clone()) /* I2: listening next */, &t, &why))).await??;
                     break;
                 }
             }
@@ -403,13 +390,13 @@ async fn pass(serve: &Arc<Serve>, by: cratarr_outside::app::outside::By) -> Resu
 }
 
 /// "Now playing" to `user`'s connected services: best effort, never queued (it is stale a minute later).
-async fn now_playing(serve: Arc<Serve>, user: String, song: String, by: cratarr_outside::app::outside::By) -> Result<()> {
-    let (ud, u) = (serve.userdata.clone(), user.clone());
+async fn now_playing(library: Arc<cratarr_index::serve::library::Library>, userdata: Arc<cratarr_store::userdata::UserData>, user: String, song: String, by: cratarr_outside::app::outside::By) -> Result<()> {
+    let (ud, u) = (userdata.clone(), user.clone());
     let secrets = cratarr_core::run::spawn_blocking(move || secrets_of(&ud, &u)).await??;
     if secrets.is_empty() {
         return Ok(());
     }
-    let (lib, ids) = (serve.library.clone(), vec![song]);
+    let (lib, ids) = (library.clone(), vec![song]);
     let Some(s) = cratarr_core::run::spawn_blocking(move || lib.songs_by_id(&ids)).await??.into_iter().next() else { return Ok(()) };
     let play = Play::of_song(now(), &s);
     send_now_playing(&user, secrets, &play, by).await
@@ -417,12 +404,12 @@ async fn now_playing(serve: Arc<Serve>, user: String, song: String, by: cratarr_
 
 /// "Now playing" of another server's track, handed over by a device (`POST /api/scrobbles/now`): best effort, and per
 /// account the latest only (one still sending when the next comes is dropped).
-pub fn now_playing_named(serve: Arc<Serve>, user: AccountId, named: cratarr_store::userdata::scrobbles::Named, by: cratarr_outside::app::outside::By) {
+pub fn now_playing_named(userdata: Arc<cratarr_store::userdata::UserData>, user: AccountId, named: crate::app::listening_data::userdata_scrobbles::Named, by: cratarr_outside::app::outside::By) {
     type Sending = std::sync::Mutex<std::collections::HashMap<String, tokio::task::AbortHandle>>;
     static SENDING: std::sync::OnceLock<Sending> = std::sync::OnceLock::new();
     let who = user.clone();
     let task = cratarr_core::run::spawn(async move {
-        let (ud, u) = (serve.userdata.clone(), user.clone());
+        let (ud, u) = (userdata.clone(), user.clone());
         let Ok(Ok(secrets)) = cratarr_core::run::spawn_blocking(move || secrets_of(&ud, u.as_str())).await else { return };
         if let Err(e) = send_now_playing(&user.as_str(), secrets, &Play::named(now(), named), by).await {
             tracing::debug!(target: "scrobble", user = %user, reason = %format!("{e:#}"), "now playing failed");
@@ -490,23 +477,23 @@ pub fn wake() {
 }
 
 /// Sends the queue: now, every minute, and whenever a counted play comes in; and "now playing" as tracks start
-/// (decision 0068's channel).
-pub fn run(serve: Arc<Serve>) {
+/// (decision 0068's channel). Its questions go by `outside`, the top's outside services, handed down (OWN-1 S7).
+pub fn run(library: Arc<cratarr_index::serve::library::Library>, userdata: Arc<cratarr_store::userdata::UserData>, outside: Arc<cratarr_outside::app::outside::Outside>) {
     let wake = WAKE.get_or_init(|| Arc::new(tokio::sync::Notify::new())).clone();
-    let (w, s) = (wake.clone(), serve.clone());
+    let (w, library2, userdata2, o) = (wake.clone(), library.clone(), userdata.clone(), outside.clone());
     let mut events = super::listening::subscribe();
     cratarr_core::run::job::background(move |job| async move {
         // Its questions are its job's (OS2), asked as they were before the gate: for someone, so the pause never stops one midway.
-        let by = cratarr_outside::app::outside::By::job(&s.outside(), &job);
-        use cratarr_base::app::listening_base::Event;
+        let by = cratarr_outside::app::outside::By::job(&o, &job);
+        use crate::app::listening_base::Event;
         use tokio::sync::broadcast::error::RecvError;
         loop {
             match events.recv().await {
                 Ok(Event::Heard { counted: true, .. }) => w.notify_one(),
                 Ok(Event::Started { user, song, .. }) => {
-                    let (s, by) = (s.clone(), by.clone());
+                    let (library, userdata, by) = (library2.clone(), userdata2.clone(), by.clone());
                     cratarr_core::run::spawn(async move {
-                        if let Err(e) = now_playing(s, user, song, by).await {
+                        if let Err(e) = now_playing(library, userdata, user, song, by).await {
                             tracing::debug!(target: "scrobble", reason = %format!("{e:#}"), "now playing failed");
                         }
                     });
@@ -520,9 +507,9 @@ pub fn run(serve: Arc<Serve>) {
     });
     cratarr_core::run::job::background(move |job| async move {
         // Its questions are its job's (OS2), asked as they were before the gate: for someone, so the pause never stops one midway.
-        let by = cratarr_outside::app::outside::By::job(&serve.outside(), &job);
+        let by = cratarr_outside::app::outside::By::job(&outside, &job);
         loop {
-            if let Err(e) = pass(&serve, by.clone()).await {
+            if let Err(e) = pass(&library, &userdata, by.clone()).await {
                 tracing::warn!(target: "scrobble", reason = %format!("{e:#}"), "scrobble pass failed");
             }
             let _ = tokio::time::timeout(EVERY, wake.notified()).await;
@@ -533,6 +520,7 @@ pub fn run(serve: Arc<Serve>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cratarr_outside::app::scrobble::signature;
 
     #[test]
     fn last_fms_signature_is_its_names_and_values_in_order_then_the_secret() {
@@ -553,74 +541,6 @@ mod tests {
         assert!(take_pending(&code).is_some_and(|p| p.account == "me" && p.app));
         assert!(take_pending(&code).is_none(), "used");
         assert!(take_pending("not a code").is_none());
-    }
-
-    fn served_with_a_service(secret: &str) -> Arc<Serve> {
-        let serve = Serve::open(None, cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
-        serve.userdata.set_scrobble_target(&AccountId::from_raw("me"), LISTENBRAINZ, "me", secret).unwrap();
-        serve
-    }
-
-    /// A counted play of `song`, queued as `record` queues it.
-    fn played(serve: &Serve, song: &str) {
-        serve.userdata.record(&AccountId::from_raw("me"), (song, "pid"), "al-1", &[], &cratarr_store::userdata::Heard::counted(now() - 60)).unwrap();
-    }
-
-    #[tokio::test]
-    async fn the_plays_of_a_library_being_built_wait_in_the_queue() {
-        let serve = served_with_a_service(r#"{"token":"t"}"#);
-        played(&serve, "tr-1");
-        pass(&serve, cratarr_outside::app::outside::By::for_tests()).await.unwrap();
-        let left = serve.userdata.due_scrobbles(now(), 500).unwrap();
-        assert_eq!(left.iter().map(|q| q.song.as_str()).collect::<Vec<_>>(), ["tr-1"], "not scrobbled with nothing sent");
-        assert_eq!(left[0].tries, 0, "and no failure: nothing was tried");
-    }
-
-    #[tokio::test]
-    async fn a_devices_plays_go_on_while_the_library_is_built() {
-        // No token: the pass gets as far as sending, which stops the service, and that is what shows it went on.
-        let serve = served_with_a_service("{}");
-        played(&serve, "tr-1");
-        let named = cratarr_store::userdata::scrobbles::Named {
-            id: "d1".into(),
-            at: now() - 60,
-            artist: "Air".into(),
-            title: "Talisman".into(),
-            album: "Moon Safari".into(),
-            album_artist: None,
-            duration_secs: Some(256),
-            mbid: None,
-        };
-        assert_eq!(serve.userdata.hand_over(&AccountId::from_raw("me"), &[named], now()).unwrap().queued, 1);
-        pass(&serve, cratarr_outside::app::outside::By::for_tests()).await.unwrap();
-        assert_eq!(serve.userdata.scrobble_targets(&AccountId::from_raw("me")).unwrap()[0].broken.as_deref(), Some("ListenBrainz has no token"));
-    }
-
-    #[tokio::test]
-    async fn a_song_gone_from_a_library_that_has_songs_still_leaves_the_queue() {
-        let serve = served_with_a_service(r#"{"token":"t"}"#);
-        let tags = [("title", "One"), ("artist", "Air"), ("album", "Moon Safari"), ("tracknumber", "1")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-        let row = cratarr_store::catalogue::ServedRow { rel: "Air/01.flac".into(), track: Some(1), size: 1, mtime: 1, tags, ..Default::default() };
-        serve.library.refresh(&[cratarr_store::serve::library::FolderRows { folder: cratarr_domain::ids::FolderKey::of_row(0), root: "/music".into(), rows: vec![row] }], &Default::default()).unwrap();
-        played(&serve, "tr-gone");
-        pass(&serve, cratarr_outside::app::outside::By::for_tests()).await.unwrap();
-        assert!(serve.userdata.due_scrobbles(now(), 500).unwrap().is_empty(), "there is nothing to name it by");
-    }
-
-    /// SCENARIOS-MN MN.5 (decision 0110): a scrobble says the song's shown title, for every track, by the one way a play is made of
-    /// a library song (the pass's and "now playing"'s alike).
-    #[test]
-    fn a_scrobble_says_the_shown_title() {
-        let serve = served_with_a_service("{}");
-        let part = "Concerto for Piano and Orchestra no. 2 in B-flat major, op. 83: III. Andante – Più adagio";
-        let tags = [("title", "Piano Concerto no. 2 in B-flat major, op. 83: III. Andante"), ("artist", "Emil Gilels"), ("album", "Piano Concertos"), ("tracknumber", "3")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-        let row = cratarr_store::catalogue::ServedRow { rel: "Gilels/03.flac".into(), track: Some(1), size: 1, mtime: 1, tags, ..Default::default() };
-        serve.library.set_work_titles([("tr-1".to_string(), part.to_string())].into());
-        serve.library.refresh(&[cratarr_store::serve::library::FolderRows { folder: cratarr_domain::ids::FolderKey::of_row(0), root: "/music".into(), rows: vec![row] }], &Default::default()).unwrap();
-        let song = serve.library.songs_by_id(&["tr-1".to_string()]).unwrap().remove(0);
-        assert_eq!(Play::of_song(7, &song).title, part);
-        let own = cratarr_test_utils::code::production(include_str!("scrobble.rs"));
-        assert_eq!(own.matches(["Play::of", "_song("].concat().as_str()).count(), 2, "the pass and now playing");
     }
 
     /// 0.19.3 (the repository audit, 2026-12-10): ListenBrainz refuses a whole batch (400) for one listen it will never take. That

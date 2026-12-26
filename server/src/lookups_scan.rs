@@ -25,7 +25,11 @@ use axum::body::Body;
 use axum::http::{Method, Request};
 use tower::ServiceExt;
 
-use cratarr_store::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
+use cratarr_core::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_listening::app::listening_data::ListeningData;
 
 /// LK.0's first waiting set (the 27 route patterns that asked a source under a GET at 3e02ffeff, SCENARIOS-LOOKUPS' table).
 const FIRST_WAITING: [&str; 15] = [
@@ -295,19 +299,14 @@ async fn boot(root: &Path) -> Boot {
     let dir = data.to_string_lossy().into_owned();
     let env = |k: &str| (k == "CRATARR_DATA_DIR").then(|| dir.clone());
     let cfg = crate::config::Config::from_lookup(env).unwrap();
-    let mut saved = crate::settings::load(&data.join("settings.json"), &env).unwrap().expect("its settings");
-    let served = cratarr_served::serve::Serve::open(Some(&data), saved.tag_rules.clone(), &env).unwrap();
-    // 0.18's step, as a start runs it (main): every library of Cratarr's own named by its folder's id before anything places one
-    // (CU17). The template's first boot turns its settings; each copy's finds them turned.
-    crate::catalogue::library_ids::convert(&data, &mut saved, &served.userdata, 0, &|_| Ok(())).unwrap();
+    let saved = crate::settings::load(&data.join("settings.json")).unwrap().expect("its settings");
+    let served = crate::open_server(Some(&data), &env, cratarr_outside::app::outside::Outside::new()).unwrap();
     cratarr_store::app::switches::read_from(served.userdata.clone());
-    let app = crate::app::App::new(cfg, saved, crate::settings::Origin::File, Some(served.clone())).await.unwrap();
+    let app = crate::app::App::new(cfg, saved, crate::settings::Origin::File, Some(served.clone()), served.catalogue().clone(), crate::open_steps::userdata()).await.unwrap();
     served.library.set_kinds(app.library.folder_kinds());
-    served.set_rules(app.library.folder_rules());
-    served.attach_catalogue(app.library.catalogue());
-    served.set_playlists(app.crates.clone());
-    served.set_incoming(app.incoming.clone());
-    served.set_play_on(app.play_on.clone());
+    app.library.catalogue().set_folder_rules(app.library.folder_rules());
+    // Its facts built at once where due, as the start's watcher builds them (the loops are left out).
+    cratarr_app::app::testing::served_at_once(&app.library.catalogue(), &served);
     let router = super::routes(app.clone(), served.clone());
     Boot { router, served, app }
 }
@@ -318,7 +317,7 @@ async fn boot(root: &Path) -> Boot {
 /// boot, whose files are planted and tagged after it (a check there would build the library before them).
 async fn boot_copy(root: &Path) -> Boot {
     let b = boot(root).await;
-    let s = b.served.clone();
+    let s = b.app.builder.clone().unwrap();
     crate::run::spawn_blocking(move || s.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests()))).await.unwrap().unwrap();
     b
 }
@@ -357,23 +356,24 @@ async fn template(base: &Path) -> Ids {
     for d in [&music, &incoming, &data] {
         std::fs::create_dir_all(d).unwrap();
     }
-    std::fs::create_dir_all(music.join(crate::playlists::PLAYLIST_DIR)).unwrap();
+    std::fs::create_dir_all(music.join(cratarr_playlists::playlists::PLAYLIST_DIR)).unwrap();
     let (m, i) = (music.to_string_lossy().into_owned(), incoming.to_string_lossy().into_owned());
-    let kind = crate::source::cratarr::KIND.id;
+    let kind = cratarr_core::source::cratarr::KIND.id;
     let settings = serde_json::json!({
-        "version": 4,
+        "version": crate::settings::VERSION,
         "music_folder": m,
         "sources": [{ "id": kind, "kind": kind, "enabled": true,
-            "libraries": [{ "id": m, "kind": "main" }, { "id": i, "kind": "incoming" }], "values": { "folders": [m, i] } }],
+            "libraries": cratarr_app::catalogue::library_ids::chosen_for_tests(&data, &[(m.as_str(), "main"), (i.as_str(), "incoming")]),
+            "values": { "folders": [m, i] } }],
     });
     std::fs::write(data.join("settings.json"), serde_json::to_vec_pretty(&settings).unwrap()).unwrap();
     let b = boot(&work).await;
     let served = b.served.clone();
-    served.users.set("me", "pw").unwrap();
-    served.users.from_directory("alice", false, None).unwrap();
-    served.sessions.set_required(true).unwrap();
-    let now = cratarr_store::app::moment::now_secs();
-    let session = |user: &str| format!("{}={}", cratarr_served::serve::signin::COOKIE, served.sessions.create(user, "the scan", now).unwrap().0);
+    served.accounts.users.set("me", "pw").unwrap();
+    served.accounts.users.from_directory("alice", false, None).unwrap();
+    served.accounts.sessions.set_required(true).unwrap();
+    let now = cratarr_core::app::moment::now_secs();
+    let session = |user: &str| format!("{}={}", cratarr_accounts::serve::signin::COOKIE, served.accounts.sessions.create(user, "the scan", now).unwrap().0);
     let mut ids = Ids::new();
     ids.insert("root", session("me"));
     ids.insert("alice", session("alice"));
@@ -410,41 +410,41 @@ async fn template(base: &Path) -> Ids {
         let (title, number) = (format!("Track {t}"), t.to_string());
         cat.tag_for_tests(incoming_id, &format!("Kite Theory/Untitled Shore/{t:02} Track {t}.flac"), &[("album", "Untitled Shore"), ("albumartist", "Kite Theory"), ("artist", "Kite Theory"), ("title", title.as_str()), ("tracknumber", number.as_str())]);
     }
-    cat.identify().unwrap();
-    let s = served.clone();
+    cat.file().write_blocking(|cat_tx| cat.identify(cat_tx)).unwrap();
+    let s = b.app.builder.clone().unwrap();
     crate::run::spawn_blocking(move || s.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests()))).await.unwrap().unwrap();
     let had = served.library.album_in(music_id, "Glass Harbour/Night Ferry").unwrap().expect("Night Ferry built");
     let arrival = served.library.album_in(incoming_id, "Kite Theory/Untitled Shore").unwrap().expect("the arrival built");
-    let track = cratarr_base::app::renumber_base::tracks_of_in(&served, &had).unwrap().0.first().map(|t| t.id.clone()).expect("a track");
+    let track = cratarr_base::app::renumber_base::tracks_of_in(&served.library, &had).unwrap().0.first().map(|t| t.id.clone()).expect("a track");
     // A record not had, due its first read: its release group, a Discogs master and a Bandcamp album page.
     const PAGE: &str = "https://glassharbour.bandcamp.com/album/tide-tables";
     const NOT_HAD_GROUP: &str = "a1b2c3d4-0000-4000-8000-000000000104";
     let not_had = cat.record_for_tests("Tide Tables", 0);
-    let subject = cratarr_library::ids::record(not_had);
+    let subject = cratarr_domain::ids::served::record(not_had);
     for (source, kind, value) in [("musicbrainz", "release-group", NOT_HAD_GROUP), ("discogs", "master", "4242"), ("bandcamp", "album", PAGE)] {
-        cat.set_reference(&subject, &crate::catalogue::records::Ref::new(source, kind, value), "link").unwrap();
+        cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &subject, &cratarr_catalogue::catalogue::identity::Ref::new(source, kind, value), "link")).unwrap();
     }
     // The artist's ids at MusicBrainz (by its files) and Discogs.
-    let artist = cat.artist_of("Glass Harbour").unwrap().map(cratarr_library::ids::artist).expect("Glass Harbour, an artist of the files");
-    let _ = cat.set_reference(&artist, &crate::catalogue::records::Ref::new("discogs", "artist", "777"), "link");
+    let artist = cat.artist_of("Glass Harbour").unwrap().map(cratarr_domain::ids::served::artist).expect("Glass Harbour, an artist of the files");
+    let _ = cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &artist, &cratarr_catalogue::catalogue::identity::Ref::new("discogs", "artist", "777"), "link"));
     // Root's and alice's plays of the artist (what Discover's look and Around pick from).
     let played = cratarr_store::userdata::Annotation { play_count: 5, play_date: Some(now), own_count: 5, own_date: Some(now), ..Default::default() };
     for user in ["me", "alice"] {
-        served.userdata.set_annotation(&AccountId::from_raw(user) /* I2: server next */, cratarr_store::userdata::Kind::Artist, &artist, None, &played).unwrap();
+        served.userdata.file().write_blocking(|ud_tx| served.userdata.set_annotation(ud_tx, &AccountId::from_raw(user) /* I2: server next */, cratarr_store::userdata::Kind::Artist, &artist, None, &played)).unwrap();
     }
     // A label with its MusicBrainz id and no rows read.
-    let label = cat.label_for("Warp").unwrap();
-    cat.set_reference(&cratarr_library::ids::label(label), &crate::catalogue::records::Ref::new("musicbrainz", "label", "a1b2c3d4-0000-4000-8000-000000000105"), "link").unwrap();
+    let label = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Warp")).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &cratarr_domain::ids::served::label(label), &cratarr_catalogue::catalogue::identity::Ref::new("musicbrainz", "label", "a1b2c3d4-0000-4000-8000-000000000105"), "link")).unwrap();
     // Discogs' key, so its searches ask.
-    served.userdata.set_import_choice(cratarr_records::app::discogs::KEY, "a-key").unwrap();
-    served.userdata.set_import_choice(cratarr_records::app::discogs::SECRET, "a-secret").unwrap();
+    served.userdata.file().write_blocking(|ud_tx| served.userdata.set_import_choice(ud_tx, cratarr_records::app::discogs::KEY, "a-key")).unwrap();
+    served.userdata.file().write_blocking(|ud_tx| served.userdata.set_import_choice(ud_tx, cratarr_records::app::discogs::SECRET, "a-secret")).unwrap();
     ids.insert("had", had);
     ids.insert("arrival", arrival);
     ids.insert("not_had", subject);
     ids.insert("track", track);
     ids.insert("artist", artist);
     ids.insert("artist_mbid", ARTIST.to_string());
-    ids.insert("label", cratarr_library::ids::label(label));
+    ids.insert("label", cratarr_domain::ids::served::label(label));
     ids.insert("rg", NOT_HAD_GROUP.to_string());
     ids.insert("page", PAGE.to_string());
     ids.insert("bc_album", crate::bandcamp::track_id(PAGE, 0));
@@ -575,7 +575,7 @@ fn scan(file: &str, first_waiting: &[&str], writes: bool) {
         }
     }
     let base = base().join(if writes { "writes" } else { "gets" });
-    cratarr_store::app::reach::stand_ins::give_everything();
+    cratarr_core::app::reach::stand_ins::give_everything();
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
     let ids = rt.block_on(async {
         let _stand_ins = StandIns::set(Arc::new(answers)).await;
@@ -594,6 +594,8 @@ fn scan(file: &str, first_waiting: &[&str], writes: bool) {
             let status = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--ignored", "--exact", "lookups_scan::chunk_of_a_scan", "--nocapture", "--test-threads=1"])
                 .env("LOOKUPS_SCAN", format!("{file}|{n}|{who}|{writes}|{}", base.display()))
+                // A sweep of every route, no test of one: never heard for route coverage (0.20's gate).
+                .env("CRATARR_ROUTES_HEARD", "")
                 .status()
                 .unwrap();
             let v: serde_json::Value = std::fs::read(&results).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
@@ -657,10 +659,10 @@ fn judge(l: &Line, root: &Heard, alice: &Heard, unscoped: &[String], writes: boo
 /// folder in `LOOKUPS_SCAN`): on a fresh copy of the template, in a runtime of its own, what it heard written for the scan. Without
 /// `LOOKUPS_SCAN` it does nothing.
 #[test]
-#[ignore = "one line of LK.0's or LK.0b's scan, started by the scan in a process of its own"]
+#[ignore = "not a test: one line of LK.0's or LK.0b's scan, started by the scan in a process of its own"]
 fn chunk_of_a_scan() {
     let Ok(spec) = std::env::var("LOOKUPS_SCAN") else { return };
-    cratarr_store::app::reach::stand_ins::give_everything();
+    cratarr_core::app::reach::stand_ins::give_everything();
     let f: Vec<&str> = spec.splitn(5, '|').collect();
     let (file, n, who, writes, base) = (f[0], f[1].parse::<usize>().unwrap(), f[2], f[3] == "true", PathBuf::from(f[4]));
     let l = &lines(file)[n];
@@ -688,8 +690,7 @@ fn chunk_of_a_scan() {
 /// The stand-ins' answers: a small fixed answer for each kind of ask, so a chain goes on far enough to be counted.
 fn answers(a: &Asked) -> Option<(u16, String)> {
     Some(match (a.source, a.path.as_str()) {
-        ("musicbrainz", p) if p.starts_with("/ws/2/release-group") => (200, r#"{"release-groups":[],"releases":[],"relations":[]}"#.into()),
-        ("musicbrainz", _) => (200, r#"{"releases":[],"artists":[],"release-groups":[],"labels":[],"relations":[],"recordings":[]}"#.into()),
+        ("musicbrainz", _) => (200, musicbrainz_finding_nothing(a)),
         ("discogs", _) => (200, r#"{"results":[],"releases":[],"tracklist":[],"pagination":{"pages":1}}"#.into()),
         ("bandcamp", _) => (404, String::new()),
         ("coverartarchive", _) => (404, String::new()),
@@ -700,6 +701,16 @@ fn answers(a: &Asked) -> Option<(u16, String)> {
         ("acoustid", _) => (200, r#"{"status":"ok","results":[]}"#.into()),
         _ => (404, String::new()),
     })
+}
+
+/// MusicBrainz's answer to `a`, finding nothing: each list a chain reads, empty, of those its recorded answer to that form of
+/// question holds (`recorded`: a field the service never sends fails the child at its end); every list where no recording shows
+/// the question.
+fn musicbrainz_finding_nothing(a: &Asked) -> String {
+    const LISTS: [&str; 6] = ["releases", "artists", "release-groups", "labels", "relations", "recordings"];
+    let real = cratarr_core::app::recorded::form_of(a, 200).and_then(cratarr_core::app::recorded::recording);
+    let lists = LISTS.iter().filter(|l| real.as_ref().is_none_or(|r| r.get(**l).is_some()));
+    serde_json::Value::Object(lists.map(|l| (l.to_string(), serde_json::json!([]))).collect()).to_string()
 }
 
 /// LK.0: no GET asks an outside source; the exempt asks are named. Every GET route the router registers (each Subsonic method by
@@ -729,7 +740,7 @@ fn no_write_asks_a_source_but_in_a_job() {
 #[ignore = "LK.0's boot: a copy of the data set, alone in its process (run by name)"]
 fn a_copy_booted_reads_its_crate_facts() {
     let base = base().join("booted");
-    cratarr_store::app::reach::stand_ins::give_everything();
+    cratarr_core::app::reach::stand_ins::give_everything();
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
     let (status, said) = rt.block_on(async {
         let _stand_ins = StandIns::set(Arc::new(answers)).await;
@@ -769,4 +780,34 @@ async fn c(headers: HeaderMap, store: Store) -> &'static str {
 "#;
     let found: Vec<String> = routes_in(text).into_iter().collect();
     assert_eq!(found, ["GET /api/a", "POST /api/a", "PUT /api/b"]);
+}
+
+/// The scan's stand-ins answer MusicBrainz as MusicBrainz answers: each question a recording was made of (`recorded.tsv`), asked of
+/// `answers`, is answered in its recording's shape (`recorded`), as every child is held to at its end. 0.20's recorded check
+/// (2026-12-14) found the catch-all lists unlike the service's: 21 lines of the write scan failed on them (2026-12-16).
+#[test]
+fn the_scans_musicbrainz_answers_are_shaped_as_its_recordings() {
+    let tsv = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/recorded/recorded.tsv")).unwrap();
+    let (mut asked, mut unlike) = (0, Vec::new());
+    for line in tsv.lines().filter(|l| l.starts_with("musicbrainz/")) {
+        let url = line.split('\t').nth(1).unwrap();
+        let rest = url.strip_prefix("https://musicbrainz.org").unwrap_or_else(|| panic!("recorded.tsv: {url}"));
+        let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let a = Asked {
+            source: "musicbrainz",
+            method: "GET".into(),
+            host: "musicbrainz.org".into(),
+            path: path.into(),
+            query: query.into(),
+            body: String::new(),
+            authorization: None,
+            scope: None,
+            job: false,
+        };
+        let (status, body) = answers(&a).unwrap();
+        unlike.extend(cratarr_core::app::recorded::unlike_answer(&a, status, &body));
+        asked += 1;
+    }
+    assert!(asked >= 20, "the recordings' questions asked: {asked}");
+    assert!(unlike.is_empty(), "the scan's stand-ins unlike MusicBrainz's recorded answers:\n{}", unlike.join("\n"));
 }

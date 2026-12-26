@@ -1,0 +1,6 @@
+# a whole file	its path below the source folder of the crate it goes to (else its own)	why
+crates/library/src/ids.rs	ids/served.rs	domain has its own ids.rs: the API's wire ids and hashes go under the id types whose parsers they become in their turn (the owner, 2026-12-15, by question)
+crates/incoming/src/app/event_reads_tests.rs	app/incoming_event_reads_tests.rs	requests has a file of that name going to app too: each named for the crate it came from
+crates/requests/src/app/event_reads_tests.rs	app/requests_event_reads_tests.rs	incoming has a file of that name going to app too: each named for the crate it came from
+crates/incoming/src/app/s2_tests.rs	app/incoming_s2_tests.rs	requests has a file of that name going to app too: each named for the crate it came from
+crates/requests/src/app/s2_tests.rs	app/requests_s2_tests.rs	incoming has a file of that name going to app too: each named for the crate it came from

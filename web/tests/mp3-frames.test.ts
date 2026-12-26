@@ -1,9 +1,9 @@
-// A Bandcamp preview's MP3 read from its frame headers (lib/mp3Frames), for the waveform the device works out and what
+// A Bandcamp preview's MP3 read from its frame headers (lib/playing/mp3Frames), for the waveform the device works out and what
 // the player shows of the stream.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { frames, binFrames, scaled } = await import('../src/lib/mp3Frames.ts');
+const { frames, binFrames, scaled } = await import('../src/lib/playing/mp3Frames.ts');
 
 /** `n` frames of MPEG-1 Layer III, 128 kb/s at 44.1 kHz (417 bytes each), `mono` or stereo, after `before` bytes. */
 function mp3(n: number, { mono = false, before = new Uint8Array() } = {}) {
@@ -44,7 +44,7 @@ test('the bins cover every frame once, in order', () => {
 });
 
 test('the first frame is one whose next frame follows it, never a sync found by chance (0.10: a seek taken from a false one)', async () => {
-  const { firstFrame } = await import('../src/lib/mp3Frames.ts');
+  const { firstFrame } = await import('../src/lib/playing/mp3Frames.ts');
   // Bytes that look like an MPEG-2.5 header (11025 Hz) by chance, then real 128 kb/s frames.
   const fake = new Uint8Array([0x12, 0xff, 0xe3, 0x18, 0x40, 0x07, 0x99]);
   const b = mp3(4, { before: fake });

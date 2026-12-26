@@ -9,7 +9,7 @@ repository.workspace = true
 
 [features]
 # Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
-test-utils = ["cratarr-crates/test-utils", "cratarr-base/test-utils", "cratarr-records/test-utils", "dep:ts-rs"]
+test-utils = ["cratarr-crates/test-utils", "cratarr-base/test-utils", "cratarr-records/test-utils", "cratarr-store/test-utils", "cratarr-playlists/test-utils", "dep:ts-rs", "tokio/test-util", "cratarr-index/test-utils", "cratarr-runner/test-utils", "cratarr-domain/test-utils", "cratarr-domain/ts", "cratarr-rules/ts", "cratarr-core/test-utils", "cratarr-media/test-utils", "cratarr-catalogue/test-utils", "cratarr-discography/test-utils", "cratarr-discover/test-utils", "cratarr-listening/test-utils"]
 
 [dependencies]
 cratarr-sources.workspace = true
@@ -21,7 +21,6 @@ alac-encoder.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 base64.workspace = true
-flate2.workspace = true
 getrandom.workspace = true
 image.workspace = true
 mp3lame-encoder.workspace = true
@@ -45,28 +44,36 @@ cratarr-media.workspace = true
 cratarr-playlists.workspace = true
 cratarr-records.workspace = true
 cratarr-runner.workspace = true
-cratarr-served.workspace = true
+cratarr-accounts.workspace = true
 cratarr-store.workspace = true
 cratarr-catalogue.workspace = true
-cratarr-library.workspace = true
+cratarr-index.workspace = true
+cratarr-discography.workspace = true
+cratarr-discover.workspace = true
 
 [dev-dependencies]
+# A test's playlists' stores (`playlists::testing::stores_for_tests`).
+cratarr-playlists = { workspace = true, features = ["test-utils"] }
 cratarr-crates = { workspace = true, features = ["test-utils"] }
 # The album view's parts (its words, labels, lists' words) are among the page's types the tests write (family 8).
 cratarr-base = { workspace = true, features = ["test-utils"] }
 cratarr-records = { workspace = true, features = ["test-utils"] }
 # VR49: the record's view's one rule for its secondaries, held against the served words and the index.
-cratarr-domain.workspace = true
-# Radio's modes are among the page's types the tests write, and live in the rules.
-cratarr-rules = { workspace = true, features = ["ts", "made-up", "device"] }
+cratarr-domain = { workspace = true, features = ["test-utils"] }
+# Radio's modes are among the page's types the tests write, and live in the rules; so do the libraries radio's tests ask.
+cratarr-rules = { workspace = true, features = ["ts", "made-up", "device", "test-utils"] }
 # A test that reads its own source reads its production code only (0.19's guard).
-cratarr-test-utils.workspace = true
+cratarr-test-utils = { workspace = true, features = ["ts"] }
 flacenc.workspace = true
 lofty.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tower.workspace = true
 ts-rs.workspace = true
+cratarr-catalogue = { workspace = true, features = ["test-utils"] }
+cratarr-discography = { workspace = true, features = ["test-utils"] }
+cratarr-discover = { workspace = true, features = ["test-utils"] }
+cratarr-listening = { workspace = true, features = ["test-utils"] }
 
 [lints]
 workspace = true

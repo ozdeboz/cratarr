@@ -1,9 +1,9 @@
-// A request as every view reads it (W5, W12; lib/requestState): its state as the server works it out, in words, its fill, its
+// A request as every view reads it (W5, W12; lib/requests/requestState): its state as the server works it out, in words, its fill, its
 // cover's mark, Hand over again where the server says.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { cardStanding, fillOf, handOverAgain, isOpen, markOfState, requestOpen, standing, standingTone } = await import('../src/lib/requestState.ts');
+const { cardStanding, fillOf, handOverAgain, isOpen, markOfState, requestOpen, standing, standingTone } = await import('../src/lib/requests/requestState.ts');
 
 const said = (t: number) => `at ${t}`;
 const r = (state: Record<string, unknown> | null, extra: Record<string, unknown> = {}) => ({ status: 'approved', at: 5, ...(state ? { state: state as never } : {}), ...extra });
@@ -85,7 +85,7 @@ test('a Want that waits for room or for space, and a delivered one, in words: bo
 
 
 // RF18 (the review of run 13, RM3): Take back is its asker's again, as the server's `cancel` allows.
-const { mayTakeBack } = await import('../src/lib/requestState.ts');
+const { mayTakeBack } = await import('../src/lib/requests/requestState.ts');
 
 test('a user takes back her own Wants, waiting ones included, and only her own', () => {
   const ann = (status: string, user = 'ann') => ({ status, user });
@@ -101,12 +101,12 @@ test('a user takes back her own Wants, waiting ones included, and only her own',
 
 test("the Requests panel offers Take back by the one rule, in a row's menu and in Select", async () => {
   const { readFileSync } = await import('node:fs');
-  const panel = readFileSync(new URL('../src/lib/RequestsPanel.svelte', import.meta.url), 'utf8');
+  const panel = readFileSync(new URL('../src/lib/requests/RequestsPanel.svelte', import.meta.url), 'utf8');
   assert.match(panel, /const canTakeBack = \(r: AlbumRequest\) => mayTakeBack\(r, me\.name, answers\);/);
   assert.match(panel, /mine\.filter\(canTakeBack\)/, 'Select ticks what can be taken back');
   // RQ01: a row's menu is its story's sheet, whose Take back is requestStory's by the same rule; one whose story is not read
   // (someone who answers requests, on another's waiting one) offers it by canTakeBack.
   assert.match(panel, /\{:else if !readsStory\(r\) && canTakeBack\(r\)\}/, "a row's menu offers it");
-  const story = readFileSync(new URL('../src/lib/requestStory.ts', import.meta.url), 'utf8');
+  const story = readFileSync(new URL('../src/lib/requests/requestStory.ts', import.meta.url), 'utf8');
   assert.match(story, /if \(mayTakeBack\(s, s\.user, admin\)\) actions\.push\('takeBack'\);/, "a story's sheet offers it");
 });

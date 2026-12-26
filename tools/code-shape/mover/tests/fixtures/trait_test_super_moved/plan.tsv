@@ -1,0 +1,5 @@
+unit	from	to	lines	why
+crates/store/src/userdata.rs#userdata/impl#[UserData]weight().	store	listening	4	owner Listening
+crates/store/src/userdata.rs#userdata/impl#[UserData]doubled().	store	listening	4	owner Listening
+crates/store/src/userdata.rs#userdata/twice().	store	listening	3	used by Listening's methods alone
+crates/store/src/userdata.rs#userdata/LIMIT.	store	listening	1	used by Listening's methods alone

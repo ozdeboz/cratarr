@@ -9,13 +9,12 @@ repository.workspace = true
 
 [features]
 # Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
-test-utils = ["cratarr-base/test-utils", "dep:ts-rs"]
+test-utils = ["cratarr-base/test-utils", "dep:ts-rs", "tokio/test-util", "cratarr-index/test-utils", "cratarr-runner/test-utils", "cratarr-domain/test-utils", "cratarr-domain/ts", "cratarr-rules/ts", "cratarr-core/test-utils", "cratarr-discography/test-utils"]
 
 [dependencies]
 cratarr-domain.workspace = true
 cratarr-base.workspace = true
 anyhow.workspace = true
-getrandom.workspace = true
 md-5.workspace = true
 reqwest.workspace = true
 serde.workspace = true
@@ -27,16 +26,21 @@ cratarr-outside.workspace = true
 cratarr-core.workspace = true
 cratarr-rules.workspace = true
 cratarr-runner.workspace = true
-cratarr-served.workspace = true
 cratarr-store.workspace = true
 # The plays' answer, generated for the page (TYPED-CONTRACT-T1 rank 7): tests and test-utils alone.
 ts-rs = { workspace = true, optional = true }
+cratarr-discography.workspace = true
+cratarr-catalogue.workspace = true
+cratarr-index.workspace = true
+rusqlite.workspace = true
 
 [dev-dependencies]
+cratarr-served = { workspace = true, features = ["test-utils"] }
 ts-rs.workspace = true
 cratarr-test-utils.workspace = true
 cratarr-base = { workspace = true, features = ["test-utils"] }
 tokio = { workspace = true, features = ["test-util"] }
+cratarr-catalogue = { workspace = true, features = ["test-utils"] }
 
 [lints]
 workspace = true

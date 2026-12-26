@@ -4,18 +4,13 @@ import { beforeEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import '../harness/pageGlobals.ts';
+import '../harness/pageWindow.ts';
 
 const g = globalThis as Record<string, unknown>;
 type Port = { postMessage(m: string): void; onmessage: ((e: { data: string }) => void) | null };
 const sent: Record<string, unknown>[] = [];
 const port: Port = { postMessage: (m) => void sent.push(JSON.parse(m)), onmessage: null };
 g.CratarrApp = port;
-g.window = globalThis;
-const every = setInterval;
-g.setInterval = (...args: Parameters<typeof setInterval>) => every(...args).unref();
-g.matchMedia = () => ({ matches: false, addEventListener() {} });
-g.screen = { width: 1000, height: 800 };
-Object.defineProperty(globalThis, 'navigator', { value: { onLine: true, serviceWorker: { addEventListener() {} } }, configurable: true });
 localStorage.setItem('cratarr-who', '"ann"');
 
 const asked: string[] = [];
@@ -25,9 +20,9 @@ globalThis.fetch = (async (input: string) => {
 }) as typeof fetch;
 
 mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 2_000_000_000 });
-const { answerMobile, FIRST_LOOK_MS, indexStands, indexSync, syncNow, tryIndexAgain } = await import('../../src/lib/deviceSync.svelte.ts');
-const { prefs } = await import('../../src/lib/prefs.svelte.ts');
-const { indexWord } = await import('../../src/lib/deviceIndexRule.ts');
+const { answerMobile, FIRST_LOOK_MS, indexStands, indexSync, syncNow, tryIndexAgain } = await import('../../src/lib/core/deviceSync.svelte.ts');
+const { prefs } = await import('../../src/lib/core/prefs.svelte.ts');
+const { indexWord } = await import('../../src/lib/core/deviceIndexRule.ts');
 
 const told = (at: number | null, parts: object[], metered = false) => port.onmessage!({ data: JSON.stringify({ type: 'device-index', at, rev: at && 5, covers: at && 5, metered, parts }) });
 const said = () => sent.map((m) => m.type).filter((t) => String(t).startsWith('index-'));

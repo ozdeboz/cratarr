@@ -2,16 +2,17 @@
   // The visuals by themselves (0.10; the owner, 2026-10-30; lib/visualsAuto): the switch, and while on how long the
   // screen is left alone first, the snapshot they start from (or as last seen), and whether the look stays or a new
   // one comes each track. In Settings → This device, and without its heading in the sheet a long press on the player's
-  // visuals button opens (lib/VisualsAutoSheet), as the info button's Details (lib/DetailsSheet).
-  import ChoiceRow from './ChoiceRow.svelte';
+  // visuals button opens (lib/visuals/VisualsAutoSheet), as the info button's Details (lib/playing/DetailsSheet).
+  import ChoiceRow from '../ui/ChoiceRow.svelte';
   import { slide } from 'svelte/transition';
-  import { getVisualsSnapshots, type VisualsSnapshot } from '../api';
-  import { reducedMotion } from '../motion';
-  import { prefs, VISUALS_AFTER } from '../prefs.svelte';
-  import { libraryOf } from '../visuals/library';
-  import ChoiceSheet from './ChoiceSheet.svelte';
-  import Group from './Group.svelte';
-  import Item from './Item.svelte';
+  import { type VisualsSnapshot } from '../core/api';
+import { getVisualsSnapshots } from './calls';
+  import { reducedMotion } from '../ui/motion';
+  import { prefs, VISUALS_AFTER } from '../core/prefs.svelte';
+  import { snapshotLibrary } from './snapshotLibrary';
+  import ChoiceSheet from '../ui/ChoiceSheet.svelte';
+  import Group from '../ui/Group.svelte';
+  import Item from '../ui/Item.svelte';
 
   let { heading = true }: { heading?: boolean } = $props();
 
@@ -22,12 +23,13 @@
     { value: 'track' as const, label: 'New each track' },
   ];
 
-  // The snapshot library (lib/visuals/library: the saved ones, then the examples), read while it shows.
+  // The snapshot library (lib/visuals/library, through lib/settings/snapshotLibrary: the saved ones, then the examples), read
+  // while it shows.
   let saved = $state<VisualsSnapshot[]>([]);
   $effect(() => {
     if (prefs.visualsAuto) getVisualsSnapshots().then((l) => (saved = l ?? []), () => {});
   });
-  const starts = $derived([{ value: 'last', label: 'Last viewed' }, ...libraryOf(saved).map((e) => ({ value: e.id, label: e.label }))]);
+  const starts = $derived([{ value: 'last', label: 'Last viewed' }, ...snapshotLibrary(saved).map((e) => ({ value: e.id, label: e.label }))]);
   const startLabel = $derived(starts.find((s) => s.value === prefs.visualsAutoStart)?.label ?? 'Last viewed');
 
   let choosing = $state<'after' | 'start' | null>(null);

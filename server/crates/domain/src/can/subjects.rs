@@ -584,17 +584,3 @@ pub fn decide_track(v: &Viewer, a: TrackAction, t: &TrackFacts) -> Decision {
         TrackAction::Edit | TrackAction::FindBetterCopy => allowed(administering(v)),
     }
 }
-
-/// What a sheet offers (RI5): each action `decide` lets go ahead, in the kind's order. A reading key is offered no POST: the key's
-/// rights above refuse each (T-DC1b-34), and this list is what an entity's `actions` hold.
-pub fn playlist_offers(v: &Viewer, p: &PlaylistFacts) -> Vec<PlaylistAction> {
-    PlaylistAction::ALL.into_iter().filter(|a| *a != PlaylistAction::Make && !matches!(decide_playlist(v, *a, p), Decision::Deny(_))).collect()
-}
-
-pub fn crate_offers(v: &Viewer, c: &CrateFacts) -> Vec<CrateAction> {
-    CrateAction::ALL.into_iter().filter(|a| !matches!(decide_crate(v, *a, c), Decision::Deny(_))).collect()
-}
-
-pub fn track_offers(v: &Viewer, t: &TrackFacts) -> Vec<TrackAction> {
-    TrackAction::ALL.into_iter().filter(|a| !matches!(decide_track(v, *a, t), Decision::Deny(_))).collect()
-}

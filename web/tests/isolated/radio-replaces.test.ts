@@ -9,13 +9,14 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fromRest, player, server, settle, track } from '../harness/fakeStream.ts';
+import { album as list, ids, queueNow, undoneToQueueLeft } from '../harness/queueView.ts';
 import type { Within } from '../../src/lib/generated/Within.ts';
 
-const { enqueue, keptHere, local, playQueue } = player;
-const port = await import('../../src/lib/player/port.svelte.ts');
-const { prefs } = await import('../../src/lib/prefs.svelte.ts');
-const { toast } = await import('../../src/lib/toast.svelte.ts');
-const { addedAsk } = await import('../../src/lib/addedAsk.svelte.ts');
+const { enqueue, local, playQueue } = player;
+const port = await import('../../src/lib/playing/player/port.svelte.ts');
+const { prefs } = await import('../../src/lib/core/prefs.svelte.ts');
+const { toast } = await import('../../src/lib/core/toast.svelte.ts');
+const { addedAsk } = await import('../../src/lib/playing/addedAsk.svelte.ts');
 
 const ARTIST: Within = { kind: 'artist', source: 'cratarr', name: 'Glass Harbour' };
 const HOW = { mode: 'similar' as const, albums: false };
@@ -39,9 +40,6 @@ globalThis.fetch = (async (input: string, init?: RequestInit) => {
   return streamed(input, init);
 }) as typeof fetch;
 
-const ids = () => local.queue.map((t) => t.id);
-const list = (name: string, n: number) => Array.from({ length: n }, (_, i) => track(`${name}${i + 1}`, 100));
-
 beforeEach(async () => {
   player.drive(null);
   await fromRest();
@@ -57,7 +55,7 @@ test('#7 on this page: a radio over a queue that plays is a new queue of its tra
   playQueue(list('a', 3), 0, 'A');
   enqueue([track('h', 100)], 'next');
   await settle();
-  const before = { id: keptHere.id, ids: ids(), index: local.index, from: local.from };
+  const before = queueNow();
   // The account's "Always keep" is a Play's; a radio never keeps.
   prefs.addedOnPlay = 'keep';
   server.picks = list('r', 5);
@@ -67,11 +65,7 @@ test('#7 on this page: a radio over a queue that plays is a new queue of its tra
   assert.equal(local.index, 0);
   assert.equal(addedAsk.value, null, 'no sheet');
   assert.equal(local.from, 'Glass Harbour');
-  assert.equal(toast.current?.text, 'New queue');
-  assert.equal(toast.current?.act?.label, 'Undo');
-  toast.current!.act!.run();
-  await settle();
-  assert.deepEqual({ id: keptHere.id, ids: ids(), index: local.index, from: local.from }, before, 'the queue left, as it stood');
+  await undoneToQueueLeft(before, 'the queue left, as it stood');
 });
 
 test("#7 on this page: the radio keeps to its artist and seed, and Autoplay's next ask carries them", async () => {

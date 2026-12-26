@@ -1,8 +1,8 @@
-// The composers (lib/composers): by their sort name, and in the order chosen.
+// The composers (lib/library/composers): by their sort name, and in the order chosen.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { byComposer, composersInOrder } = await import('../src/lib/composers.ts');
+const { byComposer, composersInOrder } = await import('../src/lib/library/composers.ts');
 
 test('composers by their sort name, accents and case aside', () => {
   const c = (name: string, sort_name?: string) => ({ key: name, name, sort_name, records: 1 });

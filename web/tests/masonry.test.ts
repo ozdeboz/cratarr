@@ -1,9 +1,9 @@
-// Discover's masonry (lib/masonry, the owner 2026-10-25, 0.9.2): every place filled, no tile over another, the artist
+// Discover's masonry (lib/discover/masonry, the owner 2026-10-25, 0.9.2): every place filled, no tile over another, the artist
 // flat in the middle, tiles of different shapes within their limits, as wide as the page allows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { layout } = await import('../src/lib/masonry.ts');
+const { layout } = await import('../src/lib/discover/masonry.ts');
 
 const items = (n: number, playing = 0) => Array.from({ length: n }, (_, i) => ({ key: `k${i}`, plays: i < playing }));
 

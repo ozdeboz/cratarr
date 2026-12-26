@@ -5,9 +5,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { albumRowSub, emptyLine, emptyPlace, keptRows, listCount, lookAgainAfter } = await import('../src/lib/recordPage.ts');
-const { when } = await import('../src/lib/settings/when.ts');
-const { MENUS } = await import('../src/lib/menuTable.ts');
+const { albumRowSub, emptyLine, emptyPlace, keptRows, listCount, lookAgainAfter } = await import('../src/lib/records/recordPage.ts');
+const { when } = await import('../src/lib/ui/when.ts');
+const { MENUS } = await import('../src/lib/ui/menuTable.ts');
 
 const wanted = (state: string) => ({ state: { state } as never });
 
@@ -29,7 +29,7 @@ test("a row names its artists only where they, by id, are others than the record
   // No ids on the row or the record: the texts compared, as before.
   assert.equal(albumRowSub({ artist: 'Sarathy Korwar & Upaj Collective' }, false, record), 'Sarathy Korwar & Upaj Collective');
   assert.equal(albumRowSub({ artist: 'A', artists: [{ id: 'ar-9', name: 'A' }] }, false, { artist: 'A' }), undefined);
-  const view = readFileSync(new URL('../src/lib/PlaylistView.svelte', import.meta.url), 'utf8');
+  const view = readFileSync(new URL('../src/lib/playlists/PlaylistView.svelte', import.meta.url), 'utf8');
   assert.ok(view.includes('sub={albumRowSub(r, notHad, albumHead)}'), "the record's page gives it the record's credit");
 });
 
@@ -59,7 +59,7 @@ test("when the read ends with none, F1's reason takes the loader's place", () =>
   assert.deepEqual(emptyPlace(notHad(), when), { line: 'No tracklist: it has no reference to read one from' });
   assert.deepEqual(emptyPlace({}, when), { line: 'No tracks yet.' }, 'an album or a playlist with no rows, as before');
   assert.deepEqual(emptyPlace({ not_had: false, looking: true }, when), { line: 'No tracks yet.' }, 'only a record not had waits for its list');
-  assert.doesNotMatch(readFileSync(new URL('../src/lib/recordPage.ts', import.meta.url), 'utf8'), /Reading its tracklist…/, 'the text line went');
+  assert.doesNotMatch(readFileSync(new URL('../src/lib/records/recordPage.ts', import.meta.url), 'utf8'), /Reading its tracklist…/, 'the text line went');
 });
 
 test('rows replace the loader; once they show, an answer with none while it reads keeps them, never the loader again', () => {
@@ -131,18 +131,18 @@ test('asked again every 4 s for its first eight asks, then every 30 s, with no l
 });
 
 // The panel's use of them, read from the source, as the view does not run here.
-const view = readFileSync(new URL('../src/lib/PlaylistView.svelte', import.meta.url), 'utf8');
+const view = readFileSync(new URL('../src/lib/playlists/PlaylistView.svelte', import.meta.url), 'utf8');
 
 test("an empty album's place: PageLoading naming the read while a record not had's list is read, else emptyLine's line in the .empty paragraph where \"No tracks yet.\" sat", () => {
-  assert.match(view, /import \{ albumRowSub, emptyPlace, isNotHad, keptRows, listCount, lookAgainAfter, opensOnView \} from '\.\/recordPage';/);
+  assert.match(view, /import \{ albumRowSub, emptyPlace, isNotHad, keptRows, listCount, lookAgainAfter, opensOnView \} from '\.\.\/records\/recordPage';/);
   assert.match(
     view,
-    /\{:else if rows && !rows\.length\}\s*\{#if nothing\}[\s\S]{0,300}?\{:else\}\s*(<!--[^>]*-->\s*)?\{@const place = emptyPlace\(notHad && albumHead \? \{ \.\.\.albumHead, not_had: true \} : \{\}\)\}\s*\{#if 'reading' in place\}<PageLoading held=\{false\}><p class="opening">\{place\.reading\}<\/p><\/PageLoading>\{:else\}<p class="empty">\{place\.line\}<\/p>\{\/if\}/,
+    /\{:else if rows && !rows\.length\}\s*\{#if nothing\}[\s\S]{0,300}?\{:else\}\s*(<!--[^>]*-->\s*)?\{@const place = emptyPlace\(notHad && albumHead \? \{ \.\.\.albumHead, not_had: true \} : \{\}\)\}\s*\{#if 'reading' in place\}<PageLoading held=\{false\} waits=\{place\.reading\} \/>\{:else\}<p class="empty">\{place\.line\}<\/p>\{\/if\}/,
   );
   assert.equal(view.split('<p class="empty">No tracks yet.</p>').length - 1, 1, "only several playlists' sections keep it");
   assert.match(view, /'bandcamp' \| 'looking' \| 'no_list' \| 'reading' \| 'not_had'>/, "the album's head keeps them (its sources are its entity's links, RV9)");
   assert.match(view, /bandcamp: r\.bandcamp, looking: r\.looking, no_list: r\.no_list, reading: r\.reading, not_had: r\.not_had \};/);
-  assert.match(view, /\.opening \{\s*margin: 0;\s*color: var\(--muted\);\s*\}/, "said under the mark as PageLoading's own line");
+  assert.match(readFileSync(new URL('../src/lib/ui/PageLoading.svelte', import.meta.url), 'utf8'), /<p class="opening">\{waits \?\? waitingFor\(\)\}<\/p>/, "said under the mark as PageLoading's own line");
 });
 
 test("a record not had's rows, once shown, stay while the server reads again: never the loader again for it", () => {
@@ -158,16 +158,16 @@ test('a record not had is asked again through lookAgainAfter while the server re
   assert.doesNotMatch(view, /LOOK_TRIES|LOOK_MS/, 'no last ask');
 });
 
-// PB1 (the review of preview 1's fixes): the track list's loader is a part of the page, not the page: it holds no panel (lib/Hold),
+// PB1 (the review of preview 1's fixes): the track list's loader is a part of the page, not the page: it holds no panel (lib/ui/Hold),
 // so a record not had shows its header, Want and About at once while its list is read, and only its track list waits.
-const pageLoading = readFileSync(new URL('../src/lib/PageLoading.svelte', import.meta.url), 'utf8');
+const pageLoading = readFileSync(new URL('../src/lib/ui/PageLoading.svelte', import.meta.url), 'utf8');
 
 test("a record not had's track list loader holds no panel: its header, Want and About show at once, only its track list waits", () => {
-  assert.match(pageLoading, /let \{ children, held = true, row = false, shown = true \}: \{ children\?: import\('svelte'\)\.Snippet; held\?: boolean; row\?: boolean; shown\?: boolean \} = \$props\(\);/);
+  assert.match(pageLoading, /let \{ children, waits, held = true, row = false, shown = true \}: \{ children\?: import\('svelte'\)\.Snippet; waits\?: string; held\?: boolean; row\?: boolean; shown\?: boolean \} = \$props\(\);/);
   assert.match(pageLoading, /if \(untrack\(\(\) => held && !row\)\)\s*holdUntil\(/, 'it claims its place only where it loads a page or a panel whole');
   assert.equal(pageLoading.match(/holdUntil\(/g)?.length, 1, 'its one claim');
-  assert.equal(view.match(/<PageLoading held=\{false\}>/g)?.length, 1, "the track list's loader alone: the page's own still hold it");
-  assert.match(view, /\{#if 'reading' in place\}<PageLoading held=\{false\}><p class="opening">\{place\.reading\}<\/p><\/PageLoading>/);
+  assert.equal(view.match(/<PageLoading held=\{false\}[ />]/g)?.length, 1, "the track list's loader alone: the page's own still hold it");
+  assert.match(view, /\{#if 'reading' in place\}<PageLoading held=\{false\} waits=\{place\.reading\} \/>/);
   assert.match(view, /<p class="empty">\{place\.line\}<\/p>\{\/if\}\s*\{#if notHad\}\{@render albumFoot\(\)\}\{\/if\}/, 'its About under the waiting track list');
   const foot = view.match(/\{#snippet albumFoot\(\)\}([\s\S]*?)\{\/snippet\}/)?.[1] ?? '';
   assert.match(foot, /\{#if notHad\}\s*<AlbumAbout source=\{album\.source\} album=\{album\.id\}[^>]*more=\{albumHead\} labels=\{albumHead\.labels \?\? \[\]\} sources=\{headSources\} again=\{saved\} onsaved=\{\(\) => saved\+\+\} \/>/, "a record not had's About");
@@ -181,7 +181,7 @@ test('a record not had counts the tracks it lists, or none; never 0 beside a lis
   assert.equal(listCount({ notHad: true, shown: 3, playable: 0 }), '3 tracks', "the page's own search narrowing it: the rows shown");
   assert.equal(listCount({ notHad: true, shown: 1, playable: 0 }), '1 track');
   for (const shown of [0, 1, 11]) assert.notEqual(listCount({ notHad: true, shown, playable: 0 }), '0 tracks');
-  const view = readFileSync(new URL('../src/lib/PlaylistView.svelte', import.meta.url), 'utf8');
+  const view = readFileSync(new URL('../src/lib/playlists/PlaylistView.svelte', import.meta.url), 'utf8');
   assert.match(view, /count=\{crate \? plural\(total, 'track'\) : listCount\(\{ notHad, shown: shownRows\.length, playable: shownPlayable\.length \}\)\}/, "the list head's count is listCount's");
   assert.doesNotMatch(view, /count=\{plural\(crate \? total : shownPlayable\.length, 'track'\)\}/);
 });
@@ -197,7 +197,7 @@ test('the count follows the rows kept', () => {
 
 test("a had album's and a crate's count are as before (F17.3)", () => {
   assert.equal(listCount({ notHad: false, shown: 10, playable: 8 }), '8 tracks', 'a had album: its playable rows (2 missing files left out, SB11 being preview 2\'s)');
-  const view = readFileSync(new URL('../src/lib/PlaylistView.svelte', import.meta.url), 'utf8');
+  const view = readFileSync(new URL('../src/lib/playlists/PlaylistView.svelte', import.meta.url), 'utf8');
   // A pin (green before F17 and after): a crate's count is its total, read or not.
   assert.match(view, /count=\{(plural\(crate \? total : |crate \? plural\(total, 'track'\))/, 'a crate: its total, 340 tracks with 100 read');
 });

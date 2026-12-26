@@ -24,7 +24,6 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use cratarr_core::db::owned::acting;
 
-use crate::Mark;
 
 pub const SCHEMA: &str = "
 -- What was written that a device's index reads: `kind` is `track`, `record`, `artist`, `library`, `sound` or `cover`, `item` its id.
@@ -56,11 +55,6 @@ fn file_track(at: &str) -> String {
     logged("track", &format!("SELECT track AS item FROM files WHERE folder = {at}.folder AND rel = {at}.rel"))
 }
 
-/// Whether any of these columns differ: what an update of them has to say.
-fn differ(columns: &[&str]) -> String {
-    columns.iter().map(|c| format!("OLD.{c} IS NOT NEW.{c}")).collect::<Vec<_>>().join(" OR ")
-}
-
 /// Whether a track holds the record of the row `at`, retired or not. A record no track holds, a record not had (0100), is no row
 /// of a device's index: logged, each a discography or a label's page names would cost every device a row for nothing. A track
 /// that moves onto one logs it then, as its record changes.
@@ -87,7 +81,7 @@ fn trigger_when(name: &str, on: &str, table: &str, when: &str, body: &str) -> St
 
 /// `name` on `table`, for an update that changes one of `columns`.
 fn on_change(name: &str, table: &str, columns: &[&str], body: &str) -> String {
-    trigger_when(name, "UPDATE", table, &differ(columns), body)
+    trigger_when(name, "UPDATE", table, &cratarr_store::triggers::differ(columns), body)
 }
 
 /// Every trigger, as a batch. Written again at each opening, so what an older one logged cannot stay on.
@@ -120,9 +114,9 @@ fn triggers() -> String {
         on_change("tags_update", "tags", &["name", "value"], &file_track("NEW")),
         on_change("tracks_update", "tracks", &TRACK, &format!("{} {}", track("NEW.id"), both("record", "record"))),
         trigger_when("records_insert", "INSERT", "records", &held("NEW"), &record("NEW.id")),
-        trigger_when("records_update", "UPDATE", "records", &format!("({}) AND {}", differ(&RECORD), held("NEW")), &record("NEW.id")),
+        trigger_when("records_update", "UPDATE", "records", &format!("({}) AND {}", cratarr_store::triggers::differ(&RECORD), held("NEW")), &record("NEW.id")),
         trigger_when("artists_insert", "INSERT", "artists", &credited("NEW"), &artist("NEW.id")),
-        trigger_when("artists_update", "UPDATE", "artists", &format!("({}) AND {}", differ(&ARTIST), credited("NEW")), &artist("NEW.id")),
+        trigger_when("artists_update", "UPDATE", "artists", &format!("({}) AND {}", cratarr_store::triggers::differ(&ARTIST), credited("NEW")), &artist("NEW.id")),
         trigger("analysis_insert", "INSERT", "analysis", &file_track("NEW")),
         trigger("analysis_delete", "DELETE", "analysis", &file_track("OLD")),
         on_change("analysis_update", "analysis", &ANALYSIS, &file_track("NEW")),
@@ -158,7 +152,7 @@ pub fn floor_in(db: &Connection) -> Result<i64> {
 
 fn raise_floor(db: &Connection, rev: i64) -> Result<()> {
     // SE2: the catalogue's tables written here, made as the catalogue.
-    let _catalogue = acting::<Mark>();
+    let _catalogue = acting::<cratarr_core::db::marks::Catalogue>();
     db.execute("INSERT INTO index_floor (one, rev) VALUES (1, ?1) ON CONFLICT (one) DO UPDATE SET rev = max(rev, excluded.rev)", [rev])?;
     Ok(())
 }
@@ -166,7 +160,7 @@ fn raise_floor(db: &Connection, rev: i64) -> Result<()> {
 /// A row logged by what is no trigger, as a trigger logs one.
 pub fn log_one(db: &Connection, kind: &str, item: i64) -> Result<()> {
     // SE2: the catalogue's tables written here, made as the catalogue.
-    let _catalogue = acting::<Mark>();
+    let _catalogue = acting::<cratarr_core::db::marks::Catalogue>();
     db.prepare_cached("DELETE FROM index_log WHERE kind = ?1 AND item = ?2")?.execute(params![kind, item])?;
     db.prepare_cached("INSERT INTO index_log (kind, item) VALUES (?1, ?2)")?.execute(params![kind, item])?;
     Ok(())
@@ -175,7 +169,7 @@ pub fn log_one(db: &Connection, kind: &str, item: i64) -> Result<()> {
 /// The oldest rows past `LOG_MOST` gone, and the floor raised past them.
 fn prune(db: &Connection) -> Result<()> {
     // SE2: the catalogue's tables written here, made as the catalogue.
-    let _catalogue = acting::<Mark>();
+    let _catalogue = acting::<cratarr_core::db::marks::Catalogue>();
     let upto: Option<i64> = db.query_row("SELECT rev FROM index_log ORDER BY rev DESC LIMIT 1 OFFSET ?1", [LOG_MOST], |r| r.get(0)).optional()?;
     if let Some(upto) = upto {
         db.execute("DELETE FROM index_log WHERE rev <= ?1", [upto])?;
@@ -204,7 +198,7 @@ pub fn moved(db: &Connection, after: i64, upto: i64) -> Result<bool> {
 /// The index as it stands now, each kind's rows as (id, print), settled in the caller's transaction (`Catalogue::index_settle`
 /// says what it answers).
 pub fn settle(tx: &Connection, read_at: i64, rows: &[(&str, &[(i64, u64)])]) -> Result<i64> {
-    let _catalogue = acting::<Mark>();
+    let _catalogue = acting::<cratarr_core::db::marks::Catalogue>();
     let before = rev_in(tx)?;
     let first = !tx.prepare_cached("SELECT 1 FROM index_prints LIMIT 1")?.exists([])?;
     for (kind, now) in rows {
@@ -235,3 +229,5 @@ pub fn settle(tx: &Connection, read_at: i64, rows: &[(&str, &[(i64, u64)])]) -> 
     prune(tx)?;
     Ok(if before == read_at { after } else { read_at })
 }
+/// The change log's start, as the catalogue file's open steps list it.
+pub const OPEN: cratarr_core::db::step::Step = cratarr_core::db::step::Step { name: "starting the library's change log", run: start };

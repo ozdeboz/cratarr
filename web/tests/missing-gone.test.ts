@@ -1,10 +1,11 @@
 // LS05 (library safety's page; LS02–LS04 the server's): a gone track of Missing music gets "Gone", the finding "All gone" in red, and a
 // held library "They are gone"; each asked once more by ConfirmSheet, with no word after. Which items offer Gone is the when-table's
-// (lib/healthTools), the rule test; the pages are read. Red first: none of it was there at 7da786c91.
+// (lib/health/healthTools), the rule test; the pages are read. Red first: none of it was there at 7da786c91.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { allGone, goneTracks, itemTools } from '../src/lib/healthTools.ts';
+import { allGone, goneTracks, itemTools } from '../src/lib/health/healthTools.ts';
+import { apiSource } from './api-source.ts';
 
 const src = (f: string) => readFileSync(new URL(`../src/lib/${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const item = (o: object) => ({ title: 'Night Ferry', ...o }) as never;
@@ -33,20 +34,20 @@ test('All gone: the finding lets go every track it lists, and nothing else, to a
 });
 
 test('each is asked by ConfirmSheet, the act in red, and nothing said after it', () => {
-  const tools = src('HealthItemTools.svelte');
+  const tools = src('health/HealthItemTools.svelte');
   assert.ok(tools.includes(`{#if has('gone')}<Item name="Gone" kind="danger" onclick={() => (goneAsk = 'gone')} />{/if}`));
   assert.ok(tools.includes(`{#if has('heldGone')}<Item name="They are gone" kind="danger" onclick={() => (goneAsk = 'heldGone')} />{/if}`));
   assert.ok(tools.includes('label="Gone" onconfirm={() => void gone(\'gone\')}'));
   assert.ok(tools.includes('label="They are gone"'));
   assert.match(tools, /if \(kind === 'gone'\) await missingGone\(\[x\.track!\]\);\n      else await missingAccept\(x\.folder!\);\n      ongone\(\);/);
-  const panel = src('HealthPanel.svelte');
-  assert.ok(panel.includes('{#if f && allGone(f.key, p.items, me.admin)}\n        <Group><Item name="All gone" kind="danger" onclick={() => (allGoneAsk = true)} /></Group>'));
+  const panel = src('health/HealthPanel.svelte');
+  assert.ok(panel.includes('{#if f && allGone(f.key, p.items, me.admin)}\n      <Group><Item name="All gone" kind="danger" onclick={() => (allGoneAsk = true)} /></Group>'));
   assert.ok(panel.includes('label="All gone"\n    onconfirm={() => void letAllGo(tracks)}'));
   for (const s of [tools, panel]) assert.doesNotMatch(s, /toast\.show\(\{ text: [^}]*gone/i, 'no word after');
 });
 
 test('it asks the server: the tracks let go, the held walk let through', () => {
-  const api = src('api.ts');
-  assert.ok(api.includes("post<MissingGoneAnswer>('/api/missing/gone', { tracks })"));
-  assert.ok(api.includes("post<MissingAcceptAnswer>('/api/missing/accept', { folder })"));
+  const api = apiSource();
+  assert.ok(api.includes("post<MissingGoneAnswer>(route('/api/missing/gone'), { tracks })"));
+  assert.ok(api.includes("post<MissingAcceptAnswer>(route('/api/missing/accept'), { folder })"));
 });

@@ -15,14 +15,15 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 
 use super::{import::into_history, import::Listened};
-use cratarr_store::{app::import::Matcher, app::import::Tally, app::import::Track};
+use crate::{app::import::Matcher, app::import::Tally, app::import::Track};
 use cratarr_store::userdata::ImportKey;
+use crate::app::listening_data::ListeningData;
 
 const API: &str = "https://api.listenbrainz.org/1/user";
 /// ListenBrainz's feedback of a user, where its Last.fm import puts Last.fm's loves (SCENARIOS-LF LF.8).
 const FEEDBACK: &str = "https://api.listenbrainz.org/1/feedback/user";
 /// The import's source, for the stars its loves set (LF.8, Q-LF-b): an import's own, its undo takes them back.
-const SOURCE: &str = "listenbrainz";
+pub const SOURCE: &str = "listenbrainz";
 /// ListenBrainz's largest page.
 const PAGE: usize = 1000;
 
@@ -182,15 +183,15 @@ fn love_track(l: &Love) -> Track<'_> {
 
 /// Loves as `account`'s stars, the import's own (LF.8, Q-LF-b), through the one routine Last.fm's import uses; written unless
 /// `preview`. Blocking.
-fn loves_in(serve: &cratarr_served::serve::Serve, songs: &Matcher, account: &str, user: &str, loves: &[Love], preview: bool) -> Result<Tally> {
+pub fn loves_in(userdata: &cratarr_store::userdata::UserData, songs: &Matcher, account: &str, user: &str, loves: &[Love], preview: bool) -> Result<Tally> {
     let key = ImportKey { account: &AccountId::from_raw(account) /* I2: listening next */, source: SOURCE, server_user: user };
     let loved: Vec<(Track<'_>, i64)> = loves.iter().map(|l| (love_track(l), l.at)).collect();
-    super::lastfm::loves_into_stars(serve, songs, key, &loved, false, preview)
+    super::lastfm::loves_into_stars(userdata, songs, key, &loved, false, preview)
 }
 
 /// The stars `user`'s loves set taken back where they are still as the import set them (LF.8): how many.
-pub fn undo_loves(serve: &cratarr_served::serve::Serve, account: &str, user: &str) -> Result<usize> {
-    Ok(serve.userdata.undo_import(ImportKey { account: &AccountId::from_raw(account) /* I2: listening next */, source: SOURCE, server_user: user }, |_| None)?.unstarred)
+pub fn undo_loves(userdata: &cratarr_store::userdata::UserData, account: &str, user: &str) -> Result<usize> {
+    Ok(userdata.undo_import(ImportKey { account: &AccountId::from_raw(account) /* I2: listening next */, source: SOURCE, server_user: user }, |_| None)?.unstarred)
 }
 
 /// What a ListenBrainz import brings (LF.8): its listens (as before, at the top level), and its loved tracks as favourites.
@@ -221,18 +222,18 @@ fn event(l: &Listen) -> String {
 }
 
 /// What the history calls an imported listen's context: how its undo finds it.
-const CONTEXT: &str = "listenbrainz";
+pub const CONTEXT: &str = "listenbrainz";
 
 /// The listens through the one routine for listens (decision 0067): what they bring to `account`'s history, written
 /// unless `preview`. Blocking.
-fn into_log(serve: &cratarr_served::serve::Serve, songs: &Matcher, account: &str, listens: &[Listen], preview: bool) -> Result<Tally> {
+pub fn into_log(library: &cratarr_index::serve::library::Library, userdata: &cratarr_store::userdata::UserData, songs: &Matcher, account: &str, listens: &[Listen], preview: bool) -> Result<Tally> {
     let listened: Vec<Listened> = listens.iter().map(|l| Listened { track: track(l), at: l.at, event: event(l), player: l.player.as_deref() }).collect();
-    into_history(serve, songs, account, CONTEXT, "ListenBrainz", &listened, preview)
+    into_history(library, userdata, songs, account, CONTEXT, "ListenBrainz", &listened, preview)
 }
 
 /// What importing a ListenBrainz user's listens into `account`'s history would bring (decision 0067): nothing written.
-pub async fn preview(serve: &Arc<cratarr_served::serve::Serve>, account: &AccountId, user: &str, progress: &super::lastfm::Progress, by: cratarr_outside::app::outside::By) -> Result<Brought> {
-    let dir = serve.data_dir.clone().context("the history needs Cratarr's data folder")?;
+pub async fn preview(library: &Arc<cratarr_index::serve::library::Library>, userdata: &Arc<cratarr_store::userdata::UserData>, data_dir: &Option<std::path::PathBuf>, account: &AccountId, user: &str, progress: &super::lastfm::Progress, by: cratarr_outside::app::outside::By) -> Result<Brought> {
+    let dir = data_dir.clone().context("the history needs Cratarr's data folder")?;
     let loves = fetch_loves(user, progress, by.clone()).await?;
     // Its read kept too: an import after it goes on from there.
     let mut spool = super::resume::Spool::<Listen>::open(Path::new(&dir), CONTEXT, account.as_str(), user);
@@ -240,23 +241,23 @@ pub async fn preview(serve: &Arc<cratarr_served::serve::Serve>, account: &Accoun
     // Read whole: the import after it reads again (and the new listens with it).
     spool.finish();
     progress("Matching", 0, None);
-    let (serve, account, user) = (serve.clone(), account.to_string(), user.to_string());
+    let (library, userdata, account, user) = (library.clone(), userdata.clone(), account.to_string(), user.to_string());
     cratarr_core::run::spawn_blocking(move || -> Result<Brought> {
-        let songs = Matcher::read(&Path::new(&dir).join("library.sqlite"))?;
-        Ok(Brought { listens: into_log(&serve, &songs, &account, &listens, true)?, loved: loves_in(&serve, &songs, &account, &user, &loves, true)? })
+        let songs = Matcher::read(&*library.reader_apart()?)?;
+        Ok(Brought { listens: into_log(&library, &userdata, &songs, &account, &listens, true)?, loved: loves_in(&userdata, &songs, &account, &user, &loves, true)? })
     })
     .await?
 }
 
 /// Takes out every listen imported from ListenBrainz into `account`'s history (decision 0067): how many.
-pub fn undo(serve: &cratarr_served::serve::Serve, account: &str) -> Result<usize> {
-    serve.userdata.forget_heard(&AccountId::from_raw(account) /* I2: listening next */, CONTEXT)
+pub fn undo(userdata: &cratarr_store::userdata::UserData, account: &str) -> Result<usize> {
+    userdata.file().write_blocking(|ud_tx| userdata.forget_heard(ud_tx, &AccountId::from_raw(account) /* I2: listening next */, CONTEXT))
 }
 
 /// Imports a ListenBrainz user's listens into `account`'s history (decisions 0064 and 0067): what it brought. Blocking
 /// parts run apart.
-pub async fn import(serve: &Arc<cratarr_served::serve::Serve>, account: &str, user: &str, progress: &super::lastfm::Progress, by: cratarr_outside::app::outside::By) -> Result<Brought> {
-    let dir = serve.data_dir.clone().context("the history needs Cratarr's data folder")?;
+pub async fn import(library: &Arc<cratarr_index::serve::library::Library>, userdata: &Arc<cratarr_store::userdata::UserData>, data_dir: &Option<std::path::PathBuf>, account: &str, user: &str, progress: &super::lastfm::Progress, by: cratarr_outside::app::outside::By) -> Result<Brought> {
+    let dir = data_dir.clone().context("the history needs Cratarr's data folder")?;
     let loves = fetch_loves(user, progress, by.clone()).await?;
     let mut spool = super::resume::Spool::<Listen>::open(Path::new(&dir), CONTEXT, account, user);
     // Stopped part of the way (0.9.7): the listens read so far go in now, and the next import goes on from there.
@@ -268,10 +269,10 @@ pub async fn import(serve: &Arc<cratarr_served::serve::Serve>, account: &str, us
         spool.finish();
     }
     progress("Matching", 0, None);
-    let (serve, account, user) = (serve.clone(), account.to_string(), user.to_string());
+    let (library, userdata, account, user) = (library.clone(), userdata.clone(), account.to_string(), user.to_string());
     let tally = cratarr_core::run::spawn_blocking(move || -> Result<Brought> {
-        let songs = Matcher::read(&Path::new(&dir).join("library.sqlite"))?;
-        Ok(Brought { listens: into_log(&serve, &songs, &account, &listens, false)?, loved: loves_in(&serve, &songs, &account, &user, &loves, false)? })
+        let songs = Matcher::read(&*library.reader_apart()?)?;
+        Ok(Brought { listens: into_log(&library, &userdata, &songs, &account, &listens, false)?, loved: loves_in(&userdata, &songs, &account, &user, &loves, false)? })
     })
     .await?;
     match stopped {
@@ -288,43 +289,20 @@ fn listens_in(t: &Result<Brought>) -> u64 {
     t.as_ref().map_or(0, |t| t.listens.found as u64)
 }
 
+#[cfg(any(test, feature = "test-utils"))]
+pub mod testing {
+    use super::*;
+
+    /// A love as ListenBrainz's feedback reads it.
+    pub fn love(at: i64, recording: Option<&str>, artist: &str, title: &str, release: Option<&str>) -> Love {
+        Love { at, recording: recording.map(Into::into), artist: artist.into(), title: title.into(), release: release.map(Into::into) }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cratarr_store::{catalogue::Catalogue, catalogue::FolderRules, catalogue::ServedRow};
-    use cratarr_domain::list_values::Rules;
-    use cratarr_store::serve::library::FolderRows;
-    use cratarr_store::userdata::Heard;
-
-    /// One song served, Hunter by Björk; its id and a matcher that knows it.
-    fn one_song(name: &str) -> (std::path::PathBuf, Arc<cratarr_served::serve::Serve>, String, Matcher) {
-        let d = std::env::temp_dir().join(format!("cratarr-listenbrainz-{name}-{}", std::process::id()));
-        let file = "Björk/Homogenic (1997)/01 Hunter.mp3";
-        std::fs::create_dir_all(d.join(file).parent().unwrap()).unwrap();
-        std::fs::write(d.join(file), file).unwrap();
-        let cat = Arc::new(Catalogue::open(None, vec![d.clone()]).unwrap());
-        cat.walk_all();
-        cat.pretend_read_for_tests();
-        cat.identify().unwrap();
-        let track = cat.track_of(cratarr_domain::ids::FolderKey::of_row(0), file).unwrap();
-        let serve = cratarr_served::serve::Serve::open(None, Rules::default(), &|_| None).unwrap();
-        serve.attach_catalogue(cat);
-        let tags = [("title", "Hunter"), ("artist", "Björk"), ("albumartist", "Björk"), ("album", "Homogenic"), ("date", "1997"), ("tracknumber", "1")];
-        let row = ServedRow { rel: file.into(), track: Some(track), size: 1, mtime: 1, tags: tags.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), ..ServedRow::default() };
-        serve.library.refresh(&[FolderRows { folder: cratarr_domain::ids::FolderKey::of_row(0), root: d.display().to_string(), rows: vec![row] }], &FolderRules::default()).unwrap();
-        let song = cratarr_rules::ids::song(track);
-        let mut songs = Matcher::default();
-        songs.add(&song, "Hunter", Some("Björk"), "Homogenic", None, Some(250.0));
-        (d, serve, song, songs)
-    }
-
-    fn listen(at: i64, msid: &str, player: Option<&str>) -> Listen {
-        Listen { at, msid: msid.into(), recording: None, artist: "Björk".into(), title: "Hunter".into(), release: None, duration_ms: Some(250_000), player: player.map(Into::into) }
-    }
-
-    fn love(at: i64, recording: Option<&str>, artist: &str, title: &str, release: Option<&str>) -> Love {
-        Love { at, recording: recording.map(Into::into), artist: artist.into(), title: title.into(), release: release.map(Into::into) }
-    }
+    use super::testing::love;
 
     /// SCENARIOS-LF LF.8, Q-LF-b: ListenBrainz's loved feedback (where its own Last.fm import puts Last.fm's loves) read as loves:
     /// a hated one, and one with nothing to find it by, left out.
@@ -341,57 +319,5 @@ mod tests {
         assert!(loves_of(&serde_json::json!({})).is_empty());
         let t = love_track(&loves_of(&page)[0]).recording.map(str::to_string);
         assert_eq!(t.as_deref(), Some("rec-1"));
-    }
-
-    /// LF.8: loves become the import's stars, through the one routine Last.fm's import uses, under ListenBrainz's own source; a
-    /// preview stars nothing; the undo takes them back.
-    #[test]
-    fn loved_feedback_becomes_the_imports_stars() {
-        let (d, serve, song, songs) = one_song("loves");
-        let loves = [love(5_000, None, "Björk", "Hunter", None), love(6_000, None, "Nobody", "Missing", None)];
-        let said = loves_in(&serve, &songs, "me", "lb-user", &loves, true).unwrap();
-        assert_eq!((said.items, said.found), (2, 1));
-        assert!(serve.userdata.starred(&AccountId::from_raw("me"), cratarr_store::userdata::Kind::Song).unwrap().is_empty(), "a preview stars nothing");
-        loves_in(&serve, &songs, "me", "lb-user", &loves, false).unwrap();
-        assert_eq!(serve.userdata.starred(&AccountId::from_raw("me"), cratarr_store::userdata::Kind::Song).unwrap(), [song.clone()]);
-        assert_eq!(undo_loves(&serve, "me", "lb-user").unwrap(), 1);
-        assert!(serve.userdata.starred(&AccountId::from_raw("me"), cratarr_store::userdata::Kind::Song).unwrap().is_empty());
-        assert_eq!(SOURCE, "listenbrainz");
-        let one = ["loves_into", "_stars("].concat();
-        assert_eq!(cratarr_test_utils::code::production(include_str!("listenbrainz.rs")).matches(one.as_str()).count(), 1, "ListenBrainz's loves through it");
-        assert_eq!(cratarr_test_utils::code::production(include_str!("lastfm.rs")).matches(one.as_str()).count(), 2, "its home, and Last.fm's loves through it");
-        std::fs::remove_dir_all(&d).ok();
-    }
-
-    #[test]
-    fn a_listen_cratarr_sent_comes_back_as_the_play_it_was_not_a_second_one() {
-        let (d, serve, song, songs) = one_song("sent");
-        let (pid, album, artists) = serve.library.play_targets(&song).unwrap().unwrap();
-        // A live play: no event of ListenBrainz's to know it by, as `plays` is unique on nothing else.
-        serve.userdata.record(&AccountId::from_raw("me"), (&song, &pid), &album, &artists, &Heard { event: Some("the-players-own".into()), ..Heard::counted(1_000) }).unwrap();
-        let back = [listen(1_000, "m1", Some("Cratarr"))];
-        let said = into_log(&serve, &songs, "me", &back, true).unwrap();
-        assert_eq!((said.found, said.new), (1, 0), "the preview says it is there");
-        let brought = into_log(&serve, &songs, "me", &back, false).unwrap();
-        assert_eq!((brought.found, brought.new), (1, 0));
-        let log = serve.userdata.heard_since(&AccountId::from_raw("me"), 0).unwrap();
-        assert_eq!(log.len(), 1, "one row, Insights' plays and the taste as they were");
-        assert_eq!(undo(&serve, "me").unwrap(), 0, "and nothing an Undo would take");
-        std::fs::remove_dir_all(&d).ok();
-    }
-
-    #[test]
-    fn a_listen_the_history_has_not_comes_in_once_however_often_it_is_imported() {
-        let (d, serve, _, songs) = one_song("new");
-        let old = [listen(1_000, "m1", Some("Jellyfin")), listen(9_000, "m2", None)];
-        assert_eq!(into_log(&serve, &songs, "me", &old, true).unwrap().new, 2, "a preview writes nothing");
-        assert!(serve.userdata.heard_since(&AccountId::from_raw("me"), 0).unwrap().is_empty());
-        assert_eq!(into_log(&serve, &songs, "me", &old, false).unwrap().new, 2);
-        assert_eq!(into_log(&serve, &songs, "me", &old, true).unwrap().new, 0, "run again it brings nothing");
-        assert_eq!(into_log(&serve, &songs, "me", &old, false).unwrap().new, 0);
-        let log = serve.userdata.heard_since(&AccountId::from_raw("me"), 0).unwrap();
-        assert_eq!(log.iter().map(|l| (l.at, l.counted, l.context.as_deref())).collect::<Vec<_>>(), [(1_000, false, Some(CONTEXT)), (9_000, false, Some(CONTEXT))], "finished, not counted, its context how its Undo finds it");
-        assert_eq!(undo(&serve, "me").unwrap(), 2);
-        std::fs::remove_dir_all(&d).ok();
     }
 }

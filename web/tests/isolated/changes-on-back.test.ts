@@ -7,38 +7,22 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
 import '../harness/fakeIdb.ts';
+import '../harness/pageWindow.ts';
+import { nothingNew } from '../harness/pageCratarr.ts';
 
-const g = globalThis as Record<string, unknown>;
-g.window = globalThis;
-g.matchMedia = () => ({ matches: false, addEventListener() {} });
-g.screen = { width: 1000, height: 800 };
-Object.defineProperty(globalThis, 'navigator', {
-  value: { onLine: true, storage: { persist: async () => true }, serviceWorker: { addEventListener() {} } },
-  configurable: true,
-});
 localStorage.setItem('cratarr-who', '"ann"');
-// The page's pollers and first look keep no test waiting past its end.
-for (const name of ['setTimeout', 'setInterval'] as const) {
-  const real = globalThis[name] as (...args: unknown[]) => { unref(): unknown };
-  g[name] = (...args: unknown[]) => real(...args).unref();
-}
 
 /** How many times the change log was read. */
 let reads = 0;
 globalThis.fetch = (async (input: string) => {
   const url = String(input);
-  if (url.startsWith('/api/changes')) {
-    reads++;
-    return new Response(JSON.stringify({ rev: 1, changes: [], more: false }));
-  }
-  if (url.startsWith('/api/capabilities')) return new Response(JSON.stringify({ capabilities: ['changes'], version: '1' }));
-  if (url.startsWith('/api/index')) return new Response(null, { status: 204 });
-  return new Response('{}', { headers: { 'content-type': 'application/json' } });
+  if (url.startsWith('/api/changes')) reads++;
+  return nothingNew(url);
 }) as typeof fetch;
 
-const { reached, unreached } = await import('../../src/lib/reach.svelte.ts');
-const { loadCapabilities } = await import('../../src/lib/capabilities.svelte.ts');
-await import('../../src/lib/changes.svelte.ts');
+const { reached, unreached } = await import('../../src/lib/core/reach.svelte.ts');
+const { loadCapabilities } = await import('../../src/lib/core/capabilities.svelte.ts');
+await import('../../src/lib/core/changes.svelte.ts');
 /** Turns enough for what began to end: the fake store answers on the next one. */
 const settle = async () => {
   for (let i = 0; i < 20; i++) await new Promise((go) => setImmediate(go));

@@ -19,11 +19,16 @@ use serde_json::json;
 
 use cratarr_served::serve::Serve;
 use cratarr_store::userdata::Kind;
+use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_catalogue::catalogue_data::CatalogueData;
+use cratarr_playing::app::playing_data::PlayingData;
+use cratarr_index::index_data::IndexData;
 
 /// How long the health check waits for the databases before it says they are not answering.
 pub const HEALTH_TIMEOUT: Duration = Duration::from_secs(10);
 
-pub fn router(serve: Arc<Serve>) -> Router {
+pub fn router(parts: super::parts::Parts) -> Router {
+    let serve = parts.serve.clone();
     Router::new()
         .route("/api/library/health", get(health))
         .route("/api/library/albums/{album}", get(album))
@@ -34,19 +39,19 @@ pub fn router(serve: Arc<Serve>) -> Router {
             Router::new()
                 .route("/api/library/albums/{album}/tags", axum::routing::delete(clear_tags))
                 .route("/api/library/albums/{album}/tags/{tag}", post(add_tag).delete(remove_tag))
-                .route_layer(axum::middleware::from_fn_with_state(Some(serve.clone()), cratarr_served::serve::access::admin_or_key)),
+                .route_layer(axum::middleware::from_fn_with_state(Some(serve.accounts.clone()), crate::serve::access::admin_or_key)),
         )
         .route("/api/library/tags", get(all_tags))
         .route("/api/library/tags/{tag}", get(tagged))
         .route("/api/library/tracks/{track}", get(track))
         .route("/api/library/tracks/{track}/favourite", post(favourite).delete(unfavourite))
-        .route("/api/library/tracks/{track}/file", get(file))
         .with_state(serve.clone())
-        .merge(super::review::router(serve))
+        .merge(Router::new().route("/api/library/tracks/{track}/file", get(file)).with_state(parts.clone()))
+        .merge(super::review::router(parts))
 }
 
 fn fail(status: StatusCode, message: impl Into<String>) -> Response {
-    cratarr_served::serve::error_body::refused(status, cratarr_store::app::error::plain(message.into()))
+    cratarr_served::serve::error_body::refused(status, cratarr_core::app::error::plain(message.into()))
 }
 
 fn failed(e: impl std::fmt::Display) -> Response {
@@ -82,7 +87,7 @@ async fn album(State(serve): State<Arc<Serve>>, Path(id): Path<String>) -> Respo
     let found = blocking(move || {
         let Some(album) = s.library.albums_by_id(std::slice::from_ref(&id))?.pop() else { return Ok(None) };
         let in_incoming = s.library.in_incoming(&id)?;
-        let waiting = s.library.copies_of(&id)?.into_iter().find(|c| c.kind == cratarr_store::serve::copies::Kind::Incoming).map(|c| c.folder);
+        let waiting = s.library.copies_of(&id)?.into_iter().find(|c| c.kind == cratarr_domain::settings::LibraryKind::Incoming).map(|c| c.folder);
         let review = super::review::state_of(&s, &id, waiting, in_incoming)?;
         Ok(Some((album, s.userdata.tags_of(&id)?, review)))
     })
@@ -125,17 +130,17 @@ impl ResumeAnswer {
     }
 }
 
-async fn resume(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(album): Path<String>) -> Response {
+async fn resume(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(album): Path<String>) -> Response {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     // A record not had (an album id the library builds no album of) has none (the owner, 2026-12-07): never "no such album".
-    let record = cratarr_library::ids::record_number(&album).is_some();
+    let record = cratarr_domain::ids::served::record_number(&album).is_some();
     let songs = match album_songs(&serve, album).await {
         Ok(s) => s,
         Err(_) if record => return axum::Json(ResumeAnswer::none()).into_response(),
         Err(r) => return r,
     };
-    let Some(owner) = serve.account_for(acting) else { return axum::Json(ResumeAnswer::none()).into_response() };
+    let Some(owner) = acting.account().cloned() else { return axum::Json(ResumeAnswer::none()).into_response() };
     match serve.userdata.blocking({ let owner = owner.to_owned(); move |ud| ud.bookmarks(&owner) }).await {
         // Newest first: the first of this album's is where it was left.
         Ok(marks) => match marks.into_iter().find(|b| songs.contains(&b.item)) {
@@ -147,16 +152,16 @@ async fn resume(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cra
 }
 
 /// The album's resume point gone: its songs' bookmarks deleted.
-async fn forget_resume(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(album): Path<String>) -> Response {
+async fn forget_resume(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(album): Path<String>) -> Response {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     let songs = match album_songs(&serve, album).await {
         Ok(s) => s,
         Err(r) => return r,
     };
-    let Some(owner) = serve.account_for(acting) else { return StatusCode::NO_CONTENT.into_response() };
+    let Some(owner) = acting.account().cloned() else { return StatusCode::NO_CONTENT.into_response() };
     for song in &songs {
-        if let Err(e) = serve.userdata.blocking({ let owner = owner.to_owned(); let song = song.to_owned(); move |ud| ud.delete_bookmark(&owner, &song) }).await {
+        if let Err(e) = serve.userdata.blocking({ let owner = owner.to_owned(); let song = song.to_owned(); move |ud| ud.file().write_blocking(|ud_tx| ud.delete_bookmark(ud_tx, &owner, &song)) }).await {
             return failed(e);
         }
     }
@@ -175,11 +180,11 @@ async fn tag_key(serve: &Arc<Serve>, id: &str) -> Result<Option<(String, String)
 }
 
 async fn add_tag(State(serve): State<Arc<Serve>>, Path((id, tag)): Path<(String, String)>) -> Response {
-    if cratarr_store::userdata::tags::clean(&tag).is_none() {
+    if cratarr_catalogue::catalogue_data::tags::clean(&tag).is_none() {
         return fail(StatusCode::BAD_REQUEST, "an empty tag");
     }
     match tag_key(&serve, &id).await {
-        Ok(Some((name, key))) => match serve.userdata.blocking({ let key = key.to_owned(); let tag = tag.to_owned(); move |ud| ud.add_tag(&key, &tag) }).await {
+        Ok(Some((name, key))) => match serve.userdata.blocking({ let key = key.to_owned(); let tag = tag.to_owned(); move |ud| ud.file().write_blocking(|ud_tx| ud.add_tag(ud_tx, &key, &tag)) }).await {
             Ok(added) => axum::Json(json!({ "added": added, "name": name })).into_response(),
             Err(e) => failed(e),
         },
@@ -190,7 +195,7 @@ async fn add_tag(State(serve): State<Arc<Serve>>, Path((id, tag)): Path<(String,
 
 async fn remove_tag(State(serve): State<Arc<Serve>>, Path((id, tag)): Path<(String, String)>) -> Response {
     match tag_key(&serve, &id).await {
-        Ok(Some((name, key))) => match serve.userdata.blocking({ let key = key.to_owned(); let tag = tag.to_owned(); move |ud| ud.remove_tag(&key, &tag) }).await {
+        Ok(Some((name, key))) => match serve.userdata.blocking({ let key = key.to_owned(); let tag = tag.to_owned(); move |ud| ud.file().write_blocking(|ud_tx| ud.remove_tag(ud_tx, &key, &tag)) }).await {
             Ok(removed) => axum::Json(json!({ "removed": removed, "name": name })).into_response(),
             Err(e) => failed(e),
         },
@@ -201,7 +206,7 @@ async fn remove_tag(State(serve): State<Arc<Serve>>, Path((id, tag)): Path<(Stri
 
 async fn clear_tags(State(serve): State<Arc<Serve>>, Path(id): Path<String>) -> Response {
     match tag_key(&serve, &id).await {
-        Ok(Some((name, key))) => match serve.userdata.blocking({ let key = key.to_owned(); move |ud| ud.clear_tags(&key) }).await {
+        Ok(Some((name, key))) => match serve.userdata.blocking({ let key = key.to_owned(); move |ud| ud.file().write_blocking(|ud_tx| ud.clear_tags(ud_tx, &key)) }).await {
             Ok(removed) => axum::Json(json!({ "removed": removed, "name": name })).into_response(),
             Err(e) => failed(e),
         },
@@ -236,25 +241,31 @@ async fn tagged(State(serve): State<Arc<Serve>>, Path(tag): Path<String>) -> Res
     }
 }
 
-async fn set_favourite(serve: Arc<Serve>, track: String, on: bool, acting: &cratarr_core::serve::who::Acting) -> Response {
-    let Some(owner) = serve.account_for(acting) else { return fail(StatusCode::CONFLICT, "there is no account yet") };
+async fn set_favourite(serve: Arc<Serve>, track: String, on: bool, acting: &cratarr_domain::serve::who::Acting) -> Response {
+    let Some(owner) = acting.account().cloned() else { return fail(StatusCode::CONFLICT, "there is no account yet") };
     let s = serve.clone();
     let id = track.clone();
     match blocking(move || Ok(!s.library.songs_by_id(std::slice::from_ref(&id))?.is_empty())).await {
-        Ok(true) => match serve.userdata.blocking({ let owner = owner.to_owned(); let track = track.to_owned(); let on = on.to_owned(); move |ud| ud.set_starred(&owner, Kind::Song, std::slice::from_ref(&track), on) }).await {
-            Ok(()) => {
-                // Made now (decision 0087): an older heart a page's outbox sends later does not undo it.
-                let (item, now) = (cratarr_library::change_log::item_id("track", cratarr_base::source::cratarr::KIND.id, &track), now_ms());
-                let op = cratarr_library::change_log::Op::of(on);
-                if let Err(e) = serve.userdata.blocking({ let owner = owner.to_owned(); let item = item.to_owned(); let op = op.to_owned(); let now = now.to_owned(); move |ud| ud.mark_changed(&owner, cratarr_library::change_log::ChangeKind::Favourite, &item, op, now) }).await {
-                    tracing::warn!("the change of {item} not kept: {e:#}");
+        Ok(true) => {
+            // SE1: the heart and its made-now mark in one write (decision 0087: an older heart a page's outbox sends later does
+            // not undo it), so neither stands without the other.
+            let item = cratarr_index::change_log::item_id("track", cratarr_core::source::cratarr::KIND.id, &track);
+            let (op, now, whose, hearted) = (cratarr_index::change_log::Op::of(on), now_ms(), owner.clone(), track.clone());
+            let kept = serve.userdata.blocking(move |ud| {
+                ud.file().write_blocking(|ud_tx| {
+                    ud.set_starred(ud_tx, &owner, Kind::Song, std::slice::from_ref(&track), on)?;
+                    ud.mark_changed(ud_tx, &owner, cratarr_index::change_log::ChangeKind::Favourite, &item, op, now)
+                })
+            });
+            match kept.await {
+                Ok(()) => {
+                    // The crates' kept favourites take it at once (decision 0024), as after the page's heart.
+                    cratarr_crates::crates::favourite_changed(Some(&whose), cratarr_core::source::cratarr::KIND.id, &hearted, on);
+                    StatusCode::NO_CONTENT.into_response()
                 }
-                // The crates' kept favourites take it at once (decision 0024), as after the page's heart.
-                cratarr_store::crates::favourite_changed(Some(&owner), cratarr_base::source::cratarr::KIND.id, &track, on);
-                StatusCode::NO_CONTENT.into_response()
+                Err(e) => failed(e),
             }
-            Err(e) => failed(e),
-        },
+        }
         Ok(false) => fail(StatusCode::NOT_FOUND, "no such track"),
         Err(r) => r,
     }
@@ -262,12 +273,12 @@ async fn set_favourite(serve: Arc<Serve>, track: String, on: bool, acting: &crat
 
 /// A track's facts, for a caller that names what plays ("what year is this?"): title, artists, album, year, genres,
 /// and whether it is a favourite of the caller's.
-async fn track(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(track): Path<String>) -> Response {
+async fn track(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(track): Path<String>) -> Response {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     let s = serve.clone();
     // Read here: the blocking task does not carry the request's account.
-    let me = serve.account_for(acting);
+    let me = acting.account().cloned();
     let found = blocking(move || {
         let Some(song) = s.library.songs_by_id(std::slice::from_ref(&track))?.pop() else { return Ok(None) };
         let favourite = match me {
@@ -289,24 +300,24 @@ async fn track(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<crat
     }
 }
 
-async fn favourite(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(track): Path<String>) -> Response {
+async fn favourite(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(track): Path<String>) -> Response {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     set_favourite(serve, track, true, acting).await
 }
 
-async fn unfavourite(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(track): Path<String>) -> Response {
+async fn unfavourite(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(track): Path<String>) -> Response {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     set_favourite(serve, track, false, acting).await
 }
 
 /// A song's original file with byte ranges, for players that play Cratarr's own ids.
-async fn file(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(track): Path<String>, headers: HeaderMap) -> Response {
+async fn file(State(parts): State<super::parts::Parts>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(track): Path<String>, headers: HeaderMap) -> Response {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
-    match serve.song_path(&track, serve.account_for(acting).as_ref().map(AccountId::as_str)).await {
-        Ok(Some(path)) => cratarr_served::serve::files::serve_file(&path, &headers, false).await,
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
+    match cratarr_discography::serve::listener::song_path(&parts.serve.library, parts.serve.catalogue(), &track, parts.listener(acting.account().map(AccountId::as_str))).await {
+        Ok(Some(path)) => cratarr_playing::files::serve_file(&path, &headers, false).await,
         Ok(None) => fail(StatusCode::NOT_FOUND, "no such track"),
         Err(e) => failed(e),
     }
@@ -319,17 +330,20 @@ fn now_ms() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cratarr_store::{catalogue::Catalogue, catalogue::FolderRules, catalogue::ServedRow};
-    use cratarr_domain::list_values::Rules;
-    use cratarr_store::serve::library::FolderRows;
+    use cratarr_store::catalogue::FolderRules;
+    use cratarr_catalogue::catalogue_ext::served::ServedRow;
+    use cratarr_discography::serve::served_library::FolderRows;
     use axum::body::Body;
     use axum::http::Request;
     use tower::ServiceExt;
+    use cratarr_catalogue::catalogue_data::CatalogueData;
+    use cratarr_listening::app::listening_data::ListeningData;
+    use cratarr_playing::app::playing_data::PlayingData;
+    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
 
     fn server() -> Arc<Serve> {
-        let cat = Arc::new(Catalogue::open(None, vec!["/music".into()]).unwrap());
-        let serve = Serve::open(None, Rules::default(), &|_| None).unwrap();
-        serve.attach_catalogue(cat);
+        let cat = Arc::new(cratarr_catalogue::catalogue::testing::open_with_folders(None, vec!["/music".into()]).unwrap());
+        let serve = Serve::open_on(None, &|_| None, cat).unwrap();
         let row = |n: i64| ServedRow {
             rel: format!("A/X (2001)/0{n} t.flac"),
             track: Some(n),
@@ -342,17 +356,17 @@ mod tests {
                 .collect(),
             ..ServedRow::default()
         };
-        serve.library.refresh(&[FolderRows { folder: cratarr_domain::ids::FolderKey::of_row(0), root: "/music".into(), rows: vec![row(1), row(2)] }], &FolderRules::default()).unwrap();
-        serve.users.set("owner", "pw").unwrap();
-        serve.sessions.set_required(false).unwrap();
+        cratarr_discography::serve::served_library::refresh(&serve.library, &[FolderRows { folder: cratarr_domain::ids::FolderKey::of_row(0), root: "/music".into(), rows: vec![row(1), row(2)] }], &FolderRules::default()).unwrap();
+        serve.accounts.users.set("owner", "pw").unwrap();
+        serve.accounts.sessions.set_required(false).unwrap();
         serve
     }
 
     /// A call as the owner, as the access check hands every request while signing in is off (A3: Cratarr's own work is no one's).
     async fn call(serve: &Arc<Serve>, method: &str, path: &str) -> (StatusCode, serde_json::Value) {
         let mut q = Request::builder().method(method).uri(path).body(Body::empty()).unwrap();
-        q.extensions_mut().insert(cratarr_core::serve::who::Who { user: "owner".into(), admin: true, scope: cratarr_core::serve::who::Scope::Full, home: true });
-        let r = router(serve.clone()).oneshot(q).await.unwrap();
+        q.extensions_mut().insert(cratarr_domain::serve::who::Who { user: "owner".into(), admin: true, scope: cratarr_domain::serve::who::Scope::Full, home: true });
+        let r = router(super::super::parts::Parts::without_app(serve.clone())).oneshot(q).await.unwrap();
         let status = r.status();
         let body = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
         (status, serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null))
@@ -360,27 +374,27 @@ mod tests {
 
     /// A sign-in of `user`, as the header a browser sends.
     fn session(serve: &Arc<Serve>, user: &str) -> (&'static str, String) {
-        let (token, _) = serve.sessions.create(user, "d", cratarr_served::serve::now()).unwrap();
-        ("cookie", format!("{}={token}", cratarr_served::serve::signin::COOKIE))
+        let (token, _) = serve.accounts.sessions.create(user, "d", cratarr_core::serve::now()).unwrap();
+        ("cookie", format!("{}={token}", cratarr_accounts::serve::signin::COOKIE))
     }
 
     /// An API key of `user`'s, as the header a client sends.
     fn key(serve: &Arc<Serve>, user: &str, scope: &str) -> (&'static str, String) {
-        let (key, _) = serve.sessions.new_key("a client", Some(user), scope, None, cratarr_served::serve::now()).unwrap();
+        let (key, _) = serve.accounts.sessions.new_key("a client", Some(user), scope, None, cratarr_core::serve::now()).unwrap();
         ("authorization", format!("Bearer {key}"))
     }
 
     /// `path` asked that way through the access check, as `main` has it.
     async fn asked(serve: &Arc<Serve>, by: &(&'static str, String), method: &str, path: &str) -> StatusCode {
-        let app = router(serve.clone()).layer(axum::middleware::from_fn_with_state(serve.clone(), cratarr_served::serve::access::require));
+        let app = router(super::super::parts::Parts::without_app(serve.clone())).layer(axum::middleware::from_fn_with_state(serve.accounts.clone(), crate::serve::access::require));
         app.oneshot(Request::builder().method(method).uri(path).header(by.0, by.1.as_str()).body(Body::empty()).unwrap()).await.unwrap().status()
     }
 
     #[tokio::test]
     async fn only_an_administrator_or_a_key_of_theirs_reviews_an_album() {
         let s = server();
-        s.sessions.set_required(true).unwrap();
-        s.users.from_directory("ann", false, None).unwrap();
+        s.accounts.sessions.set_required(true).unwrap();
+        s.accounts.users.from_directory("ann", false, None).unwrap();
         let id = s.library.song_ids(cratarr_domain::ids::TrackId::from_raw(1)).unwrap().unwrap().album_id;
         for (method, path) in [("POST", format!("/api/library/albums/{id}/promote")), ("POST", format!("/api/library/albums/{id}/reject")), ("DELETE", format!("/api/library/albums/{id}/review"))] {
             assert_eq!(asked(&s, &session(&s, "ann"), method, &path).await, StatusCode::FORBIDDEN, "{path}: an account");
@@ -392,15 +406,15 @@ mod tests {
         }
         assert_eq!(asked(&s, &session(&s, "ann"), "GET", "/api/library/incoming").await, StatusCode::OK, "what is coming in is everyone's to see");
         // Signing in off: the one user.
-        s.sessions.set_required(false).unwrap();
+        s.accounts.sessions.set_required(false).unwrap();
         assert_eq!(call(&s, "POST", &format!("/api/library/albums/{id}/reject")).await.0, StatusCode::CONFLICT);
     }
 
     #[tokio::test]
     async fn an_album_s_tags_are_an_administrator_s_and_a_heart_is_one_s_own() {
         let s = server();
-        s.sessions.set_required(true).unwrap();
-        s.users.from_directory("ann", false, None).unwrap();
+        s.accounts.sessions.set_required(true).unwrap();
+        s.accounts.users.from_directory("ann", false, None).unwrap();
         let id = s.library.song_ids(cratarr_domain::ids::TrackId::from_raw(1)).unwrap().unwrap().album_id;
         let (one, all) = (format!("/api/library/albums/{id}/tags/gig"), format!("/api/library/albums/{id}/tags"));
         let ann = session(&s, "ann");
@@ -419,7 +433,7 @@ mod tests {
         assert_eq!(asked(&s, &ann, "POST", "/api/library/tracks/tr-1/favourite").await, StatusCode::NO_CONTENT);
         assert_eq!((s.userdata.starred(&AccountId::from_raw("ann"), Kind::Song).unwrap(), s.userdata.starred(&AccountId::from_raw("owner"), Kind::Song).unwrap()), (vec!["tr-1".to_string()], Vec::new()));
         assert_eq!(asked(&s, &ann, "DELETE", "/api/library/tracks/tr-1/favourite").await, StatusCode::NO_CONTENT);
-        s.userdata.set_bookmark(&AccountId::from_raw("ann"), "tr-2", None, 1_000, "", None).unwrap();
+        s.userdata.file().write_blocking(|ud_tx| s.userdata.set_bookmark(ud_tx, &AccountId::from_raw("ann"), "tr-2", None, 1_000, "", None)).unwrap();
         assert_eq!(asked(&s, &ann, "DELETE", &format!("/api/library/albums/{id}/resume")).await, StatusCode::NO_CONTENT);
         assert!(s.userdata.bookmarks(&AccountId::from_raw("ann")).unwrap().is_empty());
     }
@@ -472,16 +486,16 @@ mod tests {
         let s = server();
         let id = s.library.song_ids(cratarr_domain::ids::TrackId::from_raw(1)).unwrap().unwrap().album_id;
         assert_eq!(call(&s, "GET", &format!("/api/library/albums/{id}/resume")).await.1, serde_json::json!({ "track": null }));
-        s.userdata.set_bookmark(&AccountId::from_raw("owner"), "tr-2", None, 103_500, "", Some(&AccountId::from_raw("Symfonium"))).unwrap();
+        s.userdata.file().write_blocking(|ud_tx| s.userdata.set_bookmark(ud_tx, &AccountId::from_raw("owner"), "tr-2", None, 103_500, "", Some(&AccountId::from_raw("Symfonium")))).unwrap();
         let (status, r) = call(&s, "GET", &format!("/api/library/albums/{id}/resume")).await;
         assert_eq!((status, r), (StatusCode::OK, serde_json::json!({ "track": "tr-2", "position_secs": 103.5 })));
         assert_eq!(call(&s, "DELETE", &format!("/api/library/albums/{id}/resume")).await.0, StatusCode::NO_CONTENT);
         assert_eq!(call(&s, "GET", &format!("/api/library/albums/{id}/resume")).await.1["track"], serde_json::Value::Null);
         assert_eq!(call(&s, "GET", "/api/library/albums/al-nothing/resume").await.0, StatusCode::NOT_FOUND);
         // A record not had answers "none" (the owner, 2026-12-07, for 0.18.11): no resume point, never "no such album".
-        let wanted = cratarr_store::catalogue::records::Wanted { artist: "Glass Harbour".into(), title: "Not Yet".into(), ..Default::default() };
-        let record = s.catalogue().record_for_request(&wanted).unwrap();
-        let (status, r) = call(&s, "GET", &format!("/api/library/albums/{}/resume", cratarr_library::ids::record(record))).await;
+        let wanted = cratarr_discography::discography_catalogue::records::Wanted { artist: "Glass Harbour".into(), title: "Not Yet".into(), ..Default::default() };
+        let record = { let cat = s.catalogue(); cat.file().write_blocking(|cat_tx| cat.record_for_request(cat_tx, &wanted)) }.unwrap();
+        let (status, r) = call(&s, "GET", &format!("/api/library/albums/{}/resume", cratarr_domain::ids::served::record(record))).await;
         assert_eq!((status, r), (StatusCode::OK, serde_json::json!({ "track": null })));
     }
 
@@ -498,5 +512,17 @@ mod tests {
         assert_eq!(call(&s, "DELETE", &format!("/api/library/albums/{id}/review")).await.0, StatusCode::CONFLICT);
         let (status, list) = call(&s, "GET", "/api/library/incoming?review=unreviewed").await;
         assert_eq!((status, list["albums"].as_array().map(Vec::len)), (StatusCode::OK, Some(0)));
+    }
+
+    /// S11: a heart and its mark of when it was made (decision 0087) are one write: a failure at the mark keeps no heart and
+    /// answers an error, never a heart kept without the mark that keeps an older one from a page's outbox from undoing it.
+    #[tokio::test]
+    async fn a_heart_and_its_made_now_mark_go_together() {
+        let s = server();
+        // The mark not kept, as a full disk would: a TEMP trigger on the writer's own connection.
+        s.userdata.exec_for_tests("CREATE TEMP TRIGGER no_mark BEFORE INSERT ON change_at BEGIN SELECT RAISE(ABORT, 'refused'); END");
+        assert_eq!(call(&s, "POST", "/api/library/tracks/tr-1/favourite").await.0, StatusCode::INTERNAL_SERVER_ERROR, "the mark's failure said");
+        let hearts = s.userdata.starred(&AccountId::from_raw("owner"), Kind::Song).unwrap();
+        assert!(hearts.is_empty(), "no heart, as the answer said: {hearts:?}");
     }
 }

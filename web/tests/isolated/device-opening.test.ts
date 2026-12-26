@@ -9,9 +9,9 @@ import '../harness/pageGlobals.ts';
 // The app's door, as android's WebView puts it on the page.
 (globalThis as Record<string, unknown>).window = globalThis;
 (globalThis as Record<string, unknown>).CratarrApp = { postMessage() {}, onmessage: null };
-const app = await import('../../src/lib/app.svelte.ts');
-const { deviceAsk, deviceOpening } = await import('../../src/lib/deviceAnswers.svelte.ts');
-const { whenReached } = await import('../../src/lib/reach.svelte.ts');
+const app = await import('../../src/lib/core/app.svelte.ts');
+const { deviceAsk, deviceOpening } = await import('../../src/lib/core/deviceAnswers.svelte.ts');
+const { whenReached } = await import('../../src/lib/core/reach.svelte.ts');
 
 assert.ok(app.inApp, 'run as the app');
 
@@ -38,18 +38,18 @@ test('cold, the loader says the library opens; warm, nothing; Cratarr back, cold
 });
 
 test('the loader shows the line only where nothing else goes under it', () => {
-  const loader = readFileSync(new URL('../../src/lib/PageLoading.svelte', import.meta.url), 'utf8');
-  assert.match(loader, /\{(?:#if|:else if) children\}.*\{:else if waitingFor\(\)\}.*\{waitingFor\(\)\}/);
+  const loader = readFileSync(new URL('../../src/lib/ui/PageLoading.svelte', import.meta.url), 'utf8');
+  assert.match(loader, /\{(?:#if|:else if) children\}.*\{:else if waits \?\? waitingFor\(\)\}.*\{waits \?\? waitingFor\(\)\}/);
   // The line hangs under the mark without moving it, and its room is counted in the loader's height (the review of 1.2, low 12).
   assert.match(loader, /loaderFit\(\{ top, bottom, at, mark, under: line \? 16 \+ line\.getBoundingClientRect\(\)\.height : 0 \}\)/);
   assert.match(loader.replace(/\r\n/g, '\n'), /\.under \{\n    position: absolute;\n    top: 100%;/);
   // What it waits for, from one place (lib/waiting, 0.17): the library on this device opening among it.
-  const waiting = readFileSync(new URL('../../src/lib/waiting.svelte.ts', import.meta.url), 'utf8');
+  const waiting = readFileSync(new URL('../../src/lib/core/waiting.svelte.ts', import.meta.url), 'utf8');
   assert.match(waiting, /if \(deviceOpening\.asks > 0\) return 'Opening the library on this device';/);
 });
 
 test('the count is told untracked, so an ask made in an effect never runs that effect again', () => {
-  const src = readFileSync(new URL('../../src/lib/deviceAnswers.svelte.ts', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../../src/lib/core/deviceAnswers.svelte.ts', import.meta.url), 'utf8');
   assert.match(src, /untrack\(\(\) => deviceOpening\.asks\+\+\)/);
   assert.match(src, /untrack\(\(\) => deviceOpening\.asks--\)/);
   assert.doesNotMatch(src, /^\s*deviceOpening\.asks(\+\+|--);/m, 'never counted where an effect would track it');

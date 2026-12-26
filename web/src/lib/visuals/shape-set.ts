@@ -170,7 +170,7 @@ export function regularCorners(sides: number, depth: number, turn = 0): [number,
 
 // ---- Cratarr: the mark ---------------------------------------------------------------------------------------------
 
-/** Cratarr's mark (lib/Mark.svelte, tools/brand/record.py's `full`): the record's rings (inner and outer radius, of its
+/** Cratarr's mark (lib/ui/Mark.svelte, tools/brand/record.py's `full`): the record's rings (inner and outer radius, of its
  *  whole) outside its slice, the sixth about the right, and in the slice the thin rings that are gaps elsewhere.
  *  `share`: the slice's share of the mark's area. Its fill sends t into the slice or the rest as their areas share, and u
  *  into their rings by area, so both are filled evenly. */

@@ -1,0 +1,3 @@
+test	file	how	crate	methods	why
+crates/a/src/hub.rs#hub/tests/one_doubled().	crates/a/src/hub.rs	move	c		its function goes to c
+crates/a/src/hub.rs#hub/tests/two_ruled_by_one().	crates/a/src/hub.rs	stay			reads nothing moved

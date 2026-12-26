@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const p = readFileSync(fileURLToPath(new URL('../src/lib/localPlayer.svelte.ts', import.meta.url)), 'utf8').replace(/\r\n/g, '\n');
+const p = readFileSync(fileURLToPath(new URL('../src/lib/playing/localPlayer.svelte.ts', import.meta.url)), 'utf8').replace(/\r\n/g, '\n');
 const body = (head: string) => {
   const at = p.indexOf(head);
   assert.ok(at >= 0, `${head} is there`);

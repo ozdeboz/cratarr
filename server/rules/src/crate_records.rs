@@ -3,7 +3,7 @@
 //! records it holds. Before, the page grouped the rows it had loaded (200 at a time): Origins "1 of 14 tracks" with three of its
 //! tracks in the crate. One rule for the server and a device's index. Pure.
 //!
-//! - **A record** is its album's id, else its album's name and album artist, loosely (`recordKey`'s rule in lib/crateRecords).
+//! - **A record** is its album's id, else its album's name and album artist, loosely (`recordKey`'s rule in lib/crates/crateRecords).
 //! - **Its facts** are its tracks': the first's album and album artist (else its artist), the earliest year, the latest added,
 //!   the length of them all.
 //! - **The order**: the crate's (its tracks' order, Best match or its own: the first track of each), turned round with `down`;

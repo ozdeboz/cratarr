@@ -1,10 +1,11 @@
+// e2e: both (the real server's run and the stand-in's)
 // The library on a device in the app, in a real browser, with a stand-in for the app's end of the bridge: what only runs here is the
 // order of what the page sends, as its settings go by an effect, which the tests in Node have no way to run.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { device, inModule, PAGE, signIn } from './browser.mjs';
 
-const SYNC = '/src/lib/deviceSync.svelte.ts';
+const SYNC = '/src/lib/core/deviceSync.svelte.ts';
 
 let d;
 before(async () => {

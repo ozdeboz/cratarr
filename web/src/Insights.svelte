@@ -1,15 +1,15 @@
 <script lang="ts">
   // Insights (decision 0065; laid out as Settings and Health, the owner 2026-10-24): its views as rows in groups
   // (Collection, Listening, Playlists), each its icon, its name, a number in a line, and ›. A tap opens the view in the
-  // panel (lib/InsightsPanel): beside the list on a roomy window, where one is always open (App: the one last open), its
+  // panel (lib/listening/InsightsPanel): beside the list on a roomy window, where one is always open (App: the one last open), its
   // row tinted; over the list on a phone.
-  import { panelBeside } from './lib/glass.svelte';
-  import Icon from './lib/Icon.svelte';
-  import { insights } from './lib/insights.svelte';
-  import { INSIGHTS_GROUPS, INSIGHTS_VIEWS, type InsightsView } from './lib/insightsViews';
-  import { INSIGHTS, insightsOf, panel, viewPlaylist } from './lib/panel.svelte';
-  import { matchesSearch, searchNone } from './lib/pageView.svelte';
-  import { getDiscover } from './lib/api';
+  import { panelBeside } from './lib/ui/glass.svelte';
+  import Icon from './lib/ui/Icon.svelte';
+  import { insights } from './lib/listening/insights.svelte';
+  import { INSIGHTS_GROUPS, INSIGHTS_VIEWS, type InsightsView } from './lib/listening/insightsViews';
+  import { INSIGHTS, insightsOf, panel, viewPlaylist } from './lib/core/panel.svelte';
+  import { matchesSearch, searchNone } from './lib/lists/pageView.svelte';
+import { getDiscover } from './lib/listening/calls';
 
   $effect(() => insights.load());
   // The pill's search (the owner, 2026-10-25, as Settings'): a view whose name or group holds every word; the lists in

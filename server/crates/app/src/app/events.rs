@@ -13,6 +13,7 @@ use serde::Serialize;
 use tokio::sync::broadcast;
 
 use super::App;
+use cratarr_index::index_data::IndexData;
 
 /// How often the players are looked at while someone listens.
 const WATCH: Duration = Duration::from_secs(1);
@@ -56,7 +57,7 @@ impl PlayerWatch {
                     let mut now = Vec::new();
                     for (_, s) in app.library.connected_sources() {
                         // One watcher for every page: Cratarr's own work (no request's), as before.
-                        now.push(s.players(&cratarr_core::serve::who::Acting::Cratarr).await.ok().flatten());
+                        now.push(s.players(&cratarr_domain::serve::who::Acting::Cratarr).await.ok().flatten());
                     }
                     drop(app);
                     // Unknown (a server that cannot tell, or did not answer) counts as changed.
@@ -73,7 +74,7 @@ impl PlayerWatch {
 }
 
 /// One page's stream: the state for the source it follows, the queue, and list changes, from now on.
-pub fn connect(app: &Arc<App>, follow: Option<String>, acting: &cratarr_core::serve::who::Acting) -> tokio::sync::mpsc::Receiver<Message> {
+pub fn connect(app: &Arc<App>, follow: Option<String>, acting: &cratarr_domain::serve::who::Acting) -> tokio::sync::mpsc::Receiver<Message> {
     let (out, rx) = tokio::sync::mpsc::channel::<Message>(16);
     let mut player = app.events.subscribe(app);
     let mut applied = app.journal.subscribe();
@@ -92,20 +93,20 @@ pub fn connect(app: &Arc<App>, follow: Option<String>, acting: &cratarr_core::se
     // The account's preferences as another of its devices changes them (decision 0101 point 14).
     let mut preferences = app.served.as_ref().map(|s| s.userdata.subscribe_preferences());
     // Albums' covers as they change (0.9.7): their new stamps.
-    let mut covers = app.served.as_ref().map(|s| s.subscribe_covers());
+    let mut covers = app.served.as_ref().map(|s| s.library.covers().subscribe());
     // Records a view shows as they change (LV3): the change log's rev and their ids.
-    let mut records = app.served.as_ref().map(|s| s.subscribe_records());
+    let mut records = app.served.as_ref().map(|s| s.library.changes().subscribe_records());
     // Artists a view shows as they change (LVA.2): the catalogue's to every page; an account's heart and Out entries to its own.
-    let mut artists = app.served.as_ref().map(|s| s.subscribe_artists());
+    let mut artists = app.served.as_ref().map(|s| s.library.changes().subscribe_artists());
     let mut artists_for = app.served.as_ref().map(|s| s.userdata.subscribe_artists_for());
     // Labels a view shows as they change (LVA.3's label row): the catalogue's to every page, a merged one naming where it went.
-    let mut labels = app.served.as_ref().map(|s| s.subscribe_labels());
+    let mut labels = app.served.as_ref().map(|s| s.library.changes().subscribe_labels());
     // Single-track replacement's downloads as they go (0.9.8).
     let mut fetches = cratarr_requests::app::track_fetch::subscribe(&app.soulseek);
     // Runs changing the library's files (decision 0092), as they go.
-    let mut runs = cratarr_incoming::app::file_runs::subscribe();
+    let mut runs = cratarr_file_changes::app::file_runs::subscribe();
     // The library's words as they change, by any way (0.15, decision 0097).
-    let mut words = cratarr_base::app::words::subscribe();
+    let mut words = cratarr_records::app::words::subscribe();
     // The account's favourites as the crates heard them anew (0.19.9): a crate list read while they were not known is read again.
     let mut crate_favourites = cratarr_playlists::app::playlists::subscribe_favourites();
     // Bandcamp pages whose artist's lookup changed (BCA.6), to every page.
@@ -114,7 +115,7 @@ pub fn connect(app: &Arc<App>, follow: Option<String>, acting: &cratarr_core::se
     let (app, acting) = (app.clone(), acting.clone());
     cratarr_core::run::spawn(async move {
         // Whose tasks this page is told of (`app::tasks`): the account it is signed in as.
-        let account = app.served.as_ref().and_then(|s| s.account_for(&acting));
+        let account = acting.account().cloned();
         for t in account.as_ref().map(AccountId::as_str).map(|a| cratarr_runner::runner().of(a)).unwrap_or_default() {
             if let Some(m) = Message::of("task", &t)
                 && out.send(m).await.is_err()
@@ -139,7 +140,7 @@ pub fn connect(app: &Arc<App>, follow: Option<String>, acting: &cratarr_core::se
             }
         };
         // The jobs this page is sent (G8): an administrator's every one, a user's their own.
-        let admin = cratarr_served::serve::access::administering(app.served.as_deref(), &acting);
+        let admin = cratarr_accounts::serve::access::administering(app.served.as_deref().map(|s| &*s.accounts), &acting);
         let shown = |jobs: Vec<cratarr_incoming::app::JobView>| cratarr_incoming::app::incoming::shown_jobs(jobs, account.as_ref().map(AccountId::as_str), admin);
         if let Some(m) = Message::of("jobs", &shown(app.incoming.jobs()))
             && out.send(m).await.is_err()
@@ -197,7 +198,7 @@ pub fn connect(app: &Arc<App>, follow: Option<String>, acting: &cratarr_core::se
                     Err(broadcast::error::RecvError::Closed) => false,
                 },
                 r = activity.recv() => match r {
-                    Ok(row) if cratarr_served::serve::access::administering(app.served.as_deref(), &acting) => match Message::of("activity", &row) {
+                    Ok(row) if cratarr_accounts::serve::access::administering(app.served.as_deref().map(|s| &*s.accounts), &acting) => match Message::of("activity", &row) {
                         Some(m) => out.send(m).await.is_ok(),
                         None => true,
                     },
@@ -209,7 +210,7 @@ pub fn connect(app: &Arc<App>, follow: Option<String>, acting: &cratarr_core::se
                     Err(broadcast::error::RecvError::Closed) => false,
                 },
                 r = fetches.recv() => match r {
-                    Ok(t) if cratarr_served::serve::access::administering(app.served.as_deref(), &acting) => match Message::of("fetch", &t) {
+                    Ok(t) if cratarr_accounts::serve::access::administering(app.served.as_deref().map(|s| &*s.accounts), &acting) => match Message::of("fetch", &t) {
                         Some(m) => out.send(m).await.is_ok(),
                         None => true,
                     },
@@ -242,7 +243,7 @@ pub fn connect(app: &Arc<App>, follow: Option<String>, acting: &cratarr_core::se
                     Err(broadcast::error::RecvError::Closed) => false,
                 },
                 r = runs.recv() => match r {
-                    Ok(s) if cratarr_served::serve::access::administering(app.served.as_deref(), &acting) => match Message::of("file_run", &s) {
+                    Ok(s) if cratarr_accounts::serve::access::administering(app.served.as_deref().map(|s| &*s.accounts), &acting) => match Message::of("file_run", &s) {
                         Some(m) => out.send(m).await.is_ok(),
                         None => true,
                     },
@@ -460,21 +461,21 @@ struct Burst {
 /// What a stream is told of records changed (LV3, LV12): `changed { rev, ids }`, every page alike (a record row is everyone's:
 /// what one account alone sees, its hearts, comes as its favourites); past `RECORDS_ONE_BY_ONE` in a second, `changed { rev,
 /// stale: "record" }` once that second. Pure.
-fn records_told(c: &cratarr_served::serve::RecordsChanged, burst: &mut Burst, now: std::time::Instant) -> Option<Message> {
+fn records_told(c: &cratarr_index::serve::changes::RecordsChanged, burst: &mut Burst, now: std::time::Instant) -> Option<Message> {
     told(c, burst, now, None, "record")
 }
 
 /// What a stream is told of artists changed (LVA.2, LVA.3, LVA.5), as records are: `changed { store: "catalogue", rev, ids }`, every
 /// page alike, each id with what it is now (`changed`, `merged` with the artist it went `into`, `forgotten`); past
 /// `RECORDS_ONE_BY_ONE` in a second, `changed { store: "catalogue", rev, stale: "artist" }` once that second, never a reset. Pure.
-fn artists_told(c: &cratarr_served::serve::RecordsChanged, burst: &mut Burst, now: std::time::Instant) -> Option<Message> {
+fn artists_told(c: &cratarr_index::serve::changes::RecordsChanged, burst: &mut Burst, now: std::time::Instant) -> Option<Message> {
     told(c, burst, now, Some("catalogue"), "artist")
 }
 
 /// What a stream is told of labels changed (LVA.1's label twin, LVA.3's label row), as artists are: `changed { store: "catalogue", rev,
 /// ids }`, each id with what it is now (`changed`, `merged` with the label it went `into`, `forgotten`); past `RECORDS_ONE_BY_ONE` in a
 /// second, `changed { store: "catalogue", rev, stale: "label" }` once that second. Pure.
-fn labels_told(c: &cratarr_served::serve::RecordsChanged, burst: &mut Burst, now: std::time::Instant) -> Option<Message> {
+fn labels_told(c: &cratarr_index::serve::changes::RecordsChanged, burst: &mut Burst, now: std::time::Instant) -> Option<Message> {
     told(c, burst, now, Some("catalogue"), "label")
 }
 
@@ -485,7 +486,7 @@ fn account_told(a: &cratarr_store::userdata::ArtistFor) -> Option<Message> {
 }
 
 /// `changed { rev, ids }` (with its `store` where given), or past `RECORDS_ONE_BY_ONE` in a second `changed { rev, stale }` once.
-fn told(c: &cratarr_served::serve::RecordsChanged, burst: &mut Burst, now: std::time::Instant, store: Option<&str>, stale: &str) -> Option<Message> {
+fn told(c: &cratarr_index::serve::changes::RecordsChanged, burst: &mut Burst, now: std::time::Instant, store: Option<&str>, stale: &str) -> Option<Message> {
     if burst.since.is_none_or(|s| now.duration_since(s) >= std::time::Duration::from_secs(1)) {
         *burst = Burst { since: Some(now), told: 0 };
     }
@@ -510,7 +511,7 @@ const COVERS_ONE_BY_ONE: usize = 200;
 
 /// Covers changed: each told (`cover`: source, album, its stamp), or, for none or too many, all at once (`covers`: the
 /// page reads `GET /api/covers/stamps` again).
-async fn covers_changed(out: &tokio::sync::mpsc::Sender<Message>, sources: &[String], changes: &[cratarr_served::serve::CoverChange]) -> bool {
+async fn covers_changed(out: &tokio::sync::mpsc::Sender<Message>, sources: &[String], changes: &[cratarr_index::serve::covers::CoverChange]) -> bool {
     for source in sources {
         if changes.is_empty() || changes.len() > COVERS_ONE_BY_ONE {
             if let Some(m) = Message::of("covers", &serde_json::json!({ "source": source }))
@@ -556,7 +557,8 @@ async fn changed<T: Clone>(
 mod tests {
     use cratarr_domain::ids::AccountId;
     use super::*;
-    use cratarr_served::{serve::RecordChanged, serve::RecordsChanged};
+    use cratarr_index::{serve::changes::RecordChanged, serve::changes::RecordsChanged};
+    use cratarr_requests::app::requests_data::RequestsData;
 
     fn changed(rev: i64, ids: std::ops::Range<i64>) -> RecordsChanged {
         RecordsChanged { rev, ids: ids.map(|n| RecordChanged { id: format!("al-{n}"), op: "changed", into: None }).collect() }
@@ -589,10 +591,10 @@ mod tests {
             album: "Tidewater".into(), artist: "Quay".into(), year: None, cover: None, at: 1, status: "pending".into(), reason: None,
             decided_by: None, decided_at: None, fetched: None, record: None,
         };
-        let id = ud.add_request(&asked).unwrap();
-        assert!(ud.set_request_status(id, "pending", "approved", None, None).unwrap(), "answered");
-        assert!(!ud.set_request_status(id, "pending", "declined", None, None).unwrap(), "read as pending, answered meanwhile: not written");
-        assert!(ud.set_request_status(id, "approved", "cancelled", None, Some(&ann)).unwrap(), "withdrawn");
+        let id = ud.file().write_blocking(|ud_tx| ud.add_request(ud_tx, &asked)).unwrap();
+        assert!(ud.file().write_blocking(|ud_tx| ud.set_request_status(ud_tx, id, "pending", "approved", None, None)).unwrap(), "answered");
+        assert!(!ud.file().write_blocking(|ud_tx| ud.set_request_status(ud_tx, id, "pending", "declined", None, None)).unwrap(), "read as pending, answered meanwhile: not written");
+        assert!(ud.file().write_blocking(|ud_tx| ud.set_request_status(ud_tx, id, "approved", "cancelled", None, Some(&ann))).unwrap(), "withdrawn");
         let heard: Vec<_> = std::iter::from_fn(|| told.try_recv().ok()).collect();
         assert_eq!(heard.len(), 3, "made, answered, withdrawn; nothing for the write that changed nothing: {heard:?}");
         for c in &heard {

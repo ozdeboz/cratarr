@@ -1,0 +1,4 @@
+test	file	how	crate	methods	why
+crates/a/src/hub.rs#hub/tests/doubles().	crates/a/src/hub.rs	stay	a		calls no moved method
+crates/a/src/hub.rs#hub/tests/totals().	crates/a/src/hub.rs	move	b		its moved methods all go to b
+crates/a/src/hub.rs#hub/tests/doubles_two().	crates/a/src/hub.rs	stay	a		calls no moved method

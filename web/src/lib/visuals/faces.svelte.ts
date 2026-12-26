@@ -5,7 +5,10 @@ import type { LiveFrame } from './faces';
 export class LiveFaces {
   frame = $state.raw<LiveFrame | null>(null);
   private at = -Infinity;
-  constructor(private readonly hz = 30) {}
+  private readonly hz: number;
+  constructor(hz = 30) {
+    this.hz = hz;
+  }
 
   /** A frame at `now` (ms): `make` is called only when one is due. */
   offer(now: number, make: () => LiveFrame) {

@@ -1,36 +1,35 @@
 // hidden.test.js: the page hidden when its window is (`npm test`): Electron runs hidden.check.js, a window with the
 // app's own page settings, and says what its page read shown, hidden to the tray and minimized. It needs a display: on
-// Linux without one, xvfb-run's.
+// Linux without one, a virtual one with a window manager (display.js).
 'use strict';
 
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
+const { execFile, spawnSync } = require('node:child_process');
 const path = require('node:path');
 const test = require('node:test');
+const { promisify } = require('node:util');
+const { displayPlan, startDisplay } = require('./display');
 
 /** Whether `command` is on the PATH. */
 const found = (command) => spawnSync('sh', ['-c', `command -v ${command}`]).status === 0;
 
-/** How Electron is run: as it is where there is a display; on Linux without one (a CI runner), on a virtual one by
- *  xvfb-run, which must be there: a check skipped for want of a display would pass on nothing. */
-function runner(electron) {
-  if (process.platform !== 'linux' || process.env.DISPLAY || process.env.WAYLAND_DISPLAY) return [electron, []];
-  if (!found('xvfb-run')) throw new Error('no display, and no xvfb-run to make one: install xvfb (apt install xvfb), or run with a display');
-  return ['xvfb-run', ['-a', electron]];
-}
-
 /** What hidden.check.js's page read: `{ shown, hidden, minimized }`, each `{ state, frames }`; Chromium's compositing
  *  (`gpu`), its processes that ended (`gone`), and the last of Electron's own error lines (`log`), which say why a window
  *  drew nothing where the readings cannot. */
-function read() {
-  const [command, first] = runner(require('electron'));
+async function read() {
   // As an app, never as Node (a test runner's own environment may say so).
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
-  const run = spawnSync(command, [...first, path.join(__dirname, 'hidden.check.js')], { encoding: 'utf8', timeout: 60_000, env });
-  if (run.status !== 0) throw new Error(`hidden.check.js ended ${run.status ?? run.signal}: ${run.stderr}`);
-  const log = run.stderr.split('\n').filter((line) => /error|gpu|gl|x11|xlib/i.test(line)).slice(-8);
-  return { ...JSON.parse(run.stdout.trim().split('\n').at(-1)), log };
+  const plan = displayPlan({ platform: process.platform, env, found });
+  const display = plan ? await startDisplay(plan, env) : { env, stop: () => {} };
+  try {
+    const run = { encoding: 'utf8', timeout: 60_000, env: display.env };
+    const { stdout, stderr } = await promisify(execFile)(require('electron'), [path.join(__dirname, 'hidden.check.js')], run);
+    const log = stderr.split('\n').filter((line) => /error|gpu|gl|x11|xlib/i.test(line)).slice(-8);
+    return { ...JSON.parse(stdout.trim().split('\n').at(-1)), log };
+  } finally {
+    display.stop();
+  }
 }
 
 // Whether a minimized window's page is hidden: so on Linux (this check's first green) and, by Electron's docs, on macOS.
@@ -43,8 +42,8 @@ const MINIMIZED_HIDES = process.platform !== 'win32';
 // 0.19.2 (the owner, 2026-12-10; seen 2026-12-07): hidden to the tray, the page still read "visible" and kept drawing,
 // ~16 % CPU with music playing. Hidden, or minimized where the platform hides it, a page is hidden, its frames stopped,
 // as in a browser.
-test('hidden to the tray or minimized, the page is hidden and draws nothing; shown, it is visible and draws', (t) => {
-  const read_ = read();
+test('hidden to the tray or minimized, the page is hidden and draws nothing; shown, it is visible and draws', async (t) => {
+  const read_ = await read();
   const { shown, hidden, minimized } = read_;
   // What the page read, kept in the test's output: on a machine where this fails, the frames and the waits say why.
   t.diagnostic(JSON.stringify(read_));

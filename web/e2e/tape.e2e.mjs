@@ -1,6 +1,7 @@
-// The page's tape head in a browser (decision 0102, as amended; lib/tape): a track's file opened by its two decoding
+// e2e: both (the real server's run and the stand-in's)
+// The page's tape head in a browser (decision 0102, as amended; lib/playing/tape): a track's file opened by its two decoding
 // workers, read by the audio worklet forwards, backwards and above the top, where it is heard following, its end said.
-// The track is a WAV made in the page (lib/tape/decoder reads WAVs until decode.wasm comes); no server needed.
+// The track is a WAV made in the page (lib/playing/tape/decoder reads WAVs until decode.wasm comes); no server needed.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { device, PAGE } from './browser.mjs';

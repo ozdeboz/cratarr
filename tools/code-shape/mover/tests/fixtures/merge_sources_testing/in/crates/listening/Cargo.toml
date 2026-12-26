@@ -1,0 +1,13 @@
+[package]
+name = "fix-listening"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+fix-store.workspace = true
+
+[features]
+test-utils = []
+
+[lints]
+workspace = true

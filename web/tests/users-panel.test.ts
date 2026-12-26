@@ -8,8 +8,8 @@ import { readFileSync } from 'node:fs';
 
 (globalThis as Record<string, unknown>).$state = <T>(v: T) => v;
 (globalThis as Record<string, unknown>).$effect = () => {};
-const { partsFor } = await import('../src/lib/settingsSections.svelte.ts');
-const { floorRow } = await import('../src/lib/room.ts');
+const { partsFor } = await import('../src/lib/settings/settingsSections.svelte.ts');
+const { floorRow } = await import('../src/lib/requests/room.ts');
 
 const source = (file: string) => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
@@ -26,7 +26,7 @@ test("each user's room is a row beside their others, its line the server's, open
   assert.ok(page.includes(`{#if !u.admin && u.room}<Item name="Room" value={lineOfRoom(u.room)} onclick={() => (sizing = u)} />{/if}`), 'none for an administrator');
   // Beside the existing rows of both kinds of account, a directory's and Cratarr's own.
   assert.equal(page.split('{@render roomRow(u)}').length - 1, 2);
-  assert.ok(page.includes("import ValueSheet from './ValueSheet.svelte';"), 'the value sheet every value has');
+  assert.ok(page.includes("import ValueSheet from '../ui/ValueSheet.svelte';"), 'the value sheet every value has');
   assert.ok(
     page.includes(
       '<ValueSheet title={`Room of ${u.name}`} type="number" value={gbOfRoom(sizing.room)} suffix="GB" min={0} allowEmpty={false} saveLabel="Save" onsave={(v) => sizeRoom(u, Number(v))} onclose={() => (sizing = null)} />',
@@ -53,9 +53,9 @@ test('Settings has the floor as a number of GB, in its own row and sheet (AL04.4
 test("each room is its account's: one's own line from /api/me, everyone's in the administrators' panel only (AL04.2)", () => {
   const ids = (admin: boolean) => partsFor(admin, false, false).map((p: { id: string }) => p.id);
   assert.ok(ids(true).includes('users') && !ids(false).includes('users'), "the panel that lists every user's room");
-  const panel = source('lib/RequestsPanel.svelte');
+  const panel = source('lib/requests/RequestsPanel.svelte');
   assert.ok(panel.includes('const roomSaid = $derived(lineOfRoom(me.room, reach.away));'), 'one\'s own, as /api/me says it');
   assert.ok(panel.includes('{#if roomSaid}<Group><Item name="Room" value={roomSaid} /></Group>{/if}'));
   assert.ok(panel.includes("if (list === 'mine') void readRoom();"), 'read again where it shows');
-  for (const file of ['lib/RequestsPanel.svelte', 'lib/me.svelte.ts', 'lib/requestState.ts']) assert.ok(!source(file).includes('getUsers'), `${file} reads no one else's`);
+  for (const file of ['lib/requests/RequestsPanel.svelte', 'lib/core/me.svelte.ts', 'lib/requests/requestState.ts']) assert.ok(!source(file).includes('getUsers'), `${file} reads no one else's`);
 });

@@ -27,7 +27,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use cratarr_app::app::App;
-use cratarr_core::{serve::who::Scope, serve::who::Who};
+use cratarr_domain::{serve::who::Scope, serve::who::Who};
+use cratarr_index::index_data::IndexData;
 
 /// Records a list gives at most at once.
 const MOST: usize = 200;
@@ -164,8 +165,8 @@ fn who(ctx: &RequestContext<RoleServer>) -> Result<Who, McpError> {
 struct Administrator(Who);
 
 impl Administrator {
-    fn acting(&self) -> cratarr_core::serve::who::Acting {
-        cratarr_core::serve::who::Acting::of(&self.0)
+    fn acting(&self) -> cratarr_domain::serve::who::Acting {
+        cratarr_domain::serve::who::Acting::of(&self.0)
     }
 }
 
@@ -179,7 +180,7 @@ fn admitted(who: &Who) -> Result<Administrator, McpError> {
 }
 
 /// A record as a list gives it: what it is, and why.
-fn row(a: &cratarr_store::source::Album) -> Value {
+fn row(a: &cratarr_core::source::Album) -> Value {
     let r = &a.release;
     json!({
         "id": a.id, "title": a.title, "artist": a.artist, "year": a.year, "tracks": a.tracks, "duration_secs": a.duration_secs,
@@ -191,7 +192,7 @@ fn row(a: &cratarr_store::source::Album) -> Value {
 /// The records of `source` that a library switched on holds (`without`: the account's switched-off libraries, `source/library`
 /// keys, as the page keeps them): on while any copy is (the one rule, LC9, as the Library page lists them); one with no library
 /// has nothing to switch off. Pure.
-fn switched_on(albums: Vec<cratarr_store::source::Album>, source: &str, without: &[String]) -> Vec<cratarr_store::source::Album> {
+fn switched_on(albums: Vec<cratarr_core::source::Album>, source: &str, without: &[String]) -> Vec<cratarr_core::source::Album> {
     albums
         .into_iter()
         .filter(|a| {
@@ -209,8 +210,8 @@ impl Cratarr {
 
     /// Cratarr's own records as the key's account sees them on the Library page (A4): its albums and Incoming's (`App::albums`),
     /// through the libraries it has switched on (`switched_on`), classical said of each (`classical::tell`).
-    async fn records(&self, acting: &cratarr_core::serve::who::Acting) -> Vec<cratarr_store::source::Album> {
-        let own = cratarr_base::source::cratarr::KIND.id;
+    async fn records(&self, acting: &cratarr_domain::serve::who::Acting) -> Vec<cratarr_core::source::Album> {
+        let own = cratarr_core::source::cratarr::KIND.id;
         // Off the workers (ST1.6): the account's hidden libraries read on a blocking thread.
         let without: Vec<String> = match (self.app.served.clone(), acting.account().cloned()) {
             (Some(s), Some(account)) => cratarr_core::run::spawn_blocking(move || s.userdata.hidden_libraries_kept(&account).to_vec()).await.unwrap_or_default(),
@@ -218,14 +219,14 @@ impl Cratarr {
         };
         let listed = self.app.albums(Some(own), acting).await;
         let mut albums = switched_on(listed.sources.into_iter().filter(|s| s.id == own).flat_map(|s| s.albums).collect(), own, &without);
-        cratarr_records::app::classical::tell(self.app.served.clone(), own, &mut albums).await;
+        cratarr_records::app::classical::tell(self.app.served.as_ref().map(|s| s.library.clone()), self.app.served.as_ref().map(|s| s.userdata.clone()), own, &mut albums).await;
         albums
     }
 
     #[tool(description = "Search Cratarr's library as its page does: artists, albums, tracks, works and composers for some words.")]
     async fn search(&self, Parameters(a): Parameters<SearchArgs>, ctx: RequestContext<RoleServer>) -> Result<CallToolResult, McpError> {
         let who = who(&ctx)?;
-        let acting = cratarr_core::serve::who::Acting::of(&who);
+        let acting = cratarr_domain::serve::who::Acting::of(&who);
         let limit = a.limit.unwrap_or(20).clamp(1, 100);
         let found = cratarr_search::app::search::search(&self.app, &a.query, &a.kinds, limit, 0, &[], &acting).await.map_err(failed)?;
         answer(&found)
@@ -235,7 +236,7 @@ impl Cratarr {
         secondary types, what is set by hand, and whether each is classical and why. Filter by type, classical, set by hand or artist.")]
     async fn albums(&self, Parameters(a): Parameters<AlbumsArgs>, ctx: RequestContext<RoleServer>) -> Result<CallToolResult, McpError> {
         // As the key's account (A4), as every tool.
-        let acting = cratarr_core::serve::who::Acting::of(&who(&ctx)?);
+        let acting = cratarr_domain::serve::who::Acting::of(&who(&ctx)?);
         let words = a.artist.as_deref().map(str::to_lowercase);
         let picked: Vec<Value> = self
             .records(&acting)
@@ -255,10 +256,10 @@ impl Cratarr {
     #[tool(description = "One record: its facts (type and why, secondary types, set by hand, classical and why, composers) and its tracks.")]
     async fn album(&self, Parameters(a): Parameters<AlbumArgs>, ctx: RequestContext<RoleServer>) -> Result<CallToolResult, McpError> {
         // As the key's account (A4), as every tool.
-        let acting = cratarr_core::serve::who::Acting::of(&who(&ctx)?);
+        let acting = cratarr_domain::serve::who::Acting::of(&who(&ctx)?);
         let records = self.records(&acting).await;
         let record = records.iter().find(|r| r.id == a.id).ok_or_else(|| asked("No such record in the library."))?;
-        let tracks = self.app.playing.album_view(cratarr_base::source::cratarr::KIND.id, &a.id, &acting).await.map_err(failed)?;
+        let tracks = self.app.playing.album_view(cratarr_core::source::cratarr::KIND.id, &a.id, &acting).await.map_err(failed)?;
         answer(&json!({ "record": row(record), "tracks": tracks }))
     }
 
@@ -266,7 +267,7 @@ impl Cratarr {
         `works` (one composer's works, by key), or `work` (a work's recordings and movements, by its MusicBrainz id).")]
     async fn classical(&self, Parameters(a): Parameters<ClassicalArgs>) -> Result<CallToolResult, McpError> {
         let serve = self.app.served.clone().ok_or_else(|| failed("Cratarr's own library is not open."))?;
-        let ix = cratarr_core::run::spawn_blocking(move || cratarr_records::app::classical::index(&serve)).await.map_err(failed)?.map_err(failed)?;
+        let ix = cratarr_core::run::spawn_blocking(move || cratarr_records::app::classical::index(&serve.library, &serve.userdata)).await.map_err(failed)?.map_err(failed)?;
         let key = || a.key.as_deref().ok_or_else(|| asked("Give the composer's key (from `composers`)."));
         match a.action.as_str() {
             "composers" => answer(&ix.composers),
@@ -301,10 +302,10 @@ impl Cratarr {
         that arrived short; and, for an account that answers requests, everyone's waiting for an answer. Optionally one state.")]
     async fn requests(&self, Parameters(a): Parameters<RequestsArgs>, ctx: RequestContext<RoleServer>) -> Result<CallToolResult, McpError> {
         // As the key's account (A4): its own requests, and the waiting ones where it may answer them, as the page has it.
-        let acting = cratarr_core::serve::who::Acting::of(&who(&ctx)?);
-        let serve = self.app.served.clone().ok_or_else(|| failed("Cratarr's own library is not open."))?;
+        let acting = cratarr_domain::serve::who::Acting::of(&who(&ctx)?);
+        let stores = self.app.own_stores.as_ref().ok_or_else(|| failed("Cratarr's own library is not open."))?;
         let account = acting.account().cloned().ok_or_else(|| failed("Requests are an account's own: ask with an account's key."))?;
-        let listing = cratarr_requests::app::requests::list(&self.app, &serve, account.as_str(), &acting).await.map_err(failed)?;
+        let listing = cratarr_requests::app::requests::list(&*self.app, stores, account.as_str(), &acting).await.map_err(failed)?;
         let mut v = serde_json::to_value(&listing).map_err(failed)?;
         if let Some(state) = a.state.as_deref() {
             for list in ["mine", "waiting"] {
@@ -319,7 +320,7 @@ impl Cratarr {
     #[tool(description = "The account's crates (saved and built-in), or one crate's tracks by its id.")]
     async fn crates(&self, Parameters(a): Parameters<CratesArgs>, ctx: RequestContext<RoleServer>) -> Result<CallToolResult, McpError> {
         let who = who(&ctx)?;
-        let acting = cratarr_core::serve::who::Acting::of(&who);
+        let acting = cratarr_domain::serve::who::Acting::of(&who);
         let crates = self.app.crates.clone();
         match a.id {
             None => answer(&async move { crates.crates(None, &[], &acting).await }.await.map_err(failed)?),
@@ -388,7 +389,7 @@ mod tests {
     /// library switched on (an Incoming one too) is listed and opened; one only in a library switched off is in neither.
     #[test]
     fn the_records_are_those_of_the_libraries_switched_on() {
-        use cratarr_store::source::{Album, AlbumCopy};
+        use cratarr_core::source::{Album, AlbumCopy};
         let one = |id: &str, library: &str| Album { id: id.into(), library: Some(library.into()), ..Album::default() };
         let copy = |library: &str| AlbumCopy { library: library.into(), ..AlbumCopy::default() };
         let albums = vec![

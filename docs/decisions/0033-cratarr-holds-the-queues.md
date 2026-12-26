@@ -402,3 +402,35 @@ album's or playlist's Play; a track's tap stays play now.
   before Autoplay's. Add to queue's tracks are in a lane of their own (`last`, Play next's `next`), so neither is taken
   for the other; both are added by hand wherever that counts. One rule for every player: the rules crate's
   `play_replace`, and `added_waiting` for what the sheet asks about.
+
+## Amendment, 2026-12-21: repeat one goes; repeat all is Autoplay's, in a lane
+
+The owner, in talk, after seeing Repeat hidden: a queue went round six tracks on repeat all while the radio chip said
+"Off", the queue growing by a round each time (6, 12, 18), and repeat one never showed in the queue at all. This
+replaces the 2026-10-16 repeat amendment's modes and its rules 3 and 4; its rules 1, 2 and 5 stay, for repeat all.
+
+- **Repeat one goes**, everywhere: the page, the app, Cratarr's player and Kodi's, and the commands (`repeat` takes
+  `off` or `all`). Hearing the playing track again is Play next on it.
+- **Repeat all is one of Autoplay's choices** (decision 0036): Stop, Repeat, Similar, Same artist, Same era, Random. Both
+  answer what comes when the queue ends, and turning one on already turned the other off. Its one home is the radio
+  sheet: it leaves the queue's menu, and the radio chip shows it ("Repeat" where it said "Off"). Radio's inserts go on
+  under it.
+- **Its round is a lane, like Autoplay's and Radio's**: the next round waits marked, one round ahead, and the round
+  played makes way, so the queue keeps its own length ("4 of 6", not 18). Off takes the round still ahead out, as Stop
+  takes Autoplay's.
+- **Before the queue fills itself again, a sheet asks.** When the last track still to come is taken out, or the queue is
+  cleared, and repeat or Autoplay would fill it again: "Stop after this track" turns off whatever would fill it, "Keep
+  going" fills it as now. Clear asks too, and it always asks: no remembered answer.
+  A command (Home Assistant, a voice command, the API) never waits on a sheet no one sees: its clear or removal says
+  which itself, stop or keep going; the sheet is a person's alone (the owner, the same day, by question).
+- **The round ahead is the queue as it stands**: it copies the round in the order the queue holds it now, a shuffle's
+  order included, and is made again when that order changes (a shuffle, a move). Shuffle stays once (2026-10-23's
+  amendment): to hear another order, shuffle again, and the round ahead shows it before it plays. This supersedes that
+  amendment's "Repeat all's rounds follow the album's or playlist's own order": the round now stands in the queue, and
+  what repeats is what it shows (the owner, the same day, after an answer that had shuffled each round anew, given
+  without the 2026-10-23 amendment in view).
+- **Kodi's round is Cratarr's** (the owner, the same day): Cratarr's queue plays the round on a Kodi as on every player,
+  adding it to Kodi's playlist one round ahead; Kodi's own repeat stays off. A repeat Kodi is told directly (Home
+  Assistant's wake-up music sets repeat all on the bedroom's Kodi) would loop Cratarr's round with it, the queue growing
+  again, so the wake-up music asks Cratarr for its repeat instead. Radio and Autoplay are not on Kodi today: the round
+  is the first lane its driver adds itself.

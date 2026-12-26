@@ -1,4 +1,4 @@
-// What every menu holds and in what order (decision 0058, amended 2026-10-30; lib/menuTable): the table itself, each
+// What every menu holds and in what order (decision 0058, amended 2026-10-30; lib/ui/menuTable): the table itself, each
 // menu drawn from it (every entry it has a way to show, none it lacks), the names the same everywhere, and the large
 // actions in the table's order.
 import { test } from 'node:test';
@@ -6,25 +6,27 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 
 const { ACTIONS_NEED_SERVER, DEVICE_AWAY, DEVICE_OWN, ENTRY_NAME, ENTRY_WORDS, GROUP_ORDER, ICON_OF, MENUS, OWN_CARD, RETIRED_NAMES, actionAway, goToName, inOrder, offeredAway, viewName } = await import(
-  '../src/lib/menuTable.ts'
+  '../src/lib/ui/menuTable.ts'
 );
-const { SERVER_NAMES } = await import('../src/lib/subjectSheet.ts');
+const { SERVER_NAMES } = await import('../src/lib/ui/subjectSheet.ts');
 type Kind = keyof typeof MENUS;
 
 const LIB = new URL('../src/lib/', import.meta.url);
 const read = (f: string) => readFileSync(new URL(f, LIB), 'utf8');
+// Every page file under the lib, its owners' folders too (APP-5's moves): a moved file stays in what is checked.
+const svelteFiles = () => readdirSync(LIB, { recursive: true }).map((f) => String(f).replaceAll('\\', '/')).filter((f) => f.endsWith('.svelte'));
 /** Each kind's menu. */
 const FILES: Record<string, Kind[]> = {
-  'TrackMenu.svelte': ['track'],
-  'AlbumMenu.svelte': ['album'],
-  'ArtistMenu.svelte': ['artist'],
-  'LabelMenu.svelte': ['label'],
-  'PlaylistMenu.svelte': ['playlist'],
+  'records/TrackMenu.svelte': ['track'],
+  'records/AlbumMenu.svelte': ['album'],
+  'records/ArtistMenu.svelte': ['artist'],
+  'records/LabelMenu.svelte': ['label'],
+  'playlists/PlaylistMenu.svelte': ['playlist'],
   // A genre's crate is a crate (SCENARIOS-DC1b CT1): no kind of its own.
-  'CrateMenu.svelte': ['crate'],
-  'QueueMenu.svelte': ['queue'],
-  'SelectionMenu.svelte': ['selection'],
-  'BandcampAlbumMenu.svelte': ['bandcamp'],
+  'crates/CrateMenu.svelte': ['crate'],
+  'playing/QueueMenu.svelte': ['queue'],
+  'shell/SelectionMenu.svelte': ['selection'],
+  'records/BandcampAlbumMenu.svelte': ['bandcamp'],
 };
 
 test('every kind has its menu', () => {
@@ -51,7 +53,7 @@ test("the label's sheet: the artist sheet's rows, each the server's", () => {
   for (const e of MENUS.label.cards.flatMap((c) => c.entries)) {
     if (e !== 'goLabel' && e !== 'excludeLabel') assert.ok(artist.has(e), `${e}: an artist sheet's row`);
   }
-  const src = read('LabelMenu.svelte');
+  const src = read('records/LabelMenu.svelte');
   assert.match(src, /<MenuTable kind="label"/, 'drawn from the table');
   assert.match(src, /offers\(/, "each row where the server's answer offers it");
   assert.doesNotMatch(src, /isAdmin|role ===|\.admin\b/, 'no right the page decides');
@@ -105,17 +107,17 @@ test('the names are the same everywhere (Info, View, Sync to this device, Downlo
       const name = ENTRY_NAME[e];
       // A sheet drawn from its entity says the server's words (SCENARIOS-DC1b TK2, CT1): its title, today's name only as the fallback
       // until it is read (CrateMenu's titleOf).
-      const servers = file === 'TrackMenu.svelte' && e in SERVER_NAMES;
+      const servers = file === 'records/TrackMenu.svelte' && e in SERVER_NAMES;
       if (name && !servers) assert.ok(src.includes(`label="${name}"`) || src.includes(`titleOf(e, '${name}')`), `${file}: ${e} not named "${name}"`);
     }
   }
-  for (const f of readdirSync(LIB).filter((f) => f.endsWith('.svelte'))) {
+  for (const f of svelteFiles()) {
     const src = read(f);
     for (const old of RETIRED_NAMES) {
       // F35.3: a bare View is retired from the menus' entries (a list's View sheet is another thing); RequestsPanel's two sheets
       // keep theirs until RS01 rebuilds them, by name, the one exemption.
       if (old === 'View') {
-        if (f !== 'RequestsPanel.svelte') assert.ok(!/<MenuEntry[^>]*\slabel="View"/.test(src), `${f}: still a bare "View"`);
+        if (f !== 'requests/RequestsPanel.svelte') assert.ok(!/<MenuEntry[^>]*\slabel="View"/.test(src), `${f}: still a bare "View"`);
         continue;
       }
       assert.ok(!src.includes(`label="${old}"`), `${f}: still "${old}"`);
@@ -146,23 +148,23 @@ test('Go to names the record\'s type, as View and Delete do (GOTO.1, F35.1, F35.
   assert.equal(ENTRY_NAME.view, undefined, 'View is named by what it is about');
   assert.equal(ENTRY_NAME.goAlbum, undefined, 'Go to is named by what it is about');
   assert.deepEqual([ENTRY_WORDS.saveTo, ENTRY_WORDS.addTo, ENTRY_WORDS.moveTo], ['Save to', 'Add to', 'Move to']);
-  const menu = read('AlbumMenu.svelte');
+  const menu = read('records/AlbumMenu.svelte');
   assert.match(menu, /const word = \$derived\(recordWord\(a\.type, a\.secondary\)\);/, "View's and Delete's one word");
   assert.match(menu, /label=\{viewName\('album', a\.type, a\.secondary\)\}/);
 });
 
 test('the navigation words come from the table (F31)', () => {
-  const tools = read('HealthPanel.svelte');
+  const tools = read('health/HealthPanel.svelte');
   assert.match(tools, /label: goToName\(x\.album_type, x\.album_secondary\)/, "Health's onward names the record's type");
   assert.match(tools, /label: ENTRY_NAME\.goPlaylist!/);
   assert.equal(ENTRY_NAME.goPlaylist, 'Go to playlist');
-  assert.match(read('ReplaceTrackSheet.svelte'), /<MenuEntry icon=\{ICON_OF\.outside\} label=\{ENTRY_NAME\.openOnBandcamp!\}/);
-  assert.match(read('TrackMenu.svelte'), /label=\{goToName\(t\.album_type, t\.album_secondary\)\}/);
-  assert.match(read('SelectionMenu.svelte'), /label=\{goToName\(albumType, albumSecondary\)\}/);
-  for (const f of readdirSync(LIB, { recursive: true }).map(String).filter((f) => /\.(svelte|ts)$/.test(f))) {
-    const src = read(f.replace(/\\/g, '/'));
+  assert.match(read('health/ReplaceTrackSheet.svelte'), /<MenuEntry icon=\{ICON_OF\.outside\} label=\{ENTRY_NAME\.openOnBandcamp!\}/);
+  assert.match(read('records/TrackMenu.svelte'), /label=\{goToName\(t\.album_type, t\.album_secondary\)\}/);
+  assert.match(read('shell/SelectionMenu.svelte'), /label=\{goToName\(albumType, albumSecondary\)\}/);
+  for (const f of readdirSync(LIB, { recursive: true }).map((f) => String(f).replaceAll('\\', '/')).filter((f) => /\.(svelte|ts)$/.test(f))) {
+    const src = read(f);
     assert.ok(!/(['"`>])Go to album\b/.test(src), `${f}: a literal Go to album`);
-    assert.ok(!/Open the album|Open the playlist/.test(src) || f.endsWith('prefs.svelte.ts'), `${f}: Open the album or playlist`);
+    assert.ok(!/Open the album|Open the playlist/.test(src) || f.endsWith('core/prefs.svelte.ts'), `${f}: Open the album or playlist`);
     assert.ok(!/<MenuEntry[^>]*\slabel="On Bandcamp"/.test(src), f);
   }
 });
@@ -173,17 +175,17 @@ test('one map of a destination\'s icon (F32), every Go to taking its kind\'s', (
     ['disc', 'user', 'playlists', 'crates', 'swatch', 'music', 'squareArrowOutUpRight', 'externalLink', 'inbox'],
   );
   assert.deepEqual([ICON_OF.saveTo, ICON_OF.addTo, ICON_OF.moveTo], ['save', 'plus', 'intoBox']);
-  const icons = read('Icon.svelte');
+  const icons = read('ui/Icon.svelte');
   for (const name of Object.values(ICON_OF)) assert.match(icons, new RegExp(`\\n\\s+${name}:`), `${name} is one of Icon's`);
-  assert.doesNotMatch(read('DownloadsPanel.svelte'), /GO_ICON/);
-  for (const f of readdirSync(LIB).filter((f) => f.endsWith('.svelte'))) {
+  assert.doesNotMatch(read('downloads/DownloadsPanel.svelte'), /GO_ICON/);
+  for (const f of svelteFiles()) {
     const src = read(f);
     for (const m of src.matchAll(/<MenuEntry\s[^>]*?label=(?:"Go to [^"]*"|\{goToName\([^}]*\)\}|\{`Go to[^`]*`\})[^>]*>/g)) {
       assert.match(m[0], /icon=\{ICON_OF\.\w+\}|icon=\{ICON_OF\[/, `${f}: ${m[0]}`);
     }
     assert.ok(!/icon="squareArrowOutUpRight"[^>]*label="Go to/.test(src), f);
   }
-  assert.match(read('WorkMenu.svelte'), /icon=\{ICON_OF\.work\}\r?\n\s+label="Go to the work"/);
+  assert.match(read('library/WorkMenu.svelte'), /icon=\{ICON_OF\.work\}\r?\n\s+label="Go to the work"/);
 });
 
 test("the large actions in the table's order, equals as given, one it does not name last", () => {
@@ -191,7 +193,7 @@ test("the large actions in the table's order, equals as given, one it does not n
   assert.deepEqual(inOrder('album', [a('Add to queue'), a('Play'), a('Shuffle'), a('Resume')]).map((x) => x.label), ['Play', 'Resume', 'Shuffle', 'Add to queue']);
   assert.deepEqual(inOrder('track', [a('Start radio'), a('Odd'), a('Play next')]).map((x) => x.label), ['Play next', 'Start radio', 'Odd']);
   for (const file of Object.keys(FILES)) {
-    if (file === 'QueueMenu.svelte') continue;
+    if (file === 'playing/QueueMenu.svelte') continue;
     assert.match(read(file), /inOrder\(/, `${file}: its large actions not in the table's order`);
   }
 });

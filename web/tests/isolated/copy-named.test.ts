@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import '../harness/pageGlobals.ts';
 
-const { deleteAlbum, deleteOwnAlbum, moveAlbum, movePreview, replaceIncoming, replacePreview } = await import('../../src/lib/api.ts');
+const { deleteAlbum, moveAlbum, movePreview, replaceIncoming, replacePreview } = await import('../../src/lib/records/calls.ts');
+const { deleteOwnAlbum } = await import('../../src/lib/settings/calls.ts');
 
 const OWN = 'cratarr//own/cy';
 type Asked = { path: string; body: unknown };

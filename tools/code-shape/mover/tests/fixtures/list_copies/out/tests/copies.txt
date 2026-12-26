@@ -1,0 +1,4 @@
+# Each value a player copies, by name, and the files holding a copy, from the repository's root: NAME | FILE, FILE.
+GAMMA | web/src/gamma.ts, server/crates/b/src/kinds.rs
+DUCKED | server/crates/b/src/util.rs, web/src/duck.ts
+KEPT | server/crates/a/src/util.rs

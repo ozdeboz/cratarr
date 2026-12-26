@@ -1,5 +1,5 @@
 # The page's types, generated from the server's own (ts-rs, 0.10: one protocol). A test run's `ts(export)`s write a scratch
-# folder under the build's; the committed web/src/lib/generated is written by scripts/generated-types.sh alone, so the
+# folder under the build's; the committed web/src/lib/generated is written by scripts/generated.sh alone, so the
 # gates that compare the two (TY2) never read a folder their own run is writing. JSON sends every integer as a number, so
 # the 64-bit ones are numbers there too, not bigint.
 [env]

@@ -1,0 +1,9 @@
+# The checker's vectors' name list: invented names only, no real person, machine or place. The real list, in this format, lives outside the repository.
+Quillon Marsh==>a person
+literal:ZEPHYRBOOK==>a laptop
+regex:(?i)\bkestrel-\d+\b==>a machine
+regex:\b10\.77\.\d{1,3}\.\d{1,3}\b==>an address
+
+Vermilion Tower
+regex:(?i)\x61nthropic==>a company
+regex:(?i)cl\x61ude==>a model

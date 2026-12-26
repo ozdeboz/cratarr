@@ -8,6 +8,7 @@ use cratarr_domain::arrival::Arrival;
 use cratarr_domain::ids::FolderId;
 use cratarr_domain::can::{Action as A, ArrivalFacts, Decision, May, Record, RecordCopy, Scope, Target, Viewer, Why, can, decide};
 use cratarr_rules::{holding::CopyFacts, holding::Fetcher, holding::Holding, holding::holding, holding::Library, holding::On};
+use cratarr_test_utils::shared::written;
 use serde::{Deserialize, Serialize};
 
 const POLICY: &str = include_str!("../../../../shared/policy.json");
@@ -420,17 +421,7 @@ fn no_action_on_an_upload_reaches_whom_it_is_hidden_from() {
     }
 }
 
-/// A table the server's code holds, kept in shared/ in its written form for the page's tests (TY4): written where it differs, and
-/// then the test fails until the written file is committed, so a table changed in code and not written again fails.
-fn written(file: &str, table: &impl Serialize) {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../shared").join(file);
-    let json = serde_json::to_string_pretty(table).unwrap() + "\n";
-    let kept = std::fs::read_to_string(&path).unwrap_or_default().replace('\r', "");
-    if kept != json {
-        std::fs::write(&path, &json).unwrap();
-        panic!("shared/{file} was not the table's written form: written now, commit it");
-    }
-}
+// The tables the domain holds, each kept in shared/ in its written form for the page's tests (TY4).
 
 /// CRED.1 (T-CRED-1, T-CRED-7): the one roles table as shared JSON in its written form, for the page's and the device's tests: the
 /// roles in the one order with their shown words, each source's word and the role it is, MusicBrainz's qualifiers and the
@@ -459,13 +450,14 @@ fn the_roles_table_is_written_and_current() {
     }
     written(
         "roles.json",
-        &Roles {
+        &serde_json::to_string_pretty(&Roles {
             about: "The one roles table (SCENARIOS-CRED CRED.1, T-CRED-1, T-CRED-7), written by cratarr-domain's tests: the roles in the one order with their shown words; each source's word (the files' tag names, MusicBrainz's relationship types, Discogs' role strings, lower case) and the role it is; MusicBrainz's attributes that qualify and are never an instrument; the instruments a performer's detail names. A word no row names is a role of its own word, after these.",
             roles: ROLES.iter().map(|(role, word)| Role { role, word }).collect(),
             words: TABLE.iter().map(|(source, word, role)| Said { source, word, role }).collect(),
             qualifiers: QUALIFIERS.to_vec(),
             instruments: INSTRUMENTS.to_vec(),
-        },
+        })
+        .unwrap(),
     );
 }
 
@@ -479,10 +471,11 @@ fn the_request_words_table_is_written_and_current() {
     }
     written(
         "request-states.json",
-        &Words {
+        &serde_json::to_string_pretty(&Words {
             about: "What a request and a Soulseek item say, by their standing (SCENARIOS-DC2 SD1; DOMAIN-CORE C.5, C.6), written by cratarr-domain's tests: each standing's words with their blanks; a time beside them is the page's to say.",
             words: cratarr_domain::wording::WORDS.to_vec(),
-        },
+        })
+        .unwrap(),
     );
 }
 
@@ -506,7 +499,8 @@ fn the_when_table_is_read_whole() {
     assert_eq!((row("incoming").first, row("problem").first, row("downloads").first), (Section::Arrival, Section::Health, Section::Device));
     assert_eq!(row("library").libraries, Libraries::Switch);
     assert!(!row("page").view);
-    written("when.json", &Table { about, order: ORDER.to_vec(), places: WHEN.to_vec() });
+    let table = Table { about, order: ORDER.to_vec(), places: WHEN.to_vec() };
+    written("when.json", &serde_json::to_string_pretty(&table).unwrap());
 }
 
 /// TY4 for the record's words (RS2, RS23): the states' words and the entries, as shared JSON in their written form.
@@ -525,25 +519,27 @@ fn the_words_tables_are_written_and_current() {
     }
     written(
         "record-states.json",
-        &States {
+        &serde_json::to_string_pretty(&States {
             about: "What each state of a record says (SCENARIOS-DC1 RS2), written by cratarr-domain's tests: its words with their blanks; a time beside them is the page's to say.",
             states: STATES.to_vec(),
-        },
+        })
+        .unwrap(),
     );
     written(
         "entries.json",
-        &Entries {
+        &serde_json::to_string_pretty(&Entries {
             about: "The record sheet's entries (SCENARIOS-DC1 RS23), written by cratarr-domain's tests: each one's name in the answers, its title with its blank ({type}, {name}, {library}), its icon and its group, in the menu's order.",
             entries: ENTRIES.to_vec(),
-        },
+        })
+        .unwrap(),
     );
 }
 
 // SCENARIOS-DC1b RI1 and RI5: the playlist's, the crate's and the track's rights, their rows in shared/policy.json's `sheets`.
 
 use cratarr_domain::can::subjects::{
-    CrateAction as CA, CrateFacts, CrateKind, Door, InList, PlaylistAction as PA, PlaylistFacts, TrackAction as TA, TrackFacts, WordKind, crate_offers,
-    decide_crate, decide_playlist, decide_track, playlist_offers, track_offers,
+    CrateAction as CA, CrateFacts, CrateKind, Door, InList, PlaylistAction as PA, PlaylistFacts, TrackAction as TA, TrackFacts, WordKind,
+    decide_crate, decide_playlist, decide_track,
 };
 
 /// A subject of the sheets' rows, as one viewer sees it.
@@ -746,20 +742,25 @@ fn the_policy_table_holds_tracks_playlists_and_crates() {
     assert!(!source.contains("Bpm") && !source.contains("BPM"), "no Adjust BPM");
 }
 
+/// What a sheet offers (RI5), as domain's `sheet` draws it up: each action its `decide` doesn't deny.
+fn offers<A: Copy>(all: impl IntoIterator<Item = A>, decide: impl Fn(A) -> Decision) -> Vec<A> {
+    all.into_iter().filter(|a| !matches!(decide(*a), Decision::Deny(_))).collect()
+}
+
 /// RI5's domain half (T-DC1b-34): a reading key is offered only what reads, never a POST, Play included; what a sheet offers is
-/// `decide`'s, so its route never refuses what it was offered. Red first: unruled, the key is offered Play.
+/// `decide`'s. Red first: unruled, the key is offered Play.
 #[test]
 fn a_reading_key_is_offered_no_change() {
     let key = viewer("key");
     let drive = PlaylistFacts { mine: false, shared: true, gone: false };
     let evening = PlaylistFacts { mine: true, shared: false, gone: false };
     for p in [drive, evening] {
-        let offered = playlist_offers(&key, &p);
+        let offered = offers(PA::ALL.into_iter().filter(|a| *a != PA::Make), |a| decide_playlist(&key, a, &p));
         assert!(offered.iter().all(|a| a.door() == Door::Read), "{p:?}: {offered:?}");
         assert_eq!(offered, [PA::View, PA::Info, PA::Share], "{p:?}");
     }
     let tr = TrackFacts { has_track: true, missing: false, in_list: Some(InList::Playlist { mine: false }) };
-    let offered = track_offers(&key, &tr);
+    let offered = offers(TA::ALL, |a| decide_track(&key, a, &tr));
     assert!(offered.iter().all(|a| a.door() == Door::Read), "{offered:?}");
     for never in [TA::PlayNext, TA::AddToQueue, TA::StartRadio] {
         assert!(!offered.contains(&never), "{never:?}");
@@ -768,16 +769,9 @@ fn a_reading_key_is_offered_no_change() {
         assert!(offered.contains(&read), "{read:?}");
     }
     for kind in [CrateKind::Permanent, CrateKind::Home, CrateKind::Like, CrateKind::Word(WordKind::Genre)] {
-        let offered = crate_offers(&key, &CrateFacts::of(kind, true));
+        let offered = offers(CA::ALL, |a| decide_crate(&key, a, &CrateFacts::of(kind, true)));
         assert!(offered.iter().all(|a| a.door() == Door::Read), "{kind:?}: {offered:?}");
         assert!(offered.contains(&CA::View) && !offered.contains(&CA::Play), "{kind:?}");
-    }
-    // Never an action offered that its decide refuses.
-    for name in ["root", "alice", "bob", "carol", "dave"] {
-        let v = viewer(name);
-        for a in playlist_offers(&v, &drive) {
-            assert!(!matches!(decide_playlist(&v, a, &drive), Decision::Deny(_)), "{name}: {a:?}");
-        }
     }
 }
 

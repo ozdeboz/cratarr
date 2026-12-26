@@ -1,10 +1,10 @@
 // A lost ask for a track's analysis fails in time and lets the ones behind it go (0.16.0, 2026-11-08: one request lost to a
 // network that dropped held every waveform after it, on the tablet and the laptop, until the page was opened again).
-// lib/analysisAsks, the real one, over a network that never answers the first.
+// lib/playing/analysisAsks, the real one, over a network that never answers the first.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { askAnalysis, limits, WAVE, NEXT } = await import('../../src/lib/analysisAsks.ts');
+const { askAnalysis, limits, WAVE, NEXT } = await import('../../src/lib/playing/analysisAsks.ts');
 
 test('an ask that never answers fails after its time, and the next is asked', async () => {
   limits.askMs = 40;

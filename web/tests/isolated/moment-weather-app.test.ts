@@ -3,17 +3,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
+import '../harness/pageWindow.ts';
 
 const g = globalThis as Record<string, unknown>;
 const toTheApp: Record<string, unknown>[] = [];
 const bridge: { postMessage(m: string): void; onmessage: ((e: { data: string }) => void) | null } = { postMessage: (m) => void toTheApp.push(JSON.parse(m)), onmessage: null };
 g.CratarrApp = bridge;
-g.window = globalThis;
-const every = setInterval;
-g.setInterval = (...args: Parameters<typeof setInterval>) => every(...args).unref();
-g.matchMedia = () => ({ matches: false, addEventListener() {} });
-g.screen = { width: 1000, height: 800 };
-Object.defineProperty(globalThis, 'navigator', { value: { onLine: true, serviceWorker: { addEventListener() {} } }, configurable: true });
 
 /** What left for anywhere but Cratarr. */
 const asked: string[] = [];
@@ -22,9 +17,9 @@ globalThis.fetch = (async (input: string) => {
   return new Response(JSON.stringify({ current: { weather_code: 3, cloud_cover: 80, temperature_2m: 12, is_day: 1 } }), { headers: { 'content-type': 'application/json' } });
 }) as typeof fetch;
 
-const { askForPlace, weatherHere } = await import('../../src/lib/momentHere.svelte.ts');
-const { prefs } = await import('../../src/lib/prefs.svelte.ts');
-const { reach } = await import('../../src/lib/reach.svelte.ts');
+const { askForPlace, weatherHere } = await import('../../src/lib/home/momentHere.svelte.ts');
+const { prefs } = await import('../../src/lib/core/prefs.svelte.ts');
+const { reach } = await import('../../src/lib/core/reach.svelte.ts');
 const fromApp = (m: Record<string, unknown>) => bridge.onmessage!({ data: JSON.stringify(m) });
 const told = (type: string) => toTheApp.filter((m) => m.type === type);
 

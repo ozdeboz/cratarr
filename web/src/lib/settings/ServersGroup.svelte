@@ -3,15 +3,15 @@
   // Jellyfin or Subsonic server this device is signed in to, each a mode of its own; its own page behind its row
   // (lib/settings/ServerPage). Adding one: its kind, then its address and its own sign-in, which the person fills in
   // (Jellyfin's Quick Connect, a code approved in another of its apps, where the server has it on). Only in the apps.
-  import { appInfo } from '../app.svelte';
-  import { openThing } from '../panel.svelte';
-  import { KIND_NAMES, keepServer, servers, signIn, startQuickConnect, type ServerKind } from '../servers.svelte';
-  import Seg from '../Seg.svelte';
-  import ChoiceSheet from './ChoiceSheet.svelte';
-  import FormSheet from './FormSheet.svelte';
-  import Group from './Group.svelte';
-  import Item from './Item.svelte';
-  import { errorWords, Said } from '../said';
+  import { appInfo } from '../core/app.svelte';
+  import { openThing } from '../core/panel.svelte';
+  import { KIND_NAMES, keepServer, servers, signIn, startQuickConnect, type ServerKind } from '../core/servers.svelte';
+  import Seg from '../ui/Seg.svelte';
+  import ChoiceSheet from '../ui/ChoiceSheet.svelte';
+  import FormSheet from '../ui/FormSheet.svelte';
+  import Group from '../ui/Group.svelte';
+  import Item from '../ui/Item.svelte';
+  import { errorWords, Said } from '../core/said';
 
   const host = (url: string | null) => {
     try {

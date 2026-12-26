@@ -7,7 +7,9 @@
 //!
 //! What is scanned: the production code of the server's packages (`cratarr_test_utils::code::walk`: no test's, whatever its file or
 //! gate), its comments out and the contents of its string and char literals blanked, so a pattern a comment or a message names is
-//! no call. The test-utils crate is not scanned: only tests depend on it, and it reads Cratarr's own sources.
+//! no call. One pattern is read in the strings themselves: a store's file named (`STORE`), as a store is opened by its owner alone
+//! (OWN-5) and whoever else reads it takes a reader its owner hands out (`Library::reader`, `reader_apart`): so the owners' check sees
+//! each read. The test-utils crate is not scanned: only tests depend on it, and it reads Cratarr's own sources.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -30,6 +32,9 @@ const PATTERNS: [&str; 14] = [
     "fs::hard_link(",
 ];
 
+/// A store's file, named: `"library.sqlite"`.
+const STORE: &str = ".sqlite\"";
+
 /// A site's kind, as the list names it.
 const KINDS: [&str; 5] = ["music read:", "music write:", "state:", "system:", "fixtures:"];
 
@@ -46,6 +51,10 @@ fn sites() -> BTreeMap<(String, String), usize> {
             let rel = path.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
             if rel.starts_with("crates/test-utils/") {
                 continue;
+            }
+            let stores = code.matches(STORE).count();
+            if stores > 0 {
+                out.insert((rel.clone(), STORE.to_string()), stores);
             }
             let code = cratarr_test_utils::code::blank(&code);
             for pattern in PATTERNS {

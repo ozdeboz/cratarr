@@ -1,0 +1,51 @@
+[package]
+name = "cratarr-analyses"
+description = "Cratarr's analyses of the library's audio (AudioMuse, Beat this!, band waves): the analysis code and its passes; decoding stays in media"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
+test-utils = ["cratarr-core/test-utils", "cratarr-media/test-utils", "cratarr-catalogue/test-utils", "cratarr-domain/ts", "cratarr-store/test-utils"]
+
+[dependencies]
+cratarr-rules.workspace = true
+cratarr-base.workspace = true
+cratarr-catalogue.workspace = true
+cratarr-core.workspace = true
+# The file that plays for a listener (`serve::listener::place`).
+cratarr-discography.workspace = true
+cratarr-domain.workspace = true
+cratarr-media.workspace = true
+cratarr-runner.workspace = true
+cratarr-store.workspace = true
+base64.workspace = true
+anyhow.workspace = true
+ebur128.workspace = true
+realfft.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+symphonia.workspace = true
+tracing.workspace = true
+taktus.workspace = true
+tract-onnx.workspace = true
+
+[dev-dependencies]
+cratarr-catalogue = { workspace = true, features = ["test-utils"] }
+cratarr-core = { workspace = true, features = ["test-utils"] }
+cratarr-discography = { workspace = true, features = ["test-utils"] }
+cratarr-media = { workspace = true, features = ["test-utils"] }
+cratarr-outside.workspace = true
+cratarr-store = { workspace = true, features = ["test-utils"] }
+cratarr-test-utils.workspace = true
+image.workspace = true
+libc.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

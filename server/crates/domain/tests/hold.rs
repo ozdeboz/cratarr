@@ -5,6 +5,8 @@
 use cratarr_domain::hold::{Heard, Hold, JITTER_MOST_MS, Pace, Run, Waits, hear, jitter, pace};
 use serde::Serialize;
 
+mod common;
+
 /// MusicBrainz's waits: 5 s doubling to a minute; three unreachable answers in a row within two minutes.
 const MUSICBRAINZ: Waits = Waits { first: 5, most: 60, count: 3, within: 120 };
 /// AcoustID's: a minute doubling to a quarter hour.
@@ -182,21 +184,14 @@ fn vectors() -> serde_json::Value {
     })
 }
 
-const VECTORS: &str = include_str!("vectors/holds.json");
-
 /// The shared cases are the rule's answers: the rule changed without its vectors written again fails here.
 #[test]
 fn the_vectors_are_the_rules_answers() {
-    let kept: serde_json::Value = serde_json::from_str(VECTORS).expect("tests/vectors/holds.json reads");
-    assert_eq!(kept, vectors(), "tests/vectors/holds.json is not what the rule answers: write it again, on purpose");
+    assert_eq!(common::kept("holds.json"), vectors(), "tests/vectors/holds.json is not what the rule answers: write it again, on purpose");
 }
 
 #[test]
-#[ignore = "writes the vectors: only when the rule changes on purpose"]
+#[ignore = "not a test: writes the vectors: only when the rule changes on purpose"]
 fn write() {
-    if std::env::var("CRATARR_RULES_WRITE").as_deref() != Ok("1") {
-        return;
-    }
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors/holds.json");
-    std::fs::write(path, serde_json::to_string_pretty(&vectors()).unwrap() + "\n").unwrap();
+    common::write("holds.json", &vectors());
 }

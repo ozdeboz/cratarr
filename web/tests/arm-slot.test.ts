@@ -1,9 +1,9 @@
-// A stream asked ahead (lib/player/armSlot): asked anew, the one before let go; taken, the taker's; dropped, gone; one
+// A stream asked ahead (lib/playing/player/armSlot): asked anew, the one before let go; taken, the taker's; dropped, gone; one
 // that gave up lets go of itself only while it is the one held.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { armSlot } = await import('../src/lib/player/armSlot.ts');
+const { armSlot } = await import('../src/lib/playing/player/armSlot.ts');
 
 test('a wind to a point asked again: the stream before let go, the new one held', () => {
   const gone: string[] = [];

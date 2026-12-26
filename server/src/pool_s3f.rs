@@ -8,6 +8,7 @@ use axum::http::{Method, StatusCode};
 use serde_json::Value;
 
 use crate::lists_dc1b::{Late, send, world};
+use cratarr_listening::app::listening_data::ListeningData;
 
 /// Every run at `site` so far was on the blocking pool, and there was one.
 fn on_pool_only(site: &str) {
@@ -60,8 +61,8 @@ async fn the_favourite_artists_read_on_the_pool() {
 async fn each_accounts_play_data_reads_on_the_pool() {
     let l = world("pool-s3f-users").await;
     let _instance = instance(&l).await;
-    l.w.served.userdata.set_starred(&AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Song, std::slice::from_ref(&l.night_song), true).unwrap();
-    let (_, source) = l.w.app.library.connected_sources().into_iter().find(|(id, _)| id == crate::source::cratarr::KIND.id).expect("Cratarr's own source");
+    l.w.served.userdata.file().write_blocking(|ud_tx| l.w.served.userdata.set_starred(ud_tx, &AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Song, std::slice::from_ref(&l.night_song), true)).unwrap();
+    let (_, source) = l.w.app.library.connected_sources().into_iter().find(|(id, _)| id == cratarr_core::source::cratarr::KIND.id).expect("Cratarr's own source");
     let users = source.user_data(&l.night_song).await.unwrap();
     assert!(users.iter().any(|(user, data)| user == "alice" && !data["starred_at"].is_null()), "alice's star: {users:?}");
     on_pool_only("source user data");

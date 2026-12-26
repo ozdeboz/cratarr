@@ -14,7 +14,7 @@ before(async () => {
   // Every toast said from just before Cratarr goes: its words and where it was said from (lib/toast's fail, watched).
   await libraryFromIndex(d.page, {
     beforeDown: (page) =>
-      inModule(page, '/src/lib/toast.svelte.ts', (m) => {
+      inModule(page, '/src/lib/core/toast.svelte.ts', (m) => {
         window.__toasts = [];
         const fail = m.toast.fail.bind(m.toast);
         m.toast.fail = (e, said) => {
@@ -40,14 +40,14 @@ test('going out of reach raises no toast by itself: what can\'t be done is said 
 
 test("global search out of reach: the device's nothing as Cratarr's, then Find more music's one line in Beyond's place, never a raw error", async () => {
   await d.page.goto(`${PAGE}/#/home`);
-  await inModule(d.page, '/src/lib/pageView.svelte.ts', (m, w) => void (m.pageView.query = w), 'kite theory');
+  await inModule(d.page, '/src/lib/lists/pageView.svelte.ts', (m, w) => void (m.pageView.query = w), 'kite theory');
   await d.page.waitForTimeout(2500);
   const said = await lines(d.page);
   assert.ok(said.includes('Find more music needs Cratarr.'), `Beyond's one line out of reach: ${JSON.stringify(said)}`);
   const text = await d.page.locator('section.global').first().innerText();
   assert.match(text, /Nothing in Cratarr for “kite theory”\./, "the device's index found nothing, said as before 0.19's fold");
   assert.deepEqual(await notices(d.page), [], 'no raw error');
-  await inModule(d.page, '/src/lib/pageView.svelte.ts', (m) => void (m.pageView.query = ''));
+  await inModule(d.page, '/src/lib/lists/pageView.svelte.ts', (m) => void (m.pageView.query = ''));
 });
 
 test("Settings' part beside its list says one line, not the raw error", async () => {

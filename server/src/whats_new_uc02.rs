@@ -14,7 +14,7 @@ use crate::whole_router::Whole;
 #[tokio::test]
 async fn the_running_releases_notes_are_unread_until_each_account_has_seen_them() {
     let w = Whole::open("uc02").await;
-    w.served.users.from_directory("alice", false, None).unwrap();
+    w.served.accounts.users.from_directory("alice", false, None).unwrap();
     let (me, alice) = (w.session("me"), w.session("alice"));
     let running = env!("CARGO_PKG_VERSION");
 

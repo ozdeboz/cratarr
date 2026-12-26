@@ -1,0 +1,8 @@
+# home's door: the files owners above it may import (APP-5; scripts/gate/fronts.mjs wrote it from the imports of the day).
+CoverCard.svelte
+CoverFlow.svelte
+FlowStage.svelte
+artistAbout.svelte.ts
+backdrop.svelte.ts
+localHome.svelte.ts
+momentHere.svelte.ts

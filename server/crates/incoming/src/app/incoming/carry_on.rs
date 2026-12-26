@@ -16,7 +16,8 @@ use std::sync::Arc;
 use super::{IncomingService, Told, tell_moved};
 use cratarr_base::app::library::Library;
 use cratarr_store::journal::Event;
-use cratarr_store::serve::listener::Listener;
+use cratarr_index::serve::listener::Listener;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
 
 /// How long to wait for the server to have the moved files: the player is stopped meanwhile. A server that takes
 /// longer has stopped processing changes (Jellyfin did, 2026-10-13).
@@ -52,22 +53,21 @@ fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
-/// Who a player plays for, as a stream of it was told: its owner, as the server the caller holds says.
-fn listening_on(served: Option<&cratarr_served::serve::Serve>, player: Option<&str>) -> Listener {
-    let Some(served) = served else { return Listener::default() };
-    let owner = player.and_then(|name| cratarr_playing::app::playon::PlayOn::instance()?.owner_of(name));
-    served.listener(owner.as_deref())
+/// Who a player plays for, as a stream of it was told: its owner as Play On's watch tells it (`IncomingService::hear_queues`).
+fn listening_on(lib: &Library, queues: Option<&tokio::sync::watch::Receiver<cratarr_base::app::playon_base::Queues>>, player: Option<&str>) -> Listener {
+    let owner = player.and_then(|name| queues?.borrow().owner_of(name));
+    lib.listener(owner.as_deref())
 }
 
 impl IncomingService {
     /// Stop the player before its album moves, keeping where it was. Best effort: when it cannot be stopped, carry-on
     /// still follows (and the position keeps running).
-    pub(super) async fn hold(&self, p: &mut Playing, acting: &cratarr_core::serve::who::Acting) {
+    pub(super) async fn hold(&self, p: &mut Playing, acting: &cratarr_domain::serve::who::Acting) {
         let Some((_, s)) = self.lib.connected_sources().into_iter().find(|(id, _)| *id == p.source) else { return };
         if p.paused {
             return;
         }
-        match s.transport_on(cratarr_store::source::Transport::Stop, p.player.as_deref(), acting).await {
+        match s.transport_on(cratarr_core::source::Transport::Stop, p.player.as_deref(), acting).await {
             Ok(player) => {
                 p.at_secs += now() - p.read_at;
                 p.read_at = now();
@@ -81,15 +81,15 @@ impl IncomingService {
     /// What plays from an album about to move: `order` is its tracks in album order as known after the move,
     /// `before` maps each id a playing file may have now to its id after, `leaving` is the files about to go. `None` when none
     /// of them plays: a record's copies hold one track, and what plays from a copy that stays goes on undisturbed.
-    pub(super) async fn playing_among(&self, order: &[i64], before: &[(i64, i64)], leaving: &[(i64, String)], acting: &cratarr_core::serve::who::Acting) -> Option<Playing> {
+    pub(super) async fn playing_among(&self, order: &[i64], before: &[(i64, i64)], leaving: &[(i64, String)], acting: &cratarr_domain::serve::who::Acting) -> Option<Playing> {
         let c = self.lib.catalogue();
         for (source, s) in self.lib.connected_sources() {
             let Ok(Some(p)) = s.now_playing(acting).await else { continue };
             let Some(after) = before_ids(before, c.blocking({ let source = source.to_owned(); let id = p.track.id.to_owned(); move |cat| Ok(cat.track_of_source(&source, &id)) }).await.ok().flatten().map(cratarr_domain::ids::TrackId::number)) else { continue };
             let Some(at) = order.iter().position(|t| *t == after) else { continue };
-            let who = listening_on(self.lib.served().as_deref(), p.player.as_deref());
+            let who = listening_on(&self.lib, self.queues.get(), p.player.as_deref());
             let (cat, heard, asked, item, files) = (c.clone(), who.clone(), source.clone(), p.track.id.clone(), leaving.to_vec());
-            if !cratarr_core::run::spawn_blocking(move || heard.hears_one_of(&cat, &asked, &item, &files)).await.unwrap_or(true) {
+            if !cratarr_core::run::spawn_blocking(move || crate::serve::listener::hears_one_of(&heard, &cat, &asked, &item, &files)).await.unwrap_or(true) {
                 continue;
             }
             let progress = p.progress.as_ref();
@@ -112,14 +112,14 @@ impl IncomingService {
 
 /// A track's id on its source after the move: a server's new one, once it has the file; Cratarr's own the same, once
 /// the file `who` hears is where the library says, which with another copy to play from is at once.
-fn id_after(served: Option<&cratarr_served::serve::Serve>, c: &cratarr_store::catalogue::Catalogue, who: &Listener, source: &str, track: i64) -> Option<String> {
-    if source != cratarr_base::source::cratarr::KIND.id {
+fn id_after(library: Option<&cratarr_index::serve::library::Library>, c: &cratarr_store::catalogue::Catalogue, who: &Listener, source: &str, track: i64) -> Option<String> {
+    if source != cratarr_core::source::cratarr::KIND.id {
         return c.source_id_of(source, cratarr_domain::ids::TrackId::from_raw(track));
     }
     let song = cratarr_rules::ids::song(track);
-    let s = served?;
-    let (folder, rel) = s.library.file_for(&song, &[], who).ok()??;
-    let root = s.library.roots().into_iter().find(|(f, _)| *f == FolderKey::of_row(folder))?.1;
+    let library = library?;
+    let (folder, rel) = library.file_for(&song, &[], who).ok()??;
+    let root = library.roots().into_iter().find(|(f, _)| *f == FolderKey::of_row(folder))?.1;
     std::path::Path::new(&root).join(rel).exists().then_some(song)
 }
 
@@ -167,7 +167,7 @@ pub fn schedule() -> Result<(), String> {
     let work = |(), _| async {
         let waiting = std::mem::take(&mut *WAITING.lock().unwrap_or_else(|e| e.into_inner()));
         for w in waiting {
-            if look(&w.lib, &w.p, w.started, &cratarr_core::serve::who::Acting::Cratarr).await {
+            if look(&w.lib, &w.p, w.started, &cratarr_domain::serve::who::Acting::Cratarr).await {
                 tell_moved(&w.lib, &w.title, &w.moved, Told::Gone).await;
             } else {
                 WAITING.lock().unwrap_or_else(|e| e.into_inner()).push(w);
@@ -180,7 +180,7 @@ pub fn schedule() -> Result<(), String> {
 
 /// One look at a player waiting for its moved album: whether it is over (carried on, moved on to something else, or given up after
 /// `WAIT_SECS`, `domain::rounds::carry_on_gives_up`), else it waits on.
-async fn look(lib: &Arc<Library>, p: &Playing, started: f64, acting: &cratarr_core::serve::who::Acting) -> bool {
+async fn look(lib: &Arc<Library>, p: &Playing, started: f64, acting: &cratarr_domain::serve::who::Acting) -> bool {
     if cratarr_domain::rounds::carry_on_gives_up(started, now(), WAIT_SECS as f64) {
         // Where "the server stopped processing changes" is told (decision 0013).
         tracing::warn!("{}: the moved track never appeared within {WAIT_SECS} s; the player stays stopped", p.source);
@@ -188,10 +188,10 @@ async fn look(lib: &Arc<Library>, p: &Playing, started: f64, acting: &cratarr_co
         return true;
     }
     let Some((_, s)) = lib.connected_sources().into_iter().find(|(id, _)| *id == p.source) else { return true };
-    let (c, served) = (lib.catalogue(), lib.served());
+    let (c, library) = (lib.catalogue(), lib.index());
     // Cratarr's own tracks keep their ids (0.9.6: waiting for a new one flagged it as stuck, its player stopped).
-    let own = p.source == cratarr_base::source::cratarr::KIND.id;
-    let new = id_after(served.as_deref(), &c, &p.who, &p.source, p.track).filter(|n| own || *n != p.old_item);
+    let own = p.source == cratarr_core::source::cratarr::KIND.id;
+    let new = id_after(library.as_deref(), &c, &p.who, &p.source, p.track).filter(|n| own || *n != p.old_item);
     if let Ok(Some(now_playing)) = s.now_playing_on(p.player.as_deref(), acting).await {
         let id = now_playing.track.id;
         if !own && Some(&id) == new.as_ref() {
@@ -211,7 +211,7 @@ async fn look(lib: &Arc<Library>, p: &Playing, started: f64, acting: &cratarr_co
         rest.remove(0);
         position = 0.0;
     }
-    let ids: Vec<String> = rest.iter().filter_map(|t| id_after(served.as_deref(), &c, &p.who, &p.source, *t)).collect();
+    let ids: Vec<String> = rest.iter().filter_map(|t| id_after(library.as_deref(), &c, &p.who, &p.source, *t)).collect();
     if ids.is_empty() {
         return true;
     }

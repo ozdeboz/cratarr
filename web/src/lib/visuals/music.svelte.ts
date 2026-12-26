@@ -5,24 +5,25 @@
 // none, from the sound as it plays where the page plays it (live.ts); in the app the music plays natively, out of the
 // page's reach, and on another player it plays elsewhere: there the loudness comes from the waveform until the server's
 // signals are in. Read once per frame by the visuals' loop.
-import { NEXT } from '../analysisAsks';
-import { port } from '../player/port.svelte';
-import { getTrackGain, trackState, type TrackGain } from '../api';
-import { inApp } from '../app.svelte';
-import { levelOn } from '../level.svelte';
-import { prefs } from '../prefs.svelte';
-import { outputNow } from '../outputNow.svelte';
-import { audioTap } from '../localPlayer.svelte';
-import { paused, playing } from '../remote.svelte';
-import { placeAt } from '../trackPlace.svelte';
-import { loadWaveform, waveformOf } from '../waveforms.svelte';
-import { beatAt, beatsOf, tempoAt } from './beats';
+import { NEXT } from '../playing/analysisAsks';
+import { port } from '../playing/player/port.svelte';
+import { type TrackGain } from '../core/api';
+import { getTrackGain, trackState } from '../playing/calls';
+import { inApp } from '../core/app.svelte';
+import { levelOn } from '../playing/level.svelte';
+import { prefs } from '../core/prefs.svelte';
+import { outputNow } from '../playing/outputNow.svelte';
+import { audioTap } from '../playing/localPlayer.svelte';
+import { paused, playing } from '../playing/remote.svelte';
+import { placeAt } from '../playing/trackPlace.svelte';
+import { loadWaveform, waveformOf } from '../playing/waveforms.svelte';
+import { beatAt, beatsOf, tempoAt } from '../playing/beats';
 import { followEnvelopes } from './envelope';
 import { startAppLive, startLive, type LiveNow } from './live';
 import { finish, intensityOf, musicOf, newMusicState, ringOf, type Music } from './music-core';
 import { typicalOf } from './normal';
 import { B } from './routes';
-import { signalsOf } from './signals';
+import { signalsOf } from '../playing/signals';
 import { BANDS, visualSettings } from './settings.svelte';
 
 // The pure part (musicOf and what it needs) is music-core.ts's; its types and steps are this module's as before.

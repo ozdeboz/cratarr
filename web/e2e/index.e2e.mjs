@@ -3,15 +3,18 @@
 // (e2e/standin.mjs). Each account's apart, the first seconds left alone, and with Cratarr gone a page reads what is kept, and a crate
 // is what the device answers.
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
-import { device, inModule, PAGE, signIn } from './browser.mjs';
+import { test } from 'node:test';
+import { fileDevice, inModule, PAGE, signIn } from './browser.mjs';
 import { vector } from './standin.mjs';
 
-const SYNC = '/src/lib/deviceSync.svelte.ts';
-const API = '/src/lib/api.ts';
+const SYNC = '/src/lib/core/deviceSync.svelte.ts';
+const API = '/src/lib/core/api.ts';
+const LIBRARY = '/src/lib/library/calls.ts';
+const CRATES = '/src/lib/crates/calls.ts';
+const PLAYING = '/src/lib/playing/calls.ts';
 const stands = (page) => inModule(page, SYNC, (m) => ({ at: m.indexSync.at, rev: m.indexSync.rev, shows: m.indexSync.shows }));
 const standin = (page, what) => page.evaluate((w) => fetch(`/api/standin/${w}`).then((r) => r.json()), what);
-const records = (page) => inModule(page, API, async (m) => (await m.getAlbums()).sources.flatMap((s) => s.albums.map((a) => a.title)));
+const records = (page) => inModule(page, LIBRARY, async (m) => (await m.getAlbums()).sources.flatMap((s) => s.albums.map((a) => a.title)));
 
 /** `ask` again until `ok` says so of its answer. */
 async function until(ask, ok, what, ms = 45_000) {
@@ -24,12 +27,7 @@ async function until(ask, ok, what, ms = 45_000) {
   }
 }
 
-let d;
-before(async () => (d = await device()));
-after(async () => {
-  assert.deepEqual(d.errors, [], 'the page threw nothing');
-  await d.browser.close();
-});
+const d = fileDevice();
 
 /** How many small covers this browser holds of `who`'s. */
 const coversHeld = (page, who) =>
@@ -94,16 +92,16 @@ test('Cratarr gone: once it was looked for twice the Library lists what the devi
 test('Cratarr gone: the Crates page, a crate and a Sounds like are what this device answers, by the rules crate', async () => {
   await d.page.goto(`${PAGE}/#/crates`);
   await d.page.getByText('Hearted', { exact: true }).first().waitFor({ timeout: 45_000 });
-  const said = await inModule(d.page, API, async (m) => {
-    const list = await m.getCrates();
+  const list = await inModule(d.page, CRATES, (m) => m.getCrates());
+  const said = await inModule(d.page, API, async (m, list) => {
     const rows = await m.crateRows('hearted', 0, 10);
     const like = await m.crateRows('like:tr-100@10', 0, 20, undefined, undefined, undefined, { order: 'own' });
     return { crates: list.map((c) => [c.id, c.counts]), rows: rows.rows.map((r) => r.id), like: like.rows.map((r) => r.id) };
-  });
+  }, list);
   // A track's Sounds like leaves out its own record (SL1: First Light's tr-100 and tr-101), closest first: tr-103, the one heard,
   // then the two with no sound.
   assert.deepEqual(said, { crates: [['hearted', { all: 5, only: 2, none: 3 }]], rows: ['tr-102', 'tr-101'], like: ['tr-103', 'tr-104', 'tr-102'] });
-  const picked = await inModule(d.page, API, (m) => m.radioNext({ mode: 'similar', seed: ['tr-101'], exclude: ['tr-101'], last: 'tr-101', count: 5 }));
+  const picked = await inModule(d.page, PLAYING, (m) => m.radioNext({ mode: 'similar', seed: ['tr-101'], exclude: ['tr-101'], last: 'tr-101', count: 5 }));
   assert.deepEqual(picked.tracks, [], 'nothing downloaded here: nothing, and no word');
 });
 

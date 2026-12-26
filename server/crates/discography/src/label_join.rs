@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use anyhow::Result;
 use cratarr_domain::label::Stands;
-use cratarr_library::ids;
+use cratarr_domain::ids::served as ids;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -36,7 +36,7 @@ impl LabelJoined {
 /// Where a label stands (LBL.7, MATCH.8 (e)): known, joined into another (the live one it answers as), or none here.
 pub fn stands(db: &Connection, label: i64) -> Result<Stands> {
     // SE2: the records' tables read here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     let row: Option<Option<i64>> = db.prepare_cached("SELECT merged_into FROM labels WHERE id = ?1")?.query_row([label], |r| r.get(0)).optional()?;
     Ok(match row {
         None => Stands::Gone,
@@ -59,7 +59,7 @@ pub fn stands(db: &Connection, label: i64) -> Result<Stands> {
 /// Where each joined label went (MATCH.8 (e), LVA.3): each merged id to the live label it answers as.
 pub fn merged(db: &Connection) -> Result<HashMap<i64, i64>> {
     // SE2: the records' tables read here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     let merged: Vec<i64> = db.prepare("SELECT id FROM labels WHERE merged_into IS NOT NULL")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
     let mut out = HashMap::new();
     for label in merged {
@@ -73,7 +73,7 @@ pub fn merged(db: &Connection) -> Result<HashMap<i64, i64>> {
 /// Every record's labels by id (LBL.7): what the crates' facts and the device's index say each record is tied to.
 pub fn by_record(db: &Connection) -> Result<HashMap<i64, Vec<i64>>> {
     // SE2: the records' tables read here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     let mut st = db.prepare("SELECT DISTINCT t.record, t.label FROM record_labels t JOIN labels l ON l.id = t.label WHERE l.merged_into IS NULL ORDER BY t.record, t.label")?;
     let mut out: HashMap<i64, Vec<i64>> = HashMap::new();
     for row in st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))? {
@@ -87,7 +87,7 @@ pub fn by_record(db: &Connection) -> Result<HashMap<i64, Vec<i64>>> {
 /// record, not a file's facts).
 pub fn records_of(db: &Connection, labels: &[i64]) -> Result<Vec<i64>> {
     // SE2: the records' tables read here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     if labels.is_empty() {
         return Ok(Vec::new());
     }
@@ -100,7 +100,7 @@ pub fn records_of(db: &Connection, labels: &[i64]) -> Result<Vec<i64>> {
 /// The live labels of a name's bare key (UPG.10: what a label word resolves to), in their ids' order.
 pub fn of_key(db: &Connection, name: &str) -> Result<Vec<i64>> {
     // SE2: the records' tables read here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     let key = cratarr_domain::identity::bare_key(name.trim());
     if key.is_empty() {
         return Ok(Vec::new());
@@ -113,7 +113,7 @@ pub fn of_key(db: &Connection, name: &str) -> Result<Vec<i64>> {
 /// Every live label by its bare key (UPG.10: what the step resolves each label word by), each key's in their ids' order.
 pub fn by_key(db: &Connection) -> Result<BTreeMap<String, Vec<i64>>> {
     // SE2: the records' tables read here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     let mut st = db.prepare("SELECT key, id FROM labels WHERE merged_into IS NULL ORDER BY key, id")?;
     let mut out: BTreeMap<String, Vec<i64>> = BTreeMap::new();
     for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
@@ -129,7 +129,7 @@ pub fn by_key(db: &Connection) -> Result<BTreeMap<String, Vec<i64>>> {
 /// they are one. What it moved, for its Undo.
 pub fn join(tx: &Connection, from: i64, into: i64) -> Result<Option<LabelJoined>> {
     // SE2: the records' tables written here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     let live = |l: i64| -> Result<bool> { Ok(tx.prepare_cached("SELECT 1 FROM labels WHERE id = ?1 AND merged_into IS NULL")?.exists([l])?) };
     if from == into || !live(from)? || !live(into)? {
         return Ok(None);
@@ -170,7 +170,7 @@ pub fn join(tx: &Connection, from: i64, into: i64) -> Result<Option<LabelJoined>
 /// False, nothing done: `from` is no longer joined into `into` (a change on top, CP5).
 pub fn unjoin(tx: &Connection, joined: &LabelJoined) -> Result<bool> {
     // SE2: the records' tables written here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     let (from, into) = (joined.from, joined.into);
     let now: Option<Option<i64>> = tx.prepare_cached("SELECT merged_into FROM labels WHERE id = ?1")?.query_row([from], |r| r.get(0)).optional()?;
     if now != Some(Some(into)) {
@@ -196,7 +196,7 @@ pub fn unjoin(tx: &Connection, joined: &LabelJoined) -> Result<bool> {
 /// What a label join's Change `change` moved, kept for its Undo (`data`, the command's own JSON), in the caller's transaction.
 pub fn keep(tx: &Connection, change: i64, data: &str) -> Result<()> {
     // SE2: the records' tables written here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     tx.execute("INSERT OR REPLACE INTO label_joins (change, data) VALUES (?1, ?2)", params![change, data])?;
     Ok(())
 }
@@ -204,14 +204,14 @@ pub fn keep(tx: &Connection, change: i64, data: &str) -> Result<()> {
 /// What a label join's Change moved, where it is still kept.
 pub fn kept(db: &Connection, change: i64) -> Result<Option<String>> {
     // SE2: the records' tables read here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     Ok(db.query_row("SELECT data FROM label_joins WHERE change = ?1", [change], |r| r.get(0)).optional()?)
 }
 
 /// A label join undone, in the caller's transaction: what it moved let go.
 pub fn forget(tx: &Connection, change: i64) -> Result<()> {
     // SE2: the records' tables written here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     tx.execute("DELETE FROM label_joins WHERE change = ?1", [change])?;
     Ok(())
 }

@@ -1,7 +1,7 @@
 /*
  * Modes per server (decision 0098): the Jellyfin and Subsonic servers this device is signed in to, each a mode of its
  * own beside Cratarr's and Local. Their sign-ins are kept here, encrypted with a key Android's keystore holds (it never
- * leaves it), and never sent to Cratarr's server. The page's code for those servers (web/src/lib/servers) asks through
+ * leaves it), and never sent to Cratarr's server. The page's code for those servers (web/src/lib/core/servers) asks through
  * the app (`server-fetch`): its requests go out from here, so a page over https reaches a server on plain http at home,
  * no server has to allow the page's origin, and they carry nothing of Cratarr's own (no session, no cookie).
  * Each Cratarr account has its own (decision 0101, [Who]), hidden while another is signed in; those added with nobody

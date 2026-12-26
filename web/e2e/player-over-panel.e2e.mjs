@@ -1,3 +1,4 @@
+// e2e: both (the real server's run and the stand-in's)
 // The player over the panel, never in its place (0.19's page changes; the owner, 2026-12-04, on a wide window). The player brought
 // into the panel's area is drawn over what the panel shows, which stays (no reload of it when the player folds). Made full window,
 // a swipe down always brings the mini-player back, and the panel shows beside the page as it was: its place, its width, its view;
@@ -56,7 +57,7 @@ const where = () =>
 let width = 0;
 
 test("the player brought into the panel's area is drawn over what the panel shows, which stays", async () => {
-  await inModule(page, '/src/lib/panel.svelte.ts', (m, s) => m.viewOver(s), `album:cratarr/${ID}`);
+  await inModule(page, '/src/lib/core/panel.svelte.ts', (m, s) => m.viewOver(s), `album:cratarr/${ID}`);
   await page.waitForFunction(() => [...document.querySelectorAll('aside.player-side li')].some((li) => li.textContent?.includes('Noon')), null, { timeout: 20_000 });
   await page.evaluate(() => (window.__row = [...document.querySelectorAll('aside.player-side li')].find((li) => li.textContent?.includes('Noon'))));
   width = (await where()).width;
@@ -74,7 +75,7 @@ test("the player brought into the panel's area is drawn over what the panel show
 test('made full window, a swipe down brings the mini-player back and the panel beside the page as it was', async () => {
   if (!(await where()).playerBeside) await page.locator('.mini-dock [aria-label^="Open the player"]').first().click();
   await page.locator('aside.player-side .player.in-sidebar').waitFor({ state: 'visible', timeout: 10_000 });
-  // A moment, as a hand takes: the mini-player's tap eats the click that follows it for half a second (lib/MiniPlayer).
+  // A moment, as a hand takes: the mini-player's tap eats the click that follows it for half a second (lib/playing/MiniPlayer).
   await page.waitForTimeout(700);
   await page.locator('aside.player-side .player.in-sidebar button[aria-label="Over the page"]').click();
   await page.waitForTimeout(800);
@@ -117,8 +118,8 @@ async function seen(ask, what, ms = 10_000) {
 }
 
 test("the visuals docked beside the page are drawn over the panel, which stays as it was, and closing them shows it again", async () => {
-  const SHOWN = '/src/lib/visuals/shown.svelte.ts';
-  await inModule(page, '/src/lib/panel.svelte.ts', (m, s) => m.viewOver(s), `album:cratarr/${ID}`);
+  const SHOWN = '/src/lib/playing/shown.svelte.ts';
+  await inModule(page, '/src/lib/core/panel.svelte.ts', (m, s) => m.viewOver(s), `album:cratarr/${ID}`);
   await page.waitForFunction(() => [...document.querySelectorAll('aside.player-side li')].some((li) => li.textContent?.includes('Noon')), null, { timeout: 20_000 });
   await page.evaluate(() => (window.__row = [...document.querySelectorAll('aside.player-side li')].find((li) => li.textContent?.includes('Noon'))));
   const before = await where();

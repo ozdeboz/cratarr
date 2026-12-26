@@ -66,6 +66,12 @@
     "expected": false
   },
   {
+    "name": "length not given, nothing heard: 0 ms is heard, and not enough",
+    "heard_ms": 0,
+    "length_ms": -1,
+    "expected": false
+  },
+  {
     "name": "length not given, 30 s heard",
     "heard_ms": 30000,
     "length_ms": -1,

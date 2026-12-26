@@ -1,0 +1,47 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>CognitiveComplexMethod:Announcer.kt$Announcer$private fun decode(context: Context, url: String, rate: Int, channels: Int): Clip</ID>
+    <ID>CognitiveComplexMethod:Announcer.kt$Announcer$private fun next()</ID>
+    <ID>CognitiveComplexMethod:Announcer.kt$Announcer.Mixer$override fun queueInput(inputBuffer: ByteBuffer)</ID>
+    <ID>CognitiveComplexMethod:BundledPage.kt$BundledPage$private fun files(context: Context): Set&lt;String&gt;</ID>
+    <ID>CognitiveComplexMethod:DeviceIndex.kt$IndexLooks$private fun bringUp(def: IndexDef, who: String, told: Boolean): SyncStep</ID>
+    <ID>CognitiveComplexMethod:Downloads.kt$Downloads$fun add(context: Context, tracks: JSONArray)</ID>
+    <ID>CognitiveComplexMethod:Downloads.kt$Downloads$fun keepAhead(context: Context, queue: List&lt;MediaItem&gt;, playing: Int)</ID>
+    <ID>CognitiveComplexMethod:Downloads.kt$Downloads$fun locate(context: Context, item: MediaItem, server: String?): MediaItem</ID>
+    <ID>CognitiveComplexMethod:ExportSave.kt$ExportSave$private fun fetch(app: Context, job: Job): Long</ID>
+    <ID>CognitiveComplexMethod:Kept.kt$Kept$fun report(context: Context): JSONObject</ID>
+    <ID>CognitiveComplexMethod:Kept.kt$Kept$fun startAgain(context: Context)</ID>
+    <ID>CognitiveComplexMethod:Kept.kt$Kept$private fun syncHere(app: Context, retryFailed: Boolean)</ID>
+    <ID>CognitiveComplexMethod:LiveSound.kt$LiveSound$override fun handleBuffer(buffer: ByteBuffer)</ID>
+    <ID>CognitiveComplexMethod:MainActivity.kt$MainActivity$override fun onCreate(savedInstanceState: Bundle?)</ID>
+    <ID>CognitiveComplexMethod:MainActivity.kt$MainActivity$private fun onPageMessage(data: String, reply: JavaScriptReplyProxy)</ID>
+    <ID>CognitiveComplexMethod:MainActivity.kt$MainActivity$private fun show(url: String)</ID>
+    <ID>CognitiveComplexMethod:PlayOnLink.kt$PlayOnLink$private fun listen()</ID>
+    <ID>CognitiveComplexMethod:PlayOnLink.kt$PlayOnLink$private fun report()</ID>
+    <ID>CognitiveComplexMethod:PlayOnLink.kt$PlayOnLink$private fun run(json: String)</ID>
+    <ID>CognitiveComplexMethod:PlayerCommands.kt$PlayerCommands$fun run(m: JSONObject, from: From): Boolean</ID>
+    <ID>CognitiveComplexMethod:PlayerService.kt$PlayerService$override fun onCreate()</ID>
+    <ID>CognitiveComplexMethod:PlayerService.kt$PlayerService.Keeper$override fun onEvents(player: Player, events: Player.Events)</ID>
+    <ID>CognitiveComplexMethod:Radio.kt$Autoplay$fun fill(context: Context, player: Player, server: String?, locate: (MediaItem) -&gt; MediaItem)</ID>
+    <ID>CognitiveComplexMethod:Radio.kt$Radio$fun insert(context: Context, player: Player, server: String?, locate: (MediaItem) -&gt; MediaItem)</ID>
+    <ID>CognitiveComplexMethod:Reach.kt$Reach$fun check(context: Context): String?</ID>
+    <ID>CognitiveComplexMethod:RemotePlayer.kt$RemotePlayer$override fun getState(): State</ID>
+    <ID>CognitiveComplexMethod:Scrobblers.kt$Scrobblers$private fun sendHere(context: Context)</ID>
+    <ID>CognitiveComplexMethod:Servers.kt$Servers$fun fetch(message: JSONObject): JSONObject</ID>
+    <ID>CognitiveComplexMethod:Snippets.kt$Snippets$private fun step()</ID>
+    <ID>CognitiveComplexMethod:StartStop.kt$Fader$override fun queueInput(inputBuffer: ByteBuffer)</ID>
+    <ID>CognitiveComplexMethod:StartStop.kt$StartStop$fun pause(stop: () -&gt; Unit)</ID>
+    <ID>CognitiveComplexMethod:StartStop.kt$StartStop$fun play(quiet: Boolean, start: () -&gt; Unit)</ID>
+    <ID>CognitiveComplexMethod:StartStop.kt$StartStop$fun seek(go: () -&gt; Unit)</ID>
+    <ID>CognitiveComplexMethod:StartStop.kt$StartStop$fun setDirection(left: Boolean)</ID>
+    <ID>CognitiveComplexMethod:StartStop.kt$StartStop$private fun landingAt(played: Long): Deck.Walk</ID>
+    <ID>CognitiveComplexMethod:StartStop.kt$StartStop$private fun sound()</ID>
+    <ID>CognitiveComplexMethod:StartStop.kt$StartStop$private fun turn(toPlaying: Boolean, stop: (() -&gt; Unit)?)</ID>
+    <ID>CognitiveComplexMethod:StartStop.kt$StartStop$private fun wind( hold: Boolean, from: Long, to: Long, url: String, restart: (() -&gt; Unit)?, chain: List&lt;Long&gt; = emptyList(), flying: Boolean = false, speed: Float = Prefs.POINT_SPEED, /** A wind to a point's motion (its duration); none for a hold. */ motion: String = if (to &lt; from) "toStart" else "toEnd", reverse: Boolean = false, /** A tap that lands in the next track (Next's fast-forward): the track goes there as it lands. */ jump: (() -&gt; Unit)? = null, /** Armed while the tape's own stop runs: it sounds as the stop ends ([tapeGo]). */ waits: Boolean = false, then: (Int, Long) -&gt; Unit, )</ID>
+    <ID>CognitiveComplexMethod:StartStop.kt$StartStop$private fun windStart(back: Boolean, plain: () -&gt; Unit, backTo: Boolean): Boolean</ID>
+    <ID>CognitiveComplexMethod:SyncPlay.kt$SyncPlay.Source$private fun send(t: Triple&lt;String, Int, String&gt;)</ID>
+    <ID>CognitiveComplexMethod:Varispeed.kt$Varispeed$override fun queueInput(inputBuffer: ByteBuffer)</ID>
+  </CurrentIssues>
+</SmellBaseline>

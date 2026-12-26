@@ -136,7 +136,7 @@ fn orders<T: Clone>(items: &[T]) -> Vec<Vec<T>> {
 /// answering in each of their six orders (and every credit's rows in that order): the same credits, the same order, the same `by`;
 /// within a role by first track, then shown name; both mixers shown; `by` in the fixed source order. Never a credit dropped, hidden,
 /// ordered first or marked by the source naming it or the order it answered; never a "main" source. Red first: no store (the page
-/// orders by Discogs alone, lib/AlbumAbout.svelte:83).
+/// orders by Discogs alone, lib/records/AlbumAbout.svelte:83).
 #[test]
 fn credits_are_never_ranked_by_source() {
     let v = vectors();

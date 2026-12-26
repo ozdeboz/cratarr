@@ -1,10 +1,10 @@
-// The Library's release types in three layers (lib/recordTypeRules; the owner, 2026-10-31): the picker offers the Type
+// The Library's release types in three layers (lib/core/recordTypeRules; the owner, 2026-10-31): the picker offers the Type
 // axis as the server counts it, reads the Type rows only (one type's name, else Selected types), a pick replaces them;
 // rows saved before the layers read once as the layers have them; the Filter sheet says "or" within the release types.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { ALL, SELECTED, tapTakes, layerIn, layeredRows, recordWord, recordsTitle, recordsWord, rowsOfType, typeLabel, typeOfRows, typeOptions, typesLadder, typesSaid, typesShown } = await import('../src/lib/recordTypeRules.ts');
+const { ALL, SELECTED, tapTakes, layerIn, layeredRows, recordWord, recordsTitle, recordsWord, rowsOfType, typeLabel, typeOfRows, typeOptions, typesLadder, typesSaid, typesShown } = await import('../src/lib/core/recordTypeRules.ts');
 
 const row = (values: string[], not = false) => ({ axis: 'type', not, value: { kind: 'any_of' as const, values } });
 // The layers as the Type axis says them: release types 1, extra types 2, Classical 3; and the label read with them.
@@ -84,7 +84,7 @@ test('records are named by their one release type, else records (the owner, 2026
 });
 
 test('the picker ticks every type the rows select (the owner, 2026-11-02; its gestures APP-1, below)', async () => {
-  const { typesTicked } = await import('../src/lib/recordTypeRules.ts');
+  const { typesTicked } = await import('../src/lib/core/recordTypeRules.ts');
   const row = (values: string[], not = false) => ({ axis: 'type', not, value: { kind: 'any_of' as const, values } });
   assert.deepEqual(typesTicked([]), [ALL]);
   assert.deepEqual(typesTicked([row(['Album'])]), ['Album']);
@@ -96,7 +96,7 @@ test('the picker ticks every type the rows select (the owner, 2026-11-02; its ge
 // is ticked, beside them while several are), a long-press leaves it out; either gesture on one taken in or left out turns it
 // off. Nothing drops a Type row it does not change.
 test('APP-1: the picker shows what the Type rows leave out, and no gesture drops a row it does not change', async () => {
-  const { typesLeftOut, typeGesture: gestureIn, ALL } = await import('../src/lib/recordTypeRules.ts');
+  const { typesLeftOut, typeGesture: gestureIn, ALL } = await import('../src/lib/core/recordTypeRules.ts');
   // The layers as the Type axis says them: release types 1, extra types 2, Classical 3.
   const layers = layerIn({ values: ['Album', 'EP', 'Classical', 'Live', 'Compilation', 'Soundtrack'], layers: [1, 1, 3, 2, 2, 2] });
   const typeGesture = (on: Parameters<typeof gestureIn>[0], id: string, g: 'tap' | 'hold') => gestureIn(on, id, g, layers);
@@ -160,7 +160,7 @@ test("the picker's types come grouped by their layer, in the axis's order within
 // row as its opposite, so one Not row of all nine left out only what was all three at once. Left out one by one, each is left
 // out: one Not row per layer.
 test("APP-1: types left out on the picker are each left out, one Not row per layer", async () => {
-  const { typeGesture } = await import('../src/lib/recordTypeRules.ts');
+  const { typeGesture } = await import('../src/lib/core/recordTypeRules.ts');
   const out = ['EP', 'Single', 'Compilation', 'Soundtrack', 'Remix', 'DJ-mix', 'Mixtape/Street', 'Live', 'Classical'];
   const layers = layerIn({ values: ['Album', ...out], layers: [1, 1, 1, 2, 2, 2, 2, 2, 2, 3] });
   const rows = out.reduce((on, id) => typeGesture(on, id, 'hold', layers), [] as ReturnType<typeof typeGesture>);

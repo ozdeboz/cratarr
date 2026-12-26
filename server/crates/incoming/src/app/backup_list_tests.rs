@@ -3,8 +3,9 @@
 
 use std::path::PathBuf;
 
-use cratarr_served::serve::backup_list_write::paths;
-use cratarr_store::catalogue::Catalogue;
+use cratarr_base::app::backup_list_write::paths;
+use crate::app::incoming_catalogue::IncomingCatalogue;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
 
 /// RY01.11, on the catalogue alone with the rows a Replace from Bob's copy makes and its Undo puts back (`rows_of_copy`,
 /// `rows_back_of_copy`). Case 1: Ann's MP3 is a Copy to of Music's MP3, listed; after the Replace (its copies sharing blocks, as
@@ -20,7 +21,7 @@ fn the_backup_list_follows_a_replace_from_a_copy() {
     let roots = ["/music", "/inc", "/ann", "/bob"].map(PathBuf::from);
     let kept = [0, 2, 3];
     for case in [1, 2, 3] {
-        let cat = Catalogue::open(None, roots.to_vec()).unwrap();
+        let cat = cratarr_catalogue::catalogue::testing::open_with_folders(None, roots.to_vec()).unwrap();
         let record = cat.record_for_tests("Drift", 2);
         cat.copy_for_tests(record, cratarr_domain::ids::FolderKey::of_row(0));
         let tracks: Vec<(String, i64)> = {
@@ -29,13 +30,13 @@ fn the_backup_list_follows_a_replace_from_a_copy() {
             st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect()
         };
         let bobs = |n: usize| format!("Bob/{n}.flac");
-        cat.copy_rows(&tracks.iter().enumerate().map(|(n, (rel, _))| ((0, rel.clone()), (3, bobs(n)), false)).collect::<Vec<_>>()).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.copy_rows(cat_tx, &tracks.iter().enumerate().map(|(n, (rel, _))| ((0, rel.clone()), (3, bobs(n)), false)).collect::<Vec<_>>())).unwrap();
         cat.execute_for_tests("UPDATE files SET size = 300, mtime = 30 WHERE folder = 3");
         let anns: Vec<((i64, String), (i64, String), bool)> = match case {
             1 => tracks.iter().enumerate().map(|(n, (rel, _))| ((0, rel.clone()), (2, format!("Ann/{n}.mp3")), true)).collect(),
             _ => (0..tracks.len()).map(|n| ((3, bobs(n)), (2, format!("Ann/{n}.flac")), true)).collect(),
         };
-        cat.copy_rows(&anns).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.copy_rows(cat_tx, &anns)).unwrap();
         let listed = || paths(&cat, 0, &kept).unwrap();
         let ann_listed = || listed().iter().filter(|p| p.starts_with("/ann")).count();
         assert_eq!(ann_listed(), 2, "case {case}: Ann's two copies listed before");

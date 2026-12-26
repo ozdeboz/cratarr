@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { ArtistPick } from '../src/lib/generated/ArtistPick';
+import { apiSource } from './api-source.ts';
 
 async function tryImport<T>(path: string): Promise<T | null> {
   try {
@@ -16,7 +17,7 @@ async function tryImport<T>(path: string): Promise<T | null> {
     return null;
   }
 }
-const hand = await tryImport<Record<string, any>>('../src/lib/handCredit.ts');
+const hand = await tryImport<Record<string, any>>('../src/lib/records/handCredit.ts');
 const source = (file: string) => readFileSync(new URL(`../src/lib/${file}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const fn = (name: string) => {
   assert.equal(typeof hand?.[name], 'function', `lib/handCredit.${name}`);
@@ -56,8 +57,8 @@ test("MATCH.11, MATCH.12: the bodies sent are the server's `ByHand`: the record,
   });
   assert.deepEqual(change('al-401', { artist: 'ar-402' }, []), { record: 'al-401', into: 'ar-402', also: [] });
   assert.deepEqual(change('al-401', { name: ' Upgrayedd ' }, ['al-403']), { record: 'al-401', name: 'Upgrayedd', also: ['al-403'] });
-  assert.match(source('handCredit.ts'), /import type \{ ByHand \} from '\.\/generated\/ByHand';/);
-  assert.match(source('handCredit.ts'), /import type \{ CreditPart \} from '\.\/generated\/CreditPart';/);
+  assert.match(source('records/handCredit.ts'), /import type \{ ByHand \} from '\.\.\/generated\/ByHand';/);
+  assert.match(source('records/handCredit.ts'), /import type \{ CreditPart \} from '\.\.\/generated\/CreditPart';/);
 });
 
 test("MATCH.12: the picker's suggestions in its order, alike names first; a guess is never offered (the server's list as sent)", () => {
@@ -71,20 +72,20 @@ test("MATCH.12: the picker's suggestions in its order, alike names first; a gues
 });
 
 test('MATCH.11, MATCH.12: api.ts asks the offer, the picker and the commands in the generated types', () => {
-  const api = source('api.ts');
-  assert.match(api, /export const artistOffer = \(id: string, record: string\) =>\s*quietly<CreditOffer>\(`\/api\/artists\/\$\{encodeURIComponent\(id\)\}\/offer\?\$\{new URLSearchParams\(\{ record \}\)\}`\);/);
-  assert.match(api, /export const artistPicker = \(id: string, q: string\) =>\s*quietly<ArtistPicks>\(`\/api\/artists\/\$\{encodeURIComponent\(id\)\}\/picker\?\$\{new URLSearchParams\(\{ q \}\)\}`\);/);
-  assert.match(api, /export const splitArtist = \(id: string, b: ByHand\) => post<Answer<HandCredited>>\(`\/api\/artists\/\$\{encodeURIComponent\(id\)\}\/split`, b\);/);
-  assert.match(api, /export const changeArtist = \(id: string, b: ByHand\) => post<Answer<HandCredited>>\(`\/api\/artists\/\$\{encodeURIComponent\(id\)\}\/change`, b\);/);
-  assert.match(api, /export const resetRecordArtists = \(record: string\) =>\s*request<Answer<HandCredited>>\(`\/api\/records\/\$\{encodeURIComponent\(record\)\}\/artists`, \{ method: 'DELETE' \}\);/);
-  for (const t of ['ByHand', 'CreditOffer', 'ArtistPicks', 'HandCredited']) assert.match(api, new RegExp(`import type \\{ ${t} \\} from '\\./generated/${t}';`), t);
+  const api = apiSource();
+  assert.match(api, /export const artistOffer = \(id: string, record: string\) =>\s*quietly<CreditOffer>\(withQuery\(route\('\/api\/artists\/\{id\}\/offer', id\), `\?\$\{new URLSearchParams\(\{ record \}\)\}`\)\);/);
+  assert.match(api, /export const artistPicker = \(id: string, q: string\) =>\s*quietly<ArtistPicks>\(withQuery\(route\('\/api\/artists\/\{id\}\/picker', id\), `\?\$\{new URLSearchParams\(\{ q \}\)\}`\)\);/);
+  assert.match(api, /export const splitArtist = \(id: string, b: ByHand\) => post<Answer<HandCredited>>\(route\('\/api\/artists\/\{id\}\/split', id\), b\);/);
+  assert.match(api, /export const changeArtist = \(id: string, b: ByHand\) => post<Answer<HandCredited>>\(route\('\/api\/artists\/\{id\}\/change', id\), b\);/);
+  assert.match(api, /export const resetRecordArtists = \(record: string\) =>\s*request<Answer<HandCredited>>\(route\('\/api\/records\/\{id\}\/artists', record\), \{ method: 'DELETE' \}\);/);
+  for (const t of ['ByHand', 'CreditOffer', 'ArtistPicks', 'HandCredited']) assert.match(api, new RegExp(`import type \\{ ${t} \\} from '\\.\\./generated/${t}';`), t);
 });
 
 test("MATCH.11, MATCH.12: the sheet opens from a record's artist chip (the right the server's: CN13), says its Change with its Undo, and Reset where the credit is the hand's", () => {
-  const view = source('PlaylistView.svelte');
+  const view = source('playlists/PlaylistView.svelte');
   assert.match(view, /use:longpress=\{\(\) => album\.source === 'cratarr' && chip\.ask && isArtistId\(chip\.ask\) && \(creditSheet = \{ record: album\.id, artist: chip\.ask, credit: chip\.label \}\)\}/);
   assert.match(view, /<HandCreditSheet \{\.\.\.creditSheet\} onclose=\{\(\) => \(creditSheet = null\)\} \/>/);
-  const sheet = source('HandCreditSheet.svelte');
+  const sheet = source('records/HandCreditSheet.svelte');
   // Its entries are what the record's entity offers on this artist (MATCH.11, MATCH.12; CN13: the right is the server's), in the
   // server's words and icons: none written here, no rule of the page's own (no "feat." test, no hand test).
   assert.match(sheet, /const offers = \(name: string\) =>/);
@@ -99,8 +100,8 @@ test("MATCH.11, MATCH.12: the sheet opens from a record's artist chip (the right
 });
 
 test("MATCH.11, MATCH.12: the record sheet's Split into artists and Change artist open the hand credit sheet at that step, for the artist the entry names", () => {
-  const record = source('sheet/Record.svelte');
+  const record = source('records/sheet/Record.svelte');
   assert.match(record, /case 'split_artist':\n\s*case 'change_artist':\n\s*creditOpen = \{ artist: a\.fields\?\.artist \?\? '', start: a\.name === 'split_artist' \? 'split' : 'change' \};/);
   assert.match(record, /<HandCreditSheet record=\{rid\} artist=\{creditOpen\.artist\} credit=\{artistNamed\(creditOpen\.artist\)\} start=\{creditOpen\.start\} onclose=\{\(\) => \(creditOpen = null\)\} \/>/);
-  assert.match(source('HandCreditSheet.svelte'), /if \(start === 'split'\) startSplit\(\);\n\s*else if \(start === 'change'\) startChange\(\);/);
+  assert.match(source('records/HandCreditSheet.svelte'), /if \(start === 'split'\) startSplit\(\);\n\s*else if \(start === 'change'\) startChange\(\);/);
 });

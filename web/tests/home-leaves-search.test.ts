@@ -19,9 +19,9 @@ const body = (source: string, start: string) => {
 };
 
 test('leaving a search for Home keeps it for Back, then empties the words', () => {
-  const search = read('lib/globalSearch.svelte.ts');
+  const search = read('lib/lists/searchScope.svelte.ts');
   const leaves = search.slice(search.indexOf('export function homeLeavesSearch()'));
-  assert.ok(search.includes('export function homeLeavesSearch()'), 'globalSearch gives it');
+  assert.ok(search.includes('export function homeLeavesSearch()'), 'searchScope gives it');
   const fn = leaves.slice(0, leaves.indexOf('\n}\n'));
   assert.ok(fn.includes('rememberSearch()') && fn.indexOf('rememberSearch()') < fn.indexOf("pageView.query = ''"), 'kept for Back, then gone');
 });
@@ -32,7 +32,7 @@ test("Home's every button leaves the search", () => {
     const fn = body(app, handler);
     assert.ok(fn.includes("if (id === 'home') homeLeavesSearch();"), `${handler} leaves it for Home`);
   }
-  const view = read('lib/PlaylistView.svelte');
+  const view = read('lib/playlists/PlaylistView.svelte');
   assert.equal(view.match(/onclick=\{goHome\}/g), null, "a panel's Home never goes without it");
   assert.equal(view.match(/onclick=\{\(\) => \(homeLeavesSearch\(\), goHome\(\)\)\}/g)?.length, 2, "a panel's two Home buttons");
 });

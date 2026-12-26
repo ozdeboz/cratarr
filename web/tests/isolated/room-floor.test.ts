@@ -1,17 +1,10 @@
-// A room and the floor on the page against a stand-in for Cratarr (lib/floor, lib/me, lib/api, the real ones): a refused room
+// A room and the floor on the page against a stand-in for Cratarr (lib/floor, lib/me, lib/core/api, the real ones): a refused room
 // or floor keeps the old one and says the server's words (AL04.4); one's room is read from /api/me alone, one's own (AL04.2);
 // out of reach no room line and no floor show (AL04.5).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
-
-const g = globalThis as Record<string, unknown>;
-g.window = globalThis;
-const every = setInterval;
-g.setInterval = (...args: Parameters<typeof setInterval>) => every(...args).unref();
-g.matchMedia = () => ({ matches: false, addEventListener() {} });
-g.screen = { width: 1000, height: 800 };
-Object.defineProperty(globalThis, 'navigator', { value: { onLine: true, serviceWorker: { addEventListener() {} } }, configurable: true });
+import '../harness/pageWindow.ts';
 
 /** What Cratarr keeps, whether it can be reached, and what it was asked. */
 const GB = 1e9;
@@ -54,11 +47,11 @@ globalThis.fetch = (async (input: string, init?: RequestInit) => {
   return json({});
 }) as typeof fetch;
 
-const { setUserRoom } = await import('../../src/lib/api.ts');
-const { floor, loadFloor, saveFloor } = await import('../../src/lib/floor.svelte.ts');
-const { loadMe, me, readRoom } = await import('../../src/lib/me.svelte.ts');
-const { reach } = await import('../../src/lib/reach.svelte.ts');
-const { floorRow, lineOfRoom } = await import('../../src/lib/room.ts');
+const { setUserRoom } = await import('../../src/lib/settings/calls.ts');
+const { floor, loadFloor, saveFloor } = await import('../../src/lib/settings/floor.svelte.ts');
+const { loadMe, me, readRoom } = await import('../../src/lib/core/me.svelte.ts');
+const { reach } = await import('../../src/lib/core/reach.svelte.ts');
+const { floorRow, lineOfRoom } = await import('../../src/lib/requests/room.ts');
 
 const refusal = async (p: Promise<unknown>) => {
   try {

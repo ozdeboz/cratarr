@@ -3,9 +3,9 @@
   // each look, a round tick under the one shown; Automatic (Display's next row) follows the system instead. A picture
   // tapped while Automatic is on takes that look and switches Automatic off. Its colours are the themes' own (app.css),
   // so each picture shows its look whatever the app's is now.
-  import { matchesSearch } from '../pageView.svelte';
-  import { prefs } from '../prefs.svelte';
-  import { settingsNarrowed } from './narrow';
+  import { matchesSearch } from '../lists/pageView.svelte';
+  import { prefs } from '../core/prefs.svelte';
+  import { settingsNarrowed } from '../ui/narrow';
 
   const LOOKS: { value: 'light' | 'dark'; label: string }[] = [
     { value: 'light', label: 'Light' },
@@ -24,7 +24,7 @@
   /** The look shown now: the chosen one, or the system's while Automatic is on. */
   const shownLook = () => (prefs.theme === 'auto' ? (systemDark ? 'dark' : 'light') : prefs.theme);
 
-  // Left out by the panel's own search on a phone unless it asks for this (lib/settings/narrow).
+  // Left out by the panel's own search on a phone unless it asks for this (lib/ui/narrow).
   const narrowed = settingsNarrowed();
   const left = $derived(narrowed() && !matchesSearch('Theme', 'Appearance', 'Light', 'Dark'));
 </script>

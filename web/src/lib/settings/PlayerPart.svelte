@@ -1,15 +1,16 @@
 <script lang="ts">
   // Player (the owner, 2026-10-25: Display's concerns apart): the player's row of extra details (shown or not, and which
-  // facts in what order: lib/settings/DetailsGroup), what a Play does with tracks added by hand (the account's, SCENARIOS-PB
-  // PB.9), the gestures and the full-screen player's bands (lib/BandControls).
-  import BandControls from '../BandControls.svelte';
-  import { COVER_TOUCHES, prefs, SWIPES_DEFAULT, SWIPES_DOWN, SWIPES_SIDE, SWIPES_UP, type PlayerSwipes } from '../prefs.svelte';
-  import ChoiceSheet from './ChoiceSheet.svelte';
-  import Group from './Group.svelte';
-  import Item from './Item.svelte';
-  import DetailsGroup from './DetailsGroup.svelte';
-  import { offerReset } from './reset.svelte';
-  import { ADDED_ON_PLAY, playerItems, QUEUE } from './resetItems.svelte';
+  // facts in what order: lib/playing/DetailsGroup), what a Play does with tracks added by hand (the account's, SCENARIOS-PB
+  // PB.9), the gestures and the full-screen player's bands (lib/playing/BandControls).
+  import BandControls from '../playing/BandControls.svelte';
+  import { COVER_TOUCHES, prefs, SWIPES_DEFAULT, SWIPES_DOWN, SWIPES_SIDE, SWIPES_UP, type PlayerSwipes } from '../core/prefs.svelte';
+  import ChoiceSheet from '../ui/ChoiceSheet.svelte';
+  import Group from '../ui/Group.svelte';
+  import Item from '../ui/Item.svelte';
+  import DetailsGroup from '../playing/DetailsGroup.svelte';
+  import { offerReset } from '../core/reset.svelte';
+  import { ADDED_ON_PLAY, playerItems, QUEUE } from '../playing/playerResets';
+  import { playerPrefs, type AddedOnPlay } from '../playing/playerPrefs';
 
   // What Reset puts back: the part's declaration (lib/settings/resetItems), its bands' looks with it (they disagreed:
   // the owner, 2026-11-02).
@@ -27,7 +28,7 @@
   ];
   let choosing = $state<(typeof SWIPE_ROWS)[number] | null>(null);
   /** What a Play does with tracks added by hand still to come (SCENARIOS-PB PB.9). */
-  const ADDED_CHOICES: { value: 'ask' | 'keep' | 'clear'; label: string; line: string }[] = [
+  const ADDED_CHOICES: { value: AddedOnPlay; label: string; line: string }[] = [
     { value: 'ask', label: 'Ask each time', line: 'A sheet asks whether to keep or clear them' },
     { value: 'keep', label: 'Keep them', line: "Play next's after the first track played, Add to queue's after the rest" },
     { value: 'clear', label: 'Clear them', line: 'The new queue holds only what was played' },
@@ -40,14 +41,14 @@
 <!-- A Play over tracks added by hand still to come (Play next's, Add to queue's): Ask shows a sheet with Keep, Clear and
      "Always do this", which sets this; Keep or Clear does so at once. The account's, on each of its devices. -->
 <Group title={QUEUE} more="A Play makes a new queue. The tracks you added by hand and have not heard yet can go along, or not.">
-  <Item name={ADDED_ON_PLAY} value={ADDED_CHOICES.find((c) => c.value === prefs.addedOnPlay)?.label ?? null} onclick={() => (choosingAdded = true)} />
+  <Item name={ADDED_ON_PLAY} value={ADDED_CHOICES.find((c) => c.value === playerPrefs.addedOnPlay)?.label ?? null} onclick={() => (choosingAdded = true)} />
 </Group>
 {#if choosingAdded}
   <ChoiceSheet
     title={ADDED_ON_PLAY}
     options={ADDED_CHOICES}
-    value={prefs.addedOnPlay}
-    onchange={(v) => (prefs.addedOnPlay = v)}
+    value={playerPrefs.addedOnPlay}
+    onchange={(v) => (playerPrefs.addedOnPlay = v)}
     onclose={() => (choosingAdded = false)}
   />
 {/if}
@@ -72,7 +73,7 @@
   />
 {/if}
 
-<!-- The full-screen player's bands (lib/BandGlass): the same settings as the player's own sheet (lib/BandControls), as
+<!-- The full-screen player's bands (lib/playing/BandGlass): the same settings as the player's own sheet (lib/playing/BandControls), as
      rows here, each slider in its sheet (the owner, 2026-10-25: as Settings' other sliders). -->
 <Group title="Visualisation">
   <BandControls rows />

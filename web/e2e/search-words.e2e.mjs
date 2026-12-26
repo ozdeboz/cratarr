@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { device, inModule, signIn } from './browser.mjs';
 
-const PREFS = '/src/lib/prefs.svelte.ts';
+const PREFS = '/src/lib/core/prefs.svelte.ts';
 /** Words the fixtures hold (server/crates/app/src/fixtures.rs: genres House, Electronic, Downtempo; the artist Kite Theory). */
 const WORDS = ['house', 'electronic', 'downtempo', 'kite'];
 

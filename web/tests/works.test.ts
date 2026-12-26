@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { firstRecording, groupByWork, inPartOrder, movementLabel, workLine, worksInOrder } from '../src/lib/works.ts';
+import { firstRecording, groupByWork, inPartOrder, movementLabel, workLine, worksInOrder } from '../src/lib/library/works.ts';
 
 const fifth = { mbid: 'w-5', title: 'Symphony No. 5 in C minor, Op. 67' };
 const row = (name: string, part?: string, parent: { mbid: string; title: string } | null = fifth, number?: number) => ({

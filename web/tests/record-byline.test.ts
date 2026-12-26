@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { recordByline } = await import('../src/lib/recordByline.ts');
+const { recordByline } = await import('../src/lib/library/recordByline.ts');
 
 test("the artist, then the performers: two at most and how many more", () => {
   assert.equal(recordByline({ artist: 'Brahms', performers: ['Kempff'] }), 'Brahms · Kempff', 'CRD-3, a composer the artist');
@@ -21,7 +21,7 @@ test('no performers: the artist alone; no artist: said so', () => {
 });
 
 test("the shelf's cards and rows draw this line", () => {
-  const shelf = readFileSync(new URL('../src/lib/AlbumShelf.svelte', import.meta.url), 'utf8');
+  const shelf = readFileSync(new URL('../src/lib/library/AlbumShelf.svelte', import.meta.url), 'utf8');
   assert.ok(shelf.includes("import { recordByline } from './recordByline';"));
   assert.ok(!/\.performers\?\.length \? \w+\.performers\.join/.test(shelf), 'never the performers alone');
 });

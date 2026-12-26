@@ -1,13 +1,13 @@
-// The tape over recorded sequences (lib/player rampSlot, motionSlot, graces, tape's phase), each as lib/localPlayer
+// The tape over recorded sequences (lib/playing/player rampSlot, motionSlot, graces, tape's phase), each as lib/localPlayer
 // runs it: a wind to a point, a hold and its let-go and brake to a stand, backwards, a hold through a track's edge, a
 // seek and a pause in a wind, a track ending in a hold, the page's own player against the app's.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { rampSlot } = await import('../src/lib/player/rampSlot.ts');
-const { motionSlot } = await import('../src/lib/player/motionSlot.ts');
-const { entered, due, GRACE_MS, NO_DEADLINES } = await import('../src/lib/player/graces.ts');
-const { phaseOf } = await import('../src/lib/player/tape.ts');
+const { rampSlot } = await import('../src/lib/playing/player/rampSlot.ts');
+const { motionSlot } = await import('../src/lib/playing/player/motionSlot.ts');
+const { entered, due, GRACE_MS, NO_DEADLINES } = await import('../src/lib/playing/player/graces.ts');
+const { phaseOf } = await import('../src/lib/playing/player/tape.ts');
 
 type W = { brake: number | null; reverse: boolean; to: number | null };
 type Hold = { dir: 1 | -1; released: boolean };
@@ -136,8 +136,8 @@ test('a ramp shown while nothing runs ends after its grace (the app has not said
 });
 
 // Directions are pure (0.12.4; the owner, 2026-10-31): a hold never moves the knob's setting; the deck's L and R follow
-// the way the tape goes. The two holds the owner met, step by step, through lib/player/knob's rules.
-const knobRules = await import('../src/lib/player/knob.ts');
+// the way the tape goes. The two holds the owner met, step by step, through lib/playing/player/knob's rules.
+const knobRules = await import('../src/lib/playing/player/knob.ts');
 
 test('the knob at L, a forward hold and its let-go: the setting L throughout, backwards at 1× after', () => {
   const k = knobRules;

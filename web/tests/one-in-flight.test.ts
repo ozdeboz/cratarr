@@ -1,9 +1,9 @@
-// One request of a kind on its way at a time (lib/oneInFlight): the state reports that piled up on 2026-10-30 and held
+// One request of a kind on its way at a time (lib/core/oneInFlight): the state reports that piled up on 2026-10-30 and held
 // a hold's stream back from the server.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { oneInFlight } = await import('../src/lib/oneInFlight.ts');
+const { oneInFlight } = await import('../src/lib/core/oneInFlight.ts');
 
 /** A send that waits until let go, counting how many are on their way at once. */
 function gate() {

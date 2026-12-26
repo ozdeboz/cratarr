@@ -8,9 +8,11 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use serde::{Deserialize, Serialize};
 use cratarr_app::app::App;
-use cratarr_store::app::error::ToggleError;
+use cratarr_core::app::error::ToggleError;
 use crate::ctx::Ctx;
 use super::common::{ApiError, SwitchedOn, TasteQuery, started, switches_of, without_of};
+use cratarr_index::index_data::IndexData;
+use cratarr_listening::app::listening_data::ListeningData;
 
 pub(crate) fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -142,17 +144,17 @@ async fn listenbrainz_kept(ctx: Ctx) -> Result<Json<ListenBrainzKeptAnswer>, Api
 fn bring_listenbrainz(ctx: &Ctx, b: ListenBrainzImport, preview: bool) -> super::common::StartedAnswer {
     let (serve, account, user) = listenbrainz_who(ctx, &b)?;
     // Kept for next time, and for Discover.
-    if let Err(e) = serve.userdata.set_import_choice(&listenbrainz_choice(account.as_str()), &user) {
+    if let Err(e) = serve.userdata.file().write_blocking(|ud_tx| serve.userdata.set_import_choice(ud_tx, &listenbrainz_choice(account.as_str()), &user)) {
         tracing::warn!("import: the ListenBrainz user could not be kept: {e:#}");
     }
     started(cratarr_runner::spawn("import:listenbrainz", account.clone().as_str(), preview, move |h| async move {
         // Its questions are its job's (OS2), asked as they were before the gate: for someone, so the pause never stops one midway.
-        let by = cratarr_outside::app::outside::By::job(&serve.outside(), h.job());
+        let by = cratarr_outside::app::outside::By::job(&serve.outside, h.job());
         let progress = progress_of(h);
         if preview {
-            cratarr_listening::app::listenbrainz::preview(&serve, &account, &user, &progress, by).await
+            cratarr_listening::app::listenbrainz::preview(&serve.library, &serve.userdata, &serve.data_dir, &account, &user, &progress, by).await
         } else {
-            cratarr_listening::app::listenbrainz::import(&serve, account.as_str(), &user, &progress, by).await
+            cratarr_listening::app::listenbrainz::import(&serve.library, &serve.userdata, &serve.data_dir, account.as_str(), &user, &progress, by).await
         }
     }))
 }
@@ -173,8 +175,8 @@ fn scrobble_refused(e: impl std::fmt::Display) -> ApiError {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[cfg_attr(test, ts(export))]
 struct ScrobblesAnswer {
-    targets: Vec<cratarr_store::userdata::ScrobbleTarget>,
-    way: cratarr_store::userdata::scrobbles::Way,
+    targets: Vec<cratarr_listening::app::listening_data::parts_scrobbles::ScrobbleTarget>,
+    way: cratarr_listening::app::listening_data::userdata_scrobbles::Way,
 }
 
 /// The asking account's listening services (Connections): whom it scrobbles to, never a secret, and from where
@@ -205,27 +207,27 @@ fn hand_over_allowed(serve: &cratarr_served::serve::Serve, account: &AccountId) 
         return Err(scrobble_refused("Tracking is off for this account: nothing is scrobbled."));
     }
     match serve.userdata.scrobble_way(&AccountId::from_raw(account.as_str()) /* I2: api next */).map_err(|e| scrobble_refused(format!("{e:#}")))? {
-        cratarr_store::userdata::scrobbles::Way::Server => Ok(()),
-        cratarr_store::userdata::scrobbles::Way::Device => Err(scrobble_refused("This account scrobbles from each device.")),
+        cratarr_listening::app::listening_data::userdata_scrobbles::Way::Server => Ok(()),
+        cratarr_listening::app::listening_data::userdata_scrobbles::Way::Device => Err(scrobble_refused("This account scrobbles from each device.")),
     }
 }
 
 #[derive(Deserialize)]
 struct Handed {
-    plays: Vec<cratarr_store::userdata::scrobbles::Named>,
+    plays: Vec<cratarr_listening::app::listening_data::userdata_scrobbles::Named>,
 }
 
 /// A device's plays of other servers' tracks, for the server to send (decision 0091): queued for each connected
 /// service as the server's own are, never written to the history; each once by its id.
-async fn scrobbles_handed(ctx: Ctx, Json(b): Json<Handed>) -> Result<Json<cratarr_store::userdata::scrobbles::Handed>, ApiError> {
+async fn scrobbles_handed(ctx: Ctx, Json(b): Json<Handed>) -> Result<Json<cratarr_listening::app::listening_data::userdata_scrobbles::Handed>, ApiError> {
     let (serve, account) = scrobbler(&ctx)?;
-    if b.plays.len() > cratarr_store::userdata::scrobbles::MOST {
-        return Err(scrobble_refused(format!("At most {} plays at a time.", cratarr_store::userdata::scrobbles::MOST)));
+    if b.plays.len() > cratarr_listening::app::listening_data::userdata_scrobbles::MOST {
+        return Err(scrobble_refused(format!("At most {} plays at a time.", cratarr_listening::app::listening_data::userdata_scrobbles::MOST)));
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
     let handed = cratarr_core::run::spawn_blocking(move || {
         hand_over_allowed(&serve, &account)?;
-        serve.userdata.hand_over(&account, &b.plays, now).map_err(|e| scrobble_refused(format!("{e:#}")))
+        serve.userdata.file().write_blocking(|ud_tx| serve.userdata.hand_over(ud_tx, &account, &b.plays, now)).map_err(|e| scrobble_refused(format!("{e:#}")))
     })
     .await
     .map_err(scrobble_refused)??;
@@ -236,15 +238,15 @@ async fn scrobbles_handed(ctx: Ctx, Json(b): Json<Handed>) -> Result<Json<cratar
 }
 
 /// "Now playing" of another server's track (decision 0091): sent best effort, the latest winning, never queued.
-async fn scrobbles_now(ctx: Ctx, Json(b): Json<cratarr_store::userdata::scrobbles::Named>) -> Result<StatusCode, ApiError> {
+async fn scrobbles_now(ctx: Ctx, Json(b): Json<cratarr_listening::app::listening_data::userdata_scrobbles::Named>) -> Result<StatusCode, ApiError> {
     let (serve, account) = scrobbler(&ctx)?;
     if b.artist.trim().is_empty() || b.title.trim().is_empty() {
         return Err(scrobble_refused("Now playing needs the artist and the title."));
     }
     let (s, a) = (serve.clone(), account.clone());
     cratarr_core::run::spawn_blocking(move || hand_over_allowed(&s, &a)).await.map_err(scrobble_refused)??;
-    let by = cratarr_outside::app::outside::By::listed_page(&serve.outside());
-    cratarr_listening::app::scrobble::now_playing_named(serve, account.clone(), b, by);
+    let by = cratarr_outside::app::outside::By::listed_page(&serve.outside);
+    cratarr_listening::app::scrobble::now_playing_named(serve.userdata.clone(), account.clone(), b, by);
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -269,7 +271,7 @@ async fn scrobble_listenbrainz(ctx: Ctx, Json(b): Json<ListenBrainzToken>) -> Re
     let name = cratarr_listening::app::scrobble::listenbrainz_user(&token, cratarr_outside::app::outside::By::listed_page(&ctx.app.outside())).await.map_err(|e| scrobble_refused(format!("{e:#}")))?;
     let secret = serde_json::to_string(&cratarr_listening::app::scrobble::Secret { token: Some(token), ..Default::default() }).map_err(scrobble_refused)?;
     let n = name.clone();
-    cratarr_core::run::spawn_blocking(move || serve.userdata.set_scrobble_target(&account, cratarr_listening::app::scrobble::LISTENBRAINZ, &n, &secret))
+    cratarr_core::run::spawn_blocking(move || serve.userdata.file().write_blocking(|ud_tx| serve.userdata.set_scrobble_target(ud_tx, &account, cratarr_listening::app::scrobble::LISTENBRAINZ, &n, &secret)))
         .await
         .map_err(scrobble_refused)?
         .map_err(|e| scrobble_refused(format!("{e:#}")))?;
@@ -308,8 +310,8 @@ async fn scrobble_lastfm(ctx: Ctx, Json(b): Json<LastFmKeys>) -> Result<Json<Scr
     let url = cratarr_listening::app::scrobble::lastfm_sign_in(&key, &callback).map_err(|e| scrobble_refused(format!("{e:#}")))?;
     let kept = serde_json::to_string(&cratarr_listening::app::scrobble::Secret { api_key: Some(key), api_secret: Some(secret), ..Default::default() }).map_err(scrobble_refused)?;
     cratarr_core::run::spawn_blocking(move || -> anyhow::Result<()> {
-        serve.userdata.set_scrobble_target(&account, cratarr_listening::app::scrobble::LASTFM, "", &kept)?;
-        serve.userdata.scrobble_broken(&account, cratarr_listening::app::scrobble::LASTFM, "Not signed in at Last.fm yet")
+        serve.userdata.file().write_blocking(|ud_tx| serve.userdata.set_scrobble_target(ud_tx, &account, cratarr_listening::app::scrobble::LASTFM, "", &kept))?;
+        serve.userdata.file().write_blocking(|ud_tx| serve.userdata.scrobble_broken(ud_tx, &account, cratarr_listening::app::scrobble::LASTFM, "Not signed in at Last.fm yet"))
     })
     .await
     .map_err(scrobble_refused)?
@@ -352,7 +354,7 @@ async fn scrobble_lastfm_callback(ctx: Ctx, Path(code): Path<String>, Query(q): 
         Ok((session, name)) => {
             secret.session = Some(session);
             let Ok(kept) = serde_json::to_string(&secret) else { return back(Some("Could not keep the sign-in".into())) };
-            let ok = cratarr_core::run::spawn_blocking(move || serve.userdata.set_scrobble_target(&AccountId::from_raw(account.clone()) /* I2: api next */, cratarr_listening::app::scrobble::LASTFM, &name, &kept)).await;
+            let ok = cratarr_core::run::spawn_blocking(move || serve.userdata.file().write_blocking(|ud_tx| serve.userdata.set_scrobble_target(ud_tx, &AccountId::from_raw(account.clone()) /* I2: api next */, cratarr_listening::app::scrobble::LASTFM, &name, &kept))).await;
             back(match ok {
                 Ok(Ok(())) => None,
                 _ => Some("Could not keep the sign-in".into()),
@@ -586,7 +588,7 @@ async fn spotify_cover(ctx: Ctx, Path((kind, id)): Path<(String, String)>) -> Re
     }
     let kind = r.headers().get(header::CONTENT_TYPE).cloned().unwrap_or(HeaderValue::from_static("image/jpeg"));
     // An image, read in pieces and cut at the covers' cap (O1, Y11): a longer one is refused, never held whole.
-    let Ok(bytes) = cratarr_store::app::reach::read_image(r, cratarr_records::app::cover_cache::MOST_BYTES).await else { return Ok(StatusCode::BAD_GATEWAY.into_response()) };
+    let Ok(bytes) = cratarr_core::app::reach::read_image(r, cratarr_records::app::cover_cache::MOST_BYTES).await else { return Ok(StatusCode::BAD_GATEWAY.into_response()) };
     Ok(([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=86400"))], bytes).into_response())
 }
 
@@ -599,23 +601,23 @@ pub(crate) fn urlencoding_lite(s: &str) -> String {
 
 /// A listening service switched on or off, its sign-in kept.
 async fn scrobble_on(ctx: Ctx, Path(target): Path<String>, Json(b): Json<SwitchedOn>) -> Result<StatusCode, ApiError> {
-    switched(&ctx, target, b.on).await
+    switched(&ctx, target, b).await
 }
 
 /// ListenBrainz switched, at its own path (0.19.6, #1).
 async fn listenbrainz_on(ctx: Ctx, Json(b): Json<SwitchedOn>) -> Result<StatusCode, ApiError> {
-    switched(&ctx, cratarr_listening::app::scrobble::LISTENBRAINZ.to_string(), b.on).await
+    switched(&ctx, cratarr_listening::app::scrobble::LISTENBRAINZ.to_string(), b).await
 }
 
 /// Last.fm switched, at its own path (0.19.6, #1).
 async fn lastfm_on(ctx: Ctx, Json(b): Json<SwitchedOn>) -> Result<StatusCode, ApiError> {
-    switched(&ctx, cratarr_listening::app::scrobble::LASTFM.to_string(), b.on).await
+    switched(&ctx, cratarr_listening::app::scrobble::LASTFM.to_string(), b).await
 }
 
-/// `target` switched on or off for the account signed in: 404 where it has no such service.
-async fn switched(ctx: &Ctx, target: String, on: bool) -> Result<StatusCode, ApiError> {
+/// `target` switched as `b` says, for the account signed in: 404 where it has no such service.
+async fn switched(ctx: &Ctx, target: String, b: SwitchedOn) -> Result<StatusCode, ApiError> {
     let (serve, account) = scrobbler(ctx)?;
-    let found = cratarr_core::run::spawn_blocking(move || serve.userdata.set_scrobble_on(&account, &target, on))
+    let found = cratarr_core::run::spawn_blocking(move || serve.userdata.file().write_blocking(|ud_tx| serve.userdata.set_scrobble_on(ud_tx, &account, &target, b.on)))
         .await
         .map_err(scrobble_refused)?
         .map_err(|e| scrobble_refused(format!("{e:#}")))?;
@@ -640,7 +642,7 @@ async fn lastfm_forget(ctx: Ctx) -> Result<StatusCode, ApiError> {
 /// `target` disconnected for the account signed in, with what waited for it.
 async fn forgotten(ctx: &Ctx, target: String) -> Result<StatusCode, ApiError> {
     let (serve, account) = scrobbler(ctx)?;
-    cratarr_core::run::spawn_blocking(move || serve.userdata.forget_scrobble_target(&account, &target)).await.map_err(scrobble_refused)?.map_err(|e| scrobble_refused(format!("{e:#}")))?;
+    cratarr_core::run::spawn_blocking(move || serve.userdata.file().write_blocking(|ud_tx| serve.userdata.forget_scrobble_target(ud_tx, &account, &target))).await.map_err(scrobble_refused)?.map_err(|e| scrobble_refused(format!("{e:#}")))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -669,7 +671,7 @@ fn lastfm_choice(account: &str) -> String {
 
 /// Whose import, whose scrobbles and how Cratarr asks: with the account's own Last.fm sign-in (Connections) where it
 /// has one, which also reads a private history; else with the key given (kept for next time), else the one kept.
-async fn lastfm_who(ctx: &Ctx, b: LastFmImport) -> Result<(Arc<cratarr_served::serve::Serve>, String, String, cratarr_listening::app::lastfm::Auth), ApiError> {
+async fn lastfm_who(ctx: &Ctx, b: LastFmImport) -> Result<(Arc<cratarr_served::serve::Serve>, String, String, cratarr_outside::app::lastfm::Auth), ApiError> {
     let serve = ctx.serve()?;
     let account = ctx.account().ok_or_else(|| ToggleError::Refused("Sign in first: the history is an account's own.".into()))?;
     let user = b.user.trim().to_string();
@@ -682,7 +684,7 @@ async fn lastfm_who(ctx: &Ctx, b: LastFmImport) -> Result<(Arc<cratarr_served::s
         let kept = ud.import_choice(&choice)?.and_then(|c| serde_json::from_str::<LastFmKept>(&c).ok()).map(|k| k.key);
         let key = given.or(kept);
         if let Some(k) = &key {
-            ud.set_import_choice(&choice, &serde_json::to_string(&LastFmKept { user: user.clone(), key: k.clone() })?)?;
+            ud.file().write_blocking(|ud_tx| ud.set_import_choice(ud_tx, &choice, &serde_json::to_string(&LastFmKept { user: user.clone(), key: k.clone() })?))?;
         }
         Ok(key)
     })
@@ -698,8 +700,8 @@ async fn lastfm_who(ctx: &Ctx, b: LastFmImport) -> Result<(Arc<cratarr_served::s
         .and_then(|s| serde_json::from_str::<cratarr_listening::app::scrobble::Secret>(&s).ok())
         .and_then(|s| Some((s.api_key?, s.session?, s.api_secret?)));
     let auth = match (signed, key) {
-        (Some((key, session, secret)), _) => cratarr_listening::app::lastfm::Auth { key, signed: Some((session, secret)), source: cratarr_outside::app::outside::Source::LastFmAccount },
-        (None, Some(key)) => cratarr_listening::app::lastfm::Auth { key, signed: None, source: cratarr_outside::app::outside::Source::LastFmAccount },
+        (Some((key, session, secret)), _) => cratarr_outside::app::lastfm::Auth { key, signed: Some((session, secret)), source: cratarr_outside::app::outside::Source::LastFmAccount },
+        (None, Some(key)) => cratarr_outside::app::lastfm::Auth { key, signed: None, source: cratarr_outside::app::outside::Source::LastFmAccount },
         (None, None) => {
             return Err(ToggleError::Refused("Last.fm needs an API key: make one at last.fm/api/account/create, or connect Last.fm under Tracking.".into()).into());
         }
@@ -750,8 +752,8 @@ async fn bring_lastfm(ctx: &Ctx, b: LastFmImport, preview: bool) -> super::commo
     let (serve, account, user, auth) = lastfm_who(ctx, b).await?;
     started(cratarr_runner::spawn("import:lastfm", &account.clone(), preview, move |h| async move {
         // Its questions are its job's (OS2), asked as they were before the gate: for someone, so the pause never stops one midway.
-        let by = cratarr_outside::app::outside::By::job(&serve.outside(), h.job());
-        cratarr_listening::app::lastfm::bring(&serve, &account, &user, &auth, what, preview, &progress_of(h), by).await
+        let by = cratarr_outside::app::outside::By::job(&serve.outside, h.job());
+        cratarr_listening::app::lastfm::bring(&serve.library, &serve.userdata, &serve.data_dir, &account, &user, &auth, what, preview, &progress_of(h), by).await
     }))
 }
 
@@ -760,7 +762,7 @@ async fn undo_lastfm(ctx: Ctx, Json(b): Json<LastFmImport>) -> Result<Json<crata
     let serve = ctx.serve()?;
     let account = ctx.account().ok_or_else(|| ToggleError::Refused("Sign in first: the history is an account's own.".into()))?;
     let user = b.user.trim().to_string();
-    let undone = cratarr_core::run::spawn_blocking(move || cratarr_listening::app::lastfm::undo(&serve, account.as_str(), &user))
+    let undone = cratarr_core::run::spawn_blocking(move || cratarr_listening::app::lastfm::undo(&serve.userdata, account.as_str(), &user))
         .await
         .map_err(|e| ToggleError::Refused(format!("{e:#}")))?
         .map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
@@ -805,7 +807,7 @@ async fn undo_file(ctx: Ctx, Query(q): Query<FileUndo>) -> Result<Json<UndoFileI
     let serve = ctx.serve()?;
     let account = ctx.account().ok_or_else(|| ToggleError::Refused("Sign in first: an import is an account's own.".into()))?;
     let context = cratarr_app::app::import_files::context(q.from);
-    let removed = cratarr_core::run::spawn_blocking(move || serve.userdata.forget_heard(&account, &context))
+    let removed = cratarr_core::run::spawn_blocking(move || serve.userdata.file().write_blocking(|ud_tx| serve.userdata.forget_heard(ud_tx, &account, &context)))
         .await
         .map_err(|e| ToggleError::Refused(format!("{e:#}")))?
         .map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
@@ -827,10 +829,10 @@ async fn undo_listenbrainz(ctx: Ctx) -> Result<Json<UndoListenBrainzAnswer>, Api
     let account = ctx.account().ok_or_else(|| ToggleError::Refused("Sign in first: the history is an account's own.".into()))?;
     // SCENARIOS-LF LF.8: and the stars its loves set, for the user imported from last.
     let (removed, unstarred) = cratarr_core::run::spawn_blocking(move || -> anyhow::Result<(usize, usize)> {
-        let removed = cratarr_listening::app::listenbrainz::undo(&serve, account.as_str())?;
+        let removed = cratarr_listening::app::listenbrainz::undo(&serve.userdata, account.as_str())?;
         let user = serve.userdata.import_choice(&listenbrainz_choice(account.as_str()))?;
         let unstarred = match user {
-            Some(u) => cratarr_listening::app::listenbrainz::undo_loves(&serve, account.as_str(), &u)?,
+            Some(u) => cratarr_listening::app::listenbrainz::undo_loves(&serve.userdata, account.as_str(), &u)?,
             None => 0,
         };
         Ok((removed, unstarred))
@@ -841,11 +843,11 @@ async fn undo_listenbrainz(ctx: Ctx) -> Result<Json<UndoListenBrainzAnswer>, Api
     Ok(Json(UndoListenBrainzAnswer { removed, unstarred }))
 }
 
-async fn taste_profile(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Query(q): Query<TasteQuery>) -> Result<Json<cratarr_base::app::taste::TasteView>, ApiError> {
+async fn taste_profile(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Query(q): Query<TasteQuery>) -> Result<Json<cratarr_listening::app::taste::TasteView>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     let without: Vec<String> = q.without.as_deref().unwrap_or("").split(',').filter(|s| !s.is_empty()).map(str::to_string).collect();
-    Ok(Json(app.crates.taste(q.source.as_deref(), &without, q.period.unwrap_or(cratarr_base::app::history::Period::All), acting).await?))
+    Ok(Json(app.crates.taste(q.source.as_deref(), &without, q.period.unwrap_or(cratarr_listening::app::history::Period::All), acting).await?))
 }
 
 #[derive(Deserialize)]
@@ -856,7 +858,7 @@ struct PlayEvents {
 /// Plays a player tells, late too (decision 0033, step 4): each counted once; the answer names those it may forget.
 #[derive(Deserialize)]
 struct ListeningQuery {
-    period: Option<cratarr_base::app::history::Period>,
+    period: Option<cratarr_listening::app::history::Period>,
     /// The page's time zone: seconds east of UTC (its days begin at its midnight).
     #[serde(default)]
     tz: i64,
@@ -866,11 +868,11 @@ struct ListeningQuery {
 
 /// Insights' Listening (decision 0065): the asking account's listening over a week, a month or a year, of the tracks in
 /// the libraries switched on (`without`, Insights' switches).
-async fn history_listening(ctx: Ctx, Query(q): Query<ListeningQuery>, RawQuery(raw): RawQuery) -> Result<Json<cratarr_base::app::history::Listening>, ApiError> {
-    use cratarr_base::{app::history, app::history::Period, app::history::SongFacts};
+async fn history_listening(ctx: Ctx, Query(q): Query<ListeningQuery>, RawQuery(raw): RawQuery) -> Result<Json<cratarr_listening::app::history::Listening>, ApiError> {
+    use cratarr_listening::{app::history, app::history::Period, app::history::SongFacts};
     let app = ctx.app.clone();
     let served = ctx.serve()?;
-    let user = ctx.account().or_else(|| served.users.owner().map(AccountId::from_raw) /* I2: api next */).ok_or_else(|| ToggleError::Refused("Nobody is signed in.".into()))?;
+    let user = ctx.account().or_else(|| served.accounts.users.owner().map(AccountId::from_raw) /* I2: api next */).ok_or_else(|| ToggleError::Refused("Nobody is signed in.".into()))?;
     let period = q.period.unwrap_or(Period::Week);
     let tz = q.tz.clamp(-14 * 3600, 14 * 3600);
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
@@ -904,9 +906,9 @@ async fn history_listening(ctx: Ctx, Query(q): Query<ListeningQuery>, RawQuery(r
     Ok(Json(listening))
 }
 
-async fn plays(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Json(p): Json<PlayEvents>) -> Json<cratarr_listening::app::plays::PlaysAnswer> {
+async fn plays(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Json(p): Json<PlayEvents>) -> Json<cratarr_listening::app::plays::PlaysAnswer> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     let playing = &app.playing;
     let done = app.plays.take_with(p.events, |e| async move { playing.hear(&e, acting).await.map_err(|e| e.to_string()) }).await;
     // Home's Jump back in shows the plays now, not when its keep runs out (0.12.3: Home's Jump back in asked dozens of

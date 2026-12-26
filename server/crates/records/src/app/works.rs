@@ -17,7 +17,10 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use cratarr_store::catalogue::credits::CreditRow;
+use cratarr_catalogue::catalogue::credits::CreditRow;
+use cratarr_discography::discography_data::DiscographyData;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use crate::app::records_catalogue::RecordsCatalogue;
 
 /// Releases or artists asked about in one pass.
 const BATCH: usize = 200;
@@ -132,9 +135,9 @@ pub fn kept_group(ud: &cratarr_store::userdata::UserData, release: &str, now: i6
 }
 
 /// `kept_group`, off the runtime's threads.
-pub async fn kept_group_of(served: &cratarr_served::serve::Serve, release: &str) -> Result<Option<(Group, Vec<super::discogs::MbLabel>)>> {
-    let (ud, r) = (served.userdata.clone(), release.to_string());
-    cratarr_core::run::spawn_blocking(move || kept_group(&ud, &r, cratarr_store::app::moment::now_secs())).await?
+pub async fn kept_group_of(userdata: &std::sync::Arc<cratarr_store::userdata::UserData>, release: &str) -> Result<Option<(Group, Vec<super::discogs::MbLabel>)>> {
+    let (ud, r) = (userdata.clone(), release.to_string());
+    cratarr_core::run::spawn_blocking(move || kept_group(&ud, &r, cratarr_core::app::moment::now_secs())).await?
 }
 
 /// A work: its MusicBrainz id, title and composers, and the work it is a part of where MusicBrainz says (0.12).
@@ -310,33 +313,29 @@ pub fn release_of(v: &Value) -> Release {
     let mut credited: Vec<(Option<String>, String)> = Vec::new();
     let mut performed = performer_rels(&v["relations"], &mut performers);
     credits(&v["artist-credit"], &mut credited);
-    for (mi, medium) in v["media"].as_array().into_iter().flatten().enumerate() {
-        let disc = medium["position"].as_u64().map_or(mi as u32 + 1, |d| d as u32);
-        for (ti, t) in medium["tracks"].as_array().into_iter().flatten().enumerate() {
-            let position = t["position"].as_u64().map(|p| p as u32).or_else(|| t["number"].as_str().and_then(|n| n.parse().ok())).unwrap_or(ti as u32 + 1);
-            let rec = &t["recording"];
-            credits(&t["artist-credit"], &mut credited);
-            credits(&rec["artist-credit"], &mut credited);
-            performed |= performer_rels(&rec["relations"], &mut performers);
-            let mut here: Vec<String> = Vec::new();
-            for r in rec["relations"].as_array().into_iter().flatten().filter(|r| r["type"].as_str() == Some("performance")) {
-                let w = &r["work"];
-                let Some(id) = w["id"].as_str() else { continue };
-                if !here.iter().any(|h| h == id) {
-                    here.push(id.to_string());
-                }
-                if !works.iter().any(|x| x.mbid == id) {
-                    works.push(Work {
-                        mbid: id.to_string(),
-                        title: w["title"].as_str().unwrap_or_default().to_string(),
-                        composers: composers_of(&w["relations"]),
-                        parent: parent_of(id, &w["relations"]),
-                    });
-                }
+    for (disc, position, t) in placed_tracks(v) {
+        let rec = &t["recording"];
+        credits(&t["artist-credit"], &mut credited);
+        credits(&rec["artist-credit"], &mut credited);
+        performed |= performer_rels(&rec["relations"], &mut performers);
+        let mut here: Vec<String> = Vec::new();
+        for r in rec["relations"].as_array().into_iter().flatten().filter(|r| r["type"].as_str() == Some("performance")) {
+            let w = &r["work"];
+            let Some(id) = w["id"].as_str() else { continue };
+            if !here.iter().any(|h| h == id) {
+                here.push(id.to_string());
             }
-            if !here.is_empty() {
-                stored.tracks.push(TrackWorks { recording: rec["id"].as_str().map(str::to_string), disc, position, works: here });
+            if !works.iter().any(|x| x.mbid == id) {
+                works.push(Work {
+                    mbid: id.to_string(),
+                    title: w["title"].as_str().unwrap_or_default().to_string(),
+                    composers: composers_of(&w["relations"]),
+                    parent: parent_of(id, &w["relations"]),
+                });
             }
+        }
+        if !here.is_empty() {
+            stored.tracks.push(TrackWorks { recording: rec["id"].as_str().map(str::to_string), disc, position, works: here });
         }
     }
     let composers: std::collections::HashSet<String> = works.iter().flat_map(|w| w.composers.iter().map(|c| c.mbid.clone())).collect();
@@ -417,6 +416,17 @@ fn relation_rows(relations: &Value, at: &[(u32, u32)], into: &mut Vec<CreditRow>
     }
 }
 
+/// A release's tracks in its answer, each with its disc and position: by the answer's own numbers, else by its place in it.
+fn placed_tracks(v: &Value) -> impl Iterator<Item = (u32, u32, &Value)> {
+    v["media"].as_array().into_iter().flatten().enumerate().flat_map(|(mi, medium)| {
+        let disc = medium["position"].as_u64().map_or(mi as u32 + 1, |d| d as u32);
+        medium["tracks"].as_array().into_iter().flatten().enumerate().map(move |(ti, t)| {
+            let position = t["position"].as_u64().map(|p| p as u32).or_else(|| t["number"].as_str().and_then(|n| n.parse().ok())).unwrap_or(ti as u32 + 1);
+            (disc, position, t)
+        })
+    })
+}
+
 /// Every credit a release's answer gives (CRED.5; T-CRED-12, the works pass's one question): the release's artist credit and its
 /// relationships on every track; each track's artist credit (every artist of it by id, with its phrases), its recording's
 /// relationships (an instrument as the detail, its qualifiers kept apart), and the relationships of the works it performs
@@ -426,18 +436,14 @@ pub fn release_credits(v: &Value) -> Vec<CreditRow> {
     let mut out = Vec::new();
     credit_rows(&v["artist-credit"], &[], &mut out);
     relation_rows(&v["relations"], &[], &mut out);
-    for (mi, medium) in v["media"].as_array().into_iter().flatten().enumerate() {
-        let disc = medium["position"].as_u64().map_or(mi as u32 + 1, |d| d as u32);
-        for (ti, t) in medium["tracks"].as_array().into_iter().flatten().enumerate() {
-            let position = t["position"].as_u64().map(|p| p as u32).or_else(|| t["number"].as_str().and_then(|n| n.parse().ok())).unwrap_or(ti as u32 + 1);
-            let at = [(disc, position)];
-            let rec = &t["recording"];
-            let credit = if t["artist-credit"].as_array().is_some_and(|a| !a.is_empty()) { &t["artist-credit"] } else { &rec["artist-credit"] };
-            credit_rows(credit, &at, &mut out);
-            relation_rows(&rec["relations"], &at, &mut out);
-            for r in rec["relations"].as_array().into_iter().flatten().filter(|r| r["type"].as_str() == Some("performance")) {
-                relation_rows(&r["work"]["relations"], &at, &mut out);
-            }
+    for (disc, position, t) in placed_tracks(v) {
+        let at = [(disc, position)];
+        let rec = &t["recording"];
+        let credit = if t["artist-credit"].as_array().is_some_and(|a| !a.is_empty()) { &t["artist-credit"] } else { &rec["artist-credit"] };
+        credit_rows(credit, &at, &mut out);
+        relation_rows(&rec["relations"], &at, &mut out);
+        for r in rec["relations"].as_array().into_iter().flatten().filter(|r| r["type"].as_str() == Some("performance")) {
+            relation_rows(&r["work"]["relations"], &at, &mut out);
         }
     }
     out
@@ -513,12 +519,12 @@ async fn release(release: &str, by: cratarr_outside::app::outside::By) -> Result
 
 /// One pass (`originals` runs it when the release types have nothing to ask): the releases not asked yet, else the
 /// artists. How many questions were asked.
-pub async fn pass(served: &std::sync::Arc<cratarr_served::serve::Serve>, by: cratarr_outside::app::outside::By) -> Result<usize> {
-    let asked = releases_pass(served, by.clone()).await?;
+pub async fn pass(library: &std::sync::Arc<cratarr_index::serve::library::Library>, catalogue: &std::sync::Arc<cratarr_store::catalogue::Catalogue>, userdata: &std::sync::Arc<cratarr_store::userdata::UserData>, by: cratarr_outside::app::outside::By) -> Result<usize> {
+    let asked = releases_pass(library, catalogue, userdata, by.clone()).await?;
     if asked > 0 {
         return Ok(asked);
     }
-    artists_pass(served, by).await
+    artists_pass(library, userdata, by).await
 }
 
 /// The works pass's next releases (`releases_pass`): up to `batch` of `all` (the library's releases, a had record's held ones
@@ -532,17 +538,25 @@ fn due_releases(all: &[String], asked: &std::collections::HashSet<String>, again
 
 /// Whether the works pass has anything due now (its releases, else its artists), asked without a job (SCENARIOS-RN2 RN2.1: MusicBrainz'
 /// pass begins a round only where something is due).
-pub async fn anything_due(served: &std::sync::Arc<cratarr_served::serve::Serve>) -> bool {
-    let served = served.clone();
-    let now = cratarr_store::app::moment::now_secs();
-    let s = served.clone();
-    let releases = cratarr_core::run::spawn_blocking(move || releases_due(&s, now).map(|d| !d.is_empty())).await.ok().and_then(Result::ok).unwrap_or(false);
-    releases || cratarr_core::run::spawn_blocking(move || artists_due(&served, now).map(|d| !d.is_empty())).await.ok().and_then(Result::ok).unwrap_or(false)
+pub async fn anything_due(library: &std::sync::Arc<cratarr_index::serve::library::Library>, catalogue: &std::sync::Arc<cratarr_store::catalogue::Catalogue>, userdata: &std::sync::Arc<cratarr_store::userdata::UserData>) -> bool {
+    releases_due_now(library, catalogue, userdata).await.is_ok_and(|due| !due.is_empty()) || artists_due_now(library, userdata).await.is_ok_and(|due| !due.is_empty())
+}
+
+/// `releases_due` now, off the async workers.
+async fn releases_due_now(library: &std::sync::Arc<cratarr_index::serve::library::Library>, catalogue: &std::sync::Arc<cratarr_store::catalogue::Catalogue>, userdata: &std::sync::Arc<cratarr_store::userdata::UserData>) -> Result<Vec<String>> {
+    let (library, catalogue, userdata) = (library.clone(), catalogue.clone(), userdata.clone());
+    cratarr_core::run::spawn_blocking(move || releases_due(&library, &catalogue, &userdata, cratarr_core::app::moment::now_secs())).await?
+}
+
+/// `artists_due` now, off the async workers.
+async fn artists_due_now(library: &std::sync::Arc<cratarr_index::serve::library::Library>, userdata: &std::sync::Arc<cratarr_store::userdata::UserData>) -> Result<Vec<String>> {
+    let (library, userdata) = (library.clone(), userdata.clone());
+    cratarr_core::run::spawn_blocking(move || artists_due(&library, &userdata, cratarr_core::app::moment::now_secs())).await?
 }
 
 /// The works pass's releases due at `now` (`due_releases`): the library's, a had record's held ones after them. Blocking.
-fn releases_due(served: &cratarr_served::serve::Serve, now: i64) -> Result<Vec<String>> {
-    let (lib, ud, cat) = (&served.library, &served.userdata, served.catalogue());
+fn releases_due(library: &std::sync::Arc<cratarr_index::serve::library::Library>, catalogue: &std::sync::Arc<cratarr_store::catalogue::Catalogue>, userdata: &std::sync::Arc<cratarr_store::userdata::UserData>, now: i64) -> Result<Vec<String>> {
+    let (lib, ud, cat) = (library, userdata, catalogue);
     let asked = ud.mb_releases_asked(now - AGAIN_SECS, now - NONE_AGAIN_SECS)?;
     let mut again = ud.mb_releases_without_parents()?;
     // OQ-CRED-2 (a): the releases 0.17 read, whose credits it never kept, asked again first, as 0.12's without parents were.
@@ -560,18 +574,15 @@ fn releases_due(served: &cratarr_served::serve::Serve, now: i64) -> Result<Vec<S
 /// Up to `BATCH` releases of the library's albums not asked about yet (or due again), then those kept before their
 /// works' parents were read (0.12, decision 0086: asked again first, at the same pace, so they fill in within hours
 /// rather than at their next asking), each kept as it comes.
-async fn releases_pass(served: &std::sync::Arc<cratarr_served::serve::Serve>, by: cratarr_outside::app::outside::By) -> Result<usize> {
-    let served = served.clone();
-    let now = cratarr_store::app::moment::now_secs();
-    let s = served.clone();
-    let due: Vec<String> = cratarr_core::run::spawn_blocking(move || releases_due(&s, now)).await??;
+async fn releases_pass(library: &std::sync::Arc<cratarr_index::serve::library::Library>, catalogue: &std::sync::Arc<cratarr_store::catalogue::Catalogue>, userdata: &std::sync::Arc<cratarr_store::userdata::UserData>, by: cratarr_outside::app::outside::By) -> Result<usize> {
+    let due = releases_due_now(library, catalogue, userdata).await?;
     if due.is_empty() {
         return Ok(0);
     }
     let mut n = 0;
     for r in &due {
         // MusicBrainz out of reach (or switched off): what was found is kept, the rest asked next time.
-        if let Err(e) = read_release(&served, r, by.clone()).await {
+        if let Err(e) = read_release(catalogue, userdata, r, by.clone()).await {
             tracing::info!("works: stopped after {n} of {}: {e:#}", due.len());
             break;
         }
@@ -584,7 +595,7 @@ async fn releases_pass(served: &std::sync::Arc<cratarr_served::serve::Serve>, by
 /// One release's facts, works and credits read and kept (the works pass's read of it; SCENARIOS-RN2 RN2.2, a subject's own reads):
 /// asked on MusicBrainz' turn, its works with their composers (what the classical confirmation reads), every credit the answer gives
 /// kept for the record holding the release (CRED.5 (a)). MusicBrainz out of reach: an error, nothing kept.
-pub async fn read_release(served: &std::sync::Arc<cratarr_served::serve::Serve>, r: &str, by: cratarr_outside::app::outside::By) -> Result<()> {
+pub async fn read_release(catalogue: &std::sync::Arc<cratarr_store::catalogue::Catalogue>, userdata: &std::sync::Arc<cratarr_store::userdata::UserData>, r: &str, by: cratarr_outside::app::outside::By) -> Result<()> {
     let answer = release(r, by).await?;
     let found = answer.as_ref().map(release_of);
     // CRED.5 (a): every credit the one answer gives, kept for the record holding the release (FA15's "asked, none" where
@@ -594,18 +605,18 @@ pub async fn read_release(served: &std::sync::Arc<cratarr_served::serve::Serve>,
         Some(f) => Some(serde_json::to_string(&f.stored)?),
         None => None,
     };
-    let mut works: Vec<cratarr_store::userdata::works::ReadWork> = Vec::new();
+    let mut works: Vec<cratarr_discography::discography_data::works::ReadWork> = Vec::new();
     for w in found.iter().flat_map(|f| f.works.iter()) {
         let parent = w.parent.as_ref().map(|p| (p.mbid.clone(), p.title.clone(), p.number));
         works.push((w.mbid.clone(), w.title.clone(), serde_json::to_string(&w.composers)?, parent));
     }
-    let (s, key) = (served.clone(), r.to_string());
+    let (catalogue, userdata, key) = (catalogue.clone(), userdata.clone(), r.to_string());
     cratarr_core::run::spawn_blocking(move || -> Result<()> {
-        let now = cratarr_store::app::moment::now_secs();
-        s.userdata.set_mb_release(&key, facts.as_deref(), &works, now)?;
-        for subject in s.catalogue().subject_of(&cratarr_store::catalogue::records::Ref::new("musicbrainz", "release", &key))? {
-            if let Some(record) = cratarr_library::ids::record_number(&subject) {
-                s.catalogue().keep_credits(record, "musicbrainz", &format!("release:{key}"), credits.as_deref(), false, now)?;
+        let now = cratarr_core::app::moment::now_secs();
+        userdata.file().write_blocking(|ud_tx| userdata.set_mb_release(ud_tx, &key, facts.as_deref(), &works, now))?;
+        for subject in catalogue.subject_of(&cratarr_catalogue::catalogue::identity::Ref::new("musicbrainz", "release", &key))? {
+            if let Some(record) = cratarr_domain::ids::served::record_number(&subject) {
+                { let cat = &catalogue; cat.file().write_blocking(|cat_tx| cat.keep_credits(cat_tx, record, "musicbrainz", &format!("release:{key}"), credits.as_deref(), false, now)) }?;
             }
         }
         Ok(())
@@ -619,20 +630,17 @@ pub const FACTS_NONE_SECS: i64 = NONE_AGAIN_SECS;
 
 /// Up to `BATCH` artists of the records that may be classical (their genres open the gate, `classical::gate`): their
 /// album artists and their works' composers, not asked yet (or due again).
-async fn artists_pass(served: &std::sync::Arc<cratarr_served::serve::Serve>, by: cratarr_outside::app::outside::By) -> Result<usize> {
-    let served = served.clone();
-    let now = cratarr_store::app::moment::now_secs();
-    let s = served.clone();
-    let due: Vec<String> = cratarr_core::run::spawn_blocking(move || artists_due(&s, now)).await??;
+async fn artists_pass(library: &std::sync::Arc<cratarr_index::serve::library::Library>, userdata: &std::sync::Arc<cratarr_store::userdata::UserData>, by: cratarr_outside::app::outside::By) -> Result<usize> {
+    let due = artists_due_now(library, userdata).await?;
     if due.is_empty() {
         return Ok(0);
     }
-    ask_artists(&served, &due, by).await
+    ask_artists(userdata, &due, by).await
 }
 
 /// The works pass's artists due at `now`: up to `BATCH` of the records that may be classical, not asked yet (or due again). Blocking.
-fn artists_due(served: &cratarr_served::serve::Serve, now: i64) -> Result<Vec<String>> {
-    let (lib, ud) = (&served.library, &served.userdata);
+fn artists_due(library: &std::sync::Arc<cratarr_index::serve::library::Library>, userdata: &std::sync::Arc<cratarr_store::userdata::UserData>, now: i64) -> Result<Vec<String>> {
+    let (lib, ud) = (library, userdata);
     {
         let asked = ud.artists_asked(now - AGAIN_SECS)?;
         let releases = ud.mb_releases()?;
@@ -664,7 +672,7 @@ fn artists_due(served: &cratarr_served::serve::Serve, now: i64) -> Result<Vec<St
 }
 
 /// The artists `due` asked of MusicBrainz at its pace, each kept as it comes. How many were asked.
-async fn ask_artists(served: &std::sync::Arc<cratarr_served::serve::Serve>, due: &[String], by: cratarr_outside::app::outside::By) -> Result<usize> {
+async fn ask_artists(userdata: &std::sync::Arc<cratarr_store::userdata::UserData>, due: &[String], by: cratarr_outside::app::outside::By) -> Result<usize> {
     let mut n = 0;
     for id in due {
         let url = format!("https://musicbrainz.org/ws/2/artist/{id}?inc=artist-rels+url-rels&fmt=json");
@@ -678,10 +686,10 @@ async fn ask_artists(served: &std::sync::Arc<cratarr_served::serve::Serve>, due:
         };
         let persons = v.as_ref().map(|v| persons_of(id, v)).unwrap_or_default();
         let discogs = v.as_ref().and_then(|v| super::discogs::id_in(&urls_of(&v["relations"]), "artist"));
-        let (ud, key) = (served.userdata.clone(), id.clone());
+        let (ud, key) = (userdata.clone(), id.clone());
         cratarr_core::run::spawn_blocking(move || -> Result<()> {
-            ud.add_persons(&persons)?;
-            ud.set_artist_asked(&key, discogs, cratarr_store::app::moment::now_secs())
+            ud.file().write_blocking(|ud_tx| ud.add_persons(ud_tx, &persons))?;
+            ud.file().write_blocking(|ud_tx| ud.set_artist_asked(ud_tx, &key, discogs, cratarr_core::app::moment::now_secs()))
         })
         .await??;
         n += 1;
@@ -693,55 +701,58 @@ async fn ask_artists(served: &std::sync::Arc<cratarr_served::serve::Serve>, due:
 /// Discogs' part, in its own rounds (`discogs::start`), only through MusicBrainz's links: the genres of the linked
 /// releases (the release's own, else its master) of albums whose files' and MusicBrainz's genres leave the gate shut,
 /// and the real names and aliases of the linked artists.
-pub async fn discogs_pass(served: &std::sync::Arc<cratarr_served::serve::Serve>, by: cratarr_outside::app::outside::By) -> Result<()> {
+pub async fn discogs_pass(library: &std::sync::Arc<cratarr_index::serve::library::Library>, userdata: &std::sync::Arc<cratarr_store::userdata::UserData>, by: cratarr_outside::app::outside::By) -> Result<()> {
     // Switched off: asked nothing, and nothing kept as if Discogs had nothing.
     if !cratarr_store::app::switches::is_on(cratarr_store::app::switches::DISCOGS) {
         return Ok(());
     }
-    let served = served.clone();
-    let now = cratarr_store::app::moment::now_secs();
-    let s = served.clone();
-    let (links, artists) = cratarr_core::run::spawn_blocking(move || discogs_links_due(&s, now)).await??;
+    let library = library.clone();
+    let userdata = userdata.clone();
+    let now = cratarr_core::app::moment::now_secs();
+    let library2 = library.clone();
+    let userdata2 = userdata.clone();
+    let (links, artists) = cratarr_core::run::spawn_blocking(move || discogs_links_due(&library2, &userdata2, now)).await??;
     // The pause looked at before each (Y7).
     for link in super::discogs::until_paused(links, "works: Discogs' genres") {
-        let genres = match super::discogs::linked_genres(&super::discogs::Discogs::of(&served), &link, by.clone()).await {
+        let genres = match super::discogs::linked_genres(&super::discogs::Discogs::with(userdata.clone()), &link, by.clone()).await {
             Ok(g) => g,
             Err(e) => {
                 tracing::info!("works: Discogs' genres stopped: {e:#}");
                 break;
             }
         };
-        let ud = served.userdata.clone();
-        cratarr_core::run::spawn_blocking(move || ud.set_discogs_link_genres(&link, &genres, cratarr_store::app::moment::now_secs())).await??;
+        let ud = userdata.clone();
+        cratarr_core::run::spawn_blocking(move || ud.file().write_blocking(|ud_tx| ud.set_discogs_link_genres(ud_tx, &link, &genres, cratarr_core::app::moment::now_secs()))).await??;
     }
     for id in super::discogs::until_paused(artists, "works: Discogs' names") {
-        let (real, aliases) = match super::discogs::artist_names(&super::discogs::Discogs::of(&served), id, by.clone()).await {
+        let (real, aliases) = match super::discogs::artist_names(&super::discogs::Discogs::with(userdata.clone()), id, by.clone()).await {
             Ok(names) => names.unwrap_or_default(),
             Err(e) => {
                 tracing::info!("works: Discogs' names stopped: {e:#}");
                 break;
             }
         };
-        let ud = served.userdata.clone();
-        cratarr_core::run::spawn_blocking(move || ud.set_discogs_names(id, real.as_deref(), &aliases, cratarr_store::app::moment::now_secs())).await??;
+        let ud = userdata.clone();
+        cratarr_core::run::spawn_blocking(move || ud.file().write_blocking(|ud_tx| ud.set_discogs_names(ud_tx, id, real.as_deref(), &aliases, cratarr_core::app::moment::now_secs()))).await??;
     }
     Ok(())
 }
 
 /// Whether Discogs' part of the works has anything due now, asked without a job (SCENARIOS-RN2 RN2.1).
-pub async fn discogs_due(served: &std::sync::Arc<cratarr_served::serve::Serve>) -> bool {
+pub async fn discogs_due(library: &std::sync::Arc<cratarr_index::serve::library::Library>, userdata: &std::sync::Arc<cratarr_store::userdata::UserData>) -> bool {
     if !cratarr_store::app::switches::is_on(cratarr_store::app::switches::DISCOGS) {
         return false;
     }
-    let served = served.clone();
-    let now = cratarr_store::app::moment::now_secs();
-    cratarr_core::run::spawn_blocking(move || discogs_links_due(&served, now).map(|(l, a)| !l.is_empty() || !a.is_empty())).await.ok().and_then(Result::ok).unwrap_or(false)
+    let library = library.clone();
+    let userdata = userdata.clone();
+    let now = cratarr_core::app::moment::now_secs();
+    cratarr_core::run::spawn_blocking(move || discogs_links_due(&library, &userdata, now).map(|(l, a)| !l.is_empty() || !a.is_empty())).await.ok().and_then(Result::ok).unwrap_or(false)
 }
 
 /// The links and artists Discogs' part of the works asks at `now`: the linked releases of albums whose genres leave the gate shut,
 /// not asked yet, and the linked artists not named yet, `DISCOGS_BATCH` each at most. Blocking.
-fn discogs_links_due(served: &cratarr_served::serve::Serve, now: i64) -> Result<(Vec<String>, Vec<u64>)> {
-    let (lib, ud) = (&served.library, &served.userdata);
+fn discogs_links_due(library: &std::sync::Arc<cratarr_index::serve::library::Library>, userdata: &std::sync::Arc<cratarr_store::userdata::UserData>, now: i64) -> Result<(Vec<String>, Vec<u64>)> {
+    let (lib, ud) = (library, userdata);
     let asked = ud.discogs_links_asked(now - AGAIN_SECS)?;
     let releases = ud.mb_releases()?;
     let mut links: Vec<String> = Vec::new();
@@ -772,32 +783,11 @@ fn discogs_links_due(served: &cratarr_served::serve::Serve, now: i64) -> Result<
 mod tests {
     use super::*;
 
-    /// O6c: a background read under a busy MusicBrainz is asked as the gate's rule says (5 refusals, each hold waited out) and is
-    /// told the pause at the 5th, with no wait of this reader's own after it: its once-more is a page's and a person's (the owner's
-    /// sync 2026-10-25), not the background's.
+    /// O6c: a background read under a busy MusicBrainz waits only the gate's refusals (`busy_reads`).
     #[tokio::test(start_paused = true)]
-    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn a_background_works_read_waits_only_the_gates_refusals() {
-        use cratarr_store::app::switches::{BACKGROUND, MUSICBRAINZ, TEST_STATE, set_for_tests};
-        let _one = TEST_STATE.write().await;
-        let (reading, on) = (set_for_tests(BACKGROUND, true), set_for_tests(MUSICBRAINZ, true));
-        let last = std::sync::Arc::new(std::sync::Mutex::new(None::<tokio::time::Instant>));
-        let seen = last.clone();
-        let stand = cratarr_store::app::reach::stand_ins::StandIns::set(std::sync::Arc::new(move |_: &cratarr_store::app::reach::stand_ins::Asked| {
-            *seen.lock().unwrap() = Some(tokio::time::Instant::now());
-            Some((503, String::new()))
-        }))
-        .await;
-        cratarr_outside::app::outside::Outside::for_tests().turn(cratarr_outside::app::outside::Source::MusicBrainz).lift(None);
-        let read = ask("https://musicbrainz.org/ws/2/release/0f0e0d0c-0b0a-4909-8807-060504030201?inc=recordings&fmt=json", cratarr_outside::app::outside::By::background_for_tests()).await;
-        let done = tokio::time::Instant::now();
-        cratarr_outside::app::outside::Outside::for_tests().turn(cratarr_outside::app::outside::Source::MusicBrainz).lift(None);
-        set_for_tests(BACKGROUND, reading);
-        set_for_tests(MUSICBRAINZ, on);
-        assert!(read.is_err_and(|e| e.is::<cratarr_outside::app::turn::Paused>()), "told the pause");
-        assert_eq!(stand.count(cratarr_outside::app::outside::Source::MusicBrainz.name()), 5, "the gate's five refusals, no more");
-        let last = last.lock().unwrap().expect("asked");
-        assert!(done - last < BUSY, "no wait of its own after the gate's last refusal: {:?}", done - last);
+        let read = ask("https://musicbrainz.org/ws/2/release/0f0e0d0c-0b0a-4909-8807-060504030201?inc=recordings&fmt=json", cratarr_outside::app::outside::By::background_for_tests());
+        crate::app::busy_reads::waits_only_the_gates_refusals(false, BUSY, read).await;
     }
 
     /// An artist as a relationship or a credit names them.
@@ -877,7 +867,7 @@ mod tests {
         // Its own App alone (G4): its fake MusicBrainz answering every question with the release, counted, and its own switches, all
         // on; never the process's, which another test of this binary switched off mid-run (2026-11-27), and no lock on them to wait
         // for (over a minute, 87 times). Asked at once: never a pace or another test's wait.
-        let fake = cratarr_outside::app::fake::Fake::new(std::sync::Arc::new(|_: &cratarr_outside::app::fake::Asked| Some((200, all_four().to_string()))));
+        let fake = cratarr_outside::app::fake::Fake::new(std::sync::Arc::new(|_: &cratarr_core::app::reach::stand_ins::Asked| Some((200, all_four().to_string()))));
         let read = super::super::track_fetch_records::release_by_id("rel-all", cratarr_outside::app::outside::By::faked_alone(&fake));
         let v = tokio::time::timeout(std::time::Duration::from_secs(10), read).await.expect("asked at once, never waiting on another test").unwrap();
         let asked: Vec<String> = fake.asked().iter().map(|a| format!("{}?{}", a.path, a.query)).collect();

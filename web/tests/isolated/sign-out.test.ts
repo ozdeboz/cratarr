@@ -1,22 +1,17 @@
-// Signing out of a browser (lib/signOut, lib/account, lib/me, the real ones; decision 0101): only Cratarr can end a session, as
+// Signing out of a browser (lib/signOut, lib/core/account, lib/me, the real ones; decision 0101): only Cratarr can end a session, as
 // its cookie is out of the page's reach, so a sign-out that did not reach it is owed, and nothing it answers until then is
 // anyone's: the next open would otherwise be the account's, live, with nobody signed in and nobody told.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
 import '../harness/pageGlobals.ts';
+import '../harness/pageWindow.ts';
 
 const g = globalThis as Record<string, unknown>;
 const listeners: Record<string, (() => void)[]> = {};
 const left: string[] = [];
-g.window = globalThis;
-const every = setInterval;
-g.setInterval = (...args: Parameters<typeof setInterval>) => every(...args).unref();
-g.matchMedia = () => ({ matches: false, addEventListener() {} });
-g.screen = { width: 1000, height: 800 };
 g.addEventListener = (type: string, f: () => void) => void (listeners[type] ??= []).push(f);
 Object.assign(g.location as object, { reload() {}, assign: (to: string) => void left.push(to) });
-Object.defineProperty(globalThis, 'navigator', { value: { onLine: true, serviceWorker: { addEventListener() {} } }, configurable: true });
 
 /** Whether Cratarr can be reached, what was asked of it, and the session it holds. */
 let down = false;
@@ -39,11 +34,12 @@ globalThis.fetch = (async (input: string, init?: RequestInit) => {
   return json({});
 }) as typeof fetch;
 
-const { accountKey, accountLearnt } = await import('../../src/lib/account.ts');
-const { getCrates, getSettings } = await import('../../src/lib/api.ts');
-const { refusedFor } = await import('../../src/lib/reach.svelte.ts');
-const { loadMe } = await import('../../src/lib/me.svelte.ts');
-const { signOut } = await import('../../src/lib/signOut.svelte.ts');
+const { accountKey, accountLearnt } = await import('../../src/lib/core/account.ts');
+const { getCrates } = await import('../../src/lib/crates/calls.ts');
+const { getSettings } = await import('../../src/lib/settings/calls.ts');
+const { refusedFor } = await import('../../src/lib/core/reach.svelte.ts');
+const { loadMe } = await import('../../src/lib/core/me.svelte.ts');
+const { signOut } = await import('../../src/lib/core/signOut.svelte.ts');
 
 const OWED = 'cratarr-sign-out-owed';
 

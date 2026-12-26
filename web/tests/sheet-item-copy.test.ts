@@ -5,17 +5,9 @@
 // and whom it is by), lib/itemCopy says what that copies, and every sheet about one item says it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { join, posix } from 'node:path';
-import { itemCopy } from '../src/lib/itemCopy.ts';
+import { srcText as read, svelteFiles as svelte } from './harness/pageSource.ts';
+import { itemCopy } from '../src/lib/ui/itemCopy.ts';
 
-const SRC = fileURLToPath(new URL('../src/', import.meta.url));
-const read = (f: string) => readFileSync(join(SRC, f), 'utf8').replace(/\r\n/g, '\n');
-const svelte = (dir: string): string[] =>
-  readdirSync(join(SRC, dir), { withFileTypes: true }).flatMap((d) =>
-    d.isDirectory() ? svelte(posix.join(dir, d.name)) : d.name.endsWith('.svelte') ? [posix.join(dir, d.name)] : [],
-  );
 /** Each `<MenuSheet …>` opening tag in the page's source, with its file. */
 const sheets = () =>
   svelte('.').flatMap((f) => {
@@ -35,7 +27,7 @@ const sheets = () =>
     return found;
   });
 /** Sheets with an image that are no one item's: Play on's (a device and what it plays). */
-const NOT_AN_ITEM = ['lib/OutputSheet.svelte'];
+const NOT_AN_ITEM = ['lib/playing/OutputSheet.svelte'];
 
 test('an item copies "By – Title", or its title where it is by no one', () => {
   assert.equal(itemCopy({ title: 'Qeei', by: 'Lone' }), 'Lone – Qeei', 'a record, a track, a work');
@@ -46,7 +38,7 @@ test('an item copies "By – Title", or its title where it is by no one', () => 
 });
 
 test('the head copies through one path: MenuSheet takes the item, never a text of its own', () => {
-  const menu = read('lib/MenuSheet.svelte');
+  const menu = read('lib/ui/MenuSheet.svelte');
   assert.ok(menu.includes('itemCopy(item)'), 'MenuSheet copies what itemCopy says');
   assert.ok(!/\n\s*copy\?: string/.test(menu), 'no copy prop beside it');
   for (const { f, tag } of sheets()) assert.ok(!/\scopy=\{/.test(tag), `${f}: no text of its own`);

@@ -3,7 +3,7 @@
 // whether or not the server describes tracks itself (lib/described puts the server's description over them).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { LocalTrack } from '../src/lib/localPlayer.svelte';
+import type { LocalTrack } from '../src/lib/playing/localPlayer.svelte';
 
 const queue: LocalTrack[] = [
   { entry: 'e1', source: 'cratarr', id: 'tr-1', name: 'So What', artist: 'Miles Davis', album: 'Kind of Blue', album_id: 'al-1' },
@@ -11,7 +11,7 @@ const queue: LocalTrack[] = [
 ];
 
 test('the report built for a queue carries every entry with what QueueTrack requires', async () => {
-  const { reportEntry } = await import('../src/lib/reportQueue.ts');
+  const { reportEntry } = await import('../src/lib/playing/reportQueue.ts');
   // Called as the red's and the green's alike: whether the server describes is asked of both, the green needs it not.
   const entry = reportEntry as unknown as (q: LocalTrack, described?: boolean) => Record<string, unknown>;
   for (const described of [true, false]) {
@@ -27,7 +27,7 @@ test('the report built for a queue carries every entry with what QueueTrack requ
 });
 
 test('its entry, lane and copy go as before', async () => {
-  const { reportEntry } = await import('../src/lib/reportQueue.ts');
+  const { reportEntry } = await import('../src/lib/playing/reportQueue.ts');
   const entry = reportEntry as unknown as (q: LocalTrack, described?: boolean) => Record<string, unknown>;
   const [a, b] = queue.map((q) => entry(q, true));
   assert.deepEqual([a.entry, a.source, a.id, 'lane' in a, 'from' in a], ['e1', 'cratarr', 'tr-1', false, false]);

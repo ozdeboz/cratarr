@@ -1,9 +1,9 @@
-// What a list's cover asks (lib/coverSize coverAsk; 0.19.1, the owner, 2026-12-08): never before its box has a size, and a cover
+// What a list's cover asks (lib/ui/coverSize coverAsk; 0.19.1, the owner, 2026-12-08): never before its box has a size, and a cover
 // that failed whole (the player asks it so) is still asked at a list's size, where its record's answers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { coverAsk } = await import('../src/lib/coverSize.ts');
+const { coverAsk } = await import('../src/lib/ui/coverSize.ts');
 
 const TRACK = '/api/cover/cratarr/tr-53226';
 

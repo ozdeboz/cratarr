@@ -11,7 +11,7 @@ import { fromRest, player, runFor, settle, track } from '../harness/fakeStream.t
 
 const { local, next, playNow, playQueue, previous, setRepeat, tapQueue } = player;
 type Playing = { index: number; ends: number; left: number | null; winding: boolean };
-const timer = (await import('../../src/lib/player/sleepTimer.ts')) as { endOfTrack?: (was: Playing, now: Playing) => boolean };
+const timer = (await import('../../src/lib/playing/player/sleepTimer.ts')) as { endOfTrack?: (was: Playing, now: Playing) => boolean };
 /** The stream as the rule sees it: its track, the ends counted, the seconds left, a wind under way. */
 const at = (index: number, ends: number, left: number | null, winding = false): Playing => ({ index, ends, left, winding });
 const ends = () => (local as { ends?: number }).ends;
@@ -91,7 +91,7 @@ test('repeat one beginning its track again is an end of it, there and on the que
 });
 
 test("the timer pauses by the rule on the player's count, never by a change of the playing track", () => {
-  const sleep = readFileSync(new URL('../../src/lib/sleep.svelte.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const sleep = readFileSync(new URL('../../src/lib/playing/sleep.svelte.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   assert.doesNotMatch(sleep, /now !== index/, 'any change of the playing track taken as its end');
   assert.match(sleep, /endOfTrack\(was, now\)/, 'the rule, on what the timer saw and sees');
   assert.match(sleep, /ends: local\.ends/, "the player's count of the tracks that ended by themselves");

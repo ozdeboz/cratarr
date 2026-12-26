@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { momentFresh, partOfDay } = await import('../src/lib/homeKept.svelte.ts');
+const { momentFresh, partOfDay } = await import('../src/lib/home/homeKept.svelte.ts');
 
 test('the parts of the day', () => {
   const at = (h: number) => partOfDay(new Date(2026, 10, 1, h, 30));

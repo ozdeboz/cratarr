@@ -1,22 +1,18 @@
-use cratarr_core::run::Blocking;
-use cratarr_incoming::analysis;
+use cratarr_analyses::analysis;
 use cratarr_api::{api, idempotent, mcp, serve};
 use cratarr_app::{app, fixtures};
-use cratarr_store::{catalogue, settings};
+use cratarr_store::settings;
 use cratarr_core::{config, diagnostics, memwatch, run};
 use cratarr_runner as runner;
 use cratarr_playing::snapcast;
+#[cfg(test)]
 use cratarr_base::source;
-// The journal is the server's (`Serve::journal`): only the tests' harnesses open one of their own by its module.
+// The journal is the server's (`Serve.journal`): only the tests' harnesses open one of their own by its module.
 #[cfg(test)]
 use cratarr_store::journal;
 // What the route sweep's tests (whole_router.rs) name besides.
 #[cfg(test)]
 use cratarr_outside::bandcamp;
-#[cfg(test)]
-use cratarr_store::playlists;
-#[cfg(test)]
-use cratarr_core::search;
 
 use std::io::{Read, Write};
 use std::time::Duration;
@@ -46,23 +42,23 @@ fn routes(app: std::sync::Arc<app::App>, served: std::sync::Arc<cratarr_served::
     let on = app.play_on.clone();
     let kept = Some(served.userdata.clone());
     let routes = api::router(app.clone())
-        .merge(serve::routes::router(served.clone()))
+        .merge(serve::routes::router(serve::parts::Parts::of(&app, served.clone())))
         // Cratarr as an MCP server (0.13): for API keys only, read only.
         .merge(mcp::router(app))
         // Listening along and the guest portal (decision 0079).
-        .merge(serve::along::router(on.clone(), served.clone()))
-        .merge(serve::guest::router(on, served.clone()))
+        .merge(serve::along::router(on.clone(), served.userdata.clone(), served.accounts.clone(), served.outside.clone()))
+        .merge(serve::guest::router(on, served.library.clone(), served.accounts.clone(), served.outside.clone()))
         // A change sent again with its key (a page's offline changes) made once, inside the access check (whose it is);
         // the answers kept 30 days in the user data (decision 0087).
         .layer(axum::middleware::from_fn_with_state(kept, idempotent::once))
-        .layer(axum::middleware::from_fn_with_state(served, cratarr_served::serve::access::require))
+        .layer(axum::middleware::from_fn_with_state(served.accounts.clone(), serve::access::require))
         .layer(axum::middleware::from_fn(api::request_ids))
         // A big answer gzipped on the blocking pool (S4.20); said compressed, the layer around it leaves it as it is.
         .layer(axum::middleware::from_fn(big_compressed))
         // Outermost (S4.8), so what keeps an answer (`idempotent::once`) and what logs an error's words see it plain.
         .layer(compression());
     // Signed links (decision 0043): their signature at their path's head comes off before any route is matched.
-    cratarr_served::serve::access::signed_links(routes)
+    serve::access::signed_links(routes)
 }
 
 /// What `big_compressed` takes off the compression layer: an answer at least this big (speed-8's gate: `/api/albums`' 2.3 MB took
@@ -148,6 +144,7 @@ fn stored(_: axum::http::StatusCode, _: axum::http::Version, headers: &axum::htt
     !headers.get_all(axum::http::header::CACHE_CONTROL).iter().any(|v| v.to_str().map_or(true, |v| v.to_ascii_lowercase().contains("no-store")))
 }
 
+mod open_steps;
 mod sizes;
 #[cfg(test)]
 mod whole_router;
@@ -160,13 +157,136 @@ mod claims_whole;
 // The one command path through the router (SCENARIOS-GF, GF's core).
 #[cfg(test)]
 mod one_path;
-// A listening service's switch and Disconnect through the router (0.19.6, #1).
+// Sign-ins and API keys through the router (decisions 0043 and 0051).
+#[cfg(test)]
+mod signins_whole;
+// Accounts through the router: the Users panel and one's own settings (decision 0051).
+#[cfg(test)]
+mod accounts_whole;
+// Settings › Connections and Discovery through the router: switches and the server's keys.
+#[cfg(test)]
+mod settings_whole;
+// A Bandcamp album's credit through the router: its view's open, a pick, the artist's albums found by it (BCA).
+#[cfg(test)]
+mod bandcamp_whole;
+// A Subsonic app through the router: what it asks first, the library, its stars, bookmarks, queues and plays.
+#[cfg(test)]
+mod subsonic_whole;
+// Listening along through the router: whom one may follow, following a player, queue requests.
+#[cfg(test)]
+mod along_whole;
+// Players through the router: their settings, a speaker delay, sharing, the clock they sync to.
+#[cfg(test)]
+mod players_whole;
+// One's own through the router: one's devices forgotten, one's plays told and deleted.
+#[cfg(test)]
+mod own_whole;
+// One's listening services through the router: connected, switched, handed plays, now playing.
 #[cfg(test)]
 mod scrobble_whole;
-// A player's heart through the router reaching a favourites crate at once (0.19.6, #3).
+// One's Spotify through the router: the sign-in begun, the export's lists listed and forgotten, pictures relayed, disconnected.
+#[cfg(test)]
+mod spotify_whole;
+// One's Discover through the router: suggestions and artists said no to or hidden, the exclusions listed and taken back.
+#[cfg(test)]
+mod discover_whole;
+// One's Last.fm history import through the router: whose and the key kept, never shown; begun; undone.
+#[cfg(test)]
+mod lastfm_whole;
+// Soulseek's list through the router: searched now, a refused track's word, the placed cleared.
+#[cfg(test)]
+mod soulseek_whole;
+// One track searched, fetched, checked and added through the router: slskd, MusicBrainz and AcoustID stand-ins.
+#[cfg(test)]
+mod trackfetch_whole;
+// Last.fm's sign-in through the router: begun at its page, back with its token, a session.
+#[cfg(test)]
+mod lastfm_signin_whole;
+// Subsonic's accounts and import through the router: the first account, a password, another server's plays.
+#[cfg(test)]
+mod subsonic_import_whole;
+// Discover's artist photo through the router: what the artist store keeps for a name.
+#[cfg(test)]
+mod discover_photo_whole;
+// A directory account's app password through the router: a directory stand-in answering as RFC 4511 has it.
+#[cfg(test)]
+mod directory_whole;
+// A playlist's own routes through the router: its facts, heart, operations, spoken names, link and play.
+#[cfg(test)]
+mod playlists_whole;
+// A record's own routes through the router: tracks, duplicates, classical, references, cover, Renumber.
+#[cfg(test)]
+mod albums_whole;
+// A record's covers through the router: listed, looked for and chosen, the Cover Art Archive a stand-in.
+#[cfg(test)]
+mod record_covers_whole;
+// A waiting record's card through the router: a guess confirmed from its "Which release" row.
+#[cfg(test)]
+mod record_card_whole;
+// The visuals through the whole router: a player's visuals shared, the snapshots, the ratings, what was learned.
+#[cfg(test)]
+mod visuals_whole;
+// The guest page through the whole router: a guest's name, what the host plays, a search, a record, a request.
+#[cfg(test)]
+mod guest_whole;
+// The library's own routes through the whole router: its health, a track found, the household's tags, a resume point, a file in ranges.
+#[cfg(test)]
+mod library_whole;
+// A track's own routes through the whole router: what it is, its band wave, spectrum, beats and signals, worked out and kept.
+#[cfg(test)]
+mod track_whole;
+// A crate's own toggles and reads through the whole router: its favourites, favourite albums, an artist left out, its tempo.
+#[cfg(test)]
+mod crates_whole;
+// Several playlists at once through the whole router: hearted, read for their views, deleted with one Undo.
+#[cfg(test)]
+mod batch_whole;
+// Export as files through the whole router: an export made ready under a token, the Export tab's download as a zip.
+#[cfg(test)]
+mod export_whole;
+// The queue through the whole router: tracks added to the account's player, a jump, a playlist of the queue's tracks.
+#[cfg(test)]
+mod queue_whole;
+// Classical's composers through the whole router: the classical records' composers, one composer's records, their works.
+#[cfg(test)]
+mod classical_whole;
+// Reads over the library through the whole router: genres with their aliases, an account's taste profile.
+#[cfg(test)]
+mod reads_whole;
+// Health's reads through the whole router: a file found wrong among the catalogue's problems, a finding read by its key.
+#[cfg(test)]
+mod health_whole;
+// An account's own through the whole router: its running task stopped, the records it heard told to Home.
+#[cfg(test)]
+mod owned_whole;
+// An administrator's reads through the whole router: records waiting in Incoming, Lidarr's watch, what is logged by area.
+#[cfg(test)]
+mod admin_whole;
+// The followed player through the whole router: its track hearted, a transport command, a queue handed over, a sync sample.
+#[cfg(test)]
+mod player_whole;
+#[cfg(test)]
+mod requests_whole;
+#[cfg(test)]
+mod missing_whole;
+#[cfg(test)]
+mod incoming_jobs_whole;
+#[cfg(test)]
+mod offline_whole;
+#[cfg(test)]
+mod artists_apart_whole;
+#[cfg(test)]
+mod import_file_whole;
+#[cfg(test)]
+mod bandcamp_preview_whole;
+#[cfg(test)]
+mod works_whole;
+#[cfg(test)]
+mod changes_whole;
+// A player's heart through the router reaching a favourites crate at once (#3).
 #[cfg(test)]
 mod favourite_whole;
-// Several playlists hearted at once, an id no playlist has refused (0.19.6, #4).
+// Several playlists hearted at once, an id no playlist has refused (#4).
 #[cfg(test)]
 mod batch_favourite_whole;
 
@@ -216,12 +336,6 @@ mod hs01_e4;
 // RD1: Radio's empty answer says why, through the router.
 #[cfg(test)]
 mod radio_rd1;
-// The UPG run: 0.18's step over the name-keyed stores, through the router.
-#[cfg(test)]
-mod artists_upg;
-// TP17, SCENARIOS-DC1b UG1: 0.17's stored filters reach 0.18's places at the step.
-#[cfg(test)]
-mod filters_tp17;
 // The PIC run (SCENARIOS-DC3 PIC.2-PIC.5, UPG.9): an artist's picture on its id, through the whole router.
 #[cfg(test)]
 mod artists_pic;
@@ -275,11 +389,7 @@ mod settings_advanced_cu22;
 mod analysis_again_rn;
 
 #[cfg(test)]
-mod keys_dc1b;
-
-#[cfg(test)]
 mod similar_kept;
-
 
 /// What the arguments ask (W4): with none, the server; a known flag, its own work; anything else, nothing at all. So a flag
 /// mistyped, or one this version lacks (`--version` before 0.17), never starts a second server on a live data folder.
@@ -391,6 +501,21 @@ fn main() -> Result<()> {
     runtime.block_on(start(workers))
 }
 
+/// The server a start opens first, with its catalogue and its journal, all in the data folder `data` (in memory without one): the OpenSubsonic API's
+/// (decision 0030), its outside services `outside` (a test's: a fake). Before the app, so the built-in Cratarr source can answer while the
+/// app starts (decision 0032).
+fn open_server(data: Option<&std::path::Path>, env: &dyn Fn(&str) -> Option<String>, outside: std::sync::Arc<cratarr_outside::app::outside::Outside>) -> Result<std::sync::Arc<cratarr_served::serve::Serve>> {
+    let file = data.map(|d| d.join("catalogue.sqlite"));
+    let catalogue = cratarr_store::catalogue::Catalogue::open_as_is_with(file.as_deref(), &crate::open_steps::catalogue()).context("cannot open the catalogue")?;
+    let journal = std::sync::Arc::new(cratarr_store::journal::Journal::open(data.map(|d| d.join("journal.sqlite")).as_deref()).context("cannot open the journal")?);
+    let gains = std::sync::Arc::new(cratarr_analyses::analyses_catalogue::analyses::Gains);
+    // An account new here: everyone else's own music off for it (0101 point 6), the top's own work.
+    let new_account = std::sync::Arc::new(app::app_serve::others_own_off);
+    let made = cratarr_served::serve::Made { catalogue: std::sync::Arc::new(catalogue), gains, outside, journal, new_account };
+    cratarr_served::serve::Serve::open_with(data, env, &crate::open_steps::userdata(), made)
+        .context("cannot open the OpenSubsonic library")
+}
+
 async fn start(workers: usize) -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mode = mode(&args);
@@ -407,7 +532,7 @@ async fn start(workers: usize) -> Result<()> {
             std::process::exit(2);
         }
         Mode::Healthcheck => std::process::exit(healthcheck()),
-        Mode::NewApiKey => std::process::exit(match cratarr_served::serve::access::mint(&args[1..]) {
+        Mode::NewApiKey => std::process::exit(match cratarr_accounts::serve::access::mint(&args[1..]) {
             Ok(()) => 0,
             Err(e) => {
                 eprintln!("{e:#}");
@@ -429,7 +554,7 @@ async fn start(workers: usize) -> Result<()> {
         Mode::Signals => {
             for path in &args[1..] {
                 let started = std::time::Instant::now();
-                match cratarr_media::analysis::analyse_with_signals(std::path::Path::new(path), &[], None) {
+                match cratarr_analyses::analysis::analyse_with_signals(std::path::Path::new(path), &[], None) {
                     Ok((a, s)) => {
                         let sections = s.read().map(|m| m.keys().map(u8::to_string).collect::<Vec<_>>().join(",")).unwrap_or_default();
                         println!("{path}: {:.0} s of sound, {:.2} s, {} bytes ({:.1} KB a minute), sections {sections}", a.duration_secs, started.elapsed().as_secs_f64(), s.0.len(), s.0.len() as f64 / 1024.0 / (a.duration_secs / 60.0).max(1e-9));
@@ -444,7 +569,7 @@ async fn start(workers: usize) -> Result<()> {
         Mode::Beats => {
             for path in &args[1..] {
                 let started = std::time::Instant::now();
-                let line = match cratarr_incoming::app::beat_this::hear_timed(std::path::Path::new(path)) {
+                let line = match cratarr_analyses::app::beat_this::hear_timed(std::path::Path::new(path)) {
                     Ok((h, spect, model)) => {
                         let ms = |v: &[f64]| v.iter().map(|t| (t * 1000.0).round() as u32).collect::<Vec<u32>>();
                         serde_json::json!({ "file": path, "beats": ms(&h.beats), "downbeats": ms(&h.downbeats), "secs": started.elapsed().as_secs_f64(), "spectrogram_secs": spect, "model_secs": model })
@@ -466,6 +591,20 @@ async fn start(workers: usize) -> Result<()> {
 
     let env = |k: &str| std::env::var(k).ok();
     let cfg = config::Config::from_lookup(env)?;
+    // 0.20 opens data a 0.18.x or 0.19.x Cratarr wrote (SRV-9): the old steps' marks read, each file only read, before anything
+    // opens a store or the diagnostics log; a folder older stops here, untouched.
+    let opening = match &cfg.data_dir {
+        Some(d) => {
+            let found = cratarr_store::opening::found(std::path::Path::new(d)).context("cannot read the data folder's upgrade marks")?;
+            cratarr_domain::upgrade::opening::opening(&found)
+        }
+        None => cratarr_domain::upgrade::opening::Opening::Fresh,
+    };
+    if let cratarr_domain::upgrade::opening::Opening::Stop { missing } = &opening {
+        let way = cratarr_domain::upgrade::opening::WAY;
+        tracing::error!(target: "migration", missing = %missing.join(", "), "this data folder is from before 0.18.x: {way}");
+        anyhow::bail!("this data folder is from before 0.18.x ({} marks missing): {way}", missing.len());
+    }
     // Until Settings' saved values are read (`app::runtime`, once the library is open): the environment's.
     cratarr_core::serve::proxy::set(cfg.proxies.clone());
     let kept_log = diagnostics::start_global(cfg.data_dir.as_deref().map(|d| std::path::Path::new(d).join("diagnostics.sqlite")).as_deref(), pending)
@@ -478,21 +617,9 @@ async fn start(workers: usize) -> Result<()> {
         }
     }
 
-    // A file from before 0.16 holds its libraries' roles: read as 0.16's list (decision 0101), and written so once the
-    // migration report keeps what they were.
-    let libraries_report = match &cfg.data_dir {
-        Some(d) => settings::libraries_migration(&std::path::Path::new(d).join("settings.json"))?,
-        None => None,
-    };
-    // A file from before 0.18: each library gets a copy of the install's tag rules (OQ-GEN-22, GEN.62), and is written so once
-    // the migration report keeps it.
-    let tag_rules_report = match &cfg.data_dir {
-        Some(d) => settings::tag_rules_migration(&std::path::Path::new(d).join("settings.json"))?,
-        None => None,
-    };
     // Sources saved from the page, or on first run one made from the JELLYFIN_* variables; see decision 0005.
     let saved = match &cfg.data_dir {
-        Some(d) => settings::load(&std::path::Path::new(d).join("settings.json"), &env)?,
+        Some(d) => settings::load(&std::path::Path::new(d).join("settings.json"))?,
         None => None,
     };
     let (saved, origin) = match saved {
@@ -503,18 +630,17 @@ async fn start(workers: usize) -> Result<()> {
     let mut saved = saved;
     // Cratarr's own folders were found by themselves before decision 0044; they are chosen now: today's, once.
     let mut carried = false;
-    for s in saved.sources.iter_mut().filter(|s| s.kind == source::cratarr::KIND.id && !s.values.contains_key("folders")) {
-        let found: Vec<serde_json::Value> = source::cratarr::found_folders(cfg.data_dir.as_deref()).into_iter().map(|p| serde_json::Value::String(p.display().to_string())).collect();
+    for s in saved.sources.iter_mut().filter(|s| s.kind == cratarr_core::source::cratarr::KIND.id && !s.values.contains_key("folders")) {
+        let found: Vec<serde_json::Value> = cratarr_app::source::cratarr::found_folders(cfg.data_dir.as_deref()).into_iter().map(|p| serde_json::Value::String(p.display().to_string())).collect();
         tracing::info!("folders: the {} music folders found are Cratarr's chosen folders now (decision 0044)", found.len());
         s.values.insert("folders".into(), serde_json::Value::Array(found));
         carried = true;
     }
-    if carried && libraries_report.is_none() && tag_rules_report.is_none() && matches!(origin, settings::Origin::File)
+    if carried && matches!(origin, settings::Origin::File)
         && let Some(d) = &cfg.data_dir
     {
         settings::save(&std::path::Path::new(d).join("settings.json"), &saved)?;
     }
-    let mut as_read = (libraries_report.is_some() || tag_rules_report.is_some()).then(|| saved.clone());
     saved.lidarr = settings::lidarr_at_start(&saved, &env);
     if saved.sources.is_empty() {
         tracing::warn!("no music source is set up yet: add one on the Settings page (or set JELLYFIN_URL)");
@@ -523,66 +649,35 @@ async fn start(workers: usize) -> Result<()> {
     // A source that is down only costs its own features; an unreadable Music folder is fatal.
     let bind = cfg.bind.clone();
     let data_dir = cfg.data_dir.clone();
-    let tag_rules = saved.tag_rules.clone();
-    let served = cratarr_served::serve::Serve::open(data_dir.as_deref().map(std::path::Path::new), tag_rules, &env)
-        .context("cannot open the OpenSubsonic library")?;
+    let served_at = data_dir.as_deref().map(std::path::Path::new);
+    let served = open_server(served_at, &env, cratarr_outside::app::outside::Outside::new())?;
     // The switches are this server's (until G1's per-App Switches: the one process-wide read left of G3).
     cratarr_store::app::switches::read_from(served.userdata.clone());
     // The environment's server settings, with what Settings saved over them (0.9.8).
-    let runtime = app::runtime::start(cratarr_base::app::runtime_base::Seed::from_env(&env), Some(&served.userdata), &cfg.bind);
+    let runtime = cratarr_base::app::runtime::start(cratarr_base::app::runtime_base::Seed::from_env(&env), Some(&served.userdata), &cfg.bind);
     let (snapcast_bind, snapcast_host) = (cfg.snapcast_bind.clone(), runtime.snapcast_host.clone());
     // Cratarr on the local network, as a Kodi streams from it: the host players reach Snapcast on, and Cratarr's port.
-    let lan_base = app::runtime::lan_base(&runtime);
-    // 0.18's step, CU17's part: every library of Cratarr's own named by its folder's id for life in every store, before anything places
-    // a library in this process (R3); once, marked in the user data.
-    if let Some(d) = &data_dir {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|t| t.as_millis() as i64).unwrap_or(0);
-        catalogue::library_ids::convert(std::path::Path::new(d), &mut saved, &served.userdata, now, &|_| Ok(())).context("cannot finish 0.18's step (library ids)")?;
-        // What is written back after the start's other parts (the file as 0.18's, below) is the converted file: a copy taken before
-        // the conversion would put every library's path back as its id (the batch's e2e, an upgrade from 0.15; any from 0.17).
-        if let Some(file) = as_read.as_mut() {
-            for f in file.sources.iter_mut() {
-                if let Some(s) = saved.sources.iter().find(|s| s.id == f.id) {
-                    f.libraries = s.libraries.clone();
-                }
-            }
-        }
+    let lan_base = cratarr_base::app::runtime::lan_base(&runtime);
+    let app = app::App::new(cfg, saved, origin, Some(served.clone()), served.catalogue().clone(), crate::open_steps::userdata()).await.context("cannot start the app")?;
+    // The folder is 0.20's own from now on (SRV-9): its first step's mark, which later starts open by (B1a's list holds it).
+    if matches!(opening, cratarr_domain::upgrade::opening::Opening::Fresh | cratarr_domain::upgrade::opening::Opening::Upgrade) {
+        // On the blocking pool, as every store call of the start (SCENARIOS-ST1.6).
+        use cratarr_core::run::Blocking;
+        let marked = app.library.catalogue().blocking(|cat| {
+            cat.set_meta(cratarr_domain::upgrade::opening::FIRST_020, env!("CARGO_PKG_VERSION"));
+            Ok(cat.meta(cratarr_domain::upgrade::opening::FIRST_020).is_some())
+        });
+        anyhow::ensure!(marked.await?, "cannot mark the data folder as 0.20's");
     }
-    let app = app::App::new(cfg, saved, origin, Some(served.clone())).await.context("cannot open the catalogue")?;
-    // 0.18's step, RN's parts (DI06): 0.17's bulk queue and its kept holds onto the journal's rows, before the turns take the holds up.
-    // An install upgrading from 0.17 is one whose settings file was from before 0.18 (its tag rules copied to each library now).
-    let upgrading = tag_rules_report.is_some();
-    cratarr_incoming::app::step_018::run(&app.journal, data_dir.as_deref().map(std::path::Path::new), &served.userdata, cratarr_store::app::moment::now_secs(), upgrading).context("cannot finish 0.18's step")?;
     // Every outside service's hold kept across a restart taken up before anything is asked (OQ-T3), Bandcamp's day after its bot
     // check among them (Y8); their holds kept from now on, in the journal's file (RN's R4): the App's turns, its server's.
-    served.outside().keep(&app.journal);
+    served.outside.keep(&app.journal);
     // The runner's jobs (RN): those a stop cut off read back and said so, before any job begins; the finished pruned each hour.
     runner::runner().attach(app.journal.clone()).context("cannot read the runner's jobs")?;
     runner::runner().prune_hourly();
     // Before the first build and the first request: which copy plays turns on them.
     served.library.set_kinds(app.library.folder_kinds());
-    served.set_rules(app.library.folder_rules());
-    // The libraries' part of the migration report (decision 0101): what the roles held, and what the servers, answering now,
-    // do not list. The tag rules' part (OQ-GEN-22). Then the file as 0.18's.
-    if let (Some(file), Some(d)) = (as_read, data_dir.as_deref()) {
-        if let Some(mut report) = libraries_report {
-            let unlisted = app.library.unlisted_libraries();
-            if let Some(u) = report.get_mut("unmatched").and_then(serde_json::Value::as_array_mut) {
-                u.push(serde_json::json!({ "what": "libraries no server lists", "count": unlisted.len(), "sample": unlisted.iter().take(10).collect::<Vec<_>>() }));
-            }
-            served.userdata.blocking({ let report = report.to_owned(); move |ud| ud.set_migration_part("libraries", &report) }).await.context("cannot keep the migration report")?;
-            tracing::info!("settings: the libraries' roles are 0.16's list now (decision 0101)");
-        }
-        // Kept once: a file an older Cratarr wrote again is read the same way, but the step's report is the upgrade's.
-        if let Some(report) = tag_rules_report
-            && !served.userdata.blocking(move |ud| ud.migration_report()).await.context("cannot read the migration report")?.contains_key("tag_rules")
-        {
-            served.userdata.blocking({ let report = report.to_owned(); move |ud| ud.set_migration_part("tag_rules", &report) }).await.context("cannot keep the migration report")?;
-            tracing::info!("settings: each library has tag rules of its own now, a copy of the install's (OQ-GEN-22)");
-        }
-        settings::save(&std::path::Path::new(d).join("settings.json"), &file)?;
-    }
-    served.set_play_on(app.play_on.clone());
+    app.library.catalogue().set_folder_rules(app.library.folder_rules());
     app.play_on.set_lan_base(lan_base);
     // Sync play (decision 0037): groups' sound on Snapcast's protocol; Cratarr runs on without it if the port is taken.
     if let Some(bind) = snapcast_bind {
@@ -600,7 +695,7 @@ async fn start(workers: usize) -> Result<()> {
         }
     }
     // A start: Cratarr's own work (no request's), as before.
-    let n = app.playlists.count(&cratarr_core::serve::who::Acting::Cratarr).await.context("cannot read the playlist folder")?;
+    let n = app.playlists.count(&cratarr_domain::serve::who::Acting::Cratarr).await.context("cannot read the playlist folder")?;
     tracing::info!("found {n} playlists");
     let status = app.status().await;
     tracing::info!("sources: {}", if status.connected { status.server_name.unwrap_or_default() } else { "none connected".into() });
@@ -608,9 +703,12 @@ async fn start(workers: usize) -> Result<()> {
     // The catalogue fills and follows itself in the background (decision 0008). Sizing, nothing runs beside the works it sizes.
     if !sizing {
         let linker = app.clone();
-        crate::run::spawn(catalogue::run(app.library.catalogue(), move || linker.library.connected_sources()));
+        // After each pass the analyses sweep the signals of files gone (AN2.5): theirs, above the catalogue (cut 10).
+        crate::run::spawn(cratarr_catalogue::catalogue_ext::folders::run(app.library.catalogue(), move || linker.library.connected_sources(), |c| {
+            c.sweep_signals();
+        }));
         // 0.19.1's step (`join_id_twins`): once, after this start's first build.
-        let (joiner, serve, mut built) = (app.clone(), served.clone(), served.subscribe_built());
+        let (joiner, serve, mut built) = (app.clone(), served.clone(), served.library.subscribe_built());
         crate::run::spawn(async move {
             if built.changed().await.is_ok() {
                 match cratarr_app::app::core::artists::join_id_twins(&joiner, serve).await {
@@ -644,7 +742,7 @@ async fn start(workers: usize) -> Result<()> {
     // The crates' favourites are asked for once at start, as the media server may take a minute (decision 0024).
     if !sizing {
         let warm = app.clone();
-        crate::run::spawn(async move { warm.crates.warm_favourites(&cratarr_core::serve::who::Acting::Cratarr).await });
+        crate::run::spawn(async move { warm.crates.warm_favourites(&cratarr_domain::serve::who::Acting::Cratarr).await });
         // Search's missing albums, made once after the start's first pass has read the files, so no search makes them inside
         // itself (0.18.1, the stall of 2026-12-02: the first search after a start found none, and each search while they were made
         // made them again).
@@ -674,79 +772,20 @@ async fn start(workers: usize) -> Result<()> {
         });
     }
 
-    // The OpenSubsonic API (decision 0030), kept in step with the catalogue in the background. Opened before the app
-    // (above), so the built-in Cratarr source can answer while the app starts (decision 0032).
-    served.attach_catalogue(app.library.catalogue());
-    // 0.18's step, its part `facts` (VR42), once the catalogue is attached (what it and the fold read through `served`): 0.17's lists keyed by reference, its counts and years carried, once.
-    let facts = cratarr_records::app::references::step_018_facts(&served).context("cannot finish 0.18's step (facts)")?;
-    tracing::info!(target: "migration", "0.18's facts: {}", serde_json::to_string(&facts.counts).unwrap_or_default());
-    // Its part `wm` (WM.22), before the fold (T-WM-5): a record named by a site's stamp named again by the tag rule, 0.17's
-    // expectations seeded as placements, a record made by a stamp merged into the one its placement names; the raw tags kept.
-    // Its seeds: Soulseek's items 0.17 left Placed, each with its placing folder (T-WM-9), read from `soulseek.json`.
-    let seeds = served.data_dir.as_deref().map(|d| cratarr_requests::app::soulseek::placed_seeds(d, served.catalogue())).unwrap_or_default();
-    if let Some((report, merges)) = served.catalogue().blocking(move |cat| cat.step_018_wm(&seeds, &|| Ok(()))).await.context("cannot finish 0.18's step (wm)")? {
-        tracing::info!(target: "migration", "0.18's wm: {}", serde_json::to_string(&report.counts).unwrap_or_default());
-        for (from, into) in merges {
-            tracing::info!(target: "migration", "0.18's wm: al-{from} into al-{into}");
-        }
-    }
-    // Its part `fold` (FA22): F40's pairs, one tracklist one record, joined once; each merge said for the HA session.
-    if let Some(folded) = served.catalogue().blocking({ let kinds = served.library.kinds(); move |cat| cat.fold_018(&kinds, &|| Ok(())) }).await.context("cannot finish 0.18's step (fold)")? {
-        for (from, into) in folded {
-            tracing::info!(target: "migration", "0.18's fold: al-{from} into al-{into}");
-        }
-    }
-    // Its part `covers` (COU.20), after the fold (its merges followed): 0.17's Change cover picks, not undone and still kept, the
-    // records' chosen covers in Cratarr's store, at their runs' time; what 0.17 pruned listed. No file written.
-    let (picks, unknown) = cratarr_incoming::app::step_018::cover_picks(&app.journal, data_dir.as_deref().map(std::path::Path::new)).context("cannot finish 0.18's step (covers)")?;
-    if let Some(report) = served.catalogue().blocking(move |cat| cat.step_018_covers(&picks, &unknown, &|| Ok(()))).await.context("cannot finish 0.18's step (covers)")? {
-        tracing::info!(target: "migration", "0.18's covers: {}", serde_json::to_string(&report).unwrap_or_default());
-    }
-    // Its part `names` (NAMES.16): every artist's name worked out from what is kept, nothing asked; the round that asks MusicBrainz
-    // for the artists it lists is begun by the start (`start::loops`), once.
-    if let Some(report) = served.catalogue().blocking(move |cat| cat.step_018_names(&|| Ok(()))).await.context("cannot finish 0.18's step (names)")? {
-        tracing::info!(target: "migration", "0.18's names: {}", serde_json::to_string(&report).unwrap_or_default());
-    }
-    // Its part `artists` (UPG.1's, its Out store; NAMES.13, NAMES.17): 0.17's Out entries by name resolved to artists by what they
-    // hid, the rest kept as their own lists; after `names`, so they resolve against the names shown.
-    if let Some(report) = app::core::artists::step_018_artists(&served).context("cannot finish 0.18's step (artists)")? {
-        tracing::info!(target: "migration", "0.18's artists: {report}");
-    }
-    // Its part `ghosts` (MATCH.3): each artist 0.17's build made of a spelling its files pair with another's id joined into that one,
-    // each a Change with its Undo, before a build serves by id.
-    if let Some(report) = app::core::artists::step_018_ghosts(served.clone(), &app.commands).await.context("cannot finish 0.18's step (ghosts)")? {
-        tracing::info!(target: "migration", "0.18's ghosts: {report}");
-    }
-    // Its parts over the name-keyed stores (UPG.1, T-DC3-14), store by store, each with its mark, after `names` and `artists`: the
-    // crates, the filters and drafts, the journal's Undo payloads, the stamps, Autoplay's within, Discogs' facts, the served ids'
-    // report. Nothing asked; a part cut off runs whole at the next start.
-    if let Some(report) = app::core::upgrade::step_018_stores(&app, std::sync::Arc::new(|_: &str| Ok(()))).await.context("cannot finish 0.18's step (the stores)")? {
-        tracing::info!(target: "migration", "0.18's stores: {report}");
-    }
-    // Its part `rows` (SCENARIOS-DC3 ENT.14 (e)): every listing record an artist's list alone made carried into the artist's list rows
-    // once, the rest kept as records and listed by why; the artists' list read times carried to their lists' reads. Nothing asked.
-    if let Some(report) = cratarr_records::app::discover::step_018_rows(&served).context("cannot finish 0.18's step (rows)")? {
-        tracing::info!(target: "migration", "0.18's rows: {}", serde_json::to_string(&report.counts).unwrap_or_default());
-    }
-    // Its part `credits` (SCENARIOS-CRED CRED.17), last, as credits resolve to artist ids (NAMES.16's part and UPG.1's, DC3a's, go
-    // before it): what 0.17 kept fills the credits store; nothing asked, no file read (reader 10 re-reads the role tags after).
-    if let Some(report) = cratarr_records::app::references::step_018_credits(&served).context("cannot finish 0.18's step (credits)")? {
-        tracing::info!(target: "migration", "0.18's credits: {}", serde_json::to_string(&report).unwrap_or_default());
-    }
-    served.set_playlists(app.crates.clone());
     // Who is still in the directory's group, every hour (decision 0051).
-    serve::accounts::watch_directory(served.clone());
-    served.set_incoming(app.incoming.clone());
+    serve::accounts::watch_directory(served.accounts.clone(), app.play_on.clone());
+    // The library's builder, made with the server.
+    let notices = app.builder.clone().context("the library's builder is made with its server")?;
     // Sizing: opened as a start opens, nothing begun behind (no follow, no loops, no listener); each whole-library work alone.
     if sizing {
         let key = args.get(1).context("--sizes <key file> [--resolved <file>]")?;
         // `--resolved <file>`: the crate facts' worked-out values written there too (the early SQL measurement).
         let resolved = (args.get(2).map(String::as_str) == Some("--resolved")).then(|| args.get(3)).flatten();
-        return sizes::run(served.clone(), routes(app.clone(), served), key, resolved.map(String::as_str)).await;
+        return sizes::run(served.clone(), notices, routes(app.clone(), served), key, resolved.map(String::as_str)).await;
     }
-    served.follow();
+    app::app_serve::follow(served.library.clone(), served.catalogue().clone(), notices);
     // Scrobbling: the plays queued for the connected listening services, sent (decision 0068).
-    cratarr_listening::app::scrobble::run(served.clone());
+    cratarr_listening::app::scrobble::run(served.library.clone(), served.userdata.clone(), app.outside());
     // Every repeating lookup and background pass, begun in one place as schedules on the runner (LK.S1, SCENARIOS-RN2 RN2.1): the
     // records' due read (RV12 (d)), Soulseek's round and follow (0.15, LK.B4), Spotify's look, the arrivals' jobs (F53.7), retention
     // (RT01: after Soulseek's list is read, whose items keep theirs, and the catalogue attached), the artist builder, MusicBrainz' pass,
@@ -756,10 +795,10 @@ async fn start(workers: usize) -> Result<()> {
     // The single fetches a stop cut off followed again by their batches (RN's DQ3, DQ5); the bulk queue's worker woken with them.
     let fetching = app.soulseek.clone();
     crate::run::job::background(move |job| async move { cratarr_requests::app::track_fetch::resume(&fetching, job).await });
-    cratarr_incoming::app::track_intake::resume(&app);
+    cratarr_requests::app::track_intake::resume(&app.bulk_queue, &app);
     // Imports of plays and favourites read the sources in use (decision 0030, amended 2026-10-15).
-    let importer = app.clone();
-    served.import.connect(std::sync::Arc::new(move || importer.library.connected_sources()));
+    let library = app.library.clone();
+    app.importer.connect(std::sync::Arc::new(move || library.connected_sources()));
 
     let listener = tokio::net::TcpListener::bind(&bind).await.with_context(|| format!("cannot bind {bind}"))?;
     tracing::info!("listening on {bind}");
@@ -788,6 +827,10 @@ async fn start(workers: usize) -> Result<()> {
 
 /// A restart asked from Settings: in `api`, which asks it (SPLIT-PLAN P9).
 use api::RESTART;
+use cratarr_analyses::analyses_catalogue::AnalysesCatalogue;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_base::app::base_catalogue::BaseCatalogue;
+use cratarr_app::app::app_catalogue::AppCatalogue;
 
 /// SIGTERM (what docker stop sends), Ctrl-C, or a restart asked from Settings.
 async fn stop_signal() {

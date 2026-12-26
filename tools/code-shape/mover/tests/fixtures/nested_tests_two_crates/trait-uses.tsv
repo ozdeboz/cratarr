@@ -1,0 +1,5 @@
+file	line	col	end_line	end_col	unit	how	why
+crates/listening/src/lib.rs	4	7	4	13	crates/store/src/userdata.rs#userdata/impl#[UserData]weight().	use	the caller is the trait's crate
+crates/crates/src/lib.rs	4	7	4	15	crates/store/src/userdata.rs#userdata/impl#[UserData]excluded().	use	the caller is the trait's crate
+crates/store/src/userdata.rs	35	40	35	46	crates/store/src/userdata.rs#userdata/impl#[UserData]weight().	use	a test moving to listening sees ListeningData (listening)
+crates/store/src/userdata.rs	41	37	41	45	crates/store/src/userdata.rs#userdata/impl#[UserData]excluded().	use	a test moving to crates sees CratesData (crates)

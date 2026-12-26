@@ -1,0 +1,4 @@
+test	file	how	crate	methods	why
+crates/store/src/userdata/mod.rs#userdata/tests/holds().	crates/store/src/userdata/mod.rs	move	listening	crates/store/src/userdata/mod.rs#userdata/impl#[UserData]name_len().	its moved methods all go to listening
+crates/store/src/userdata/mod.rs#userdata/tests/as_held_alone().	crates/store/src/userdata/mod.rs	move	listening	crates/store/src/userdata/parts/served.rs#userdata/parts/served/impl#[UserData]as_held().	its moved methods all go to listening
+crates/store/src/userdata/mod.rs#userdata/tests/named().	crates/store/src/userdata/mod.rs	stay	store		no moved method

@@ -1,0 +1,3 @@
+test	file	how	crate	methods	why
+crates/a/src/app/s_tests.rs#app/s_tests/goes().	crates/a/src/app/s_tests.rs	move	b		its job goes to b
+crates/a/src/app/s_tests.rs#app/s_tests/stays().	crates/a/src/app/s_tests.rs	stay			reads nothing moved

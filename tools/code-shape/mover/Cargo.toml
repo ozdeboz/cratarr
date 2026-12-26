@@ -1,0 +1,22 @@
+# The mover (docs/versions/0.20.md, "The mover"): executes the code-shape tool's plan on a copy of the tree. Rust on
+# rust-analyzer's own lossless parser and the SCIP crate (the owner, 2026-12-15, by question: no tool moves items between
+# crates, so it is built; the parser that made the index reads and edits the code it moves). Outside the server's
+# workspace; its dependencies pinned by this folder's Cargo.lock.
+[package]
+name = "cratarr-mover"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[dependencies]
+# The crate graph's measure, the server's crate_graph test's own (`graph`): the ratchet it holds is written by it.
+cratarr-test-utils = { path = "../../../server/crates/test-utils" }
+protobuf = "=3.7.2"
+ra_ap_syntax = "=0.0.372"
+scip = "=0.10.0"
+serde_json = "=1.0.157"
+toml_edit = "=0.25.21"
+
+# Its own workspace: never a member of the server's.
+[workspace]

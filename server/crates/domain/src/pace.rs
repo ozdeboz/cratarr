@@ -238,20 +238,14 @@ pub fn need_mb(work: Work, secs: u64, rate: u32) -> Option<u64> {
     Some(p.base_mb.saturating_add(p.per_hour_mb.saturating_mul(cd_secs).div_ceil(3_600)))
 }
 
-/// Whether a request walks the whole library (SCENARIOS-S4 S4.6, plans.md's "letting go"): those take a share of the whole-library
-/// turn (`whole_need_mb`), until jobs build and keep their answers (S4.1b, S4.2, S3.3). `route` as the request middleware names it
-/// ("GET /api/index").
-pub fn whole_read(route: &str) -> bool {
-    whole_need_mb(route).is_some()
-}
-
 /// The whole-library turn's budget (S4.15, the owner 2026-11-29: "All seven"): what may be held at once by the whole-library reads
 /// side by side, and all of it by a build (the library's, the crate facts'), so a build never runs beside any of them. Speed-8's
 /// gate: ~540 MB held at the floor, 768 the cap.
 pub const WHOLE_BUDGET_MB: u32 = 200;
 
-/// What a whole-library read needs of the turn (S4.15), none for any other request: its growth measured alone (the sizing harness on
-/// production's data, speed-8), rounded up; the search's from production (11-29: four searches and two filters, 160 -> 316 MB).
+/// What a request that walks the whole library needs of the turn (S4.6, S4.15), none for any other (`route` as the request
+/// middleware names it, "GET /api/index"): its growth measured alone (the sizing harness on production's data, speed-8), rounded
+/// up; the search's from production (11-29: four searches and two filters, 160 -> 316 MB).
 pub fn whole_need_mb(route: &str) -> Option<u32> {
     WHOLE_READS.iter().find(|(r, _)| *r == route).map(|(_, mb)| (*mb).max(WHOLE_READ_FLOOR_MB))
 }
@@ -260,8 +254,8 @@ pub fn whole_need_mb(route: &str) -> Option<u32> {
 /// seven in at once just after the library was built again (each had waited on the build) and they grew 314 MB together, 45 each.
 pub const WHOLE_READ_FLOOR_MB: u32 = 50;
 
-/// The routes `whole_read` names, with their needs: the device index and what goes with it, insights, the crates and the albums,
-/// Home's sections; and (S4.11) the search, the filter, Health's report, a crate's and a playlist's alike, and a crate's rows. As
+/// The routes that walk the whole library, with their needs: the device index and what goes with it, insights, the crates and
+/// the albums, Home's sections; and (S4.11) the search, the filter, Health's report, a crate's and a playlist's alike, and a crate's rows. As
 /// the request middleware names them, by their routes' patterns. None waits on a build that takes the turn: the crate facts answer
 /// "being prepared" to a request, and a request's own library build takes no turn.
 pub const WHOLE_READS: [(&str, u32); 16] = [

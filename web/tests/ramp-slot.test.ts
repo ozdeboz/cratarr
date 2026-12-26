@@ -1,9 +1,9 @@
-// The tape's ramp as one value (lib/player/rampSlot), over the sequences the player runs it through (lib/localPlayer):
+// The tape's ramp as one value (lib/playing/player/rampSlot), over the sequences the player runs it through (lib/localPlayer):
 // a wind-up started early and ended, a pause pressed during it, a seek during a ramp, a skip's wind-down.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { rampSlot } = await import('../src/lib/player/rampSlot.ts');
+const { rampSlot } = await import('../src/lib/playing/player/rampSlot.ts');
 
 test('a wind-up: committed to playing, the counter held where it was pressed, both gone at its end', () => {
   const t = rampSlot();

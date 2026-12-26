@@ -1,40 +1,43 @@
 <script lang="ts">
   // Settings (decided 2026-10-16, as rows 2026-10-19): a list of the settings' parts in two groups, each user's own
   // (Personal) and, for the server's administrators only, the server's (decision 0051). A part is a row: its icon, its
-  // name, what it is set to now in a line, and ›. A tap opens the part in the panel (lib/SettingsPanel): beside the list
+  // name, what it is set to now in a line, and ›. A tap opens the part in the panel (lib/settings/SettingsPanel): beside the list
   // on a roomy window, where a part is always open (App: the one last open), its row tinted; over the list on a phone,
-  // as a playlist opens. About is a sheet from the info button, the pill's own (App, lib/AboutSheet).
-  import { installed } from './lib/offline.svelte';
-  import { glass, panelBeside } from './lib/glass.svelte';
-  import { library } from './lib/albums.svelte';
-  import { serverConnection } from './lib/connection.svelte';
-  import { switchable } from './lib/deviceMusic.svelte';
-  import ModeSwitcher from './lib/ModeSwitcher.svelte';
-  import { AUTOPLAY_NAMES, RADIO_NAMES } from './lib/MoreMusicSheet.svelte';
-  import { defaults, mine } from './lib/mySettings.svelte';
-  import { OWN } from './lib/sources.svelte';
-  import { plural } from './lib/insights.svelte';
-  import { deviceName } from './lib/playOnTarget.svelte';
-  import { getHomeAssistant, getImport, getLog, getSettings, getSignInRequired, getUsers, type ImportJob, type SettingsView } from './lib/api';
-  import { me } from './lib/me.svelte';
-  import { appInfo, inApp } from './lib/app.svelte';
-  import { levelOn } from './lib/level.svelte';
-  import Icon from './lib/Icon.svelte';
-  import { panel, SETTINGS, settingsOf, viewPlaylist } from './lib/panel.svelte';
-  import { playOn } from './lib/playOn.svelte';
-  import { HOME_PARTS, homeDefault, prefs } from './lib/prefs.svelte';
-  import { HOME_HEADER, localCovers } from './lib/localCovers.svelte';
-  import { kept } from './lib/kept.svelte';
-  import { crates, loadCrates } from './lib/crates.svelte';
-  import { excluded, loadExcluded } from './lib/exclusions.svelte';
-  import { keptFor, partsShown, SETTINGS_GROUPS, SECTIONS, settingsRead, settingsSaved, type SettingsSection } from './lib/settingsSections.svelte';
-  import { pageView, searchNone, usePageAction, usePageMode } from './lib/pageView.svelte';
-  import { chooseMode, MODE_CHOICES, MODE_LABEL, modeChosen, settingsBasic, settingsListed } from './lib/settings/basic.svelte';
-  import ChoiceSheet from './lib/settings/ChoiceSheet.svelte';
-  import { about } from './lib/AboutSheet.svelte';
-  import { loadWhatsNew, whatsNewShows } from './lib/whatsNew.svelte';
-  import { loadSettingsWords, settingsMatches, settingsWords } from './lib/settingsSearch.svelte';
-  import { words as searchWords } from './lib/search';
+  // as a playlist opens. About is a sheet from the info button, the pill's own (App, lib/settings/AboutSheet).
+  import { installed } from './lib/core/offline.svelte';
+  import { glass, panelBeside } from './lib/ui/glass.svelte';
+  import { library } from './lib/library/albums.svelte';
+  import { serverConnection } from './lib/settings/connection.svelte';
+  import { switchable } from './lib/core/deviceMusic.svelte';
+  import ModeSwitcher from './lib/shell/ModeSwitcher.svelte';
+  import { AUTOPLAY_NAMES, RADIO_NAMES } from './lib/playing/MoreMusicSheet.svelte';
+  import { defaults, mine } from './lib/core/mySettings.svelte';
+  import { OWN } from './lib/core/sources.svelte';
+  import { plural } from './lib/listening/insights.svelte';
+  import { deviceName } from './lib/playing/playOnTarget.svelte';
+  import { type ImportJob, type SettingsView } from './lib/core/api';
+import { getHomeAssistant, getImport, getSettings, getSignInRequired, getUsers } from './lib/settings/calls';
+import { getLog } from './lib/health/calls';
+  import { me } from './lib/core/me.svelte';
+  import { appInfo, inApp } from './lib/core/app.svelte';
+  import { levelOn } from './lib/playing/level.svelte';
+  import Icon from './lib/ui/Icon.svelte';
+  import { panel, SETTINGS, settingsOf, viewPlaylist } from './lib/core/panel.svelte';
+  import { playOn } from './lib/playing/playOn.svelte';
+  import { HOME_PARTS, homeDefault, prefs } from './lib/core/prefs.svelte';
+  import { playerPrefs } from './lib/playing/playerPrefs';
+  import { HOME_HEADER, localCovers } from './lib/core/localCovers.svelte';
+  import { kept } from './lib/core/kept.svelte';
+  import { crates, loadCrates } from './lib/crates/crates.svelte';
+  import { excluded, loadExcluded } from './lib/crates/exclusions.svelte';
+  import { keptFor, partsShown, SETTINGS_GROUPS, SECTIONS, settingsRead, settingsSaved, type SettingsSection } from './lib/settings/settingsSections.svelte';
+  import { pageView, searchNone, usePageAction, usePageMode } from './lib/lists/pageView.svelte';
+  import { chooseMode, MODE_CHOICES, MODE_LABEL, modeChosen, settingsBasic, settingsListed } from './lib/core/basic.svelte';
+  import ChoiceSheet from './lib/ui/ChoiceSheet.svelte';
+  import { about } from './lib/settings/AboutSheet.svelte';
+  import { loadWhatsNew, whatsNewShows } from './lib/settings/whatsNew.svelte';
+  import { loadSettingsWords, settingsMatches, settingsWords } from './lib/settings/settingsSearch.svelte';
+  import { words as searchWords } from './lib/core/search';
 
   // The last answer (kept for the panel too), read again here.
   const s = $derived<SettingsView | null>(settingsRead.s);
@@ -158,7 +161,7 @@
           prefs.contentControlsAt === 'bottom' && 'Content controls at the bottom',
         ]);
       case 'player':
-        return changed([!prefs.playerRow && 'No extra details', prefs.playerRow && prefs.playerFacts.length > 0 && plural(prefs.playerFacts.length, 'extra detail')]);
+        return changed([!prefs.playerRow && 'No extra details', prefs.playerRow && playerPrefs.playerFacts.length > 0 && plural(playerPrefs.playerFacts.length, 'extra detail')]);
       case 'content': {
         const n = prefs.homeParts.length;
         return changed([
@@ -200,13 +203,13 @@
   // What's New not seen (UC03): its dot on the info pill, read as Settings shows.
   void loadWhatsNew();
   // Basic or Advanced (CU22, Q6): on a phone, where the list and a part are apart, the list's pill has it too, in its mode slot,
-  // lit while on Advanced; on a roomy window the part beside it has the one (lib/SettingsPanel). A tap opens a sheet saying
+  // lit while on Advanced; on a roomy window the part beside it has the one (lib/settings/SettingsPanel). A tap opens a sheet saying
   // what each shows (the top bar's glass, plans.md 0.19).
   let choosingMode = $state(false);
   usePageMode(() => (glass.one ? { icon: 'advanced', label: MODE_LABEL, on: !settingsBasic('page'), toggle: () => (choosingMode = true) } : null));
 
   // The pill's search (lib/settingsSearch): the parts that hold what is searched, each saying where in its line.
-  // As every search reads (lib/search, decision 0072).
+  // As every search reads (lib/core/search, decision 0072).
   const words = $derived(searchWords(pageView.query));
   $effect(() => {
     if (words.length) void loadSettingsWords();

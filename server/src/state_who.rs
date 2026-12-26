@@ -12,10 +12,10 @@ use crate::lists_dc1b::{Late, send, world};
 fn playing(name: &str, owner: &str, song: &str, title: &str) {
     let on = cratarr_playing::app::playon::PlayOn::instance().expect("Play On");
     on.keep_for_tests(name, json!({ "version": 1, "tracks": [{ "source": "cratarr", "id": song, "name": title, "entry": "e1" }], "entry": "e1", "playing": true, "owner": owner }));
-    let mut told = on.connect(name, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
+    let mut told = on.connect(name, &cratarr_domain::serve::who::Acting::Cratarr).unwrap();
     tokio::spawn(async move { while tokio_stream::StreamExt::next(&mut told).await.is_some() {} });
-    let version = on.get(name, &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_version;
-    on.report(name, cratarr_playing::app::playon::Report { index: 0, version: Some(version), position_ms: 1_000, playing: true, ..Default::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
+    let version = on.get(name, &cratarr_domain::serve::who::Acting::Cratarr).unwrap().queue_version;
+    on.report(name, cratarr_playing::app::playon::Report { index: 0, version: Some(version), position_ms: 1_000, playing: true, ..Default::default() }, &cratarr_domain::serve::who::Acting::Cratarr).unwrap();
 }
 
 async fn state_of(l: &Late, user: &str) -> Value {

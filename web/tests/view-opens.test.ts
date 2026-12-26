@@ -5,8 +5,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { apiSource } from './api-source.ts';
 
-const { opensOnView } = await import('../src/lib/recordPage.ts');
+const { opensOnView } = await import('../src/lib/records/recordPage.ts');
 
 test("a record of Cratarr's is opened as its page is viewed; nothing else is", () => {
   assert.equal(opensOnView('cratarr', 'al-1011'), true, 'a library album');
@@ -17,9 +18,9 @@ test("a record of Cratarr's is opened as its page is viewed; nothing else is", (
 });
 
 test('the page opens its record once per view, by its id, and reads again what the read learns', () => {
-  const page = readFileSync(new URL('../src/lib/PlaylistView.svelte', import.meta.url), 'utf8');
+  const page = readFileSync(new URL('../src/lib/playlists/PlaylistView.svelte', import.meta.url), 'utf8');
   assert.match(page, /opensOnView\(a\.source, a\.id\)/);
   assert.match(page, /openRecordById\(a\.id\)/);
-  const api = readFileSync(new URL('../src/lib/api.ts', import.meta.url), 'utf8');
-  assert.match(api, /export const openRecordById = \(record: string\) =>\s*post<[^>]*>\('\/api\/records\/open', \{ record \}\)/);
+  const api = apiSource();
+  assert.match(api, /export const openRecordById = \(record: string\) =>\s*post<[^>]*>\(route\('\/api\/records\/open'\), \{ record \}\)/);
 });

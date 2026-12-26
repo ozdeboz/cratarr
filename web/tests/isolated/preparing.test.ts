@@ -1,12 +1,12 @@
-// SCENARIOS-S3.1: a fresh server answers "being prepared" (200 `{ "preparing": true }`) until its crate facts are built. lib/api asks
+// SCENARIOS-S3.1: a fresh server answers "being prepared" (200 `{ "preparing": true }`) until its crate facts are built. lib/core/api asks
 // again by itself on a record's look-again backoff, so a view keeps its loader and its caller sees only the answer that comes; the
 // caller's abort (a view's newer ask, 0181's OneAsk) ends the wait at once, with no further ask.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
 
-const api = (await import('../../src/lib/api.ts')) as Record<string, any>;
-const { reach } = (await import('../../src/lib/reach.svelte.ts')) as { reach: { away: boolean } };
+const api = (await import('../../src/lib/core/api.ts')) as Record<string, any>;
+const { reach } = (await import('../../src/lib/core/reach.svelte.ts')) as { reach: { away: boolean } };
 const g = globalThis as Record<string, unknown>;
 const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { 'Content-Type': 'application/json' } });
 const page = { source: 'cratarr', total: 1, rows: [{ entry: 'e1', id: 'tr-1', title: 'One' }], genres: [], reasons: [], all_back: 0 };

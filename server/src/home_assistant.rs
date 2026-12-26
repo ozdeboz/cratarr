@@ -151,7 +151,7 @@ async fn home_assistant_still_reads_every_field_it_uses() {
     let record = cat.record_for_tests("Kind of Blue", 2);
     cat.copy_for_tests(record, FolderKey::of_row(0));
     let tracks: Vec<i64> = cat.writer_for_tests().prepare("SELECT id FROM tracks WHERE record = ?1 ORDER BY number").unwrap().query_map([record], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
-    let row = |n: usize, title: &str| crate::catalogue::ServedRow {
+    let row = |n: usize, title: &str| cratarr_catalogue::catalogue_ext::served::ServedRow {
         rel: format!("Miles Davis/Kind of Blue (1959)/0{} {title}.flac", n + 1),
         track: Some(tracks[n]),
         born: Some(1_700_000_000),
@@ -166,7 +166,7 @@ async fn home_assistant_still_reads_every_field_it_uses() {
         ..Default::default()
     };
     let rows = vec![row(0, "So What"), row(1, "Freddie Freeloader")];
-    w.served.library.refresh(&[cratarr_store::serve::library::FolderRows { folder: FolderKey::of_row(0), root: "/music".into(), rows }], &Default::default()).unwrap();
+    cratarr_discography::serve::served_library::refresh(&w.served.library, &[cratarr_discography::serve::served_library::FolderRows { folder: FolderKey::of_row(0), root: "/music".into(), rows }], &Default::default()).unwrap();
     let ids = w.served.library.song_ids(cratarr_domain::ids::TrackId::from_raw(tracks[1])).unwrap().expect("Freddie Freeloader in Cratarr's own library");
     let (so_what, freddie, album) = (cratarr_rules::ids::song(tracks[0]), ids.song_id.clone(), ids.album_id.clone());
     let queued = |id: &str, name: &str| json!({ "source": "cratarr", "id": id, "name": name, "artist": "Miles Davis", "album": "Kind of Blue", "album_id": album });
@@ -191,7 +191,7 @@ async fn home_assistant_still_reads_every_field_it_uses() {
     let on = w.app.play_on.clone();
     on.serve_sync_play(1704, 1000, None);
     for name in ["Salon", "Kitchen"] {
-        let mut told = on.connect(name, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
+        let mut told = on.connect(name, &cratarr_domain::serve::who::Acting::Cratarr).unwrap();
         on.own(name, "me");
         tokio::spawn(async move { while told.next().await.is_some() {} });
     }
@@ -205,9 +205,9 @@ async fn home_assistant_still_reads_every_field_it_uses() {
     assert!(status.is_success(), "add: {status} {answer}");
     let (status, answer) = command(json!({ "command": "autoplay", "mode": "similar", "albums": true })).await;
     assert!(status.is_success(), "autoplay: {status} {answer}");
-    let version = on.get("Salon", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_version;
+    let version = on.get("Salon", &cratarr_domain::serve::who::Acting::Cratarr).unwrap().queue_version;
     let report = cratarr_playing::app::playon::Report { index: 1, version: Some(version), position_ms: 12_000, duration_ms: Some(540_000), playing: true, volume: 80, ..Default::default() };
-    on.report("Salon", report, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
+    on.report("Salon", report, &cratarr_domain::serve::who::Acting::Cratarr).unwrap();
 
     // 1. The push: {seq, players}, Salon in it with every field, its ids the library's.
     let push = tokio::time::timeout(Duration::from_secs(10), async {
@@ -324,14 +324,14 @@ async fn home_assistant_still_reads_every_field_it_uses() {
     // it: its first spoken name, else its name, whatever words matched (Assist spoke the id). Found as the route finds it, for the
     // key's account.
     let evening = created["playlist"].as_str().expect("its id").to_string();
-    let me = cratarr_core::serve::who::Who { user: "me".into(), admin: true, scope: cratarr_core::serve::who::Scope::Full, home: true };
+    let me = cratarr_domain::serve::who::Who { user: "me".into(), admin: true, scope: cratarr_domain::serve::who::Scope::Full, home: true };
     let spoken = vec!["evening music".to_string(), "dinner".to_string()];
-    w.app.playlists.set_spoken(&evening, &spoken, &cratarr_core::serve::who::Acting::of(&me)).await.unwrap();
+    w.app.playlists.set_spoken(&evening, &spoken, &cratarr_domain::serve::who::Acting::of(&me)).await.unwrap();
     let (status, nineties) = ha(&w, key, Method::POST, "/api/playlists", Some(json!({ "name": "High 90s" }))).await;
     assert!(status.is_success(), "{nineties}");
     let by_name = |found| serde_json::to_value(cratarr_playlists::app::playlists::ByName::of(found, vec![freddie.clone()])).unwrap();
     // Said by its name: still its first spoken name, as its spoken names are kept and shown (by name: "dinner" first).
-    let said = by_name(w.app.playlists.spoken("evening", &cratarr_core::serve::who::Acting::of(&me)).await.unwrap());
+    let said = by_name(w.app.playlists.spoken("evening", &cratarr_domain::serve::who::Acting::of(&me)).await.unwrap());
     holds("GET /api/playlists/by-name", &said, &[("playlist", Is::StrOrNull), ("name", Is::StrOrNull), ("spoken", Is::StrOrNull), ("tracks", Is::Arr)]);
     assert!(evening.starts_with("pl-"), "{evening}");
     assert_eq!(
@@ -339,9 +339,9 @@ async fn home_assistant_still_reads_every_field_it_uses() {
         (Some(evening.as_str()), Some("Evening"), Some("dinner")),
         "its id, its name, its first spoken name, whatever words matched: {said}"
     );
-    let by_spoken = by_name(w.app.playlists.spoken("dinner", &cratarr_core::serve::who::Acting::of(&me)).await.unwrap());
+    let by_spoken = by_name(w.app.playlists.spoken("dinner", &cratarr_domain::serve::who::Acting::of(&me)).await.unwrap());
     assert_eq!((by_spoken["playlist"].as_str(), by_spoken["spoken"].as_str()), (Some(evening.as_str()), Some("dinner")), "{by_spoken}");
-    let nineties = by_name(w.app.playlists.spoken("high 90s", &cratarr_core::serve::who::Acting::of(&me)).await.unwrap());
+    let nineties = by_name(w.app.playlists.spoken("high 90s", &cratarr_domain::serve::who::Acting::of(&me)).await.unwrap());
     assert_eq!((nineties["name"].as_str(), nineties["spoken"].as_str()), (Some("High 90s"), Some("High 90s")), "no spoken name: its name: {nineties}");
 
     // 5. The health check: `status` "ok", with no key at all.
@@ -358,7 +358,7 @@ async fn home_assistant_still_reads_every_field_it_uses() {
     assert_eq!(status, StatusCode::OK, "{collection}");
     holds("GET /api/collection", &collection, &[("sources", Is::Arr)]);
     // Music's albums come from a connected server too (as by-name's): the route's answer as it holds one, pinned as the value it serves.
-    let album_of = cratarr_store::source::Album { id: album.clone(), title: "Kind of Blue".into(), artist: Some("Miles Davis".into()), year: Some(1959), added: Some(1_700_000_000), ..Default::default() };
+    let album_of = cratarr_core::source::Album { id: album.clone(), title: "Kind of Blue".into(), artist: Some("Miles Davis".into()), year: Some(1959), added: Some(1_700_000_000), ..Default::default() };
     let source = cratarr_base::app::collection::CollectionSourceView {
         id: "cratarr".into(),
         label: "Cratarr".into(),

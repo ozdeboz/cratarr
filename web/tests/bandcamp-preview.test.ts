@@ -1,9 +1,9 @@
-// A Bandcamp preview's ids as the page reads and writes them (lib/bandcampPreview), the server's way (bandcamp.rs
+// A Bandcamp preview's ids as the page reads and writes them (lib/playing/bandcampPreview), the server's way (bandcamp.rs
 // track_id: "bc." and, base64url without padding, "<number>|<album page>").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { albumIdOf, previewPage, samePage } = await import('../src/lib/bandcampPreview.ts');
+const { albumIdOf, previewPage, samePage } = await import('../src/lib/playing/bandcampPreview.ts');
 
 test("an album's id is its track 0's, and reads back to its page", () => {
   const page = 'https://thieverycorporation.bandcamp.com/album/the-mirror-conspiracy';

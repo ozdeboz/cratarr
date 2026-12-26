@@ -5,9 +5,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
 
-const { getRelease } = await import('../../src/lib/replaceTrack.ts');
-const { emit } = await import('../../src/lib/events.svelte.ts');
-const { tasks } = await import('../../src/lib/tasks.svelte.ts');
+const { getRelease } = await import('../../src/lib/health/replaceTrack.ts');
+const { emit } = await import('../../src/lib/core/events.svelte.ts');
+const { tasks } = await import('../../src/lib/core/tasks.svelte.ts');
 
 const release = (id: string) => ({ release: id, title: 'Night Ferry', artist: 'Lowland', year: 1999, tracks: [] });
 const task = (id: number, finished: number | null = null, error: string | null = null) => ({

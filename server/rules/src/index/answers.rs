@@ -1,5 +1,5 @@
 //! What a device's index answers, as types: the rows `read` and `find` write by hand (the rules take no JSON crate), for the page's
-//! generated types (lib/deviceReads) and for a test that reads every answer back with no field left over (`find`'s tests). Nothing
+//! generated types (lib/core/deviceReads) and for a test that reads every answer back with no field left over (`find`'s tests). Nothing
 //! that plays builds them: the index writes its JSON itself, and these only say its shape.
 
 use serde::Deserialize;

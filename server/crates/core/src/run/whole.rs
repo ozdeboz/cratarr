@@ -1,4 +1,4 @@
-//! The whole-library turn (SCENARIOS-S4 S4.6, S4.15): the requests that walk the whole library (`domain::pace::whole_read`) take
+//! The whole-library turn (SCENARIOS-S4 S4.6, S4.15): the requests that walk the whole library (`domain::pace::WHOLE_READS`) take
 //! their share of it (`whole_need_mb`), side by side while they fit its budget; the library's and the crate facts' builds take all of
 //! it, so they never run beside one. In the order they came (the semaphore is fair: a big ask at the head is not passed by small
 //! ones). Taken before the work and held across it; the waits are said (a request's in its slow line, `turn_wait_ms`).

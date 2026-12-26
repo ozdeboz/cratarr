@@ -5,20 +5,24 @@
   // and as the player last told; then the log, newest first, by player, area and level (its filter in a sheet from the
   // group's heading). Groups of rows (the settings' North Star, 2026-10-19). The file for a bug report is the bar's
   // Download. The log as it is, no prose.
-  import { offers } from '../capabilities.svelte';
-  import { getAbout, getLog, getLogLevels, getPlayers, missingCall, restartServer, serverAnswers, setLogLevels, type LogLevels, type LogRow, type PlayOnPlayer } from '../api';
-  import ConfirmSheet from './ConfirmSheet.svelte';
-  import { toast } from '../toast.svelte';
-  import { when } from './when';
-  import ChoiceList from '../ChoiceList.svelte';
-  import Icon from '../Icon.svelte';
-  import MenuSheet from '../MenuSheet.svelte';
-  import Notice from '../Notice.svelte';
-  import ChoiceSheet from './ChoiceSheet.svelte';
-  import Group from './Group.svelte';
-  import Item from './Item.svelte';
-  import { offerReset, pref } from './reset.svelte';
-  import { errorWords } from '../said';
+  import { offers } from '../core/capabilities.svelte';
+  import { route } from '../core/route';
+  import { missingCall, type LogLevels, type LogRow, type PlayOnPlayer } from '../core/api';
+import { getAbout, getLogLevels, restartServer, serverAnswers, setLogLevels } from './calls';
+import { getLog } from '../health/calls';
+import { getPlayers } from '../playing/calls';
+  import ConfirmSheet from '../ui/ConfirmSheet.svelte';
+  import { toast } from '../core/toast.svelte';
+  import { when } from '../ui/when';
+  import ChoiceList from '../ui/ChoiceList.svelte';
+  import Icon from '../ui/Icon.svelte';
+  import MenuSheet from '../ui/MenuSheet.svelte';
+  import Notice from '../ui/Notice.svelte';
+  import ChoiceSheet from '../ui/ChoiceSheet.svelte';
+  import Group from '../ui/Group.svelte';
+  import Item from '../ui/Item.svelte';
+  import { offerReset, pref } from '../core/reset.svelte';
+  import { errorWords } from '../core/said';
 
   const AREA_NAMES: Record<string, string> = {
     playon: 'Play On',
@@ -223,7 +227,7 @@
   {#snippet tail()}
     <!-- The log's file for a bug report, as Finamp's logs have their export: in the Log group's header beside its Filter, not
          in the bar (the top bar's glass, plans.md 0.19). -->
-    <a class="filter" href="/api/diagnostics/download" download aria-label="Download" title="Download"><Icon name="download" size={18} /></a>
+    <a class="filter" href={route('/api/diagnostics/download')} download aria-label="Download" title="Download"><Icon name="download" size={18} /></a>
     <button class="filter" class:on={filtered} aria-label="Filter" title="Filter" onclick={() => (filtering = true)}><Icon name="filter" size={18} /></button>
   {/snippet}
   {#if error}<Item lead="bad" name={error} />{/if}

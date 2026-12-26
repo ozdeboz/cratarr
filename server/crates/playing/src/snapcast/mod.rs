@@ -547,7 +547,7 @@ mod tests {
     /// 16 s of a 440 Hz tone sent as a leader's app sends it (half a second ahead, then as it plays), broken off for a
     /// second at 8 s.
     #[tokio::test]
-    #[ignore]
+    #[ignore = "not a test: needs a real snapclient connecting on port 17040, run by hand"]
     async fn real_snapclient() {
         struct One;
         impl Groups for One {

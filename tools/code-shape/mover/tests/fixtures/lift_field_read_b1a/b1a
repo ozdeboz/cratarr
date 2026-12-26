@@ -1,0 +1,1 @@
+B1a: the hub methods bound for handles stay where they are; the lifts move, their reads through accessors.

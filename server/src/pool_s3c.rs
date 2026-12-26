@@ -8,6 +8,7 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::lists_dc1b::{Late, send, world};
+use cratarr_listening::app::listening_data::ListeningData;
 
 /// Every run at `site` so far was on the blocking pool, and there was one.
 fn on_pool_only(site: &str) {
@@ -20,7 +21,7 @@ fn on_pool_only(site: &str) {
 async fn lists_and_a_crate(l: &Late) -> String {
     l.made(Some("alice"), "Late", &[l.night.clone(), l.two.clone()]).await;
     l.made(Some("alice"), "Signals", &[l.night.clone(), l.signal.clone()]).await;
-    l.w.served.userdata.set_starred(&AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Song, std::slice::from_ref(&l.night_song), true).unwrap();
+    l.w.served.userdata.file().write_blocking(|ud_tx| l.w.served.userdata.set_starred(ud_tx, &AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Song, std::slice::from_ref(&l.night_song), true)).unwrap();
     let harbour = json!([{ "axis": "artist", "not": false, "value": { "kind": "any_of", "values": ["Glass Harbour"] } }]);
     let (status, made) = send(&l.w, &l.w.session("alice"), Method::POST, "/api/crates", json!({ "name": "Harbour", "conditions": harbour })).await;
     assert_eq!(status, StatusCode::CREATED, "{made}");

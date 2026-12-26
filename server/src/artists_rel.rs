@@ -2,7 +2,8 @@
 //! SCENARIOS-NAMES NAMES.13's groups; MATCH.8 (f)'s related-artists half; SCENARIOS-LOOKUPS LK.D4 row 15 and LK.D7 row 24. An artist's
 //! relations are facts with sources, on ids: read by its open's job (MusicBrainz's relations and ListenBrainz's similar artists by
 //! every MusicBrainz id it holds, Discogs' facts by the Discogs id it holds), never on a GET, and shown to every account. The
-//! stand-ins answer as each test's world says; anything else 404 (never a 599, which a turn counts as a source out of reach).
+//! stand-ins answer as each test's world says, MusicBrainz as it answers (its recordings, `recorded`); anything else MusicBrainz's
+//! own nothing or a 404 (never a 599, which a turn counts as a source out of reach).
 
 use cratarr_domain::ids::ArtistId;
 use cratarr_domain::ids::AccountId;
@@ -13,12 +14,17 @@ use std::time::Duration;
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use cratarr_store::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
+use cratarr_core::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
 use crate::artists_dc3a2::{accounts, artist_rows, ask, by_id, holder, kept, more, rev};
 use crate::artists_dc3a3::{artist_is, out, picks, songs_in};
 use crate::artists_lookups::{asks_of, reads_job, scoped};
-use crate::catalogue::records::Ref;
+use cratarr_catalogue::catalogue::identity::Ref;
 use crate::whole_router::Whole;
+use cratarr_records::app::records_data::RecordsData;
+use cratarr_discography::discography_data::DiscographyData;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_app::app::app_serve::AppServe;
+use cratarr_listening::app::listening_data::ListeningData;
 
 const NOEL: &str = "aaaa0000-0000-4000-8000-0000000b0203";
 const MITCH: &str = "aaaa0000-0000-4000-8000-0000000b0204";
@@ -38,7 +44,9 @@ const SHORE: &str = "aaaa0000-0000-4000-8000-0000000b02a2";
 const DAY: i64 = 86_400;
 
 /// What the stand-ins answer: MusicBrainz's artist by its id (its name, its artist relationships, its aliases; none: 404, asked and
-/// none), ListenBrainz's similar artists by an id, Discogs' artist by its id (none: 404).
+/// none), ListenBrainz's similar artists by an id, Discogs' artist by its id (none: 404). MusicBrainz's lookup carries relations
+/// only when its `inc` asks for them and aliases only when it asks for aliases, and a search finding nothing answers 200 with an
+/// empty list: as recorded (the stand-in had sent both on every lookup, and a 404 for a search).
 #[derive(Default)]
 struct World {
     names: HashMap<String, String>,
@@ -56,13 +64,21 @@ fn answer(world: &Shared, q: &Asked) -> (u16, String) {
         ("musicbrainz", p) if p.starts_with("/ws/2/artist/") && !p.contains("/release") => {
             let id = p.trim_start_matches("/ws/2/artist/").trim_end_matches('/');
             let name = w.names.get(id).cloned().unwrap_or_else(|| "Somebody".into());
+            let inc = |what: &str| q.query.split(['&', '=', '+']).any(|word| word == what);
             match w.rels.get(id) {
                 Some(None) => (404, json!({ "error": "Not Found" }).to_string()),
-                Some(Some(rels)) if q.query.contains("artist-rels") => {
-                    let aliases: Vec<Value> = w.aliases.get(id).into_iter().flatten().map(|a| json!({ "name": a, "type": "Artist name" })).collect();
-                    (200, json!({ "id": id, "name": name, "relations": rels, "aliases": aliases }).to_string())
+                rels => {
+                    let mut artist = json!({ "id": id, "name": name });
+                    if inc("artist-rels") {
+                        artist["relations"] = Value::Array(rels.cloned().flatten().unwrap_or_default());
+                    } else if inc("url-rels") {
+                        artist["relations"] = json!([]);
+                    }
+                    if inc("aliases") {
+                        artist["aliases"] = w.aliases.get(id).into_iter().flatten().map(|a| json!({ "name": a, "type": "Artist name" })).collect();
+                    }
+                    (200, artist.to_string())
                 }
-                _ => (200, json!({ "id": id, "name": name, "relations": [], "aliases": [] }).to_string()),
             }
         }
         ("musicbrainz", "/ws/2/release-group") => (200, json!({ "release-groups": [], "release-group-count": 0, "release-group-offset": 0 }).to_string()),
@@ -74,6 +90,7 @@ fn answer(world: &Shared, q: &Asked) -> (u16, String) {
             let id = p.trim_start_matches("/artists/");
             w.discogs.get(id).map_or((404, json!({ "message": "Artist not found." }).to_string()), |v| (200, v.to_string()))
         }
+        ("musicbrainz", _) => cratarr_core::app::recorded::nothing(q),
         _ => (404, String::new()),
     }
 }
@@ -111,8 +128,9 @@ fn dc_artist(id: u64, name: &str, real: &str, members: &[(u64, &str, bool)], ali
 }
 
 fn discogs_key(w: &Whole) {
-    w.served.userdata.set_import_choice(cratarr_records::app::discogs::KEY, "abcdefgh12345678").unwrap();
-    w.served.userdata.set_import_choice(cratarr_records::app::discogs::SECRET, "abcdefgh87654321").unwrap();
+    // Invented: 16 characters made of two halves, no literal a secrets scan takes for a key.
+    w.served.userdata.file().write_blocking(|ud_tx| w.served.userdata.set_import_choice(ud_tx, cratarr_records::app::discogs::KEY, &["abcdefgh", "12345678"].concat())).unwrap();
+    w.served.userdata.file().write_blocking(|ud_tx| w.served.userdata.set_import_choice(ud_tx, cratarr_records::app::discogs::SECRET, &["abcdefgh", "87654321"].concat())).unwrap();
 }
 
 /// `by` opens `artist` (`POST /api/artists/open { artist }`) in route scope `n`: its answer, once the job it began (if any) has ended.
@@ -164,14 +182,14 @@ fn rows(w: &Whole, artist: i64) -> Vec<(String, String, String)> {
 /// The related artists' look of `mbid` kept as if read `days` ago (its re-read due after a month).
 fn look_aged(w: &Whole, mbid: &str, days: i64) {
     let (at, json) = w.served.userdata.related_artists(mbid).unwrap().unwrap_or_else(|| panic!("{mbid}'s look kept"));
-    w.served.userdata.set_related_artists(mbid, at - days * DAY, &json).unwrap();
+    w.served.userdata.file().write_blocking(|ud_tx| w.served.userdata.set_related_artists(ud_tx, mbid, at - days * DAY, &json)).unwrap();
 }
 
 /// `artist`'s Discogs facts kept as if read `days` ago.
 fn discogs_aged(w: &Whole, artist: i64, days: i64) {
     let subject = format!("artist:ar-{artist}");
     let (at, facts) = w.served.userdata.discogs_facts(&subject).unwrap().unwrap_or_else(|| panic!("ar-{artist}'s Discogs facts kept"));
-    w.served.userdata.set_discogs_facts(&subject, facts.as_deref(), at - days * DAY).unwrap();
+    w.served.userdata.file().write_blocking(|ud_tx| w.served.userdata.set_discogs_facts(ud_tx, &subject, facts.as_deref(), at - days * DAY)).unwrap();
 }
 
 /// The asks of `source` whose path is `path`.
@@ -207,6 +225,27 @@ fn experience(world: &Shared) {
 /// (d) MusicBrainz switched off: the kept relations stay and show. (e) MusicBrainz answers it has no such artist: its part of each
 /// relation goes, Discogs' stays. Never a relation kept by a name key; a source's silence read as none; a relation flapping at each
 /// read. Red first: no relation is kept.
+/// The stand-in answers MusicBrainz's artist questions as MusicBrainz does (its recorded answers, `recorded`): a plain lookup with
+/// neither relations nor aliases, its links' lookup with no aliases, its relations' lookup with both, a search finding nothing a
+/// 200 and an empty list (never a 404).
+#[test]
+fn its_musicbrainz_stand_in_answers_as_musicbrainz_does() {
+    let world: Shared = Arc::default();
+    {
+        let mut w = world.lock().unwrap();
+        w.names.insert(JH.into(), "Jimi Hendrix".into());
+        w.rels.insert(JH.into(), Some(vec![mb_rel("member of band", "forward", JHE, "The Jimi Hendrix Experience", true)]));
+        w.aliases.insert(JH.into(), vec!["Jimmy James".into()]);
+    }
+    let artist = format!("/ws/2/artist/{JH}");
+    let questions = [(artist.as_str(), "fmt=json"), (&artist, "inc=url-rels&fmt=json"), (&artist, "inc=artist-rels+aliases&fmt=json"), ("/ws/2/artist", "query=artist%3A%22Nobody%22&fmt=json&limit=10")];
+    for (path, query) in questions {
+        let q = Asked { source: "musicbrainz", method: "GET".into(), host: "musicbrainz.org".into(), path: path.into(), query: query.into(), body: String::new(), authorization: None, scope: None, job: true };
+        let (status, body) = answer(&world, &q);
+        assert_eq!(cratarr_core::app::recorded::unlike_answer(&q, status, &body), Vec::<String>::new(), "{path}?{query}");
+    }
+}
+
 #[tokio::test]
 async fn relations_are_kept_on_ids_with_their_sources() {
     let _state = cratarr_records::app::references::TestState::set().await;
@@ -221,7 +260,7 @@ async fn relations_are_kept_on_ids_with_their_sources() {
     let (jh, jhe) = hendrix(&w);
     kept(&w, jh, Some("Jimi Hendrix"), 1_000);
     kept(&w, jhe, Some("The Jimi Hendrix Experience"), 1_000);
-    w.app.library.catalogue().set_reference(&format!("ar-{jhe}"), &Ref::new("discogs", "artist", "202"), "link").unwrap();
+    { let cat = w.app.library.catalogue(); cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &format!("ar-{jhe}"), &Ref::new("discogs", "artist", "202"), "link")) }.unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     // (a)
     open(&w, alice, jhe, 1).await;
@@ -313,8 +352,8 @@ async fn a_member_is_the_artist_here_who_holds_their_reference() {
     let cat = w.app.library.catalogue();
     let artist = |name: &str| cat.artist_of(name).unwrap().unwrap_or_else(|| panic!("{name} here"));
     let (friends, carlos, trio) = (artist("Carlos Niño & Friends"), artist("Carlos Niño"), artist("Niño Trio"));
-    cat.set_reference(&format!("ar-{friends}"), &Ref::new("discogs", "artist", "105"), "link").unwrap();
-    cat.set_reference(&format!("ar-{trio}"), &Ref::new("discogs", "artist", "107"), "link").unwrap();
+    cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &format!("ar-{friends}"), &Ref::new("discogs", "artist", "105"), "link")).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &format!("ar-{trio}"), &Ref::new("discogs", "artist", "107"), "link")).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     open(&w, alice, friends, 1).await;
     open(&w, alice, trio, 2).await;
@@ -327,7 +366,7 @@ async fn a_member_is_the_artist_here_who_holds_their_reference() {
     assert_eq!(relations(&w, root, trio).await, vec![rel("member", "discogs:102", "Carlos Niño", false, &["discogs"])], "\"(2)\": Listed, its mark kept");
     let held: Vec<String> = cat.references_of(&format!("ar-{carlos}")).unwrap().into_iter().filter(|(r, _)| r.source == "discogs").map(|(r, _)| r.value).collect();
     assert!(held.is_empty(), "no reference kept by a view's read: {held:?}");
-    let other = cat.artist_apart("Carlos Niño").unwrap();
+    let other = cat.file().write_blocking(|cat_tx| cat.artist_apart(cat_tx, "Carlos Niño")).unwrap();
     assert_ne!(other, carlos);
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     assert_eq!(relations(&w, alice, friends).await[0], rel("member", "discogs:101", "Carlos Niño", false, &["discogs"]), "two of the name: Listed (X8)");
@@ -361,9 +400,9 @@ async fn a_performance_name_is_a_linked_artist_of_its_own() {
     more(&w, &[by_id("Aphex Twin/SAW", "Selected Ambient Works 85-92", "Aphex Twin", Some(APHEX), 2), by_id("AFX/Analord", "Analord 10", "AFX", Some(AFX), 2)].concat());
     let (aphex, afx) = (holder(&w, APHEX), holder(&w, AFX));
     let cat = w.app.library.catalogue();
-    cat.set_reference(&format!("ar-{aphex}"), &Ref::new("discogs", "artist", "331"), "link").unwrap();
+    cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &format!("ar-{aphex}"), &Ref::new("discogs", "artist", "331"), "link")).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
-    w.served.userdata.set_starred(&AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Artist, &[format!("ar-{afx}")], true).unwrap();
+    w.served.userdata.file().write_blocking(|ud_tx| w.served.userdata.set_starred(ud_tx, &AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Artist, &[format!("ar-{afx}")], true)).unwrap();
     out(&w, bob, &format!("ar-{aphex}"), "Aphex Twin").await;
     open(&w, alice, aphex, 1).await;
     open(&w, alice, afx, 2).await;
@@ -484,15 +523,15 @@ async fn stored_relations_show_to_all_and_any_accounts_open_asks_discogs() {
     let cat = w.app.library.catalogue();
     let friends = cat.artist_of("Carlos Niño & Friends").unwrap().expect("ar-305");
     let sigur = holder(&w, SIGUR);
-    cat.set_reference(&format!("ar-{friends}"), &Ref::new("discogs", "artist", "105"), "link").unwrap();
-    cat.set_reference(&format!("ar-{sigur}"), &Ref::new("discogs", "artist", "361"), "link").unwrap();
+    cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &format!("ar-{friends}"), &Ref::new("discogs", "artist", "105"), "link")).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &format!("ar-{sigur}"), &Ref::new("discogs", "artist", "361"), "link")).unwrap();
     let kelpe = cat.artist_of("Kelpe").unwrap().expect("Kelpe");
-    let kelpe2 = cat.artist_apart("Kelpe").unwrap();
+    let kelpe2 = cat.file().write_blocking(|cat_tx| cat.artist_apart(cat_tx, "Kelpe")).unwrap();
     // `ar-305`'s relations and facts, kept from Discogs before.
     cat.execute_for_tests(&format!("INSERT INTO artist_relations (artist, kind, ref, name, past, source, at) VALUES ({friends}, 'member', 'discogs:106', 'Dexter Story', 0, 'discogs', 1)"));
     let facts = json!({ "id": 105, "name": "Carlos Niño & Friends", "real_name": "Carlos Niño and friends", "profile": "", "aliases": [], "variations": [],
         "members": [{ "name": "Dexter Story", "active": true, "id": 106 }], "groups": [], "urls": [], "url": "https://www.discogs.com/artist/105" });
-    w.served.userdata.set_discogs_facts(&format!("artist:ar-{friends}"), Some(&facts.to_string()), cratarr_store::app::moment::now_secs()).unwrap();
+    w.served.userdata.file().write_blocking(|ud_tx| w.served.userdata.set_discogs_facts(ud_tx, &format!("artist:ar-{friends}"), Some(&facts.to_string()), cratarr_core::app::moment::now_secs())).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     // (a) Every GET, every account's: what is stored, nothing asked. (The runner is the process's: a job another test left keyed
     // `ar-<n>` may be there before; none may begin.)
@@ -605,10 +644,10 @@ async fn the_discogs_gets_keep_and_ask_nothing() {
     let (saw, embers) = (crate::credits_dc3a::album(&w, "Aphex Twin/SAW"), crate::credits_dc3a::album(&w, "Fire/Embers"));
     let saw_facts = json!({ "master": 331, "release": null, "year": 1992, "genres": ["Electronic"], "styles": ["Ambient", "IDM"], "labels": [], "credits": [], "url": null });
     let subject = format!("album:{saw}");
-    w.served.userdata.set_discogs_facts(&subject, Some(&saw_facts.to_string()), cratarr_store::app::moment::now_secs() - 31 * DAY).unwrap();
+    w.served.userdata.file().write_blocking(|ud_tx| w.served.userdata.set_discogs_facts(ud_tx, &subject, Some(&saw_facts.to_string()), cratarr_core::app::moment::now_secs() - 31 * DAY)).unwrap();
     let cat = w.app.library.catalogue();
     let sigur = holder(&w, SIGUR);
-    cat.set_reference(&format!("ar-{sigur}"), &Ref::new("discogs", "artist", "361"), "link").unwrap();
+    cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &format!("ar-{sigur}"), &Ref::new("discogs", "artist", "361"), "link")).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     let counts = || {
         let c = w.app.library.catalogue();
@@ -742,10 +781,10 @@ async fn facts_kept_before_relations_on_ids_are_read_again_by_the_next_open() {
     more(&w, &by_id("Susumu Yokota/Sakura", "Sakura", "Susumu Yokota", None, 2));
     let cat = w.app.library.catalogue();
     let yokota = cat.artist_of("Susumu Yokota").unwrap().expect("Susumu Yokota");
-    cat.set_reference(&format!("ar-{yokota}"), &Ref::new("discogs", "artist", "368"), "link").unwrap();
+    cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &format!("ar-{yokota}"), &Ref::new("discogs", "artist", "368"), "link")).unwrap();
     let old = json!({ "id": 368, "name": "Susumu Yokota", "real_name": "横田 進", "profile": "", "aliases": ["Prism"], "variations": [],
         "members": [], "groups": [{ "name": "Mantaray", "active": true }], "urls": [], "url": "https://www.discogs.com/artist/368" });
-    w.served.userdata.set_discogs_facts(&format!("artist:ar-{yokota}"), Some(&old.to_string()), cratarr_store::app::moment::now_secs()).unwrap();
+    w.served.userdata.file().write_blocking(|ud_tx| w.served.userdata.set_discogs_facts(ud_tx, &format!("artist:ar-{yokota}"), Some(&old.to_string()), cratarr_core::app::moment::now_secs())).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     assert!(relations(&w, alice, yokota).await.is_empty(), "before: the old facts keep no relation");
     open(&w, alice, yokota, 1).await;

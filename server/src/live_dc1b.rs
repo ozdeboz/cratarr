@@ -11,6 +11,10 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::lists_dc1b::{Late, send, world};
+use cratarr_index::index_data::IndexData;
+use cratarr_playlists::app::playlists_data::PlaylistsData;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_app::app::app_data::AppData;
 
 /// Glass Harbour's tracks: Night Ferry's track 3 (MUSIC and IN) and Signal's (IN only).
 fn glass_harbour() -> Value {
@@ -102,7 +106,7 @@ async fn a_stale_crate_edit_is_refused() {
     let stale = json!({ "name": "Dub Evening", "conditions": glass_harbour(), "rev": tablet["rev"] });
     let (status, refused) = send(&l.w, &alice, Method::PUT, &format!("/api/crates/{dub}"), stale).await;
     assert_eq!((status, refused["error"].as_str()), (StatusCode::CONFLICT, Some("The crate changed meanwhile: look at it again.")), "the tablet's save refused: {refused}");
-    let kept = l.w.app.playlists.crate_stores().of(Some("alice")).unwrap().list().await.unwrap().into_iter().find(|c| c.id == dub).unwrap();
+    let kept = l.w.app.crates.crate_stores().of(Some("alice")).unwrap().list().await.unwrap().into_iter().find(|c| c.id == dub).unwrap();
     assert_eq!(kept.name, "Dub Nights", "stored: the phone's change kept");
     // "Artist is" kept by the artist's id (UPG.4), named by the answer's `names`.
     let stored = serde_json::to_value(&kept.conditions).unwrap()[0]["value"]["values"].clone();
@@ -184,7 +188,7 @@ async fn an_open_track_sheet_follows_its_track() {
     // The tablet's tick, sent between the deletion and its update.
     let (status, a) = send(&l.w, &alice, Method::POST, &format!("/api/track/cratarr/{song}/playlists/{late}?member=true"), Value::Null).await;
     assert_eq!((status, a["error"].as_str()), (StatusCode::NOT_FOUND, Some("That playlist is gone.")), "the tick answered by Late's gone state: {a}");
-    let own = l.w.app.playlists.lib().store_for(Some("alice")).unwrap().snapshot().await.unwrap().into_iter().map(|(n, _, _)| n).collect::<Vec<_>>();
+    let own = l.w.app.playlists.stores().store_for(Some("alice")).unwrap().snapshot().await.unwrap().into_iter().map(|(n, _, _)| n).collect::<Vec<_>>();
     assert!(own.is_empty(), "nothing made by the tick: {own:?}");
 }
 
@@ -201,7 +205,7 @@ async fn a_playlist_gone_while_its_sheet_is_open() {
         let _instance = wired(&l).await;
         let (alice, bob) = (l.w.session("alice"), l.w.session("bob"));
         let gym = l.made(Some("bob"), "Gym", &[l.signal.clone(), l.night.clone()]).await;
-        l.w.served.userdata.set_playlist_shared(&cratarr_domain::ids::PlaylistKey::Id(cratarr_domain::ids::PlaylistId::from_raw(gym.clone())), true).unwrap();
+        l.w.served.userdata.file().write_blocking(|ud_tx| l.w.served.userdata.set_playlist_shared(ud_tx, &cratarr_domain::ids::PlaylistKey::Id(cratarr_domain::ids::PlaylistId::from_raw(gym.clone())), true)).unwrap();
         let (status, sheet) = send(&l.w, &alice, Method::GET, &format!("/api/playlists/{gym}"), Value::Null).await;
         assert_eq!(status, StatusCode::OK, "{run}: alice's sheet for Gym: {sheet}");
         let kept = json!({ "items": [{ "kind": "playlist", "source": "cratarr", "id": gym }] });
@@ -217,10 +221,10 @@ async fn a_playlist_gone_while_its_sheet_is_open() {
         assert!(changes(&l, &alice, since, "playlist").await.contains(&("playlist".into(), gym.clone(), "deleted".into())), "{run}: her device told Gym gone");
         let (status, sheet) = send(&l.w, &alice, Method::GET, &format!("/api/playlists/{gym}"), Value::Null).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{run}: her sheet's answer: not there: {sheet}");
-        let before = l.w.app.playlists.lib().store_for(Some("alice")).unwrap().snapshot().await.unwrap().into_iter().map(|(n, _, _)| n).collect::<Vec<_>>();
+        let before = l.w.app.playlists.stores().store_for(Some("alice")).unwrap().snapshot().await.unwrap().into_iter().map(|(n, _, _)| n).collect::<Vec<_>>();
         let (status, copy) = send(&l.w, &alice, Method::POST, &format!("/api/playlists/{gym}/copy"), Value::Null).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{run}: Copy answered by the gone state: {copy}");
-        assert_eq!(l.w.app.playlists.lib().store_for(Some("alice")).unwrap().snapshot().await.unwrap().into_iter().map(|(n, _, _)| n).collect::<Vec<_>>(), before, "{run}: nothing copied");
+        assert_eq!(l.w.app.playlists.stores().store_for(Some("alice")).unwrap().snapshot().await.unwrap().into_iter().map(|(n, _, _)| n).collect::<Vec<_>>(), before, "{run}: nothing copied");
         let ask = json!({ "what": { "kind": "playlist", "id": gym }, "how": "play" });
         let (status, play) = send(&l.w, &alice, Method::POST, "/api/play?source=cratarr", ask).await;
         assert!(!status.is_success() && play["tracks"].as_array().is_none_or(Vec::is_empty), "{run}: Play answered by the gone state, nothing to play: {status} {play}");
@@ -295,7 +299,7 @@ async fn save_at(l: &Late, read: &Value, dub: &str, name: &str) -> (StatusCode, 
 
 /// alice's crate `id`'s name as stored.
 async fn stored(l: &Late, id: &str) -> String {
-    l.w.app.playlists.crate_stores().of(Some("alice")).unwrap().list().await.unwrap().into_iter().find(|c| c.id == id).unwrap().name
+    l.w.app.crates.crate_stores().of(Some("alice")).unwrap().list().await.unwrap().into_iter().find(|c| c.id == id).unwrap().name
 }
 
 /// DC1b.4's leftover (CT6, T-DC1b-19): the stale check and the write are one step. Given Dub's editor open on alice's phone and her
@@ -332,7 +336,7 @@ async fn a_pruned_crate_row_never_reads_as_never_changed() {
     let (status, saved) = save_at(&l, &phone["rev"], &dub, "Dub Nights").await;
     assert_eq!(status, StatusCode::OK, "the phone's rename: {saved}");
     let later = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64 + 31 * 24 * 3600;
-    assert!(l.w.served.userdata.forget_old_offline(later).unwrap() > 0, "the log pruned past the rename");
+    assert!(l.w.served.userdata.file().write_blocking(|ud_tx| l.w.served.userdata.forget_old_offline(ud_tx, later)).unwrap() > 0, "the log pruned past the rename");
     let (status, refused) = save_at(&l, &tablet["rev"], &dub, "Dub Evening").await;
     assert_eq!((status, refused["error"].as_str()), (StatusCode::CONFLICT, Some("The crate changed meanwhile: look at it again.")), "the tablet's save, read below the floor: {refused}");
     assert_eq!(stored(&l, &dub).await, "Dub Nights", "stored: the phone's rename kept");

@@ -30,17 +30,17 @@ fn open(name: StoreName, dir: &Path) {
     let at = dir.join(format!("{}.sqlite", name.as_str()));
     let at = Some(at.as_path());
     match name {
-        StoreName::Catalogue => drop(cratarr_store::catalogue::Catalogue::open_as_is(at).unwrap()),
-        StoreName::Library => drop(cratarr_store::serve::library::Library::open(at).unwrap()),
+        StoreName::Catalogue => drop(cratarr_store::catalogue::Catalogue::open_as_is_with(at, &cratarr_discography::discography_catalogue::open_steps::testing::for_tests()).unwrap()),
+        StoreName::Library => drop(cratarr_index::serve::library::Library::open(at).unwrap()),
         StoreName::Userdata => drop(cratarr_store::userdata::UserData::open(at).unwrap()),
-        StoreName::Sessions => drop(cratarr_library::sessions::Sessions::open(at).unwrap()),
+        StoreName::Sessions => drop(cratarr_accounts::sessions::Sessions::open(at).unwrap()),
         StoreName::Journal => drop(cratarr_store::journal::Journal::open(at).unwrap()),
         StoreName::Diagnostics => drop(cratarr_core::diagnostics::Diagnostics::start(at, cratarr_core::diagnostics::layer().1).unwrap()),
         // Its file is `artist-info.sqlite` in the data folder, as `ArtistInfo::open` names it.
         StoreName::ArtistInfo => {
             drop(cratarr_records::app::artists::ArtistInfo::open(dir.to_str(), cratarr_records::app::discogs::Discogs::anonymous()).unwrap())
         }
-        StoreName::PlaylistSync => drop(cratarr_store::sync_state::SyncState::open(at).unwrap()),
+        StoreName::PlaylistSync => drop(cratarr_playlists::sync_state::SyncState::open(at).unwrap()),
         StoreName::Spotify => drop(cratarr_requests::app::spotify::store::Store::open(at).unwrap()),
         StoreName::Signals => drop(cratarr_store::catalogue::signals::open(at).unwrap()),
     }

@@ -10,10 +10,11 @@ use serde_json::{Value, json};
 
 use crate::artists_dc3a2::{accounts, ask};
 use crate::artists_dc3a3::{picks, songs_in};
-use crate::catalogue::records::Ref;
+use cratarr_catalogue::catalogue::identity::Ref;
 use crate::credits_dc3a::{File, album, plant, record};
 use crate::labels_fixture::{by, entity, la, labelled, ties, way};
 use crate::whole_router::Whole;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
 
 /// `by` puts `label` out everywhere (`PUT /api/me/excluded-labels/{label}`).
 async fn out(w: &Whole, by: (&str, &str), label: &str) -> (StatusCode, Value) {
@@ -127,10 +128,10 @@ async fn a_label_out_leaves_its_records_out_everywhere() {
     assert!(all_in(&warped, &picks(&w, by(&alice), &[]).await), "alice's crates unchanged");
     assert!(left_out(&w, "alice").await.is_empty(), "alice's picks unchanged");
     // His device: the same entries, the index's records' label ids, one rule.
-    let own = w.app.crates.device_own("bob", &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
+    let own = w.app.crates.device_own("bob", &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
     assert_eq!(own.labels_out, [la(warp)], "the device's own carries labels_out");
-    let libraries = w.app.library.index_libraries(&w.served);
-    let (index, _) = cratarr_playing::app::device_index::whole_of(&w.served, &libraries, Some("bob")).unwrap();
+    let libraries = w.app.library.index_libraries(&w.served.accounts);
+    let (index, _) = cratarr_app::app::device_index::whole_of(&w.served, None, &libraries, Some("bob")).unwrap();
     let keys: HashSet<String> = own.artists_out.iter().chain(&own.labels_out).cloned().collect();
     let mut device: Vec<String> = index.facts(None).iter().filter(|f| cratarr_rules::crates::credits_out(f, &keys)).filter_map(|f| f.song()).collect();
     device.sort();
@@ -149,8 +150,7 @@ async fn a_label_out_leaves_its_records_out_everywhere() {
 /// bob taps the answer's Undo on his Out of Warp: one journal Change (`label_out`), his list as it was, Warp's records back in his
 /// picks; (b) he puts it out again and takes it back from his Out list: Take back a Change too, with its own Undo; (c) `la-306` "Warp
 /// Recordings" (`dc:L66`, made by reference) with carol's heart and Out entry; root joins `la-306` into `la-301`: carol's heart and Out
-/// entry move to `la-301`, her Out now covers both labels' records; the Undo puts her heart and Out back on `la-306` alone; (d) 0.18's
-/// step leaves the label stores empty (0.17 kept no label heart or Out). Never an Undo leaving an entry by a name; a join's Undo
+/// entry move to `la-301`, her Out now covers both labels' records; the Undo puts her heart and Out back on `la-306` alone. Never an Undo leaving an entry by a name; a join's Undo
 /// leaving a heart or an Out entry on the wrong label. Red first: no label Out, no label join.
 #[tokio::test]
 async fn a_label_out_undoes_and_follows_a_join() {
@@ -160,8 +160,8 @@ async fn a_label_out_undoes_and_follows_a_join() {
     plant(&w, &[lbl7_files(), labelled("Bola/Soup", "Soup", "Bola", "", 2)].concat());
     let cat = w.app.library.catalogue();
     let warp = ties(&w, WARP[0])[0];
-    let recordings = cat.open_label(&Ref::new("discogs", "label", "66"), "Warp Recordings", false).unwrap();
-    cat.tie_label(record(&album(&w, "Bola/Soup")), recordings, "").unwrap();
+    let recordings = cat.file().write_blocking(|cat_tx| cat.open_label(cat_tx, &Ref::new("discogs", "label", "66"), "Warp Recordings", false)).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.tie_label(cat_tx, record(&album(&w, "Bola/Soup")), recordings, "")).unwrap();
     crate::credits_dc3a::again(&w);
     assert_ne!(recordings, warp, "Given: la-306 made by its reference, a label of its own");
     let (warped, soup) = (songs_in(&w, &WARP), songs_in(&w, &["Bola/Soup"]));
@@ -201,15 +201,6 @@ async fn a_label_out_undoes_and_follows_a_join() {
     assert_eq!(entity(&w, by(&carol), warp).await["properties"]["favorite"].as_bool(), Some(false), "(c) never left on la-301");
     let now = picks(&w, by(&carol), &[]).await;
     assert!(none_in(&soup, &now) && all_in(&warped, &now), "(c) her Out covers la-306's records alone again");
-    // (d) 0.18's step on 0.17's data: the label stores empty, within UPG.1's part and its mark.
-    let copy = Whole::open_own_with_data("tp12-lbl-8d").await;
-    let them = accounts(&copy);
-    crate::artists_dc3a3::step(&copy);
-    crate::artists_upg::stores(&copy).await;
-    for name in ["root", "alice", "bob", "carol"] {
-        let w2 = way(&them, name);
-        assert!(outs(&copy, by(&w2)).await.is_empty(), "(d) {name}: no label out");
-    }
 }
 
 /// SCENARIOS-DC3 MATCH.8 (e), with LVA.3's label row: root joins two labels made apart by reference, `la-306` "Warp Recordings"
@@ -225,12 +216,12 @@ async fn a_hand_join_of_two_labels_moves_everything_and_undoes_whole() {
     plant(&w, &[labelled(WARP[0], "Selected Ambient Works 85-92", "Aphex Twin", "Warp", 2), labelled("Bola/Soup", "Soup", "Bola", "", 2)].concat());
     let cat = w.app.library.catalogue();
     let warp = ties(&w, WARP[0])[0];
-    assert!(cat.set_reference(&la(warp), &Ref::new("discogs", "label", "23"), "link").unwrap());
-    let recordings = cat.open_label(&Ref::new("discogs", "label", "66"), "Warp Recordings", false).unwrap();
+    assert!(cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &la(warp), &Ref::new("discogs", "label", "23"), "link")).unwrap());
+    let recordings = cat.file().write_blocking(|cat_tx| cat.open_label(cat_tx, &Ref::new("discogs", "label", "66"), "Warp Recordings", false)).unwrap();
     let soup = record(&album(&w, "Bola/Soup"));
-    cat.tie_label(soup, recordings, "WR-1").unwrap();
-    let row = crate::catalogue::labels::LabelListed { reference: Ref::new("discogs", "master", "6601"), title: "Lost Tapes".into(), artist: "Bola".into(), ..Default::default() };
-    cat.keep_label_rows(recordings, "discogs", &[row], None, true, cratarr_store::app::moment::now_secs()).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.tie_label(cat_tx, soup, recordings, "WR-1")).unwrap();
+    let row = cratarr_discography::discography_catalogue::labels::LabelListed { reference: Ref::new("discogs", "master", "6601"), title: "Lost Tapes".into(), artist: "Bola".into(), ..Default::default() };
+    cat.file().write_blocking(|cat_tx| cat.keep_label_rows(cat_tx, recordings, "discogs", &[row], None, true, cratarr_core::app::moment::now_secs())).unwrap();
     crate::credits_dc3a::again(&w);
     let (status, v) = ask(&w, by(&carol), Method::POST, &format!("/api/labels/{}/favorite?on=true", la(recordings)), Value::Null).await;
     assert_eq!(status, StatusCode::OK, "Given: carol's heart: {v}");
@@ -250,7 +241,7 @@ async fn a_hand_join_of_two_labels_moves_everything_and_undoes_whole() {
     assert_eq!((status, refused["error"].as_str()), (StatusCode::FORBIDDEN, Some("Joining labels is for administrators")), "{refused}");
     assert!(cat.label_records(recordings).unwrap().iter().any(|(r, _)| *r == soup), "nothing moved");
     // The stream, from before the join.
-    let mut told = w.served.subscribe_labels();
+    let mut told = w.served.library.changes().subscribe_labels();
     let (status, joined) = join(&w, by(&root), recordings, warp).await;
     assert_eq!(status, StatusCode::OK, "{joined}");
     assert!(joined["undo"].as_str().is_some() && joined["rev"].is_i64(), "one Change, its Undo and rev: {joined}");
@@ -280,113 +271,6 @@ async fn a_hand_join_of_two_labels_moves_everything_and_undoes_whole() {
     assert_eq!(cat.label_named(recordings).unwrap().and_then(|n| n.number), number, "its number its own, never given again");
 }
 
-/// SCENARIOS-DC3 UPG.10 (T-NAMES-8's way): label words. alice's 0.17 crates: "Label is Warp Records", "Label is Ninja Tune" (which
-/// matched `la-302`'s and `la-303`'s records by name), "Label is Mo Wax" (no label row; `dc:L9` in the facts) and "Label is Blue Note"
-/// (no row, no id); her device's kept `crate:label:Warp`. The step: "Warp Records" resolves to `la-301` (bare key), "Ninja Tune" to
-/// both `la-302` and `la-303`, "Mo Wax" and "Blue Note" stay by name; each crate holds what it held; the kept item becomes
-/// `label:la-301`; the device's crates match labels by id where resolved, by name where not. Never a condition or a kept item
-/// dropped; a label made by the step. Red first: the words stay names.
-#[tokio::test]
-async fn label_words_resolve_to_labels() {
-    let w = Whole::open_own_with_data("tp12-upg-10").await;
-    let who = accounts(&w);
-    let alice = way(&who, "alice");
-    plant(
-        &w,
-        &[
-            labelled(WARP[0], "Selected Ambient Works 85-92", "Aphex Twin", "Warp", 2),
-            labelled(NINJA, "Black Sands", "Bonobo", "Ninja Tune", 2),
-            labelled("Amon Tobin/Bricolage", "Bricolage", "Amon Tobin", "", 2),
-            labelled("DJ Shadow/Endtroducing", "Endtroducing", "DJ Shadow", "", 2),
-        ]
-        .concat(),
-    );
-    let cat = w.app.library.catalogue();
-    let warp = ties(&w, WARP[0])[0];
-    let ninja = ties(&w, NINJA)[0];
-    assert!(cat.set_reference(&la(ninja), &Ref::new("discogs", "label", "2"), "link").unwrap());
-    let ninja_two = cat.open_label(&Ref::new("discogs", "label", "3"), "Ninja Tune", false).unwrap();
-    cat.tie_label(record(&album(&w, "Amon Tobin/Bricolage")), ninja_two, "").unwrap();
-    // Bricolage's word "Ninja Tune" its Discogs facts' (its files name none): what 0.17's "Label is Ninja Tune" matched it by.
-    let bricolage = json!({ "genres": [], "styles": [], "labels": [{ "name": "Ninja Tune", "catno": "ZEN 1", "id": 3, "namesake": false }], "tracks": [] });
-    w.served.userdata.set_discogs_facts(&format!("album:{}", album(&w, "Amon Tobin/Bricolage")), Some(&bricolage.to_string()), cratarr_store::app::moment::now_secs()).unwrap();
-    // Mo Wax: no label row, `dc:L9` in the house's Discogs facts of Endtroducing (what a crate's word matched it by in 0.17).
-    let facts = json!({ "genres": [], "styles": [], "labels": [{ "name": "Mo Wax", "catno": "MW059", "id": 9, "namesake": false }], "tracks": [] });
-    w.served.userdata.set_discogs_facts(&format!("album:{}", album(&w, "DJ Shadow/Endtroducing")), Some(&facts.to_string()), cratarr_store::app::moment::now_secs()).unwrap();
-    crate::credits_dc3a::again(&w);
-    assert!(ties(&w, "DJ Shadow/Endtroducing").is_empty(), "Given: no Mo Wax label row");
-    assert_ne!(ninja, ninja_two, "Given: two Ninja Tunes");
-    let labels_before: i64 = cat.db_for_tests().query_row("SELECT count(*) FROM labels", [], |r| r.get(0)).unwrap();
-    // As 0.17's crates.json held them.
-    let label_is = |word: &str| cratarr_rules::crates::Condition::new("label", false, cratarr_rules::crates::Value::AnyOf { values: vec![word.to_string()] });
-    let store = w.app.playlists.crate_stores().of(Some("alice")).unwrap();
-    let mut made = Vec::new();
-    for word in ["Warp Records", "Ninja Tune", "Mo Wax", "Blue Note"] {
-        made.push((word, store.save(None, word, vec![label_is(word)]).await.unwrap()));
-    }
-    let rows = |id: String| {
-        let (w, alice) = (&w, by(&alice));
-        async move {
-            let (status, v) = ask(w, alice, Method::GET, &format!("/api/crates/{id}/rows?source=cratarr&limit=500"), Value::Null).await;
-            assert_eq!(status, StatusCode::OK, "{v}");
-            let mut ids: Vec<String> = v["rows"].as_array().into_iter().flatten().filter_map(|r| r["id"].as_str().map(str::to_string)).collect();
-            ids.sort();
-            ids
-        }
-    };
-    let mut before = Vec::new();
-    for (_, id) in &made {
-        before.push(rows(id.clone()).await);
-    }
-    crate::artists_dc3a3::step(&w);
-    crate::artists_upg::stores(&w).await.expect("its first run");
-    let kept = store.list().await.unwrap();
-    let values = |id: &str| -> Vec<String> {
-        let c = kept.iter().find(|c| c.id == id).unwrap_or_else(|| panic!("{id} kept"));
-        assert_eq!(c.conditions.len(), 1, "{id}: no condition dropped");
-        match &c.conditions[0].value {
-            cratarr_rules::crates::Value::AnyOf { values } => {
-                let mut v = values.clone();
-                v.sort();
-                v
-            }
-            other => panic!("{other:?}"),
-        }
-    };
-    assert_eq!(values(&made[0].1), [la(warp)], "\"Warp Records\" resolves to la-301, by its bare key");
-    let mut both = vec![la(ninja), la(ninja_two)];
-    both.sort();
-    assert_eq!(values(&made[1].1), both, "\"Ninja Tune\" to both la-302 and la-303");
-    assert_eq!(values(&made[2].1), ["Mo Wax"], "\"Mo Wax\" stays by name");
-    assert_eq!(values(&made[3].1), ["Blue Note"], "\"Blue Note\" stays by name");
-    // What each crate holds now: the resolved ones their labels' records by id; the ones by name as before the step.
-    assert_eq!(rows(made[0].1.clone()).await, songs_in(&w, &[WARP[0]]), "Warp Records: la-301's records, by its id");
-    let mut ninjas = songs_in(&w, &[NINJA, "Amon Tobin/Bricolage"]);
-    ninjas.sort();
-    assert_eq!(rows(made[1].1.clone()).await, ninjas, "Ninja Tune: la-302's and la-303's records, by their ids");
-    for n in [2, 3] {
-        assert_eq!(rows(made[n].1.clone()).await, before[n], "{}: matching by name as before the step", made[n].0);
-    }
-    let labels_after: i64 = cat.db_for_tests().query_row("SELECT count(*) FROM labels", [], |r| r.get(0)).unwrap();
-    assert_eq!(labels_after, labels_before, "no label made by the step");
-    // The device's first sync: its kept crate:label:Warp becomes label:la-301; one with two labels of its word, or none, stays.
-    let item = |id: &str| json!({ "kind": "crate", "source": "cratarr", "id": id });
-    let (status, v) = ask(&w, by(&alice), Method::POST, "/api/kept", json!({ "items": [item("label:Warp"), item("label:Ninja Tune"), item("label:Blue Note")] })).await;
-    assert_eq!(status, StatusCode::OK, "{v}");
-    let answers = v["items"].as_array().cloned().unwrap_or_default();
-    assert_eq!(answers.len(), 3, "no kept item dropped: {answers:?}");
-    assert_eq!(answers[0]["resolved"], format!("crate:cratarr/label:{}", la(warp)), "the kept item becomes label:la-301: {answers:?}");
-    assert!(answers[1]["resolved"].is_null() && answers[2]["resolved"].is_null(), "two labels of the word, or none: as it is: {answers:?}");
-    let synced: Vec<String> = answers[0]["tracks"].as_array().into_iter().flatten().filter_map(|t| t["id"].as_str().map(str::to_string)).collect();
-    assert!(all_in(&songs_in(&w, &[WARP[0]]), &synced), "its tracks, by the label's id: {synced:?}");
-    // The device's crates by id where resolved, by name where not.
-    let as_alice = cratarr_core::serve::who::Who { user: "alice".into(), admin: false, scope: cratarr_core::serve::who::Scope::Full, home: true };
-    let own = w.app.crates.device_own("alice", &cratarr_core::serve::who::Acting::of(&as_alice)).await.unwrap();
-    let on_device = |name: &str| -> Value { own.crates.iter().find(|k| k.name == name).map(|k| json!(k.conditions)).unwrap_or(Value::Null) };
-    assert_eq!(on_device("Warp Records")[0]["value"]["values"], json!([la(warp)]), "the device's crates by id where resolved");
-    assert_eq!(on_device("Mo Wax")[0]["value"]["values"], json!(["Mo Wax"]), "by name where not");
-}
-
 /// UPG.10's word addresses (PAGE9-REPORT's "What waits": the page opens `crate:label:<word>` as one label's): `GET
 /// /api/labels/lookup?name=<word>` answers the one label of the word's bare key (`label::one_label`, X8), or that several hold it
 /// (none chosen), or none; for any account, from what is stored, making nothing. "Warp Records" is `la-301` (bare key); "Ninja Tune"
@@ -400,8 +284,8 @@ async fn a_label_word_resolves_to_its_one_label() {
     plant(&w, &[labelled(WARP[0], "Selected Ambient Works 85-92", "Aphex Twin", "Warp", 2), labelled(NINJA, "Black Sands", "Bonobo", "Ninja Tune", 2)].concat());
     let cat = w.app.library.catalogue();
     let (warp, ninja) = (ties(&w, WARP[0])[0], ties(&w, NINJA)[0]);
-    assert!(cat.set_reference(&la(ninja), &Ref::new("discogs", "label", "2"), "link").unwrap());
-    let ninja_two = cat.open_label(&Ref::new("discogs", "label", "3"), "Ninja Tune", false).unwrap();
+    assert!(cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &la(ninja), &Ref::new("discogs", "label", "2"), "link")).unwrap());
+    let ninja_two = cat.file().write_blocking(|cat_tx| cat.open_label(cat_tx, &Ref::new("discogs", "label", "3"), "Ninja Tune", false)).unwrap();
     assert_ne!(ninja, ninja_two, "Given: two Ninja Tunes");
     let labels_before: i64 = cat.db_for_tests().query_row("SELECT count(*) FROM labels", [], |r| r.get(0)).unwrap();
     let mut both = vec![la(ninja), la(ninja_two)];

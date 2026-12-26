@@ -174,6 +174,17 @@ mod tests {
         assert_eq!(kept_for(Some(&at(&ro, 9_000)), false, now, Use::Act), Some(ro), "WR12: a read-only mount stays so");
     }
 
+    /// WR1, WR3, WR8: only a tested yes is a yes (`Answer::is_yes`, what a folder chosen in the browser and a library's write test
+    /// read): a folder never tested is not known, never yes, and a no is a no whatever its reason.
+    #[test]
+    fn only_a_tested_yes_is_yes() {
+        for (answer, yes) in
+            [(Answer::Yes, true), (Answer::Unknown, false), (Answer::No(READ_ONLY_MOUNT.into()), false), (Answer::No(NOT_FOUND.into()), false)]
+        {
+            assert_eq!(answer.is_yes(), yes, "{answer:?}");
+        }
+    }
+
     /// WR18, WR3: a library is read-only where any of its folders says no to making or taking files; a folder not known, or none
     /// at all, is not. Red first: never read-only.
     #[test]

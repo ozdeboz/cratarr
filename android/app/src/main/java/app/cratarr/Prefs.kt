@@ -372,7 +372,7 @@ class Prefs(context: Context) {
         }
 
     /**
-     * A motion as the players use it (the page's lib/startStop pointWind, holdWind): a wind to a point's length (seconds
+     * A motion as the players use it (the page's lib/playing/startStop pointWind, holdWind): a wind to a point's length (seconds
      * per minute wound), its speed limit or a hold's starting speed (×), the spin-up and the brake (ms), each piece of a
      * cut wind (ms), how much quieter it winds (dB); a hold's doubling time (s) and top speed (×). Made from the Tape
      * page's settings, never kept.
@@ -543,7 +543,7 @@ class Prefs(context: Context) {
         const val START_STOP_SKIPS = "start_stop_skips"
         const val START_STOP_REWIND = "start_stop_rewind"
 
-        /** The Tape page's settings (the owner, 2026-10-27): each one's range and start, as the page's lib/startStop
+        /** The Tape page's settings (the owner, 2026-10-27): each one's range and start, as the page's lib/playing/startStop
          *  (and shared/rules.json, which the tests check this against). */
         internal val TAPE_SETTINGS: Map<String, Map<String, Range>> = mapOf(
             "tape" to mapOf(

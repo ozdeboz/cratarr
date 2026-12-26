@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { sideHeads } = (await import('../src/lib/discHeads.ts')) as typeof import('../src/lib/discHeads.ts');
+const { sideHeads } = (await import('../src/lib/records/discHeads.ts')) as typeof import('../src/lib/records/discHeads.ts');
 
 const rows = (...places: [number, number][]) => places.map(([disc, track]) => ({ disc, track }));
 const list = (...places: [number, number, string?][]) => places.map(([disc, position, side]) => ({ disc, position, side }));

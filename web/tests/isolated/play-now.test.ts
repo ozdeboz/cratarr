@@ -7,21 +7,10 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fromRest, player, settle, track } from '../harness/fakeStream.ts';
+import { album, ids, lane, playingWithAdded } from '../harness/queueView.ts';
 
 const { enqueue, keptHere, local, playNow, playQueue } = player;
 beforeEach(fromRest);
-
-const ids = () => local.queue.map((t) => t.id);
-const lane = (id: string) => local.queue.find((t) => t.id === id)?.lane;
-const album = (name: string, n: number) => Array.from({ length: n }, (_, i) => track(`${name}${i + 1}`, 100));
-
-/** Album A playing from a1, p added by Play next (right after a1) and q by Add to queue (after a4). */
-async function playingWithAdded() {
-  playQueue(album('a', 4), 0, 'A');
-  enqueue([track('p', 100)], 'next');
-  enqueue([track('q', 100)], 'last');
-  await settle();
-}
 
 test('PB.1, PB.8: an album played replaces the queue; what was added by hand is kept, each in its place', async () => {
   await playingWithAdded();

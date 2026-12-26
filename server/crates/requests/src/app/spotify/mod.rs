@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use marks::{AlbumView, Answers, ArtistView, Library, Marks, PlaylistView, TrackView};
 use store::{IMPORT, LIVE, Store};
+use crate::app::requests_data::RequestsData;
 
 /// The live lists are read again after this long.
 const AGAIN: Duration = Duration::from_secs(6 * 3600);
@@ -119,7 +120,6 @@ impl Lists {
 /// the folder, the library its matching reads, the accounts whose live lists are being read, and MusicBrainz's one pass.
 pub struct Spotify {
     store: Arc<Store>,
-    data: PathBuf,
     /// The accounts whose live lists are being read now.
     reading: Mutex<HashSet<String>>,
     /// MusicBrainz is being asked (one pass at a time).
@@ -127,7 +127,9 @@ pub struct Spotify {
     /// The library as matching reads it, and when it was read (`library`).
     library: Mutex<Option<(std::time::Instant, Arc<Library>)>>,
     /// Cratarr's own server, as App opened it (G2.2: handed, never looked up): its requests and records beside the lists.
-    served: Option<Arc<cratarr_served::serve::Serve>>,
+    index: Option<Arc<cratarr_index::serve::library::Library>>,
+    catalogue: Option<Arc<cratarr_store::catalogue::Catalogue>>,
+    userdata: Option<Arc<cratarr_store::userdata::UserData>>,
     /// Its server's outside services (G4's seam): its questions go by them.
     outside: Arc<cratarr_outside::app::outside::Outside>,
 }
@@ -135,10 +137,10 @@ pub struct Spotify {
 impl Spotify {
     /// Opens the store in Cratarr's data folder: the boot's setup, no loop (LOOKUPS R-N3). Without a data folder there is no
     /// Spotify.
-    pub fn open(data_dir: Option<&str>, served: Option<&Arc<cratarr_served::serve::Serve>>) -> Option<Arc<Self>> {
+    pub fn open(data_dir: Option<&str>, library: Option<&Arc<cratarr_index::serve::library::Library>>, catalogue: Option<&Arc<cratarr_store::catalogue::Catalogue>>, userdata: Option<&Arc<cratarr_store::userdata::UserData>>, outside: Option<&Arc<cratarr_outside::app::outside::Outside>>) -> Option<Arc<Self>> {
         let dir = PathBuf::from(data_dir?);
         match Store::open(Some(&dir.join("spotify.sqlite"))) {
-            Ok(s) => Some(Arc::new(Self { store: Arc::new(s), data: dir, reading: Mutex::default(), asking: Mutex::default(), library: Mutex::default(), served: served.cloned(), outside: served.map_or_else(cratarr_outside::app::outside::Outside::new, |s| s.outside()) })),
+            Ok(s) => Some(Arc::new(Self { store: Arc::new(s), reading: Mutex::default(), asking: Mutex::default(), library: Mutex::default(), index: library.cloned(), catalogue: catalogue.cloned(), userdata: userdata.cloned(), outside: outside.map_or_else(cratarr_outside::app::outside::Outside::new, |outside| outside.clone()) })),
             Err(e) => {
                 tracing::warn!("spotify: the store could not be opened: {e:#}");
                 None
@@ -196,7 +198,7 @@ pub struct Due {
 /// The look's work due now, none where there is none (an idle tick writes no job).
 async fn due(sp: &Spotify) -> Option<Due> {
     let s = sp.store();
-    let now = cratarr_store::app::moment::now_secs();
+    let now = cratarr_core::app::moment::now_secs();
     cratarr_core::run::spawn_blocking(move || -> Result<Option<Due>> {
         let accounts: Vec<String> = s.connected()?.into_iter().filter(|(_, at)| at.is_none_or(|at| now - at >= AGAIN.as_secs() as i64)).map(|(a, _)| a).collect();
         let (lists, kept) = (s.all_lists()?, s.all_mb()?);
@@ -238,7 +240,7 @@ pub async fn read_live(sp: &Spotify, account: String, by: cratarr_outside::app::
         return;
     }
     let result = read_live_inner(sp, &account, by.clone()).await;
-    let now = cratarr_store::app::moment::now_secs();
+    let now = cratarr_core::app::moment::now_secs();
     if let Err(e) = &result {
         tracing::warn!(target: "spotify", account = %account, "reading the lists: {e:#}");
     }
@@ -263,7 +265,7 @@ async fn read_live_inner(sp: &Spotify, account: &str, by: cratarr_outside::app::
         return Ok(());
     }
     let (s2, a2) = (s.clone(), account.to_string());
-    cratarr_core::run::spawn_blocking(move || s2.put_lists(&a2, LIVE, cratarr_store::app::moment::now_secs(), None, &lists)).await??;
+    cratarr_core::run::spawn_blocking(move || s2.put_lists(&a2, LIVE, cratarr_core::app::moment::now_secs(), None, &lists)).await??;
     Ok(())
 }
 
@@ -306,7 +308,7 @@ async fn ask_musicbrainz_inner(sp: &Spotify, by: cratarr_outside::app::outside::
             }
         };
         let (s2, q2) = (s.clone(), q.clone());
-        cratarr_core::run::spawn_blocking(move || s2.put_mb(&q2, &answer, cratarr_store::app::moment::now_secs())).await??;
+        cratarr_core::run::spawn_blocking(move || s2.put_mb(&q2, &answer, cratarr_core::app::moment::now_secs())).await??;
         tokio::time::sleep(MB_PACE).await;
     }
     Ok(())
@@ -443,7 +445,8 @@ fn library(sp: &Spotify) -> Result<Arc<Library>> {
         return Ok(l.clone());
     }
     // What Cratarr's own library's tracks play by, as an import's playlist names them.
-    let l = Arc::new(Library::read(&sp.data.join("library.sqlite"), cratarr_base::source::cratarr::KIND.id)?);
+    let library = sp.index.as_ref().context("Cratarr's own library is not open")?;
+    let l = Arc::new(Library::read(&*library.reader_apart()?, cratarr_core::source::cratarr::KIND.id)?);
     *kept = Some((std::time::Instant::now(), l.clone()));
     Ok(l)
 }
@@ -454,11 +457,13 @@ fn with_marks<T>(sp: &Spotify, account: &str, f: impl FnOnce(&Marks, &Lists) -> 
     let Some((_, lists)) = shown(&s, account)? else { return Ok(None) };
     let library = library(sp)?;
     let answers = Answers(s.all_mb()?);
-    let serve = sp.served.clone().context("Cratarr's own library is not open")?;
-    let all = serve.userdata.requests(Some(&AccountId::from_raw(account) /* I2: requests next */), None, 10_000)?;
-    let of = crate::app::requests::records_of_in(&serve, &all)?;
+    let index = sp.index.clone().context("Cratarr's own library is not open")?;
+    let catalogue = sp.catalogue.clone().context("Cratarr's own library is not open")?;
+    let userdata = sp.userdata.clone().context("Cratarr's own library is not open")?;
+    let all = userdata.requests(Some(&AccountId::from_raw(account) /* I2: requests next */), None, 10_000)?;
+    let of = crate::app::requests::records_of_in(&index, &catalogue, &all)?;
     let requests = marks::requests_by_key(all, &of);
-    let m = Marks { library: &library, answers: &answers, requests, catalogue: Some(serve.catalogue().as_ref()) };
+    let m = Marks { library: &library, answers: &answers, requests, catalogue: Some(catalogue.as_ref()) };
     Ok(Some(f(&m, &lists)))
 }
 
@@ -591,7 +596,7 @@ pub async fn come_back(sp: &Spotify, state: &str, code: Option<&str>, error: Opt
     let result = async {
         let tokens = web::trade(&p, code, by.clone()).await?;
         let (user, name) = web::me(&tokens.access, by).await?;
-        sp.store.signed_in(&p.account, &tokens.refresh, &user, &name, cratarr_store::app::moment::now_secs())?;
+        sp.store.signed_in(&p.account, &tokens.refresh, &user, &name, cratarr_core::app::moment::now_secs())?;
         Ok::<_, anyhow::Error>(())
     }
     .await;
@@ -646,7 +651,7 @@ pub fn take_export(sp: &Spotify, account: &str, file: &str, lists: Lists, previe
         }
     }
     if !preview {
-        s.put_lists(account, IMPORT, cratarr_store::app::moment::now_secs(), Some(file), &lists)?;
+        s.put_lists(account, IMPORT, cratarr_core::app::moment::now_secs(), Some(file), &lists)?;
         // MusicBrainz asked about them by the look, woken now (LK.E1: the schedule's, never a bare task).
         LOOK_NOW.notify_one();
     }

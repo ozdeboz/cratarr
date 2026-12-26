@@ -9,8 +9,6 @@
 //!   as the records not had were.
 //! - **One album, one row** ([`one_list`], A2.3, X8): a row is the record not had of the artist's that shares a reference with it,
 //!   else the one of its title's key whose references say no second album; else an earlier row of its album by the same; else its own.
-//! - **Which listing records were a list's alone** ([`list_only`], the 0.18 step's part `rows`): a record not had, credited to an
-//!   artist by a list and nothing else, holding only what a list found, that no request, hand, copy, open or join made or keeps.
 
 /// A reference as (source, kind, value), the value as kept.
 pub type Key = (String, String, String);
@@ -111,62 +109,6 @@ pub fn one_list(records: &[Album], rows: &[Album]) -> Vec<Placed> {
     out
 }
 
-/// What the 0.18 step's part `rows` knows of a record credited to an artist by a list (`record_artists.how = 'listing'`).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Listing {
-    /// Every credit on it is a list's (`listing`).
-    pub credits_listing_only: bool,
-    /// Every reference it holds was found by a list (`link`, `search`), none by hand or by its files, none confirmed.
-    pub refs_found_only: bool,
-    /// A track holds it, live or retired (a copy: its files, or a file once).
-    pub tracks: bool,
-    /// The user data names it: a request, a Soulseek item, a crate, a playlist (retention's `protected_of`).
-    pub named: bool,
-    /// A hand set its count, its check, its cover or its facts.
-    pub hand: bool,
-    /// Its page was opened (C56: an open makes a record).
-    pub opened: bool,
-    /// It is merged into another, or another into it.
-    pub merged: bool,
-    /// A label is tied to it (a label's open, or its release's read).
-    pub labels: bool,
-    /// What else keeps it as retention judges it (expected, moved, shared by name, an edition link).
-    pub kept: bool,
-}
-
-/// Why a listing record is kept as a record (the step's report lists each by it).
-pub mod kept {
-    pub const CREDITED: &str = "credited by more than a list";
-    pub const REFERENCES: &str = "a reference by hand, by its files, or confirmed";
-    pub const COPY: &str = "a copy: a track holds it";
-    pub const NAMED: &str = "a request or the user data names it";
-    pub const HAND: &str = "a hand edit";
-    pub const OPENED: &str = "opened";
-    pub const MERGED: &str = "merged";
-    pub const LABELS: &str = "a label tied";
-    pub const KEPT: &str = "kept otherwise (expected, moved, shared by name, an edition)";
-}
-
-/// Whether a listing record was a list's alone (the step's part `rows`): `Ok` to be carried as list rows, else why it stays a record,
-/// the first reason in [`kept`]'s order.
-pub fn list_only(l: &Listing) -> Result<(), &'static str> {
-    let why = [
-        (l.named, kept::NAMED),
-        (l.hand, kept::HAND),
-        (l.tracks, kept::COPY),
-        (!l.credits_listing_only, kept::CREDITED),
-        (!l.refs_found_only, kept::REFERENCES),
-        (l.opened, kept::OPENED),
-        (l.merged, kept::MERGED),
-        (l.labels, kept::LABELS),
-        (l.kept, kept::KEPT),
-    ];
-    match why.iter().find(|(is, _)| *is) {
-        Some((_, w)) => Err(w),
-        None => Ok(()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,6 +119,21 @@ mod tests {
 
     fn album(refs: &[Key], key: &str) -> Album {
         Album { refs: refs.to_vec(), key: key.into() }
+    }
+
+    /// Two release groups, or two masters, say two albums, whatever the case of their ids; one in common says none, and neither do two
+    /// releases, nor one side that holds none.
+    #[test]
+    fn two_albums_are_told_by_their_groups_or_their_masters() {
+        let (group, master) = (|v: &str| k("musicbrainz", "release-group", v), |v: &str| k("discogs", "master", v));
+        let release = |v: &str| k("discogs", "release", v);
+        assert!(two_albums(&[group("g1")], &[group("g2")]));
+        assert!(two_albums(&[master("10")], &[master("20"), release("7")]));
+        assert!(!two_albums(&[group("G1")], &[group("g1")]), "one id, written two ways");
+        assert!(!two_albums(&[group("g1"), group("g2")], &[group("g2"), group("g3")]), "one in common");
+        assert!(two_albums(&[group("g1"), master("10")], &[group("g1"), master("20")]), "one group, two masters");
+        assert!(!two_albums(&[release("7")], &[release("8")]), "two editions");
+        assert!(!two_albums(&[group("g1")], &[master("10")]) && !two_albums(&[], &[group("g1")]), "nothing to compare");
     }
 
     #[test]
@@ -230,28 +187,6 @@ mod tests {
         ];
         for (rows, placed) in table {
             assert_eq!(one_list(&records, &rows), placed, "{rows:?}");
-        }
-    }
-
-    #[test]
-    fn a_listing_record_is_a_lists_alone_only_where_nothing_else_made_or_keeps_it() {
-        let bare = Listing { credits_listing_only: true, refs_found_only: true, ..Listing::default() };
-        let table: Vec<(Listing, Result<(), &str>)> = vec![
-            (bare.clone(), Ok(())),
-            (Listing { named: true, ..bare.clone() }, Err(kept::NAMED)),
-            (Listing { hand: true, ..bare.clone() }, Err(kept::HAND)),
-            (Listing { tracks: true, ..bare.clone() }, Err(kept::COPY)),
-            (Listing { credits_listing_only: false, ..bare.clone() }, Err(kept::CREDITED)),
-            (Listing { refs_found_only: false, ..bare.clone() }, Err(kept::REFERENCES)),
-            (Listing { opened: true, ..bare.clone() }, Err(kept::OPENED)),
-            (Listing { merged: true, ..bare.clone() }, Err(kept::MERGED)),
-            (Listing { labels: true, ..bare.clone() }, Err(kept::LABELS)),
-            (Listing { kept: true, ..bare.clone() }, Err(kept::KEPT)),
-            // the first reason in the order
-            (Listing { named: true, tracks: true, opened: true, ..bare.clone() }, Err(kept::NAMED)),
-        ];
-        for (l, out) in table {
-            assert_eq!(list_only(&l), out, "{l:?}");
         }
     }
 }

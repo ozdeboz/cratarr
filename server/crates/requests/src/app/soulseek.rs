@@ -56,6 +56,7 @@ use serde::{Deserialize, Serialize};
 use cratarr_outside::app::track_fetch_turn::NotAsked;
 use cratarr_records::app::track_fetch_records::ReleaseTrack;
 use super::requests_host::RequestsHost;
+use super::soulseek_list::SoulseekList;
 use cratarr_domain::failures::Failure;
 use cratarr_fetchers::lidarr::Progress;
 use cratarr_fetchers::{slskd::Answer, slskd::Offered, slskd::Slskd};
@@ -71,7 +72,7 @@ const QUEUED_FOR: Duration = Duration::from_secs(30 * 60);
 /// A whole fetch is given up after this long (a slow user).
 const FETCH_AT_MOST: Duration = Duration::from_secs(4 * 3600);
 /// Reads of slskd that may fail in a row before a fetch is given up.
-const READS: u32 = 15;
+pub const READS: u32 = 15;
 /// Between two such reads.
 #[cfg(any(test, feature = "test-utils"))]
 const READ_AGAIN: Duration = Duration::from_secs(if cfg!(any(test, feature = "test-utils")) { 0 } else { 4 });
@@ -330,7 +331,7 @@ fn aside_once(list: &mut Vec<SetAside>, entry: SetAside) {
 }
 
 /// `one_per_folder` on a list as it is read, what it took away said in the log.
-fn folders_named_once(items: &mut [Item]) {
+pub(super) fn folders_named_once(items: &mut [Item]) {
     let n = one_per_folder(items);
     if n > 0 {
         tracing::info!(target: "soulseek", count = n, "folders listed twice as set aside, each named once now");
@@ -352,36 +353,33 @@ fn one_per_folder(items: &mut [Item]) -> usize {
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
-struct Kept {
+pub struct Kept {
     /// Its last write (a hash of its bytes, and their length): a write the same as the last is not made again (0.18.1). None until
     /// it is written after it was read: the first write after a start is made as before.
     #[serde(skip)]
-    written: Option<(u64, usize)>,
-    next: u64,
-    items: Vec<Item>,
+    pub written: Option<(u64, usize)>,
+    pub next: u64,
+    pub items: Vec<Item>,
     /// Records taken off the list (X2: by record, so another request of one does not bring it back): not taken in again while a
     /// request names them.
     #[serde(default)]
-    dropped_records: Vec<i64>,
+    pub dropped_records: Vec<i64>,
     /// Requests taken off the list, as 0.16 and 0.17's previews kept them: read once, each made its record (`take_requests`). Written
     /// while any is left, so a stop before the first round loses none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    dropped: Vec<i64>,
+    pub dropped: Vec<i64>,
     /// Batches let go whose transfers slskd could not be asked for then (a read that failed): dropped at the downloads' next look,
     /// their users' turns taken till then, so no second batch of a user goes while the first may still send.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    to_drop: Vec<ToDrop>,
-    /// Whether the users 0.16.3 set aside for notes alone were asked again (SK5.6, `notes_pass`): once, at the first start.
-    #[serde(default)]
-    notes_passed: bool,
+    pub to_drop: Vec<ToDrop>,
     /// A file that could not be read nor set aside: nothing is written over it (R24).
     #[serde(skip)]
-    frozen: bool,
+    pub frozen: bool,
 }
 
 /// A batch let go to be dropped (`let_go`): the item it was of, its user, its id.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct ToDrop {
+pub struct ToDrop {
     id: String,
     user: String,
     batch: String,
@@ -390,20 +388,29 @@ struct ToDrop {
     discs: Vec<String>,
 }
 
+/// The server a fetching works for: the stores its requests are judged by, where its questions go, its journal, its data folder (none:
+/// all in memory) and Records' handle, by which what a read taught is written and its placed files are told (OWN-1 S6).
+struct Server {
+    stores: cratarr_base::app::own_library::OwnStores,
+    outside: Arc<cratarr_outside::app::outside::Outside>,
+    journal: Arc<cratarr_store::journal::Journal>,
+    data_dir: Option<PathBuf>,
+    records: Arc<cratarr_discography::app::discography_db::DiscographyDb>,
+}
+
 /// Soulseek's fetching for one server (G2.3: no locator): the round, the downloads, the checks and placings, single-track fetch
 /// and, through `track_intake::BulkQueue`, the bulk queue's worker all reach their server through it: its settings (its slskd, its
 /// Incoming library), its data folder (`soulseek.json`, the set-asides), its catalogue, its journal. Made in `App::new`, one a
-/// server; its server held weakly, as the schedules that hold this are the process's until G2.1.
+/// server, which it holds; none in an app without one (a test's).
 pub struct Soulseek {
-    served: std::sync::Weak<cratarr_served::serve::Serve>,
+    /// Its server; none in an app without one (a test's).
+    server: Option<Server>,
     /// Its server's outside services (G4's seam): every question its work asks goes by them.
     outside: std::sync::Arc<cratarr_outside::app::outside::Outside>,
     /// Its server's data folder: its settings (the Incoming library Soulseek fetches into), its set-asides.
     data: Option<PathBuf>,
-    /// Where its list is kept: the data folder's `soulseek.json` (none without a data folder: its list in memory alone).
-    file: Option<PathBuf>,
-    /// Its list, read from `file` at its first use (R24, N4: an unreadable one set aside, `load`).
-    list: Mutex<Option<Kept>>,
+    /// Its list (`soulseek_list`): the one the top made, which what keeps a record not had reads too.
+    pub list: Arc<SoulseekList>,
     /// The host its round reads the approved Requests through, set at its start (weakly: the host holds this).
     host: std::sync::OnceLock<std::sync::Weak<dyn RequestsHost>>,
     /// Whether its workers began (`start`): once a server.
@@ -424,39 +431,39 @@ pub struct Soulseek {
     pub(super) releases: Mutex<HashMap<String, (i64, cratarr_records::app::track_fetch_records::ReleaseView)>>,
     /// Its single fetches' changes, told to its pages (`track_fetch::subscribe`).
     pub(super) told: tokio::sync::broadcast::Sender<super::track_fetch::Told>,
-    /// Tests: the server kept alive, where a test made it for this handle alone (`holding_for_tests`): never read, as `served`
-    /// is a Weak and would let it go.
-    #[cfg(any(test, feature = "test-utils"))]
-    _held: Option<Arc<cratarr_served::serve::Serve>>,
-    /// Tests: how many times its list was written (`keep_in`), since it was made (0.18.1: a read writes nothing).
-    #[cfg(any(test, feature = "test-utils"))]
-    writes: std::sync::atomic::AtomicUsize,
 }
 
 impl Soulseek {
-    /// The fetching of `served`.
-    pub fn of(served: &Arc<cratarr_served::serve::Serve>) -> Self {
-        Self::made(Arc::downgrade(served), served.outside(), served.data_dir.as_deref())
+    /// One server's fetching, with its Records' handle and its list, as the top made them.
+    pub fn of(stores: &cratarr_base::app::own_library::OwnStores, outside: &Arc<cratarr_outside::app::outside::Outside>, journal: &Arc<cratarr_store::journal::Journal>, data_dir: &Option<PathBuf>, records: &Arc<cratarr_discography::app::discography_db::DiscographyDb>, list: Arc<SoulseekList>) -> Self {
+        let server = Server { stores: stores.clone(), outside: outside.clone(), journal: journal.clone(), data_dir: data_dir.clone(), records: records.clone() };
+        Self::made(Some(server), outside.clone(), data_dir.as_deref(), list)
     }
 
     /// An app with no server (a test's): every read of it finds none, its list in memory alone.
     pub fn without_server() -> Self {
-        Self::made(std::sync::Weak::new(), cratarr_outside::app::outside::Outside::new(), None)
+        Self::made(None, cratarr_outside::app::outside::Outside::new(), None, SoulseekList::kept_in(None, None))
     }
 
     /// Tests: a fetching of no server whose list is kept in the data folder `data` (its `soulseek.json`).
     #[cfg(any(test, feature = "test-utils"))]
     pub fn in_folder_for_tests(data: &Path) -> Self {
-        Self::made(std::sync::Weak::new(), cratarr_outside::app::outside::Outside::for_tests(), Some(data))
+        Self::made(None, cratarr_outside::app::outside::Outside::for_tests(), Some(data), SoulseekList::kept_in(Some(data), None))
     }
 
-    fn made(served: std::sync::Weak<cratarr_served::serve::Serve>, outside: std::sync::Arc<cratarr_outside::app::outside::Outside>, data: Option<&Path>) -> Self {
+    /// Tests: [`Soulseek::in_folder_for_tests`] on `clock` (PRF-1), its App's Outside on it: its holds are that clock's, so its test
+    /// moves them and takes no pin.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn in_folder_for_tests_on(data: &Path, clock: cratarr_core::run::clock::Clock) -> Self {
+        Self::made(None, cratarr_outside::app::outside::Outside::for_tests_on(clock), Some(data), SoulseekList::kept_in(Some(data), Some(clock)))
+    }
+
+    fn made(server: Option<Server>, outside: std::sync::Arc<cratarr_outside::app::outside::Outside>, data: Option<&Path>, list: Arc<SoulseekList>) -> Self {
         Self {
-            served,
+            server,
             outside,
             data: data.map(Path::to_path_buf),
-            file: data.map(|d| d.join("soulseek.json")),
-            list: Mutex::new(None),
+            list,
             host: std::sync::OnceLock::new(),
             started: std::sync::OnceLock::new(),
             requests_read: std::sync::atomic::AtomicI64::new(0),
@@ -467,29 +474,12 @@ impl Soulseek {
             jobs: Mutex::new(None),
             releases: Mutex::default(),
             told: tokio::sync::broadcast::channel(64).0,
-            #[cfg(any(test, feature = "test-utils"))]
-            _held: None,
-            #[cfg(any(test, feature = "test-utils"))]
-            writes: Default::default(),
         }
     }
 
-    /// Tests: the fetching of `served`, a server the test made for it alone, held as long as the handle is.
-    #[cfg(any(test, feature = "test-utils"))]
-    pub fn holding_for_tests(served: Arc<cratarr_served::serve::Serve>) -> Self {
-        Self { _held: Some(served.clone()), ..Self::of(&served) }
-    }
-
-    /// Tests: how many times its list was written (`keep_in`), since it was made.
-    #[cfg(any(test, feature = "test-utils"))]
-    pub fn writes_for_tests(&self) -> usize {
-        self.writes.load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    /// Its list written once more (`keep_in`): what a test counts.
-    fn wrote(&self) {
-        #[cfg(any(test, feature = "test-utils"))]
-        self.writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    /// What its placed files are told to: the library's builder, by Records' handle; none without a server.
+    pub(super) fn notices(&self) -> Option<Arc<dyn cratarr_core::serve::notices::Notices>> {
+        self.server.as_ref().map(|s| s.records.notices().clone())
     }
 
     /// Its server's outside services, which its questions go to.
@@ -497,180 +487,54 @@ impl Soulseek {
         &self.outside
     }
 
-    /// Its server, while it is open.
-    pub fn served(&self) -> Option<Arc<cratarr_served::serve::Serve>> {
-        self.served.upgrade()
+    /// Cratarr's own library as it was last built; none in an app without a server.
+    pub fn index(&self) -> Option<Arc<cratarr_index::serve::library::Library>> {
+        self.server.as_ref().map(|s| s.stores.library.clone())
+    }
+    /// The catalogue; none in an app without a server.
+    pub fn catalogue(&self) -> Option<Arc<cratarr_store::catalogue::Catalogue>> {
+        self.server.as_ref().map(|s| s.stores.catalogue.clone())
+    }
+    /// The user data; none in an app without a server.
+    pub fn userdata(&self) -> Option<Arc<cratarr_store::userdata::UserData>> {
+        self.server.as_ref().map(|s| s.stores.userdata.clone())
+    }
+    /// Who may sign in and who is who; none in an app without a server.
+    pub fn accounts(&self) -> Option<Arc<cratarr_accounts::serve::accounts::Accounts>> {
+        self.server.as_ref().map(|s| s.stores.accounts.clone())
+    }
+    /// The outside services; none in an app without a server.
+    pub fn services(&self) -> Option<Arc<cratarr_outside::app::outside::Outside>> {
+        self.server.as_ref().map(|s| s.outside.clone())
+    }
+    /// The journal; none in an app without a server.
+    pub fn journal(&self) -> Option<Arc<cratarr_store::journal::Journal>> {
+        self.server.as_ref().map(|s| s.journal.clone())
+    }
+    /// The data folder (none inside: all in memory); none in an app without a server.
+    pub fn data_dir(&self) -> Option<Option<std::path::PathBuf>> {
+        self.server.as_ref().map(|s| s.data_dir.clone())
+    }
+
+    /// Now (epoch s) on its App's clock (PRF-1): its outside services', where a test gave them one, else the store's.
+    pub fn now(&self) -> i64 {
+        self.outside.clock().map_or_else(now, |c| c.now_secs())
     }
 
     /// slskd as its server's settings set it, where switched on (`track_fetch::slskd_ready`).
     pub async fn slskd_ready(&self) -> Result<(Slskd, PathBuf)> {
         super::track_fetch::slskd_ready(self).await
     }
-
-    /// The records on its list (RT01: a record not had is never forgotten while an item of it is there); an item 0.16 kept with no
-    /// record yet (0) is left out: its request keeps its record. Its list as read from its file at its first use, at the server's
-    /// start or before (0.18's step asks ahead of `start`): the handle knows its file from its making, so no empty list is ever kept.
-    pub fn item_records(&self) -> std::collections::BTreeSet<i64> {
-        looked(self, |k| k.items.iter().map(|i| i.record.record).filter(|record| *record != 0).collect())
-    }
 }
 
-/// The list of `sk` changed by `f`, and kept in its file.
-fn kept<T>(sk: &Soulseek, f: impl FnOnce(&mut Kept) -> T) -> T {
-    let mut g = sk.list.lock().unwrap_or_else(|e| e.into_inner());
-    let k = g.get_or_insert_with(|| sk.file.as_deref().map(load).unwrap_or_default());
-    let out = f(k);
-    if let Some(p) = &sk.file
-        && keep_in(p, k)
-    {
-        sk.wrote();
-    }
-    out
+/// The list of `sk` changed by `f`, and kept in its file (`SoulseekList::kept`).
+pub fn kept<T>(sk: &Soulseek, f: impl FnOnce(&mut Kept) -> T) -> T {
+    sk.list.kept(f)
 }
 
-/// The list looked at, nothing written: what a schedule's question reads every few seconds (`schedule_follow`), so the file is
-/// written only where something changes.
-fn looked<T>(sk: &Soulseek, f: impl FnOnce(&Kept) -> T) -> T {
-    let mut g = sk.list.lock().unwrap_or_else(|e| e.into_inner());
-    f(g.get_or_insert_with(|| sk.file.as_deref().map(load).unwrap_or_default()))
-}
-
-/// The list written whole to `p` (through a part file), unless nothing may be written to it (`frozen`, R24) or nothing changed
-/// since its last write. Whether it was written.
-fn keep_in(p: &Path, k: &mut Kept) -> bool {
-    if k.frozen {
-        return false;
-    }
-    let Ok(b) = serde_json::to_vec(&*k) else { return false };
-    // Nothing changed since its last write (0.18.1, the 2.9 MB list written every 4 s on production): nothing written.
-    let mark = {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        b.hash(&mut h);
-        (h.finish(), b.len())
-    };
-    if k.written == Some(mark) {
-        return false;
-    }
-    let part = p.with_extension("json.part");
-    if std::fs::write(&part, b).and_then(|_| std::fs::rename(&part, p)).is_err() {
-        tracing::warn!(target: "soulseek", file = %p.display(), "the Soulseek queue could not be kept");
-        return false;
-    }
-    k.written = Some(mark);
-    true
-}
-
-/// The queue as the data folder keeps it (`soulseek.json`); none yet, an empty one (R24, N4). One 0.16 wrote, its items naming
-/// their release group, is copied once to `soulseek.json.016` before 0.17 first writes over it, so a rollback finds it. One that
-/// cannot be read is set aside whole (`soulseek.json.unreadable-<time>`) and said in the log as an error, and on Health while the
-/// file lies there (P7), never emptied; where it cannot be set aside either, nothing is written to it (`frozen`, on Health too).
-/// Records 0.16.3 held for slskd's 429 go ahead as it is read (`cleared_429s`).
-fn load(p: &Path) -> Kept {
-    let bytes = match std::fs::read(p) {
-        Ok(bytes) => bytes,
-        // A new queue: no set-aside of 0.16.3's to ask again, ever.
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Kept { notes_passed: true, ..Kept::default() },
-        Err(e) => return set_aside_unreadable(p, &format!("{e}")),
-    };
-    match serde_json::from_slice::<Kept>(&bytes) {
-        Ok(mut k) => {
-            let of_016 = serde_json::from_slice::<serde_json::Value>(&bytes).ok().is_some_and(|v| v["items"].as_array().is_some_and(|items| items.iter().any(|i| i["record"].get("release_group").is_some())));
-            let old = p.with_extension("json.016");
-            if of_016
-                && !old.exists()
-                && let Err(e) = std::fs::copy(p, &old)
-            {
-                tracing::error!(target: "soulseek", file = %old.display(), reason = %e, "0.16's Soulseek queue could not be kept aside");
-            }
-            let n = cleared_429s(&mut k.items);
-            if n > 0 {
-                tracing::info!(target: "soulseek", count = n, "records 0.16.3 held for slskd's 429 go ahead");
-            }
-            folders_named_once(&mut k.items);
-            k
-        }
-        Err(e) => set_aside_unreadable(p, &format!("{e}")),
-    }
-}
-
-/// Records 0.16.3 held for slskd's 429 (it asked for several at once, and slskd takes one operation at a time) go at once, their
-/// words cleared (SK4.2): 0.17 asks again in slskd's lane and never keeps a 429, so this only ever meets 0.16.3's. How many. Pure.
-fn cleared_429s(items: &mut [Item]) -> usize {
-    let mut n = 0;
-    for i in items.iter_mut().filter(|i| i.why.as_deref().is_some_and(|w| w.contains("429 Too Many Requests"))) {
-        (i.why, i.due) = (None, 0);
-        n += 1;
-    }
-    n
-}
-
-/// Once, at the first start (SK5.6, OQ-SK6 (a)), before the round's first sweep: the users 0.16.3 set aside for notes alone
-/// (clipping, a pop at the very end, clicks: every file's why in the gate's note words, `flaws::only_notes`), which 0.17 no longer
-/// refuses, taken out of the item's `failed`, where every set-aside of theirs on it is so. A found, waiting or stuck item that had one
-/// is searched again now, as Search now does, its misses 0: a search finds those folders, and today's check judges a fresh download.
-/// One under way keeps its download, only unblamed; a placed one is untouched. The set-asides stay listed till their 14 days. Marked
-/// in the queue, so a later start does nothing again (a user who failed since for a real fault stays failed). Whether it ran. Pure.
-fn notes_pass(k: &mut Kept) -> bool {
-    if k.notes_passed {
-        return false;
-    }
-    k.notes_passed = true;
-    let mut asked = 0;
-    for i in k.items.iter_mut().filter(|i| i.state != State::Placed) {
-        let notes_alone = |user: &str| {
-            let mut theirs = i.set_aside.iter().filter(|s| s.user == user).peekable();
-            theirs.peek().is_some() && theirs.all(|s| !s.why.is_empty() && s.why.values().all(|w| cratarr_media::analysis::flaws::only_notes(w)))
-        };
-        let freed: Vec<String> = i.failed.iter().filter(|u| notes_alone(u)).cloned().collect();
-        if freed.is_empty() {
-            continue;
-        }
-        asked += freed.len();
-        i.failed.retain(|u| !freed.contains(u));
-        if matches!(i.state, State::Found | State::Waiting | State::Stuck) {
-            search_again(i);
-            i.misses = 0;
-        }
-    }
-    if asked > 0 {
-        tracing::info!(target: "soulseek", users = asked, "users set aside for notes alone asked again");
-    }
-    true
-}
-
-/// The queues set aside in the data folder `dir` (`set_aside_unreadable`), as the folder holds them now, at this start or an
-/// earlier one: each file's name and when it was set aside (the time in its name; None where that was changed), the latest first.
-/// Health's "Soulseek's queue was set aside" while any is there (P7, W7). Blocking.
-pub fn queues_set_aside(dir: &Path) -> Vec<(String, Option<i64>)> {
-    cratarr_store::data_file::set_aside_in(dir, "soulseek.json")
-}
-
-/// Whether the queue could be neither read nor set aside at this start (`load`), so nothing is written to it: Health's "Soulseek's
-/// queue can't be kept" (P7). Not read yet: not.
-pub fn frozen(sk: &Soulseek) -> bool {
-    sk.list.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|k| k.frozen)
-}
-
-/// Tests elsewhere: a start's load of the queue at `p` (`load`): how many items it holds, and whether it froze.
-#[cfg(any(test, feature = "test-utils"))]
-pub fn load_for_tests(p: &Path) -> (usize, bool) {
-    let k = load(p);
-    (k.items.len(), k.frozen)
-}
-
-/// An unreadable queue set aside under its time (`load`), a new one begun in its place.
-fn set_aside_unreadable(p: &Path, why: &str) -> Kept {
-    match cratarr_store::data_file::set_aside(p, now()) {
-        Ok(aside) => {
-            tracing::error!(target: "soulseek", file = %p.display(), aside = %aside.display(), reason = why, "the Soulseek queue could not be read: set aside, a new one begun");
-            Kept { notes_passed: true, ..Kept::default() }
-        }
-        Err(e) => {
-            tracing::error!(target: "soulseek", file = %p.display(), reason = why, error = %e, "the Soulseek queue could not be read nor set aside: nothing is written to it");
-            Kept { frozen: true, ..Kept::default() }
-        }
-    }
+/// The list of `sk` looked at, nothing written (`SoulseekList::looked`).
+pub fn looked<T>(sk: &Soulseek, f: impl FnOnce(&Kept) -> T) -> T {
+    sk.list.looked(f)
 }
 
 /// The record an item is placed for, as the list holds it now (R24, N5), not as it was when its fetch began: an item 0.16 kept is
@@ -680,7 +544,7 @@ fn record_now(k: &Kept, id: &str) -> Option<Record> {
     k.items.iter().find(|i| i.id == id).map(|i| i.record.clone())
 }
 
-fn with_item(sk: &Soulseek, id: &str, f: impl FnOnce(&mut Item)) {
+pub fn with_item(sk: &Soulseek, id: &str, f: impl FnOnce(&mut Item)) {
     kept(sk, |k| {
         if let Some(i) = k.items.iter_mut().find(|i| i.id == id) {
             f(i);
@@ -688,13 +552,13 @@ fn with_item(sk: &Soulseek, id: &str, f: impl FnOnce(&mut Item)) {
     });
 }
 
-fn item(sk: &Soulseek, id: &str) -> Option<Item> {
+pub fn item(sk: &Soulseek, id: &str) -> Option<Item> {
     kept(sk, |k| k.items.iter().find(|i| i.id == id).cloned())
 }
 
-/// Now (epoch s), as the turns read it (`moment::now_secs`): a test moves it.
-fn now() -> i64 {
-    cratarr_store::app::moment::now_secs()
+/// Now (epoch s) where no server is at hand: the store's time (`moment::now_secs`). A server's work reads its App's (`Soulseek::now`).
+pub fn now() -> i64 {
+    cratarr_core::app::moment::now_secs()
 }
 
 // ---- The ladders
@@ -711,7 +575,7 @@ pub fn wait_after(misses: u32) -> i64 {
 }
 
 /// Words as Soulseek's search takes them: letters and digits, punctuation only hinders.
-fn words(s: &str) -> String {
+pub fn words(s: &str) -> String {
     s.chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -773,6 +637,9 @@ use cratarr_fetchers::slskd::{disc_of, is_disc_folder};
 // Whether a file's title (one way its name reads, `titles_of`) is a list track's: the one title rule, X3's, the domain's
 // (PAIR01, OQ-PAIR01-1 (a)), which the holding's copies pair by too.
 use cratarr_domain::identity::titled_as;
+use crate::app::requests_data::RequestsData;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
 
 fn format_of(f: &Offered) -> String {
     f.extension.clone().filter(|e| !e.is_empty()).unwrap_or_else(|| cratarr_fetchers::slskd::base_name(&f.filename).rsplit('.').next().unwrap_or("").to_string()).to_lowercase()
@@ -946,7 +813,7 @@ fn fuller_folders(answers: &[Answer], tracks: &[Track], failed: &[String]) -> Ve
 
 /// After a folder's user failed (`user`): the record's next folder, approved by the same tick, else searched again at
 /// once without that user. Returns whether there is a next folder.
-fn on_failed(i: &mut Item, user: &str, why: String) -> bool {
+fn on_failed(i: &mut Item, user: &str, why: String, now: i64) -> bool {
     if !i.failed.iter().any(|u| u == user) {
         i.failed.push(user.to_string());
     }
@@ -958,7 +825,7 @@ fn on_failed(i: &mut Item, user: &str, why: String) -> bool {
     } else {
         (i.state, i.chosen) = (State::Approved, Some(0));
         // Cratarr's own pick goes on by itself only where the next folder is certain too (SK3.7); else it waits for a pick, Found.
-        if i.auto && certain(i, now()).is_none() {
+        if i.auto && certain(i, now).is_none() {
             (i.state, i.chosen, i.auto) = (State::Found, None, false);
         }
         true
@@ -968,16 +835,15 @@ fn on_failed(i: &mut Item, user: &str, why: String) -> bool {
 /// A record held: what had to be asked could not be, which says nothing of its folder or its user. It stays as it is, its
 /// tick, its folders and its batch with it, and is taken up again at `due`; `why` says what it waits for. Not Waiting,
 /// which is the search's: searched again it would be Found, asking for a tick, and what it fetched would lie forgotten.
-fn hold(i: &mut Item, why: String, wait: i64) {
-    (i.why, i.due) = (Some(why), now() + wait);
+fn hold(i: &mut Item, why: String, wait: i64, now: i64) {
+    (i.why, i.due) = (Some(why), now + wait);
 }
 
 /// When a record whose source could not answer for it is taken up again, by the failure's class (TN.1, TN.6): a pause at its
 /// deadline (a moment on at least), no attempt used; away (down, not answering, switched off, background reading paused) after
 /// `away` seconds. None where the failure says something of the user, the file or the record, or is not understood: each reader
 /// does with it what it did.
-fn again_at(e: &anyhow::Error, away: i64) -> Option<i64> {
-    let now = now();
+fn again_at(e: &anyhow::Error, away: i64, now: i64) -> Option<i64> {
     match cratarr_outside::app::turn::class_at(e, now) {
         Failure::Paused { until } => Some(until.max(now + 1)),
         Failure::Away(_) => Some(now + away),
@@ -1027,7 +893,7 @@ fn space_again(sk: &Soulseek) {
 /// slskd switched on again (Settings › Server): the records waiting because it was off are taken up now (TN.12), not a round later.
 pub fn switched_on(sk: &Soulseek) {
     let off = cratarr_outside::app::references_turn::SwitchedOff("Soulseek").to_string();
-    let now = now();
+    let now = sk.now();
     let taken = kept(sk, |k| {
         let waiting: Vec<&mut Item> = k.items.iter_mut().filter(|i| i.why.as_deref() == Some(off.as_str()) && i.due > now).collect();
         let n = waiting.len();
@@ -1153,7 +1019,7 @@ pub fn item_words(sk: &Soulseek, requests: &[(i64, Option<i64>)]) -> std::collec
 }
 
 /// [`item_words`]'s: pure (V1).
-fn words_in(items: &[Item], requests: &[(i64, Option<i64>)]) -> std::collections::HashMap<i64, Word> {
+pub fn words_in(items: &[Item], requests: &[(i64, Option<i64>)]) -> std::collections::HashMap<i64, Word> {
     requests.iter().filter_map(|&(request, record)| Some((request, word_in(items, item_of(items, request, record)?)))).collect()
 }
 
@@ -1360,7 +1226,7 @@ pub fn list_for_tests(sk: &Soulseek, id: &str, record: i64) {
 
 /// Tests: an item of `record` as `id`, its folders found and waiting for a tick.
 #[cfg(any(test, feature = "test-utils"))]
-fn found_item_for_tests(id: &str, record: i64) -> Item {
+pub fn found_item_for_tests(id: &str, record: i64) -> Item {
     let r = Record { record, artist: "Glass Harbour".into(), album: "Undertow".into(), year: None, request: 0, artists: Vec::new() };
     Item {
         id: id.into(),
@@ -1443,7 +1309,7 @@ pub fn item_for_tests(sk: &Soulseek, id: &str) -> Option<Item> {
 #[cfg(any(test, feature = "test-utils"))]
 pub fn failed_for_tests(sk: &Soulseek, id: &str, user: &str) {
     with_item(sk, id, |i| {
-        on_failed(i, user, format!("{user} is offline"));
+        on_failed(i, user, format!("{user} is offline"), sk.now());
     });
 }
 
@@ -1452,8 +1318,7 @@ pub fn failed_for_tests(sk: &Soulseek, id: &str, user: &str) {
 /// record waiting for its user goes.
 pub async fn drop_item<H: RequestsHost>(app: &Arc<H>, id: &str) -> View {
     let sk = app.soulseek();
-    let data = sk.served().and_then(|s| s.data_dir.clone());
-    if let Some(it) = dropped_with_held(sk, id, data).await
+    if let Some(it) = dropped_with_held(sk, id, sk.data.clone()).await
         && let Ok((slskd, folder)) = super::track_fetch::slskd_ready(sk).await
     {
         cancel_fetch(sk, &slskd, &folder, &it).await;
@@ -1501,18 +1366,18 @@ pub fn forget_placed(sk: &Soulseek, record: i64) {
 /// The Incoming library whose fetcher is Soulseek (its folder, as Cratarr sees it), in the settings of the server of `sk`.
 fn library(sk: &Soulseek) -> Result<PathBuf> {
     let dir = sk.data.as_deref().context("Cratarr's data folder is needed")?;
-    let saved = cratarr_store::settings::load(&dir.join("settings.json"), &|k: &str| std::env::var(k).ok())?.context("Nothing is set up yet")?;
+    let saved = cratarr_store::settings::load(&dir.join("settings.json"))?.context("Nothing is set up yet")?;
     taking(&saved)
 }
 
 /// `library_in`, or why none: no Incoming library takes Soulseek's records, which only an administrator can change (TN.1: Stuck).
-pub(crate) fn taking(saved: &cratarr_store::settings::Saved) -> Result<PathBuf> {
+pub fn taking(saved: &cratarr_store::settings::Saved) -> Result<PathBuf> {
     library_in(saved).ok_or_else(|| cratarr_outside::app::turn::Stuck("No Incoming library takes Soulseek's records: choose one in its settings".into()).into())
 }
 
 /// `library` in these settings.
 fn library_in(saved: &cratarr_store::settings::Saved) -> Option<PathBuf> {
-    let c = saved.sources.iter().find(|c| c.enabled && c.kind == cratarr_base::source::cratarr::KIND.id)?;
+    let c = saved.sources.iter().find(|c| c.enabled && c.kind == cratarr_core::source::cratarr::KIND.id)?;
     let id = c.libraries.fetched_by(FETCHER)?;
     // Its folder: a library is named by its folder's id for life (CU17), its path where that folder is now; none without one.
     c.libraries.get(id)?.path.clone().map(PathBuf::from)
@@ -1531,23 +1396,6 @@ pub fn wake() {
     REQUESTS_CHANGED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     WAKE.notify_waiters();
     wake_starts();
-}
-
-/// The placings 0.17 still holds (SCENARIOS-WM WM.22's seeds, T-WM-9): each Placed item still listing its placing folder, as the
-/// catalogue knows that folder (its catalogue folder and its path there), with the record it was fetched for; read from
-/// `soulseek.json` before DC2 moves it onto rows. Never one invented: an item with no folder, or one the catalogue does not hold, is
-/// none. Blocking.
-pub fn placed_seeds(data_dir: &Path, cat: &cratarr_store::catalogue::Catalogue) -> Vec<(i64, String, i64)> {
-    let Ok(text) = std::fs::read(data_dir.join("soulseek.json")) else { return Vec::new() };
-    let Ok(kept) = serde_json::from_slice::<Kept>(&text) else { return Vec::new() };
-    kept.items
-        .iter()
-        .filter(|i| i.state == State::Placed && i.record.record > 0)
-        .filter_map(|i| {
-            let (folder, dir) = cat.place_of_path(Path::new(i.placed.as_deref()?))?;
-            Some((folder, dir, i.record.record))
-        })
-        .collect()
 }
 
 /// Whether Soulseek fetches here: slskd set up and switched on (Settings › Server), as single-track intake's.
@@ -1579,10 +1427,10 @@ fn never_paused() -> bool {
 /// What the round does next, asked without a job (LK.S1): the approved Requests read where due (Cratarr's own: no service asked),
 /// then the record due its search, if any, keyed as the round. Nothing while no Incoming library takes Soulseek's records.
 async fn round_due(sk: &Soulseek) -> Option<(String, String)> {
-    let served = sk.served()?;
+    let Server { stores: cratarr_base::app::own_library::OwnStores { library, catalogue, userdata, .. }, data_dir, .. } = sk.server.as_ref()?;
     // Nothing searched until an Incoming library takes Soulseek's records (soularr may still be at work).
-    library(sk).ok()?;
-    let now = now();
+    self::library(sk).ok()?;
+    let now = sk.now();
     let changed = REQUESTS_CHANGED.load(std::sync::atomic::Ordering::SeqCst);
     if let Some(app) = sk.host.get().and_then(std::sync::Weak::upgrade)
         && (now - sk.requests_read.load(std::sync::atomic::Ordering::SeqCst) >= REQUESTS_EVERY
@@ -1590,7 +1438,7 @@ async fn round_due(sk: &Soulseek) -> Option<(String, String)> {
     {
         sk.requests_read.store(now, std::sync::atomic::Ordering::SeqCst);
         sk.requests_seen.store(changed, std::sync::atomic::Ordering::SeqCst);
-        if let Err(e) = read_requests(sk, &served, &*app).await {
+        if let Err(e) = read_requests(sk, library, catalogue, userdata, data_dir, &*app).await {
             tracing::warn!(target: "soulseek", reason = %format!("{e:#}"), "the approved Requests not read");
         }
     }
@@ -1640,7 +1488,7 @@ pub fn schedule_round(sk: &Arc<Soulseek>) -> std::result::Result<(), String> {
 fn start_on(app: Arc<dyn RequestsHost>) {
     let sk = app.soulseek();
     // Nothing starts without its server's data folder, where its list is kept.
-    if sk.served().is_none() || sk.file.is_none() {
+    if sk.index().is_none() || !sk.list.has_file() {
         return;
     }
     if sk.started.set(()).is_err() {
@@ -1666,20 +1514,17 @@ fn start_on(app: Arc<dyn RequestsHost>) {
 
 /// What a restart left half done, taken up as the list is first read at the start (`start`): a search starts again, a fetch is
 /// followed again. One held (at its check, or for its source) waits for its time as it was kept, its batch and its files where they
-/// are (TN.9): nothing of it is sent back, and the start's sweep (`sweep_at_start`) is of the library's hidden folders alone. And once,
-/// before the round's first sweep of the set-asides, 0.16.3's users set aside for notes alone are asked again (SK5.6), in this first
-/// write.
-fn restarted(sk: &Soulseek) {
+/// are (TN.9): nothing of it is sent back, and the start's sweep (`sweep_at_start`) is of the library's hidden folders alone.
+pub fn restarted(sk: &Soulseek) {
     kept(sk, |k| {
         for i in k.items.iter_mut().filter(|i| i.state == State::Searching) {
             i.state = State::Waiting;
         }
-        notes_pass(k);
     });
 }
 
 /// [`sweep_hidden`] in the Soulseek library, once at the start (Y12), the items as the list holds them.
-async fn sweep_at_start(sk: &Soulseek) {
+pub async fn sweep_at_start(sk: &Soulseek) {
     let Ok(lib) = library(sk) else { return };
     let items = kept(sk, |k| k.items.clone());
     let gone = cratarr_core::run::spawn_blocking(move || sweep_hidden(&lib, &items)).await.unwrap_or_default();
@@ -1712,17 +1557,18 @@ fn sweep_hidden(lib: &Path, items: &[Item]) -> Vec<PathBuf> {
 /// The approved Requests taken in (decision 0099's amendment: Soulseek never reads Lidarr's Wanted), each by its record
 /// (C51b, `requests::records_of`): one whose record is not on the list yet is added, waiting to be searched; one no longer
 /// approved (cancelled, declined) goes unless it is placed, a fetch, a check or a placing under way cancelled (Y2).
-async fn read_requests(sk: &Soulseek, served: &Arc<cratarr_served::serve::Serve>, app: &dyn RequestsHost) -> Result<()> {
+async fn read_requests(sk: &Soulseek, library: &cratarr_index::serve::library::Library, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, data_dir: &Option<std::path::PathBuf>, app: &dyn RequestsHost) -> Result<()> {
     // Folders set aside past their 14 days, looked for hourly (X4).
     static SWEPT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
-    if let Some(data) = served.data_dir.clone()
-        && now() - SWEPT.load(std::sync::atomic::Ordering::Relaxed) >= 3600
+    let now = sk.now();
+    if let Some(data) = data_dir.clone()
+        && now - SWEPT.load(std::sync::atomic::Ordering::Relaxed) >= 3600
     {
-        SWEPT.store(now(), std::sync::atomic::Ordering::Relaxed);
-        let gone = cratarr_core::run::spawn_blocking(move || sweep_set_asides(&data, now())).await.unwrap_or_default();
+        SWEPT.store(now, std::sync::atomic::Ordering::Relaxed);
+        let gone = cratarr_core::run::spawn_blocking(move || sweep_set_asides(&data, now)).await.unwrap_or_default();
         forget_set_asides(sk, &gone);
     }
-    let (ud, cat, kinds) = (served.userdata.clone(), served.catalogue().clone(), served.library.kinds());
+    let (ud, cat, kinds) = (userdata.clone(), catalogue.clone(), library.kinds());
     // Placed for a record retired meanwhile (X4, D17): its request follows the record its album joined or made, once its folder is
     // read (Y10), which the item then lets go of.
     let placed: Vec<(String, i64, i64, String, i64)> = kept(sk, |k| {
@@ -1754,10 +1600,10 @@ async fn read_requests(sk: &Soulseek, served: &Arc<cratarr_served::serve::Serve>
     *sk.not_before.lock().unwrap_or_else(|e| e.into_inner()) = approved.iter().map(|r| r.id).zip(firsts.iter().copied()).collect();
     // The first arrival stops the other (X1), and a request that left takes its item with it (Y2): a fetch, a check or a placing
     // under way is cancelled, in slskd and on disk, at once.
-    take_in(sk, &approved, &of, &firsts, super::track_fetch::slskd_ready(sk), served.data_dir.as_deref()).await;
+    take_in(sk, &approved, &of, &firsts, super::track_fetch::slskd_ready(sk), data_dir.as_deref()).await;
     // Lidarr's grab failed or stalls, or it does not know the album, or does not want it: Soulseek's turn now, its release come.
     if let Some(f) = lidarr {
-        let t = now();
+        let t = sk.now();
         let waiting: Vec<(String, i64)> = kept(sk, |k| k.items.iter().filter(|i| i.state == State::Waiting && i.due > t && i.misses == 0).map(|i| (i.id.clone(), i.record.request)).collect());
         let groups: HashMap<i64, String> = approved.iter().zip(&of).filter_map(|(r, o)| Some((r.id, r.release_group.clone().or_else(|| o.as_ref()?.groups.first().cloned())?))).collect();
         let unreleased: Vec<i64> = approved.iter().zip(&firsts).filter(|(r, first)| **first > r.decided_at.unwrap_or(r.at) + LIDARR_FIRST).map(|(r, _)| r.id).collect();
@@ -1772,14 +1618,14 @@ async fn read_requests(sk: &Soulseek, served: &Arc<cratarr_served::serve::Serve>
 }
 
 /// When each of these requests' records may first be searched (`first_search`, X1), Lidarr connected or not. Pure.
-fn firsts_of(approved: &[cratarr_store::userdata::Request], of: &[Option<super::requests::RecordOf>], lidarr: bool) -> Vec<i64> {
+pub fn firsts_of(approved: &[cratarr_store::userdata::Request], of: &[Option<super::requests::RecordOf>], lidarr: bool) -> Vec<i64> {
     approved.iter().zip(of).map(|(r, o)| first_search(r, o.as_ref().and_then(|o| o.released.as_deref()).and_then(cratarr_outside::app::requests_turn::release_day), lidarr)).collect()
 }
 
 /// The list taken by the approved requests (`take_requests`, each record's first search in `firsts`), and the fetches of the items it
 /// took off stopped (X1: the first arrival stops the other; Y2: a request that left takes its item with it), slskd and its folder as
 /// `ready` gives them: a fetch, a check or a placing under way cancelled, in slskd and on disk (`cancel_fetch`), at once.
-async fn take_in(sk: &Soulseek, 
+pub async fn take_in(sk: &Soulseek, 
     approved: &[cratarr_store::userdata::Request],
     of: &[Option<super::requests::RecordOf>],
     firsts: &[i64],
@@ -1808,12 +1654,12 @@ async fn take_in(sk: &Soulseek,
 /// space keeps the item it had, AL03.2, and is given none, `take_requests`); a delivered one
 /// is not approved, so never searched again ((c), AL02.8). Where each record holding no copy saw its last one go (U7, T8): only
 /// one gone from Incoming, deleted there or removed outside Cratarr, is looked for again. Blocking.
-pub(crate) fn requests_taken(
+pub fn requests_taken(
     ud: &cratarr_store::userdata::UserData,
     cat: &cratarr_store::catalogue::Catalogue,
-    kinds: &[(i64, cratarr_store::settings::LibraryKind)],
+    kinds: &[(i64, cratarr_domain::settings::LibraryKind)],
 ) -> Result<(Vec<cratarr_store::userdata::Request>, Vec<Option<super::requests::RecordOf>>)> {
-    let approved: Vec<cratarr_store::userdata::Request> = ud.requests(None, Some(super::requests::APPROVED), usize::MAX)?.into_iter().filter(|r| !super::requests::waits_for_room(r)).collect();
+    let approved: Vec<cratarr_store::userdata::Request> = ud.requests(None, Some(cratarr_domain::app::requests::APPROVED), usize::MAX)?.into_iter().filter(|r| !super::requests::waits_for_room(r)).collect();
     let mut of = super::requests::records_held(cat, &approved, kinds)?;
     super::requests::mark_gone_from_incoming(cat, &mut of, kinds)?;
     Ok((approved, of))
@@ -1821,21 +1667,21 @@ pub(crate) fn requests_taken(
 
 /// The records `take_requests` makes items of from these requests, on a list of their own (the tests', AL02).
 // The handle's test seams, below the production code: a source scan cut at the first test gate reads all of it.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-utils"))]
 impl Soulseek {
     /// The Incoming library whose fetcher is Soulseek, in its server's settings (`library`).
-    pub(crate) fn library(&self) -> Result<PathBuf> {
+    pub fn library(&self) -> Result<PathBuf> {
         library(self)
     }
 
     /// Where its checks place and set aside (`Places`).
-    pub(crate) fn places(&self) -> Places {
+    pub fn places(&self) -> Places {
         Places::of(self)
     }
 }
 
-#[cfg(test)]
-pub(crate) fn items_of(approved: &[cratarr_store::userdata::Request], of: &[Option<super::requests::RecordOf>]) -> Vec<i64> {
+#[cfg(any(test, feature = "test-utils"))]
+pub fn items_of(approved: &[cratarr_store::userdata::Request], of: &[Option<super::requests::RecordOf>]) -> Vec<i64> {
     let mut k = Kept::default();
     take_requests(&mut k, approved, of, &vec![0; approved.len()]);
     k.items.iter().map(|i| i.record.record).collect()
@@ -1854,9 +1700,9 @@ fn repoint(ud: &cratarr_store::userdata::UserData, cat: &cratarr_store::catalogu
         let Some(joined) = cat.record_placed_in(Path::new(at), *since)? else { continue };
         done.push(item.clone());
         let retired = read.get(record).is_some_and(|q| q.row.retired_at.is_some());
-        let approved = ud.request(*request)?.is_some_and(|r| r.status == super::requests::APPROVED);
+        let approved = ud.request(*request)?.is_some_and(|r| r.status == cratarr_domain::app::requests::APPROVED);
         if retired && approved && joined != *record {
-            ud.set_request_record(*request, joined)?;
+            ud.file().write_blocking(|ud_tx| ud.set_request_record(ud_tx, *request, joined))?;
             tracing::info!(target: "soulseek", request, from = record, to = joined, "a request on a retired record follows its placed album");
             moved.push((*request, *record, joined));
         }
@@ -1907,7 +1753,7 @@ async fn cancel_fetch(sk: &Soulseek, slskd: &Slskd, downloads: &Path, it: &Item)
 /// release group, is given its request's record (row 9.26) and goes on as it was: a fetch under way keeps its batch, its
 /// folder and its tick, and is written back with its record; one Found by 0.16 is searched again (SK4.4). The items it takes off
 /// with a fetch or checked files are handed back, to be cancelled (`cancel_fetch`).
-fn take_requests(k: &mut Kept, approved: &[cratarr_store::userdata::Request], of: &[Option<super::requests::RecordOf>], firsts: &[i64]) -> Vec<Item> {
+pub fn take_requests(k: &mut Kept, approved: &[cratarr_store::userdata::Request], of: &[Option<super::requests::RecordOf>], firsts: &[i64]) -> Vec<Item> {
     let ids: std::collections::HashSet<i64> = approved.iter().map(|r| r.id).collect();
     let record_of: BTreeMap<i64, i64> = approved.iter().zip(of).filter_map(|(r, o)| Some((r.id, o.as_ref()?.record))).collect();
     // A placed copy gone (V1: deleted from Incoming, its folder read and its record holding no copy, U7, T8: its last copy gone from
@@ -2084,13 +1930,13 @@ fn copy_gone(i: &Item, held: &BTreeMap<i64, (super::requests::Holding, bool)>) -
 
 /// The next record to search: waiting and due, the longest waiting first.
 pub fn next_search(sk: &Soulseek) -> Option<String> {
-    let t = now();
+    let t = sk.now();
     looked(sk, |k| next_to_search(k, t))
 }
 
 /// The next item to search at `t` (A1.4): a waiting one whose time came, and a Stuck one whose time came, its list read again (a
 /// reference gained since, MusicBrainz back): the longest due first. Never one waiting for its list to be chosen (`choosing`). Pure.
-fn next_to_search(k: &Kept, t: i64) -> Option<String> {
+pub fn next_to_search(k: &Kept, t: i64) -> Option<String> {
     k.items.iter().filter(|i| matches!(i.state, State::Waiting | State::Stuck) && i.due <= t && !choosing(i)).min_by_key(|i| (i.due, i.id.clone())).map(|i| i.id.clone())
 }
 
@@ -2120,7 +1966,7 @@ pub fn choosing_a_list(sk: &Soulseek) -> Vec<(String, i64)> {
 
 /// What a record not searched yet is judged by (C51b).
 #[derive(Debug, PartialEq)]
-enum Listing {
+pub enum Listing {
     /// Its lists: the one with lengths, the one without them (R33); one at least.
     Ready(cratarr_records::app::references::Judging),
     /// No list to judge by: why, in few words.
@@ -2137,9 +1983,9 @@ const RECORD_AGAIN: i64 = 60;
 
 /// A record's counting list, read through `read` (`references::tracklist`, kept there once read), else what not reading it comes to
 /// (`not_listed`). None is read while background reading is paused (Y7): the item waits a round, never Stuck.
-async fn listing<R, F>(it: &Item, cat: &Arc<cratarr_store::catalogue::Catalogue>, read: R) -> Listing
+pub async fn listing<R, F>(it: &Item, cat: &Arc<cratarr_store::catalogue::Catalogue>, reading: cratarr_records::app::references::ReadingContext<R>, now: i64) -> Listing
 where
-    R: Fn(cratarr_store::catalogue::records::Ref) -> F,
+    R: Fn(cratarr_catalogue::catalogue::identity::Ref) -> F,
     F: std::future::Future<Output = Result<Option<cratarr_records::app::references::Read>>>,
 {
     // An item 0.16 kept is given its record by the round: till then it waits a while, never Stuck a day for want of one.
@@ -2147,9 +1993,9 @@ where
         return Listing::Later("Waits for its record".into(), RECORD_AGAIN);
     }
     let e = if cratarr_store::app::switches::background_paused() {
-        anyhow::anyhow!(cratarr_store::app::switches::PAUSED)
+        anyhow::anyhow!(cratarr_core::app::switches::PAUSED)
     } else {
-        match cratarr_records::app::references::tracklist(cat, it.record.record, read).await {
+        match cratarr_records::app::references::tracklist(cat, it.record.record, reading).await {
             Ok(Ok(lists)) => return Listing::Ready(lists),
             // Its files where no list agrees (C51a): out of the round until a list is chosen (the owner, 2026-12-08).
             Ok(Err(why)) if why == cratarr_records::app::references::NO_LIST_CHOSEN => return Listing::Choose,
@@ -2158,7 +2004,7 @@ where
             Err(e) => e,
         }
     };
-    not_listed(&e, now())
+    not_listed(&e, now)
 }
 
 /// A record's list not read, by its failure's class at `now` (TN.1, TN.13): no list to judge by, Stuck; a source paused (MusicBrainz's
@@ -2184,18 +2030,19 @@ fn file_why(e: &anyhow::Error) -> String {
 
 /// One record searched: its list first (once), then the ladder's rungs in turn until one finds folders.
 async fn search(sk: &Soulseek, id: &str, by: cratarr_outside::app::outside::By) {
-    let Some(served) = sk.served() else { return };
+    let Some(server) = &sk.server else { return };
     let ready = async { super::track_fetch::slskd_ready(sk).await.map(|(s, _)| s) };
-    search_in(sk, id, served.catalogue(), list_reader(Some(&served), by), ready).await;
+    let reading = cratarr_records::app::references::ReadingContext::new(list_reader(Some(&server.stores.userdata), Some(&server.outside), by), server.records.learn().clone());
+    search_in(sk, id, &server.stores.catalogue, reading, ready).await;
 }
 
 /// The reader Soulseek's search reads a record's list with (`references::tracklist`'s), through the References door made for
-/// `served` (CU15; a test's stand-in where it handed its server one, G4). It reads
+/// `userdata` (CU15; a test's stand-in where it handed its server one, G4). It reads
 /// no Bandcamp page (THE Bandcamp rule, 0109 clause 1: no job reads Bandcamp on its own; KM13): a Bandcamp list counts only once
 /// kept, when someone's open of the record read it (`NotKept` meanwhile).
-pub(crate) fn list_reader(served: Option<&cratarr_served::serve::Serve>, by: cratarr_outside::app::outside::By) -> impl Fn(cratarr_store::catalogue::records::Ref) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Option<cratarr_records::app::references::Read>>> + Send>> + Send + Sync + Clone + 'static + use<> {
-    let read = cratarr_records::app::references_door::read_through(cratarr_records::app::references_door::door(served), by);
-    move |r: cratarr_store::catalogue::records::Ref| {
+pub fn list_reader(userdata: Option<&Arc<cratarr_store::userdata::UserData>>, outside: Option<&Arc<cratarr_outside::app::outside::Outside>>, by: cratarr_outside::app::outside::By) -> impl Fn(cratarr_catalogue::catalogue::identity::Ref) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Option<cratarr_records::app::references::Read>>> + Send>> + Send + Sync + Clone + 'static + use<> {
+    let read = cratarr_records::app::references_door::read_through(cratarr_records::app::references_door::door(userdata, outside), by);
+    move |r: cratarr_catalogue::catalogue::identity::Ref| {
         if r.source == "bandcamp" {
             return Box::pin(std::future::ready(Err(NotKept.into())));
         }
@@ -2217,27 +2064,27 @@ impl std::fmt::Display for NotKept {
 impl std::error::Error for NotKept {}
 
 /// [`search`], its list read through `read`, slskd as `ready` gives it (the tests' stand in).
-pub async fn search_in<R, F>(sk: &Soulseek, id: &str, cat: &Arc<cratarr_store::catalogue::Catalogue>, read: R, ready: impl std::future::Future<Output = Result<Slskd>>)
+pub async fn search_in<R, F>(sk: &Soulseek, id: &str, cat: &Arc<cratarr_store::catalogue::Catalogue>, reading: cratarr_records::app::references::ReadingContext<R>, ready: impl std::future::Future<Output = Result<Slskd>>)
 where
-    R: Fn(cratarr_store::catalogue::records::Ref) -> F,
+    R: Fn(cratarr_catalogue::catalogue::identity::Ref) -> F,
     F: std::future::Future<Output = Result<Option<cratarr_records::app::references::Read>>>,
 {
     let Some(it) = item(sk, id) else { return };
-    if !read_its_list(sk, id, &it, cat, read).await {
+    if !read_its_list(sk, id, &it, cat, reading).await {
         return;
     }
     let slskd = match ready.await {
         Ok(s) => s,
-        Err(e) => return with_item(sk, id, |i| (i.state, i.why, i.due) = (State::Waiting, Some(cratarr_outside::app::turn::said(&e)), now() + ROUND_AT_LEAST)),
+        Err(e) => return with_item(sk, id, |i| (i.state, i.why, i.due) = (State::Waiting, Some(cratarr_outside::app::turn::said(&e)), sk.now() + ROUND_AT_LEAST)),
     };
     search_through(sk, id, &slskd).await;
 }
 
 /// A record taken to be searched (`search`): Searching, its list read first where it has none (once; a Stuck one's again, A1.4).
 /// Whether it goes on to its search: else it waits (`Later`, R23) or is Stuck a day (no list).
-async fn read_its_list<R, F>(sk: &Soulseek, id: &str, it: &Item, cat: &Arc<cratarr_store::catalogue::Catalogue>, read: R) -> bool
+pub async fn read_its_list<R, F>(sk: &Soulseek, id: &str, it: &Item, cat: &Arc<cratarr_store::catalogue::Catalogue>, reading: cratarr_records::app::references::ReadingContext<R>) -> bool
 where
-    R: Fn(cratarr_store::catalogue::records::Ref) -> F,
+    R: Fn(cratarr_catalogue::catalogue::identity::Ref) -> F,
     F: std::future::Future<Output = Result<Option<cratarr_records::app::references::Read>>>,
 {
     with_item(sk, id, |i| i.state = State::Searching);
@@ -2245,7 +2092,7 @@ where
     if !it.tracks.is_empty() || !it.untimed.is_empty() {
         return true;
     }
-    settled_by_its_list(sk, id, it, listing(it, cat, read).await)
+    settled_by_its_list(sk, id, it, listing(it, cat, reading, sk.now()).await)
 }
 
 /// What `read_its_list`'s read of an item's list came to, kept on it: judged by its lists; Stuck a day (no list); out of the round
@@ -2258,18 +2105,18 @@ fn settled_by_its_list(sk: &Soulseek, id: &str, it: &Item, listed: Listing) -> b
             with_item(sk, id, |i| (i.tracks, i.untimed) = (lists.timed.map(|(_, l)| l).unwrap_or_default(), lists.untimed.map(|(_, l)| l).unwrap_or_default()));
         }
         Listing::None(why) => {
-            with_item(sk, id, |i| (i.state, i.why, i.due) = (State::Stuck, Some(why), now() + wait_after(3)));
+            with_item(sk, id, |i| (i.state, i.why, i.due) = (State::Stuck, Some(why), sk.now() + wait_after(3)));
             return false;
         }
         // Out of the round as "Choose a list", said once (the owner, 2026-12-08): back when a list counts (`take_requests`), or
         // at Search now (R25).
         Listing::Choose => {
             tracing::info!(target: "soulseek", record = %format!("{} - {}", it.record.artist, it.record.album), "out of the round until a list is chosen");
-            with_item(sk, id, |i| (i.state, i.why, i.due) = (State::Stuck, Some(CHOOSE_A_LIST.into()), now()));
+            with_item(sk, id, |i| (i.state, i.why, i.due) = (State::Stuck, Some(CHOOSE_A_LIST.into()), sk.now()));
             return false;
         }
         Listing::Later(why, wait) => {
-            with_item(sk, id, |i| (i.state, i.why, i.due) = (State::Waiting, Some(why), now() + wait));
+            with_item(sk, id, |i| (i.state, i.why, i.due) = (State::Waiting, Some(why), sk.now() + wait));
             return false;
         }
     }
@@ -2306,7 +2153,7 @@ where
                 if !found.is_empty() {
                     tracing::info!(target: "soulseek", record = %record, search = %q, folders = found.len(), "found");
                     return with_item(sk, id, |i| {
-                        (i.folders, i.state, i.misses, i.why, i.found_at) = (found.into_iter().take(SHOWN).collect(), State::Found, 0, None, now());
+                        (i.folders, i.state, i.misses, i.why, i.found_at) = (found.into_iter().take(SHOWN).collect(), State::Found, 0, None, sk.now());
                 wake_starts();
                     });
                 }
@@ -2314,7 +2161,7 @@ where
             }
             // slskd away or paused says nothing of the record: no miss (TN.6), or a week's wait would meet it when slskd came back; a
             // pause holds it to its source's deadline.
-            Err(e) => match again_at(&e, ROUND_AT_LEAST) {
+            Err(e) => match again_at(&e, ROUND_AT_LEAST, sk.now()) {
                 Some(due) => return with_item(sk, id, |i| (i.state, i.why, i.due) = (State::Waiting, Some(cratarr_outside::app::turn::said(&e)), due)),
                 None => {
                     tracing::warn!(target: "soulseek", record = %record, reason = %format!("{e:#}"), "a search failed");
@@ -2330,7 +2177,7 @@ where
     if !fuller.is_empty() {
         tracing::info!(target: "soulseek", record = %record, folders = fuller.len(), "found in fuller folders alone");
         return with_item(sk, id, |i| {
-            (i.folders, i.state, i.misses, i.why, i.found_at) = (fuller.into_iter().take(SHOWN).collect(), State::Found, 0, None, now());
+            (i.folders, i.state, i.misses, i.why, i.found_at) = (fuller.into_iter().take(SHOWN).collect(), State::Found, 0, None, sk.now());
                 wake_starts();
         });
     }
@@ -2338,7 +2185,7 @@ where
     if !found.is_empty() {
         tracing::info!(target: "soulseek", record = %record, folders = found.len(), "found by titles alone: no list with lengths found a folder");
         return with_item(sk, id, |i| {
-            (i.folders, i.state, i.misses, i.why, i.found_at) = (found.into_iter().take(SHOWN).collect(), State::Found, 0, None, now());
+            (i.folders, i.state, i.misses, i.why, i.found_at) = (found.into_iter().take(SHOWN).collect(), State::Found, 0, None, sk.now());
                 wake_starts();
         });
     }
@@ -2347,7 +2194,7 @@ where
     let missed = if it.untimed.is_empty() { "No folder holds every track of its release" } else { "No folder holds every track, even by titles" };
     with_item(sk, id, |i| {
         i.misses += 1;
-        (i.state, i.why, i.due) = (State::Waiting, why.or_else(|| Some(missed.into())), now() + wait_after(i.misses));
+        (i.state, i.why, i.due) = (State::Waiting, why.or_else(|| Some(missed.into())), sk.now() + wait_after(i.misses));
     });
 }
 
@@ -2369,7 +2216,7 @@ async fn answers(slskd: &Slskd, q: &str) -> Result<Vec<Answer>> {
 /// whose requests that holds (a user's, AL03.2), the free space of a folder's disk, and the library records are placed in. Read anew
 /// at each look (`Look::read`); the tests' stand-ins (`Look::roomy`).
 #[derive(Clone)]
-pub(crate) struct Look {
+pub struct Look {
     pub now: i64,
     /// The server below its disk floor.
     pub short: bool,
@@ -2394,7 +2241,7 @@ pub(crate) struct Look {
 impl Look {
     /// The disks as they are, nothing held by the floor (as a test of today's fetcher read them).
     pub(crate) fn of_disks(sk: &Soulseek) -> Self {
-        Self { now: now(), short: false, users: Default::default(), library: library(sk).ok(), free: Arc::new(cratarr_base::folders::free), full: Default::default(), had: Default::default(), open: None, on: true, not_before: Default::default(), read: false }
+        Self { now: sk.now(), short: false, users: Default::default(), library: library(sk).ok(), free: Arc::new(cratarr_base::folders::free), full: Default::default(), had: Default::default(), open: None, on: true, not_before: Default::default(), read: false }
     }
 
     /// The look of the server now: its disks, the floor as `room` reads it, each item's asker and whether they are over their room,
@@ -2403,14 +2250,14 @@ impl Look {
         let mut look = Self::of_disks(sk);
         look.on = cratarr_store::app::switches::is_on(cratarr_store::app::switches::SLSKD);
         look.not_before = sk.not_before.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(r, t)| (*r, *t)).collect();
-        let Some(serve) = sk.served() else { return look };
+        let Some(Server { stores, data_dir, .. }) = &sk.server else { return look };
         let requests: Vec<i64> = kept(sk, |k| k.items.iter().map(|i| i.record.request).collect());
-        let s = serve.clone();
+        let (stores2, data_dir) = (stores.clone(), data_dir.clone());
         let read = cratarr_core::run::spawn_blocking(move || {
-            let short = super::room::short_on(&s, &super::room::TheDisks);
-            let askers: HashMap<i64, String> = requests.into_iter().filter_map(|r| Some((r, s.userdata.request(r).ok().flatten()?.user.to_string() /* I2: requests next */))).collect();
-            let users = askers.iter().filter(|(_, a)| s.users.get(a).is_some_and(|u| !u.admin)).map(|(r, _)| *r).collect();
-            let held = if s.has_catalogue() { requests_taken(&s.userdata, s.catalogue(), &s.library.kinds()).ok() } else { None };
+            let short = super::room::Floor { data_dir: data_dir.as_deref(), disks: &super::room::TheDisks }.short(&stores2.library, &stores2.catalogue, &stores2.userdata);
+            let askers: HashMap<i64, String> = requests.into_iter().filter_map(|r| Some((r, stores2.userdata.request(r).ok().flatten()?.user.to_string() /* I2: requests next */))).collect();
+            let users = askers.iter().filter(|(_, a)| stores2.accounts.users.get(a).is_some_and(|u| !u.admin)).map(|(r, _)| *r).collect();
+            let held = requests_taken(&stores2.userdata, &stores2.catalogue, &stores2.library.kinds()).ok();
             (short, users, askers, held)
         })
         .await;
@@ -2424,7 +2271,7 @@ impl Look {
             let mut accounts: Vec<String> = askers.values().cloned().collect();
             accounts.sort();
             accounts.dedup();
-            let full = super::requests::full_askers(&serve, &accounts).await;
+            let full = super::requests::full_askers(stores, &accounts).await;
             look.full = askers.into_iter().filter(|(_, a)| full.contains(a)).map(|(r, _)| r).collect();
         }
         look
@@ -2436,13 +2283,15 @@ impl Look {
 }
 
 #[cfg(any(test, feature = "test-utils"))]
-// Shared with the tests of the crates above (test-utils): the stand-ins only this crate's tests call are idle there.
-#[cfg_attr(not(test), allow(dead_code))]
 impl Look {
     /// Room on every disk, the floor far below, nothing held: the tests' stand-in.
-    pub(crate) fn roomy() -> Self {
+    pub fn roomy() -> Self {
         Self { now: now(), short: false, users: Default::default(), library: None, free: Arc::new(|_| Some(u64::MAX / 4)), full: Default::default(), had: Default::default(), open: None, on: true, not_before: Default::default(), read: true }
     }
+}
+
+#[cfg(test)]
+impl Look {
     /// Every disk `bytes` free.
     pub(crate) fn free_bytes(mut self, bytes: u64) -> Self {
         self.free = Arc::new(move |_| Some(bytes));
@@ -2491,7 +2340,7 @@ impl Look {
 }
 
 /// Which items a worker's look takes: every one on the server; a test's own (its ids).
-pub(crate) type Within<'a> = &'a (dyn Fn(&Item) -> bool + Sync);
+pub type Within<'a> = &'a (dyn Fn(&Item) -> bool + Sync);
 
 /// Every item of the list.
 fn every(_: &Item) -> bool {
@@ -2500,7 +2349,7 @@ fn every(_: &Item) -> bool {
 
 /// Where a check's records go (the tests' own folders stand in): the Incoming library they are placed in, and the data folder their
 /// set-asides are kept in.
-pub(crate) struct Places {
+pub struct Places {
     pub library: std::result::Result<PathBuf, String>,
     pub data: Option<PathBuf>,
     /// Wakes the library's folder pass, as every arrival does (`catalogue.poke()`; the owner, 2026-12-07: new music read first).
@@ -2510,10 +2359,10 @@ pub(crate) struct Places {
 impl Places {
     /// Where the checks of `sk` place and set aside: its server's, whose folder pass its placings wake.
     fn of(sk: &Soulseek) -> Self {
-        let served = sk.served.clone();
+        let cat = sk.catalogue();
         let wake = Arc::new(move || {
-            if let Some(s) = served.upgrade() {
-                s.catalogue().poke();
+            if let Some(cat) = &cat {
+                cat.poke();
             }
         });
         Self { library: library(sk).map_err(|e| format!("{e:#}")), data: sk.data.clone(), wake }
@@ -2604,7 +2453,7 @@ fn next_start(k: &mut Kept, within: Within, folder: &Path, look: &Look, tried: &
             return Some(Start { id: i.id.clone(), fresh: false, held });
         }
         if let Some((why, wait)) = held {
-            hold(i, why, wait);
+            hold(i, why, wait, look.now);
             continue;
         }
         i.batch = Some(cratarr_fetchers::slskd::new_batch());
@@ -2645,7 +2494,7 @@ fn certain(i: &Item, now: i64) -> Option<usize> {
 /// above its disk floor, picked as an empty tick picks it, marked as Cratarr's (`auto`). One certain but found over an hour ago, and
 /// one 0.16 found (no time it was found), is searched again first (OQ-SK3); one waiting for room or space says so, its folders kept and
 /// tickable. Soulseek switched off, nothing. The ids picked.
-fn pick_certain(k: &mut Kept, within: Within, look: &Look) -> Vec<String> {
+pub fn pick_certain(k: &mut Kept, within: Within, look: &Look) -> Vec<String> {
     let mut picked = Vec::new();
     // Fail closed (the review of part 3, H2): a look that could not read the server picks nothing by itself.
     if !look.on || !look.read {
@@ -2777,12 +2626,12 @@ async fn read_back(sk: &Soulseek, id: &str, slskd: &Slskd, folder: &Path, f: &Fo
             let (why, wait) = held?;
             with_item(sk, id, |i| {
                 i.batch = None;
-                hold(i, why, wait);
+                hold(i, why, wait, sk.now());
             });
             Some(false)
         }
         Err(e) => {
-            if let Some(due) = again_at(&e, SLSKD_AGAIN).filter(|_| !e.is::<cratarr_domain::failures::Busy>()) {
+            if let Some(due) = again_at(&e, SLSKD_AGAIN, sk.now()).filter(|_| !e.is::<cratarr_domain::failures::Busy>()) {
                 with_item(sk, id, |i| held_to(i, &e, due));
             }
             Some(false)
@@ -2802,7 +2651,7 @@ async fn lost(sk: &Soulseek, id: &str, slskd: &Slskd, folder: &Path, (f, batch, 
         if forget {
             i.batch = None;
         }
-        hold(i, cratarr_outside::app::turn::said(e), SLSKD_AGAIN);
+        hold(i, cratarr_outside::app::turn::said(e), SLSKD_AGAIN, sk.now());
     });
 }
 
@@ -2812,7 +2661,7 @@ async fn not_taken(sk: &Soulseek, id: &str, slskd: &Slskd, folder: &Path, (f, ba
     if several {
         let_go(sk, slskd, folder, id, &f.user, batch, &f.files).await;
     }
-    match again_at(e, SLSKD_AGAIN) {
+    match again_at(e, SLSKD_AGAIN, sk.now()) {
         Some(due) => with_item(sk, id, |i| {
             i.batch = None;
             held_to(i, e, due);
@@ -2820,7 +2669,7 @@ async fn not_taken(sk: &Soulseek, id: &str, slskd: &Slskd, folder: &Path, (f, ba
         None => {
             tracing::warn!(target: "soulseek", user = %f.user, reason = %format!("{e:#}"), "a fetch was not taken");
             with_item(sk, id, |i| {
-                on_failed(i, &f.user, cratarr_outside::app::turn::said(e));
+                on_failed(i, &f.user, cratarr_outside::app::turn::said(e), sk.now());
             });
             wake_starts();
         }
@@ -2860,13 +2709,13 @@ pub fn schedule_follow(sk: &Arc<Soulseek>) -> std::result::Result<(), String> {
     let (asks, works) = (sk.clone(), sk.clone());
     let due = move || {
         let sk = asks.clone();
-        async move { (!looked(&sk, |k| to_follow(&k.items, now())).is_empty()).then(|| (FOLLOW_KIND.to_string(), ())) }
+        async move { (!looked(&sk, |k| to_follow(&k.items, sk.now())).is_empty()).then(|| (FOLLOW_KIND.to_string(), ())) }
     };
     let work = move |(), _| {
         let sk = works.clone();
         async move {
             loop {
-                let ids = looked(&sk, |k| to_follow(&k.items, now()));
+                let ids = looked(&sk, |k| to_follow(&k.items, sk.now()));
                 if ids.is_empty() {
                     return Ok(());
                 }
@@ -2897,7 +2746,7 @@ async fn downloads(sk: Arc<Soulseek>) {
                 }
                 start_downloads(sk, &every, &slskd, &folder, &look).await;
                 // Each download under way followed by the follow's schedule (`schedule_follow`).
-                if !looked(sk, |k| to_follow(&k.items, now())).is_empty() {
+                if !looked(sk, |k| to_follow(&k.items, sk.now())).is_empty() {
                     FOLLOW_WAKE.notify_one();
                 }
             }
@@ -2908,11 +2757,11 @@ async fn downloads(sk: Arc<Soulseek>) {
 }
 
 /// slskd not ready (switched off, not set up): what of `within` would start or be followed now is held a while, saying why.
-fn not_ready(sk: &Soulseek, within: Within, e: &anyhow::Error) {
-    let (why, t) = (cratarr_outside::app::turn::said(e), now());
+pub fn not_ready(sk: &Soulseek, within: Within, e: &anyhow::Error) {
+    let (why, t) = (cratarr_outside::app::turn::said(e), sk.now());
     kept(sk, |k| {
         for i in k.items.iter_mut().filter(|i| within(i) && i.due <= t && matches!(i.state, State::Approved | State::Fetching)) {
-            hold(i, why.clone(), SLSKD_AGAIN);
+            hold(i, why.clone(), SLSKD_AGAIN, sk.now());
         }
     });
 }
@@ -2943,7 +2792,7 @@ async fn checks(sk: Arc<Soulseek>, job: cratarr_core::run::job::Job) {
 }
 
 /// Why a record whose checked files went while it waited is fetched again (X4, TN.9): no user's failure.
-const FILES_GONE: &str = "Its checked files were gone: fetched again";
+pub const FILES_GONE: &str = "Its checked files were gone: fetched again";
 
 /// One record checked and placed (SK1.3): a placing a stop cut after its rename taken as placed (Y10); checked files whose placing
 /// failed placed again from them (X4); one held at its check whose files went meanwhile fetched again (X4, TN.9); else its downloaded
@@ -3036,7 +2885,7 @@ where
         // No verdict: held at its check, its files kept, until AcoustID's deadline where it asked to be left alone (TN.6), else a while.
         Err(e) => {
             tracing::warn!(target: "soulseek", record = %format!("{} - {}", it.record.artist, it.record.album), reason = %format!("{e:#}"), "held at its check");
-            let due = again_at(&e, CHECK_AGAIN).unwrap_or_else(|| now() + CHECK_AGAIN);
+            let due = again_at(&e, CHECK_AGAIN, sk.now()).unwrap_or_else(|| sk.now() + CHECK_AGAIN);
             return with_item(sk, id, |i| held_to(i, &e, due));
         }
     };
@@ -3068,7 +2917,7 @@ where
                     aside_once(&mut i.set_aside, SetAside { user: f.user.clone(), path, why: why.clone() });
                 }
                 let n = why.len();
-                on_failed(i, &f.user, format!("{n} of its files failed the check; set aside"));
+                on_failed(i, &f.user, format!("{n} of its files failed the check; set aside"), sk.now());
             });
             wake_starts();
             room_again(sk);
@@ -3205,8 +3054,7 @@ pub enum TrackWord {
 /// Item `id`'s track (disc, position) taken by `by` (SKR3.3) or let go (SKR3.7), logged; the list as it is now.
 pub fn track_word<H: RequestsHost>(app: &Arc<H>, id: &str, key: (u32, u32), word: TrackWord, by: &str) -> Result<View> {
     let sk = app.soulseek();
-    let data = sk.served().and_then(|s| s.data_dir.clone());
-    track_word_in(sk, id, key, word, by, data.as_deref())?;
+    track_word_in(sk, id, key, word, by, sk.data.as_deref())?;
     wake();
     round_now(sk);
     Ok(kept_view(sk))
@@ -3214,7 +3062,7 @@ pub fn track_word<H: RequestsHost>(app: &Arc<H>, id: &str, key: (u32, u32), word
 
 /// [`track_word`], with its data folder given.
 fn track_word_in(sk: &Soulseek, id: &str, key: (u32, u32), word: TrackWord, by: &str, data: Option<&Path>) -> Result<()> {
-    let at = now();
+    let at = sk.now();
     let done = kept(sk, |k| {
         let i = k.items.iter_mut().find(|i| i.id == id).context("That record is not on the list")?;
         match word {
@@ -3351,7 +3199,7 @@ async fn follow_step(sk: &Soulseek, id: &str, slskd: &Slskd, folder: &Path, foll
                     i.local_failures += 1;
                 } else {
                     i.forgotten = 0;
-                    on_failed(i, &user, cratarr_outside::app::turn::said(&e));
+                    on_failed(i, &user, cratarr_outside::app::turn::said(&e), sk.now());
                 }
             });
             wake_starts();
@@ -3371,7 +3219,7 @@ async fn follow_step(sk: &Soulseek, id: &str, slskd: &Slskd, folder: &Path, foll
                 // Three in a row (Y9): held a day, not asked of its user every five minutes all day; Health says why.
                 i.local_failures += 1;
                 let wait = if i.local_failures >= LOCAL_AT_MOST { LOCAL_HOLD } else { SLSKD_AGAIN };
-                hold(i, format!("Soulseek could not store {file}: {said}"), wait);
+                hold(i, format!("Soulseek could not store {file}: {said}"), wait, sk.now());
             });
         } else if said.contains("Application shut down") {
             // slskd itself stopped (a restart, what the NAS saw on 2026-10-17): no user's doing; the same folder fetched again.
@@ -3383,7 +3231,7 @@ async fn follow_step(sk: &Soulseek, id: &str, slskd: &Slskd, folder: &Path, foll
         } else {
             tracing::info!(target: "soulseek", user = %user, reason = %said, "a user failed; the next folder");
             with_item(sk, id, |i| {
-                on_failed(i, &user, format!("{file} was not sent{}", if said.is_empty() { String::new() } else { format!(": {said}") }));
+                on_failed(i, &user, format!("{file} was not sent{}", if said.is_empty() { String::new() } else { format!(": {said}") }), sk.now());
             });
         }
         wake_starts();
@@ -3408,7 +3256,7 @@ async fn follow_step(sk: &Soulseek, id: &str, slskd: &Slskd, folder: &Path, foll
     if let Some(why) = gave_up {
         let_go(sk, slskd, folder, id, &user, &batch, &files).await;
         with_item(sk, id, |i| {
-            on_failed(i, &user, why);
+            on_failed(i, &user, why, sk.now());
         });
         wake_starts();
         return Followed::Over;
@@ -3464,14 +3312,14 @@ async fn unread_too_often(sk: &Soulseek, id: &str, slskd: &Slskd, folder: &Path,
     let Some(it) = item(sk, id).filter(|i| i.state == State::Fetching) else { return };
     let (Some(batch), Some(user)) = (it.batch.clone(), chosen_user(&it).map(str::to_string)) else { return };
     // slskd away: its batch stays, for slskd may well finish it, and it is followed again when due (TN.6).
-    if let Some(due) = again_at(e, SLSKD_AGAIN) {
+    if let Some(due) = again_at(e, SLSKD_AGAIN, sk.now()) {
         tracing::warn!(target: "soulseek", record = %format!("{} - {}", it.record.artist, it.record.album), reason = %format!("{e:#}"), "held for slskd");
         return with_item(sk, id, |i| held_to(i, e, due));
     }
     tracing::warn!(target: "soulseek", user = %user, reason = %format!("{e:#}"), "a download could not be read: the next folder");
     let_go(sk, slskd, folder, id, &user, &batch, &chosen_files(&it)).await;
     with_item(sk, id, |i| {
-        on_failed(i, &user, cratarr_outside::app::turn::said(e));
+        on_failed(i, &user, cratarr_outside::app::turn::said(e), sk.now());
     });
     wake_starts();
 }
@@ -3539,7 +3387,7 @@ where
     G: Fn(PathBuf, ReleaseTrack) -> Fut,
     Fut: std::future::Future<Output = Result<f32>>,
 {
-    let Some(id) = kept(sk, |k| next_check(&k.items, within, now())) else { return false };
+    let Some(id) = kept(sk, |k| next_check(&k.items, within, sk.now())) else { return false };
     check_one(sk, &id, slskd, folder, places, gate).await;
     true
 }
@@ -3721,11 +3569,11 @@ pub fn files_under(dir: &Path) -> Vec<PathBuf> {
 /// Where a record may go in its library, in turn, none that is there already: Artist/Record (Year), then with a number added.
 /// Each name is made by the library's naming rules (0013's `naming`), so none comes out empty or hidden: a title of dots.
 fn folders_for(lib: &Path, r: &Record) -> impl Iterator<Item = PathBuf> {
-    let name = cratarr_core::naming::folder_name(&match r.year {
+    let name = cratarr_domain::naming::folder_name(&match r.year {
         Some(y) => format!("{} ({y})", r.album),
         None => r.album.clone(),
     });
-    let base = lib.join(cratarr_core::naming::folder_name(&r.artist)).join(&name);
+    let base = lib.join(cratarr_domain::naming::folder_name(&r.artist)).join(&name);
     (1..).map(move |n| if n == 1 { base.clone() } else { base.with_file_name(format!("{name} {n}")) }).filter(|to| !to.exists())
 }
 
@@ -3743,7 +3591,7 @@ async fn place_from(sk: &Soulseek, id: &str, it: &Item, dir: &Path, files: &[Pat
     };
     // Its target noted before the rename (Y10), with when, in the list's last look, which the rename follows (V4): an item taken off
     // since is placed nowhere, and one noted is taken off by nothing (`stays`).
-    let noted = |to: &Path| kept(sk, |k| note_placing(k, id, to, now()));
+    let noted = |to: &Path| kept(sk, |k| note_placing(k, id, to, sk.now()));
     let placed = lib.and_then(|lib| place(sk, &lib, &r, dir, files, noted));
     match placed {
         Ok(to) => {
@@ -3774,7 +3622,7 @@ async fn place_from(sk: &Soulseek, id: &str, it: &Item, dir: &Path, files: &[Pat
                 i.place_failures += 1;
                 let wait = if i.place_failures >= PLACE_AT_MOST { PLACE_HOLD } else { PLACE_AGAIN };
                 // Its words alone (the owner, 2026-12-07): the chain beneath, a path and the system's error, is the log's above.
-                hold(i, "It could not be placed".into(), wait);
+                hold(i, "It could not be placed".into(), wait, sk.now());
             });
         }
     }
@@ -3805,9 +3653,9 @@ impl std::error::Error for LeftTheList {}
 /// A record's MusicBrainz release groups (SKR1.4), from the catalogue's references: none without a catalogue, a record or such a
 /// reference. Never guessed.
 async fn release_groups(sk: &Soulseek, r: &Record) -> Vec<String> {
-    let Some(served) = sk.served().filter(|_| r.record != 0) else { return Vec::new() };
-    let subject = cratarr_library::ids::record(r.record);
-    let refs = cratarr_core::run::spawn_blocking(move || served.catalogue().references_of(&subject)).await;
+    let Some(catalogue) = sk.catalogue().filter(|_| r.record != 0) else { return Vec::new() };
+    let subject = cratarr_domain::ids::served::record(r.record);
+    let refs = cratarr_core::run::spawn_blocking(move || catalogue.references_of(&subject)).await;
     refs.ok().and_then(Result::ok).unwrap_or_default().into_iter().filter(|(r, _)| r.source == "musicbrainz" && r.kind == "release-group").map(|(r, _)| r.value).collect()
 }
 
@@ -3815,9 +3663,9 @@ async fn release_groups(sk: &Soulseek, r: &Record) -> Vec<String> {
 /// album arriving there is the record (`Catalogue::expect_record`, C50), so its tracks join that record rather than make another,
 /// and again once it is in place, from when the expectation waits its week (F9).
 fn place(sk: &Soulseek, lib: &Path, r: &Record, from: &Path, files: &[PathBuf], noted: impl FnOnce(&Path) -> bool) -> Result<PathBuf> {
-    let served = sk.served();
-    let expect = |to: &Path| match served.as_ref().filter(|_| r.record != 0).and_then(|s| Some((s, s.catalogue().place_of_path(to)?))) {
-        Some((s, (folder, dir))) => s.catalogue().expect_record(cratarr_domain::ids::FolderKey::of_row(folder), &dir, r.record),
+    let catalogue = sk.catalogue();
+    let expect = |to: &Path| match catalogue.as_ref().filter(|_| r.record != 0).and_then(|catalogue| Some((catalogue, catalogue.place_of_path(to)?))) {
+        Some((cat, (folder, dir))) => { cat.file().write_blocking(|cat_tx| cat.expect_record(cat_tx, cratarr_domain::ids::FolderKey::of_row(folder), &dir, r.record)) },
         None => Ok(true),
     };
     place_with(lib, r, from, files, expect, noted)
@@ -3941,7 +3789,7 @@ fn copy_aside(dir: &Path, to: &Path) {
 /// files join the first's, and its why.json keeps both fetches' reasons.
 fn set_aside(dir: &Path, id: &str, user: &str, why: &BTreeMap<String, String>, data: Option<&Path>) -> Option<String> {
     let data = data?.to_path_buf();
-    let to = data.join(SET_ASIDE).join(cratarr_core::naming::folder_name(&format!("{id} {user}")));
+    let to = data.join(SET_ASIDE).join(cratarr_domain::naming::folder_name(&format!("{id} {user}")));
     std::fs::create_dir_all(to.parent()?).ok()?;
     if std::fs::rename(dir, &to).is_err() {
         std::fs::create_dir_all(&to).ok()?;
@@ -3955,12 +3803,309 @@ fn set_aside(dir: &Path, id: &str, user: &str, why: &BTreeMap<String, String>, d
     Some(to.display().to_string())
 }
 
+/// Test support, for the tests here and the crates' above (SPLIT-PLAN 5.4).
 #[cfg(any(test, feature = "test-utils"))]
-pub mod tests {
+pub mod testing {
     // Shared with the tests of the crates above (test-utils): idle where no test calls it.
     #![cfg_attr(not(test), allow(dead_code, unused_imports))]
     use cratarr_domain::ids::AccountId;
     use super::*;
+
+    /// Seconds since the epoch, `days` ago: a time a test gives the catalogue.
+    pub fn days_ago(days: i64) -> i64 {
+        now() - days * 86_400
+    }
+
+    /// T8: Soulseek's round as `read_requests` reads its list, on the catalogue alone (Music folder 0, Incoming 1): each request's
+    /// record as held and whether its last copy went from Incoming, then the list taken.
+    pub fn round(cat: &cratarr_store::catalogue::Catalogue, k: &mut Kept, rs: &[cratarr_store::userdata::Request]) -> Vec<(super::super::requests::Holding, bool)> {
+        use cratarr_domain::settings::LibraryKind;
+        let kinds = [(0, LibraryKind::Main), (1, LibraryKind::Incoming)];
+        let mut of = super::super::requests::records_held(cat, rs, &kinds).unwrap();
+        super::super::requests::mark_gone_from_incoming(cat, &mut of, &kinds).unwrap();
+        take_requests(k, rs, &of, &[]);
+        of.iter().map(|o| o.as_ref().map(|o| (o.holding, o.gone_from_incoming)).unwrap()).collect()
+    }
+
+    pub fn record(artist: &str, album: &str, year: Option<i32>) -> Record {
+        Record { record: 1, artist: artist.into(), album: album.into(), year, request: 1, artists: Vec::new() }
+    }
+
+    pub fn track(n: u32, title: &str, secs: i64) -> Track {
+        Track { side: None, disc: 1, position: n, title: title.into(), length_ms: Some(secs * 1000), recording: Some(format!("rec-{n}")) }
+    }
+
+    pub fn file(path: &str, secs: i64) -> Offered {
+        Offered { filename: path.into(), size: 1000, extension: None, bit_rate: None, bit_depth: None, sample_rate: None, length: Some(secs), is_locked: false }
+    }
+
+    pub fn answer(user: &str, slot: bool, files: Vec<Offered>) -> Answer {
+        Answer { username: user.into(), files, has_free_upload_slot: slot, queue_length: 0, upload_speed: 100 }
+    }
+
+    pub fn asked(id: i64, group: Option<&str>) -> cratarr_store::userdata::Request {
+        cratarr_store::userdata::Request {
+            record: None,
+            id,
+            user: AccountId::from_raw("u"),
+            album_key: cratarr_domain::ids::AlbumKey::from_raw(format!("k{id}")),
+            artist_key: "a".into(),
+            release_group: group.map(Into::into),
+            album: format!("Album {id}"),
+            artist: "Artist".into(),
+            year: Some(2000),
+            cover: None,
+            at: 0,
+            status: "approved".into(),
+            reason: None,
+            decided_by: None,
+            decided_at: None,
+            fetched: None,
+        }
+    }
+
+    /// A request's record as `records_of` reads it: record `n`, named after its request.
+    pub fn of(n: i64) -> Option<super::super::requests::RecordOf> {
+        Some(super::super::requests::RecordOf {
+            record: n,
+            groups: Vec::new(),
+            title: format!("Album {n}"),
+            artist: "Artist".into(),
+            artists: Vec::new(),
+            year: Some(2000),
+            cover: None,
+            holder: None,
+            holding: Default::default(),
+            released: None,
+            gone_from_incoming: false,
+            counts: false,
+        })
+    }
+
+    /// A record holding no copy, its last one deleted from Incoming (U7).
+    pub fn gone(n: i64) -> Option<super::super::requests::RecordOf> {
+        Some(super::super::requests::RecordOf { gone_from_incoming: true, ..of(n).unwrap() })
+    }
+
+    /// The workers' seams in turn for one item, as 0.17's one fetcher took it up (`fetch_from`, which the tests before round 1.3
+    /// drove; they assert what they did): its start (the disks as they are), its download followed to its end, its check and placing.
+    pub async fn fetch_from<G, Fut>(sk: &Soulseek, id: &str, slskd: &Slskd, folder: &Path, gate: G)
+    where
+        G: Fn(PathBuf, ReleaseTrack) -> Fut,
+        Fut: std::future::Future<Output = Result<f32>>,
+    {
+        start_downloads(sk, &|i: &Item| i.id == id, slskd, folder, &Look::of_disks(sk)).await;
+        follow_one(sk, id, slskd, folder).await;
+        check_one(sk, id, slskd, folder, &Places::of(sk), &gate).await;
+    }
+
+    /// A folder of the test's own with its list in it (`items`, its `soulseek.json`) and its settings naming its Soulseek library
+    /// (`incoming` in it), as a server's data folder holds them; the fetching whose list it is (`Soulseek::in_folder_for_tests`).
+    pub fn own_list(name: &str, items: Vec<Item>) -> (PathBuf, Arc<Soulseek>) {
+        own_list_on(name, items, None)
+    }
+
+    /// [`own_list`], its fetching on `clock` where given (`Soulseek::in_folder_for_tests_on`).
+    pub fn own_list_on(name: &str, items: Vec<Item>, clock: Option<cratarr_core::run::clock::Clock>) -> (PathBuf, Arc<Soulseek>) {
+        let d = std::env::temp_dir().join(format!("cratarr-soulseek-own-{name}-{}", std::process::id()));
+        std::fs::remove_dir_all(&d).ok();
+        std::fs::create_dir_all(&d).unwrap();
+        let k = Kept { next: items.len() as u64, items, ..Kept::default() };
+        std::fs::write(d.join("soulseek.json"), serde_json::to_vec(&k).unwrap()).unwrap();
+        let library = cratarr_store::settings::LibrarySetting {
+            fetcher: Some(FETCHER.into()),
+            path: Some(d.join("incoming").to_string_lossy().into_owned()),
+            ..cratarr_store::settings::LibrarySetting::new("in", cratarr_domain::settings::LibraryKind::Incoming)
+        };
+        let cfg = cratarr_store::settings::SourceConfig {
+            id: "cratarr".into(),
+            kind: cratarr_core::source::cratarr::KIND.id.into(),
+            enabled: true,
+            libraries: cratarr_store::settings::Libraries(vec![library]),
+            values: Default::default(),
+        };
+        cratarr_store::settings::save(&d.join("settings.json"), &cratarr_store::settings::Saved { sources: vec![cfg], ..cratarr_store::settings::Saved::default() }).unwrap();
+        let sk = Arc::new(clock.map_or_else(|| Soulseek::in_folder_for_tests(&d), |c| Soulseek::in_folder_for_tests_on(&d, c)));
+        (d, sk)
+    }
+
+    /// The test done: its folder gone.
+    pub fn own_done(d: &Path) {
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    /// "Tide Tables"' list as a record's, each track ten seconds long, its recording as AcoustID's fake knows it.
+    pub fn tide_list() -> Vec<Track> {
+        [(1, "Slack Water", "rec-slack"), (2, "Neap", "rec-neap"), (3, "Spring Tide", "rec-spring")]
+            .into_iter()
+            .map(|(n, title, rec)| Track { side: None, disc: 1, position: n, title: title.into(), length_ms: Some(10_000), recording: Some(rec.into()) })
+            .collect()
+    }
+
+    /// Glass Harbour's `album` on the list as `id`, at `state`, its list read; its record and its request both `record`.
+    pub fn tn_item(id: &str, record: i64, album: &str, state: State) -> Item {
+        Item {
+            id: id.into(),
+            record: Record { record, artist: "Glass Harbour".into(), album: album.into(), year: None, request: record, artists: Vec::new() },
+            state,
+            tracks: tide_list(),
+            untimed: Vec::new(),
+            folders: Vec::new(),
+            chosen: None,
+            failed: Vec::new(),
+            misses: 0,
+            due: 0,
+            why: None,
+            batch: None,
+            percent: 0.0,
+            placed: None,
+            set_aside: Vec::new(),
+            checked: None,
+            local_failures: 0,
+            placing: None,
+            placed_at: 0,
+            place_failures: 0,
+            ended_at: 0,
+            forgotten: 0,
+            auto: false,
+            found_at: 0,
+            notes: BTreeMap::new(),
+            prints: BTreeMap::new(),
+            held: Vec::new(),
+            refused: Vec::new(),
+        }
+    }
+
+    /// The next item the downloads' or the checks' worker takes up now (`next_of`): one held waits for its time.
+    pub fn next_fetch(sk: &Soulseek) -> Option<String> {
+        let t = sk.now();
+        kept(sk, |k| next_of(&k.items, t))
+    }
+
+    /// A folder of the record's two tracks, as `listed` gives its items.
+    pub fn two_tracks(user: &str) -> Folder {
+        Folder {
+            user: user.into(),
+            dir: "d".into(),
+            format: "flac".into(),
+            lossless: true,
+            free_slot: true,
+            queue: 0,
+            speed: 1,
+            extra: 0,
+            files: vec![file(r"d\01 One.flac", 100), file(r"d\02 Two.flac", 200)],
+            unchecked: None,
+            tracks: Vec::new(),
+        }
+    }
+
+    /// An item waiting to be searched under `id`, judged by `timed` (with lengths) and `untimed` (without); its record.
+    pub fn waiting_with(sk: &Soulseek, id: &str, timed: Vec<Track>, untimed: Vec<Track>) -> Record {
+        let r = record("Air", "Moon Safari", Some(1998));
+        let i = Item {
+            id: id.into(),
+            record: r.clone(),
+            state: State::Waiting,
+            tracks: timed,
+            untimed,
+            folders: Vec::new(),
+            chosen: None,
+            failed: Vec::new(),
+            misses: 0,
+            due: 0,
+            why: None,
+            batch: None,
+            percent: 0.0,
+            placed: None,
+            set_aside: Vec::new(),
+            checked: None,
+            local_failures: 0,
+            placing: None,
+            placed_at: 0,
+            place_failures: 0,
+            ended_at: 0,
+            forgotten: 0,
+            auto: false,
+            found_at: 0,
+            notes: BTreeMap::new(),
+            prints: BTreeMap::new(),
+            held: Vec::new(),
+            refused: Vec::new(),
+        };
+        kept(sk, |k| k.items.push(i));
+        r
+    }
+
+    pub fn found_twice(id: &str) -> Item {
+        let folder = |user: &str| Folder {
+            user: user.into(),
+            dir: format!("{user}\\Music\\Night Ferry"),
+            format: "flac".into(),
+            lossless: true,
+            free_slot: true,
+            queue: 0,
+            speed: 1_000_000,
+            extra: 0,
+            files: Vec::new(),
+            unchecked: None,
+            tracks: Vec::new(),
+        };
+        Item {
+            id: id.into(),
+            record: Record { record: 9_700, artist: "Glass Harbour".into(), album: "Night Ferry".into(), year: None, request: 1, artists: Vec::new() },
+            state: State::Found,
+            tracks: Vec::new(),
+            untimed: Vec::new(),
+            folders: vec![folder("peer-a"), folder("peer-b")],
+            chosen: None,
+            failed: Vec::new(),
+            misses: 0,
+            due: 0,
+            why: None,
+            batch: None,
+            percent: 0.0,
+            placed: None,
+            set_aside: Vec::new(),
+            checked: None,
+            local_failures: 0,
+            placing: None,
+            placed_at: 0,
+            place_failures: 0,
+            ended_at: 0,
+            forgotten: 0,
+            auto: false,
+            found_at: 0,
+            notes: BTreeMap::new(),
+            prints: BTreeMap::new(),
+            held: Vec::new(),
+            refused: Vec::new(),
+        }
+    }
+
+    /// Glass Harbour's `album` on the list as `id`, at `state`, its list read: of `record`, for `request`.
+    pub fn asked_item(id: &str, record: i64, request: i64, album: &str, state: State) -> Item {
+        let mut i = tn_item(id, record, album, state);
+        i.record.request = request;
+        i
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::soulseek_list::{load, queues_set_aside};
+    use super::testing::{waiting_with, found_twice, asked_item};
+
+    use cratarr_fetchers::slskd::scripted::Scripted;
+
+    use cratarr_base::app::soulseek_base::Word;
+    use cratarr_fetchers::lidarr::main_artist;
+    use super::testing::*;
+    use super::testing::two_tracks;
+    use crate::app::requests_data::RequestsData;
+    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
+    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
 
     /// Whose turn it is (round 1.3's review: M3's room and space arm, L3, L4).
     mod turns;
@@ -3970,7 +4115,7 @@ pub mod tests {
     /// keeps.
     #[tokio::test]
     async fn a_list_not_read_and_a_file_set_aside_say_no_chain() {
-        let gone = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap();
+        let gone = cratarr_core::app::reach::nowhere();
         let refused = || async move { anyhow::Error::new(reqwest::get(format!("http://{gone}/ws/2/release")).await.unwrap_err()) };
         let chainless = |w: &str| assert!(!w.contains("127.0.0.1") && !w.contains("error sending request") && !w.contains("os error"), "{w}");
         // The list: its source away beneath words of Cratarr's own, a round.
@@ -3989,24 +4134,6 @@ pub mod tests {
         // A file's own failure: its words alone.
         let unfit = anyhow::Error::new(cratarr_outside::app::track_fetch_turn::Unfit("2 frames would not decode".into())).context("checking 01 - Track.flac");
         assert_eq!(file_why(&unfit), "2 frames would not decode");
-    }
-    /// The upgrade from 0.16.3's queue (SK4, SK5.6).
-    mod upgrade;
-
-    fn record(artist: &str, album: &str, year: Option<i32>) -> Record {
-        Record { record: 1, artist: artist.into(), album: album.into(), year, request: 1, artists: Vec::new() }
-    }
-
-    fn track(n: u32, title: &str, secs: i64) -> Track {
-        Track { side: None, disc: 1, position: n, title: title.into(), length_ms: Some(secs * 1000), recording: Some(format!("rec-{n}")) }
-    }
-
-    fn file(path: &str, secs: i64) -> Offered {
-        Offered { filename: path.into(), size: 1000, extension: None, bit_rate: None, bit_depth: None, sample_rate: None, length: Some(secs), is_locked: false }
-    }
-
-    fn answer(user: &str, slot: bool, files: Vec<Offered>) -> Answer {
-        Answer { username: user.into(), files, has_free_upload_slot: slot, queue_length: 0, upload_speed: 100 }
     }
 
     #[test]
@@ -4118,10 +4245,10 @@ pub mod tests {
             held: Vec::new(),
             refused: Vec::new(),
         };
-        assert!(on_failed(&mut i, "a", "a is offline".into()));
+        assert!(on_failed(&mut i, "a", "a is offline".into(), now()));
         assert_eq!((i.state, i.chosen, i.folders.len(), i.batch.clone(), i.failed.clone()), (State::Approved, Some(0), 1, None, vec!["a".to_string()]));
         assert_eq!(i.folders[0].user, "b", "the next folder, approved by the same tick");
-        assert!(!on_failed(&mut i, "b", "queued too long".into()));
+        assert!(!on_failed(&mut i, "b", "queued too long".into(), now()));
         assert_eq!((i.state, i.chosen, i.due), (State::Waiting, None, 0), "none left: searched again at once, without them");
         assert_eq!(i.failed, ["a", "b"]);
     }
@@ -4213,7 +4340,7 @@ pub mod tests {
 
     /// AcoustID refusing the connection, as reqwest says it: its address and the system's error in its chain.
     async fn acoustid_unreached() -> anyhow::Error {
-        let gone = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap();
+        let gone = cratarr_core::app::reach::nowhere();
         let e = reqwest::get(format!("http://{gone}/v2/lookup")).await.unwrap_err();
         NotAsked::of(anyhow::Error::new(e).context("AcoustID could not be asked")).into()
     }
@@ -4360,7 +4487,7 @@ pub mod tests {
 
     /// A slskd nothing is listening at.
     async fn slskd_gone() -> Slskd {
-        let gone = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap();
+        let gone = cratarr_core::app::reach::nowhere();
         Slskd::new(&format!("http://{gone}"), "key").unwrap()
     }
 
@@ -4472,7 +4599,7 @@ pub mod tests {
         let sk = &Arc::new(Soulseek::without_server());
         let _one = cratarr_store::app::switches::TEST_STATE.read().await; // reads now(), the turns' clock (`moment::PINNED`), which TN's tests move
         listed(sk, "ss-work", State::Checking, Some("b-work"));
-        with_item(sk, "ss-work", |i| hold(i, "AcoustID is not set up".into(), CHECK_AGAIN));
+        with_item(sk, "ss-work", |i| hold(i, "AcoustID is not set up".into(), CHECK_AGAIN, now()));
         assert_eq!(dropped(sk, "ss-work").and_then(|i| i.batch).as_deref(), Some("b-work"), "its batch, for its folder to go");
         assert!(item(sk, "ss-work").is_none());
         listed(sk, "ss-checked-now", State::Checking, Some("b-checked-now"));
@@ -4521,13 +4648,15 @@ pub mod tests {
     fn the_library_is_the_incoming_one_whose_fetcher_is_soulseek() {
         let _one = cratarr_store::app::switches::TEST_STATE.blocking_read(); // reads now(), the turns' clock (`moment::PINNED`), which TN's tests move
         use cratarr_store::{
-            settings::Libraries, settings::LibraryKind, settings::LibrarySetting, settings::Saved, settings::SourceConfig,
+            settings::Libraries, settings::LibrarySetting, settings::Saved, settings::SourceConfig,
         };
+// reads now(), the turns' clock (`moment::PINNED`), which TN's tests move
+        use cratarr_domain::settings::LibraryKind;
         // Each library by its folder's id, at its path (CU17).
         let at = |id: &str, path: &str, kind| LibrarySetting { path: Some(path.into()), ..LibrarySetting::new(id, kind) };
         let libraries = Libraries(vec![at("0", "/music", LibraryKind::Main), at("1", "/lidarr", LibraryKind::Incoming), at("2", "/soulseek", LibraryKind::Incoming)]);
         let mut saved = Saved {
-            sources: vec![SourceConfig { id: "cratarr".into(), kind: cratarr_base::source::cratarr::KIND.id.into(), enabled: true, libraries, values: Default::default() }],
+            sources: vec![SourceConfig { id: "cratarr".into(), kind: cratarr_core::source::cratarr::KIND.id.into(), enabled: true, libraries, values: Default::default() }],
             ..Default::default()
         };
         assert_eq!(library_in(&saved), None, "none chosen: none");
@@ -4536,50 +4665,6 @@ pub mod tests {
         saved.sources[0].libraries.0[2].path = None;
         assert_eq!(library_in(&saved), None, "no path: no folder, never its id read as one");
         saved.sources[0].libraries.0[2].path = Some("/soulseek".into());
-    }
-
-    fn asked(id: i64, group: Option<&str>) -> cratarr_store::userdata::Request {
-        cratarr_store::userdata::Request {
-            record: None,
-            id,
-            user: AccountId::from_raw("u"),
-            album_key: cratarr_domain::ids::AlbumKey::from_raw(format!("k{id}")),
-            artist_key: "a".into(),
-            release_group: group.map(Into::into),
-            album: format!("Album {id}"),
-            artist: "Artist".into(),
-            year: Some(2000),
-            cover: None,
-            at: 0,
-            status: "approved".into(),
-            reason: None,
-            decided_by: None,
-            decided_at: None,
-            fetched: None,
-        }
-    }
-
-    /// A request's record as `records_of` reads it: record `n`, named after its request.
-    fn of(n: i64) -> Option<super::super::requests::RecordOf> {
-        Some(super::super::requests::RecordOf {
-            record: n,
-            groups: Vec::new(),
-            title: format!("Album {n}"),
-            artist: "Artist".into(),
-            artists: Vec::new(),
-            year: Some(2000),
-            cover: None,
-            holder: None,
-            holding: Default::default(),
-            released: None,
-            gone_from_incoming: false,
-            counts: false,
-        })
-    }
-
-    /// A record holding no copy, its last one deleted from Incoming (U7).
-    fn gone(n: i64) -> Option<super::super::requests::RecordOf> {
-        Some(super::super::requests::RecordOf { gone_from_incoming: true, ..of(n).unwrap() })
     }
 
     #[test]
@@ -4613,43 +4698,6 @@ pub mod tests {
     /// A list's track as a list without lengths gives it (R33): no length, no recording.
     fn no_length(n: u32, title: &str) -> Track {
         Track { length_ms: None, recording: None, ..track(n, title, 0) }
-    }
-
-    /// An item waiting to be searched under `id`, judged by `timed` (with lengths) and `untimed` (without); its record.
-    fn waiting_with(sk: &Soulseek, id: &str, timed: Vec<Track>, untimed: Vec<Track>) -> Record {
-        let r = record("Air", "Moon Safari", Some(1998));
-        let i = Item {
-            id: id.into(),
-            record: r.clone(),
-            state: State::Waiting,
-            tracks: timed,
-            untimed,
-            folders: Vec::new(),
-            chosen: None,
-            failed: Vec::new(),
-            misses: 0,
-            due: 0,
-            why: None,
-            batch: None,
-            percent: 0.0,
-            placed: None,
-            set_aside: Vec::new(),
-            checked: None,
-            local_failures: 0,
-            placing: None,
-            placed_at: 0,
-            place_failures: 0,
-            ended_at: 0,
-            forgotten: 0,
-            auto: false,
-            found_at: 0,
-            notes: BTreeMap::new(),
-            prints: BTreeMap::new(),
-            held: Vec::new(),
-            refused: Vec::new(),
-        };
-        kept(sk, |k| k.items.push(i));
-        r
     }
 
     /// Each search's answers in turn as `rungs` gives them (none after), the searches counted in `asked`.
@@ -4918,7 +4966,7 @@ pub mod tests {
         let d = data_folder("listed-twice");
         let p = d.join("soulseek.json");
         std::fs::write(&p, serde_json::to_vec(&Kept { next: 1, items: vec![it], ..Kept::default() }).unwrap()).unwrap();
-        let read = load(&p).items.remove(0).set_aside;
+        let read = load(&p, now()).items.remove(0).set_aside;
         assert_eq!(read.len(), 1, "one entry for the one folder: {read:?}");
         assert_eq!(read[0].why.keys().collect::<Vec<_>>(), ["01 One.flac", "02 Two.flac"], "both entries' reasons kept");
         std::fs::remove_dir_all(&d).ok();
@@ -5229,7 +5277,7 @@ pub mod tests {
     #[test]
     fn a_request_on_a_retired_record_follows_its_placed_album() {
         let _one = cratarr_store::app::switches::TEST_STATE.blocking_read(); // reads now(), the turns' clock (`moment::PINNED`), which TN's tests move
-        let cat = cratarr_store::catalogue::Catalogue::open(None, vec![PathBuf::from("/incoming")]).unwrap();
+        let cat = cratarr_catalogue::catalogue::testing::open_with_folders(None, vec![PathBuf::from("/incoming")]).unwrap();
         let folder = cat.folders().iter().next().map(|(id, _)| id).unwrap();
         let gone = cat.record_for_tests("Two Rooms", 2);
         cat.db_for_tests().execute("UPDATE records SET retired_at = 5 WHERE id = ?1", [gone]).unwrap();
@@ -5237,8 +5285,8 @@ pub mod tests {
         cat.copy_for_tests(new, folder);
         let live = cat.record_for_tests("Open Water", 2);
         let ud = cratarr_store::userdata::UserData::open(None).unwrap();
-        let on_gone = ud.add_request(&cratarr_store::userdata::Request { record: Some(gone), ..asked(1, None) }).unwrap();
-        let on_live = ud.add_request(&cratarr_store::userdata::Request { record: Some(live), ..asked(2, None) }).unwrap();
+        let on_gone = ud.file().write_blocking(|ud_tx| ud.add_request(ud_tx, &cratarr_store::userdata::Request { record: Some(gone), ..asked(1, None) })).unwrap();
+        let on_live = ud.file().write_blocking(|ud_tx| ud.add_request(ud_tx, &cratarr_store::userdata::Request { record: Some(live), ..asked(2, None) })).unwrap();
         let at = format!("/incoming/copy-{new}");
         assert_eq!(cat.record_placed_in(Path::new(&at), 0).unwrap(), Some(new));
         let (moved, read) = repoint(&ud, &cat, &[("ss-gone".into(), on_gone, gone, at.clone(), 0), ("ss-live".into(), on_live, live, at, 0)]).unwrap();
@@ -5253,7 +5301,7 @@ pub mod tests {
     /// stays where it is, its folder let go of all the same.
     #[test]
     fn a_placed_path_reused_by_another_album_repoints_nothing() {
-        let cat = cratarr_store::catalogue::Catalogue::open(None, vec![PathBuf::from("/incoming")]).unwrap();
+        let cat = cratarr_catalogue::catalogue::testing::open_with_folders(None, vec![PathBuf::from("/incoming")]).unwrap();
         let folder = cat.folders().iter().next().map(|(id, _)| id).unwrap();
         let (gone, other_gone) = (cat.record_for_tests("Two Rooms", 2), cat.record_for_tests("Open Water", 2));
         cat.db_for_tests().execute("UPDATE records SET retired_at = 5 WHERE id IN (?1, ?2)", [gone, other_gone]).unwrap();
@@ -5261,12 +5309,12 @@ pub mod tests {
         cat.copy_for_tests(other, folder);
         cat.db_for_tests().execute_batch("UPDATE files SET came = 100").unwrap();
         let ud = cratarr_store::userdata::UserData::open(None).unwrap();
-        let on_gone = ud.add_request(&cratarr_store::userdata::Request { record: Some(gone), ..asked(1, None) }).unwrap();
+        let on_gone = ud.file().write_blocking(|ud_tx| ud.add_request(ud_tx, &cratarr_store::userdata::Request { record: Some(gone), ..asked(1, None) })).unwrap();
         let at = format!("/incoming/copy-{other}");
         let (moved, read) = repoint(&ud, &cat, &[("ss-reused".into(), on_gone, gone, at.clone(), 200)]).unwrap();
         assert!(moved.is_empty() && read.is_empty(), "its files came before the placing: another album's");
         assert_eq!(ud.request(on_gone).unwrap().unwrap().record, Some(gone));
-        let declined = ud.add_request(&cratarr_store::userdata::Request { record: Some(other_gone), status: "declined".into(), ..asked(2, None) }).unwrap();
+        let declined = ud.file().write_blocking(|ud_tx| ud.add_request(ud_tx, &cratarr_store::userdata::Request { record: Some(other_gone), status: "declined".into(), ..asked(2, None) })).unwrap();
         let (moved, read) = repoint(&ud, &cat, &[("ss-declined".into(), declined, other_gone, at, 50)]).unwrap();
         assert_eq!((moved.len(), read), (0, vec!["ss-declined".to_string()]), "read and let go of, not followed");
         assert_eq!(ud.request(declined).unwrap().unwrap().record, Some(other_gone));
@@ -5696,23 +5744,6 @@ pub mod tests {
         std::fs::remove_dir_all(&d).ok();
     }
 
-    /// R24 (N4): the queue 0.16 kept is copied aside once, before 0.17 writes its own over it: a rollback finds it; a later start,
-    /// its queue 0.17's, copies nothing over that copy.
-    #[test]
-    fn the_016_queue_is_kept_aside_once() {
-        let _one = cratarr_store::app::switches::TEST_STATE.blocking_read(); // reads now(), the turns' clock (`moment::PINNED`), which TN's tests move
-        let d = data_folder("keep-016");
-        let p = d.join("soulseek.json");
-        let old = r#"{"next":3,"items":[{"id":"ss-3","record":{"artist":"Air","album":"Moon Safari","release_group":"rg","request":7},"state":"waiting"}]}"#;
-        std::fs::write(&p, old).unwrap();
-        assert_eq!(load(&p).items.len(), 1);
-        assert_eq!(std::fs::read_to_string(d.join("soulseek.json.016")).unwrap(), old);
-        std::fs::write(&p, serde_json::to_vec(&Kept::default()).unwrap()).unwrap();
-        load(&p);
-        assert_eq!(std::fs::read_to_string(d.join("soulseek.json.016")).unwrap(), old, "once");
-        std::fs::remove_dir_all(&d).ok();
-    }
-
     /// R24 (N4): a queue that cannot be read is set aside whole and a new one begun, never emptied in its place.
     #[test]
     fn an_unreadable_queue_is_set_aside_not_emptied() {
@@ -5720,7 +5751,7 @@ pub mod tests {
         let d = data_folder("unreadable");
         let p = d.join("soulseek.json");
         std::fs::write(&p, b"{\"next\": 3, \"items\": [ not json").unwrap();
-        assert!(load(&p).items.is_empty());
+        assert!(load(&p, now()).items.is_empty());
         let aside: Vec<PathBuf> = std::fs::read_dir(&d).unwrap().flatten().map(|e| e.path()).filter(|f| f.to_string_lossy().contains("soulseek.json.unreadable-")).collect();
         assert_eq!(aside.len(), 1, "set aside");
         assert_eq!(std::fs::read(&aside[0]).unwrap(), b"{\"next\": 3, \"items\": [ not json");
@@ -5935,23 +5966,6 @@ pub mod tests {
         assert!(k.items.is_empty());
     }
 
-    /// A folder of the record's two tracks, as `listed` gives its items.
-    fn two_tracks(user: &str) -> Folder {
-        Folder {
-            user: user.into(),
-            dir: "d".into(),
-            format: "flac".into(),
-            lossless: true,
-            free_slot: true,
-            queue: 0,
-            speed: 1,
-            extra: 0,
-            files: vec![file(r"d\01 One.flac", 100), file(r"d\02 Two.flac", 200)],
-            unchecked: None,
-            tracks: Vec::new(),
-        }
-    }
-
     /// Y2: an item held at its check whose record arrived by the other fetcher goes, as one being fetched does: its transfer dropped
     /// in slskd and its batch folder removed. Only a placed one is that arrival: nothing is seen before its placing (X4).
     #[tokio::test]
@@ -5964,7 +5978,7 @@ pub mod tests {
         take_requests(&mut k, &[asked(1, None)], &[of(101)], &[]);
         let i = &mut k.items[0];
         (i.state, i.batch, i.folders, i.chosen) = (State::Checking, Some(batch.into()), vec![two_tracks("a")], Some(0));
-        hold(i, "AcoustID could not be reached".into(), CHECK_AGAIN);
+        hold(i, "AcoustID could not be reached".into(), CHECK_AGAIN, now());
         let stopped = take_requests(&mut k, &[asked(1, None)], &[had(101)], &[]);
         assert!(k.items.is_empty(), "held at its check: gone, its record had");
         assert_eq!(stopped.iter().map(|i| i.batch.as_deref()).collect::<Vec<_>>(), [Some(batch)], "handed back to be cancelled");
@@ -6024,7 +6038,7 @@ pub mod tests {
         let mut k = Kept::default();
         take_requests(&mut k, &[asked(1, None), asked(2, None), asked(3, None)], &[of(101), of(102), of(103)], &[]);
         (k.items[0].state, k.items[0].batch) = (State::Checking, Some("b-y2-left".into()));
-        hold(&mut k.items[0], "AcoustID could not be reached".into(), CHECK_AGAIN);
+        hold(&mut k.items[0], "AcoustID could not be reached".into(), CHECK_AGAIN, now());
         (k.items[1].state, k.items[1].checked) = (State::Checking, Some("b-y2-checked".into()));
         k.items[2].state = State::Placed;
         let stopped = take_requests(&mut k, &[], &[], &[]);
@@ -6145,197 +6159,6 @@ pub mod tests {
         assert_eq!(k.items.iter().map(|i| (i.record.request, i.state)).collect::<Vec<_>>(), [(1, State::Waiting)], "deleted from Incoming: looked for again");
     }
 
-    /// Seconds since the epoch, `days` ago: a time a test gives the catalogue.
-    fn days_ago(days: i64) -> i64 {
-        now() - days * 86_400
-    }
-
-    /// The places of a test copy's rows (`Catalogue::copy_for_tests`) of `record`, in order.
-    fn rows_of(cat: &cratarr_store::catalogue::Catalogue, record: i64) -> Vec<String> {
-        let db = cat.db_for_tests();
-        let mut st = db.prepare("SELECT rel FROM files WHERE rel LIKE ?1 ORDER BY rel").unwrap();
-        let rows: Vec<String> = st.query_map([format!("copy-{record}/%")], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
-        rows
-    }
-
-    /// T8: Soulseek's round as `read_requests` reads its list, on the catalogue alone (Music folder 0, Incoming 1): each request's
-    /// record as held and whether its last copy went from Incoming, then the list taken.
-    fn round(cat: &cratarr_store::catalogue::Catalogue, k: &mut Kept, rs: &[cratarr_store::userdata::Request]) -> Vec<(super::super::requests::Holding, bool)> {
-        use cratarr_store::settings::LibraryKind;
-        let kinds = [(0, LibraryKind::Main), (1, LibraryKind::Incoming)];
-        let mut of = super::super::requests::records_held(cat, rs, &kinds).unwrap();
-        super::super::requests::mark_gone_from_incoming(cat, &mut of, &kinds).unwrap();
-        take_requests(k, rs, &of, &[]);
-        of.iter().map(|o| o.as_ref().map(|o| (o.holding, o.gone_from_incoming)).unwrap()).collect()
-    }
-
-    /// T8.1, T8.2 (the review of run 10, finding 8): a copy Soulseek placed and a pass read, its files removed from Incoming on the NAS
-    /// (gone, never in a trash), nothing of its record in a main library. Gone a while, they hold their record for their day (the had
-    /// rule); once the catalogue retires them, the record says its last copy went from Incoming, its Placed item is let go and its
-    /// approved request looked for again, never "fetching 100%". So too a copy fetched again after an older one went into Music's
-    /// trash. U7's case stays: kept into Music and deleted there, into Music's trash or on the NAS; and so does one whose Incoming
-    /// file went before its other file was kept into Music and deleted there, in Music's trash still.
-    #[test]
-    fn a_placed_copy_removed_from_incoming_by_hand_is_looked_for_again() {
-        let _one = cratarr_store::app::switches::TEST_STATE.blocking_read(); // reads now(), the turns' clock (`moment::PINNED`), which TN's tests move
-        use super::{super::requests::Holding, super::requests::request_state};
-        use cratarr_base::app::requests_base::RequestState;
-        let cat = cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap();
-        let records: Vec<i64> = ["By Hand", "Kept Then Trashed", "Kept Then Removed", "Kept After", "Fetched Again"].iter().map(|n| cat.record_for_tests(n, 2)).collect();
-        let (by_hand, trashed, removed, after, again) = (records[0], records[1], records[2], records[3], records[4]);
-        for r in &records {
-            cat.copy_for_tests(*r, cratarr_domain::ids::FolderKey::of_row(1));
-        }
-        let rs: Vec<cratarr_store::userdata::Request> = records.iter().enumerate().map(|(n, r)| cratarr_store::userdata::Request { record: Some(*r), ..asked(n as i64 + 1, None) }).collect();
-        // Each asked for, its item made, placed, and its folder read by a pass (Y10 let go of it).
-        let mut k = Kept::default();
-        take_requests(&mut k, &rs, &records.iter().map(|r| of(*r)).collect::<Vec<_>>(), &[]);
-        assert_eq!(k.items.len(), 5);
-        for i in k.items.iter_mut() {
-            (i.state, i.folders, i.chosen) = (State::Placed, vec![two_tracks("a")], Some(0));
-        }
-        let gone = |folder: i64, rel: &str, at: i64| cat.execute_for_tests(&format!("UPDATE files SET gone_at = {at} WHERE folder = {folder} AND rel = '{rel}'"));
-        let dir = |r: i64| format!("copy-{r}");
-        // T8.1: removed from Incoming on the NAS two days ago.
-        for rel in rows_of(&cat, by_hand) {
-            gone(1, &rel, days_ago(2));
-        }
-        // T8.2, U7's case: kept into Music (its rows moved by Cratarr), then deleted there two days ago: into Music's trash, or on the NAS.
-        for r in [trashed, removed] {
-            cat.move_files(1, &dir(r), 0, &dir(r)).unwrap();
-        }
-        cat.mark_trashed(cratarr_domain::ids::FolderKey::of_row(0), &dir(trashed), &format!("{}/{}", days_ago(2), dir(trashed))).unwrap();
-        for rel in rows_of(&cat, removed) {
-            gone(0, &rel, days_ago(2));
-        }
-        // One file gone from Incoming three days ago (its other one kept into Music after the pass below).
-        let after_rows = rows_of(&cat, after);
-        gone(1, &after_rows[0], days_ago(3));
-        // A file of it in Music's trash since three days ago; the copy fetched again into Incoming removed on the NAS two days ago.
-        let rows = rows_of(&cat, again);
-        cat.move_files(1, &rows[0], 0, &rows[0]).unwrap();
-        cat.mark_trashed(cratarr_domain::ids::FolderKey::of_row(0), &rows[0], &format!("{}/{}", days_ago(3), rows[0])).unwrap();
-        gone(1, &rows[1], days_ago(2));
-        // Gone, its files hold the record no more (A3.1: only a present copy is had): its last copy went from Incoming, its item let go
-        // at once; U7's, in Music's trash, holds none and did not go from Incoming.
-        let read = round(&cat, &mut k, &rs);
-        assert_eq!((read[0], read[1]), ((Holding::None, true), (Holding::None, false)));
-        let placed = |request: i64| k.items.iter().filter(|i| i.record.request == request).all(|i| i.state == State::Placed);
-        assert!(!placed(1) && placed(2) && placed(3) && placed(4), "gone from Incoming: let go; kept into Music and deleted there: never");
-        // The catalogue's pass retires what went (a trash emptied too: no library here keeps one).
-        cat.identify().unwrap();
-        // Then the other file of "Kept After" is kept into Music and deleted there: in Music's trash still, after its Incoming one went.
-        cat.move_files(1, &after_rows[1], 0, &after_rows[1]).unwrap();
-        cat.mark_trashed(cratarr_domain::ids::FolderKey::of_row(0), &after_rows[1], &format!("{}/{}", days_ago(0), after_rows[1])).unwrap();
-        let read = round(&cat, &mut k, &rs);
-        assert_eq!(read, [(Holding::None, true), (Holding::None, false), (Holding::None, false), (Holding::None, false), (Holding::None, true)]);
-        let states = |request: i64| k.items.iter().filter(|i| i.record.request == request).map(|i| i.state).collect::<Vec<_>>();
-        assert_eq!((states(1), states(5)), (vec![State::Waiting], vec![State::Waiting]), "let go, and looked for again");
-        for request in [2, 3, 4] {
-            assert_eq!(states(request), [State::Placed], "kept into Music and deleted there: never looked for again ({request})");
-        }
-        let words = words_in(&k.items, &[(1, None)]);
-        assert_eq!(words.get(&1), Some(&Word::Waiting { why: None }));
-        let state = request_state(&rs[0], Holding::None, None, words.get(&1));
-        assert!(matches!(state, RequestState::Wanted { soulseek: Some(Word::Waiting { .. }), .. }), "not fetching 100%: {state:?}");
-    }
-
-    /// T8.3, rebuilt by RF4 (the review of runs 11 and 12, RB4): a copy Soulseek placed in Incoming and a pass read, then read as
-    /// another record's: retagged, its file rows keep their places and their tracks, and those tracks move on to the record their
-    /// album now is (`assign_records`: a track whose only file sits in another record's album). The placed record, every track of it
-    /// moved on, retires keeping where they lay: its item is let go and its request looked for again, never "fetching 100%"; the
-    /// other record holds the folder. Kept into Music first and retagged there, it is not looked for again (U7's rule). T8.3's first
-    /// shape stays: its own files gone, and new rows on the other record's tracks in the folder, once the catalogue retires them.
-    #[test]
-    fn a_placed_copy_read_as_another_record_frees_its_item() {
-        let _one = cratarr_store::app::switches::TEST_STATE.blocking_read(); // reads now(), the turns' clock (`moment::PINNED`), which TN's tests move
-        use super::{super::requests::Holding, super::requests::request_state};
-        use cratarr_base::app::requests_base::RequestState;
-        use cratarr_store::{catalogue::AlbumCopy, catalogue::identity};
-        for (case, kept) in [("retagged in Incoming", false), ("kept into Music, retagged there", true)] {
-            let cat = cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap();
-            let (placed, other) = (cat.record_for_tests("Two Rooms", 2), cat.record_for_tests("Other Shore", 3));
-            // Where the copy lies when it is retagged: Incoming (1), or Music (0) after a Keep; the other record's copy beside it.
-            let folder = if kept { 0 } else { 1 };
-            cat.copy_for_tests(placed, cratarr_domain::ids::FolderKey::of_row(1));
-            cat.copy_for_tests(other, cratarr_domain::ids::FolderKey::of_row(folder));
-            let rs = [cratarr_store::userdata::Request { record: Some(placed), ..asked(1, None) }];
-            let mut k = Kept::default();
-            take_requests(&mut k, &rs, &[of(placed)], &[]);
-            (k.items[0].state, k.items[0].folders, k.items[0].chosen) = (State::Placed, vec![two_tracks("a")], Some(0));
-            let dir = format!("copy-{placed}");
-            if kept {
-                cat.move_files(1, &dir, 0, &dir).unwrap();
-            }
-            // A copy's rows as they lie: each one's path, track, and the track's record.
-            let rows = |record: i64| -> Vec<(String, i64, Option<i64>)> {
-                let db = cat.db_for_tests();
-                let mut st = db.prepare("SELECT f.rel, f.track, t.record FROM files f JOIN tracks t ON t.id = f.track WHERE f.rel LIKE ?1 ORDER BY f.rel").unwrap();
-                let rows: Vec<(String, i64, Option<i64>)> = st.query_map([format!("copy-{record}/%")], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().map(Result::unwrap).collect();
-                rows
-            };
-            let before = rows(placed);
-            assert!(before.len() == 2 && before.iter().all(|(_, _, r)| *r == Some(placed)), "{case}: {before:?}");
-            // Retagged as the other record's album: one album of its files and the placed copy's, where they lie.
-            let lying: Vec<(String, i64)> = rows(other).into_iter().chain(before.clone()).map(|(rel, track, _)| (rel, track)).collect();
-            let album = AlbumCopy {
-                facts: identity::RecordFacts {
-                    release: None,
-                    artist: identity::fold("Glass Harbour"),
-                    title: identity::fold("Other Shore"),
-                    tracks: (1..=lying.len()).map(|n| identity::Listed::of(&format!("Track {n}"), 200_000)).collect(),
-                },
-                title: "Other Shore".into(),
-                artist: "Glass Harbour".into(),
-                tracks: lying.iter().enumerate().map(|(n, (_, track))| (*track, Some(1), Some(n as u32 + 1))).collect(),
-                files: lying.iter().map(|(rel, _)| (folder, rel.clone())).collect(),
-                folder: cratarr_domain::ids::FolderKey::of_row(folder),
-                ..Default::default()
-            };
-            cat.assign_records(&[album]).unwrap();
-            let after = rows(placed);
-            let places = |rows: &[(String, i64, Option<i64>)]| rows.iter().map(|(rel, track, _)| (rel.clone(), *track)).collect::<Vec<_>>();
-            assert_eq!(places(&after), places(&before), "{case}: the same rows, on the same tracks");
-            assert!(after.iter().all(|(_, _, r)| *r == Some(other)), "{case}: their tracks the other record's now: {after:?}");
-            let read = round(&cat, &mut k, &rs);
-            if kept {
-                assert_eq!(read, [(Holding::None, false)], "{case}: its last copy went from Music");
-                assert_eq!(k.items.iter().map(|i| i.state).collect::<Vec<_>>(), [State::Placed], "{case}: never looked for again");
-                continue;
-            }
-            assert_eq!(read, [(Holding::None, true)], "{case}: its last copy went from Incoming");
-            assert_eq!(k.items.iter().map(|i| (i.record.request, i.record.record, i.state)).collect::<Vec<_>>(), [(1, placed, State::Waiting)], "{case}: let go, and looked for again");
-            let words = words_in(&k.items, &[(1, None)]);
-            let state = request_state(&rs[0], Holding::None, None, words.get(&1));
-            assert!(matches!(state, RequestState::Wanted { soulseek: Some(Word::Waiting { .. }), .. }), "{case}: not fetching 100%: {state:?}");
-            let theirs = [cratarr_store::userdata::Request { record: Some(other), ..asked(2, None) }];
-            assert_eq!(round(&cat, &mut Kept::default(), &theirs), [(Holding::Arrived, false)], "{case}: the other record holds the folder");
-        }
-        // T8.3's first shape.
-        let cat = cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap();
-        let (placed, other) = (cat.record_for_tests("Two Rooms", 2), cat.record_for_tests("Other Shore", 2));
-        cat.copy_for_tests(placed, cratarr_domain::ids::FolderKey::of_row(1));
-        let rs = [cratarr_store::userdata::Request { record: Some(placed), ..asked(1, None) }];
-        let mut k = Kept::default();
-        take_requests(&mut k, &rs, &[of(placed)], &[]);
-        (k.items[0].state, k.items[0].folders, k.items[0].chosen) = (State::Placed, vec![two_tracks("a")], Some(0));
-        let dir = format!("copy-{placed}");
-        cat.execute_for_tests(&format!(
-            "UPDATE files SET gone_at = {gone} WHERE rel LIKE '{dir}/%';
-             INSERT INTO files (folder, rel, size, mtime, track, came) SELECT 1, '{dir}/other-' || id || '.flac', 1, 1, id, {gone} FROM tracks WHERE record = {other};",
-            gone = days_ago(2)
-        ));
-        cat.identify().unwrap();
-        let read = round(&cat, &mut k, &rs);
-        assert_eq!(read, [(Holding::None, true)], "its last copy went from Incoming");
-        assert_eq!(k.items.iter().map(|i| (i.record.request, i.record.record, i.state)).collect::<Vec<_>>(), [(1, placed, State::Waiting)], "let go, and looked for again");
-        let words = words_in(&k.items, &[(1, None)]);
-        let state = request_state(&rs[0], Holding::None, None, words.get(&1));
-        assert!(matches!(state, RequestState::Wanted { soulseek: Some(Word::Waiting { .. }), .. }), "not fetching 100%: {state:?}");
-        let theirs = [cratarr_store::userdata::Request { record: Some(other), ..asked(2, None) }];
-        assert_eq!(round(&cat, &mut Kept::default(), &theirs), [(Holding::Arrived, false)], "the other record holds the folder");
-    }
-
     /// V1: Incoming's Delete of a copy forgets its record's Placed items, read or not: none stands for a copy any more. The record's
     /// items under way, and other records' placed ones, stay.
     #[test]
@@ -6368,214 +6191,6 @@ pub mod tests {
         assert_eq!((i.record.artist.as_str(), i.record.album.as_str()), ("Air", "Moon Safari"), "its names, and so the folder it goes to, as they were");
         let again: Kept = serde_json::from_str(&serde_json::to_string(&k).unwrap()).unwrap();
         assert_eq!(again.items[0].record.record, 42, "written back with it");
-    }
-
-    /// F2.11 (kind 6): a record merged into another (0.17's fold) takes its Soulseek item along: the next round names the record its
-    /// request reads now, one item still.
-    #[test]
-    fn a_merged_records_soulseek_item_names_the_record_it_went_into() {
-        let _one = cratarr_store::app::switches::TEST_STATE.blocking_read(); // reads now(), the turns' clock (`moment::PINNED`), which TN's tests move
-        let cat = cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap();
-        let (older, newer) = (cat.record_for_tests("Stone Sky", 0), cat.record_for_tests("Stone Sky", 0));
-        let asked = cratarr_store::userdata::Request {
-            id: 9701,
-            user: AccountId::from_raw("alice"),
-            album_key: cratarr_domain::ids::AlbumKey::from_raw("glassharbour|stonesky"),
-            artist_key: "glass harbour".into(),
-            release_group: None,
-            album: "Stone Sky".into(),
-            artist: "Glass Harbour".into(),
-            year: None,
-            cover: None,
-            at: 1,
-            status: super::super::requests::APPROVED.into(),
-            reason: None,
-            decided_by: None,
-            decided_at: None,
-            fetched: None,
-            record: Some(newer),
-        };
-        let mut k = Kept::default();
-        let round = |k: &mut Kept| {
-            let of = super::super::requests::records_of(&cat, std::slice::from_ref(&asked)).unwrap();
-            take_requests(k, std::slice::from_ref(&asked), &of, &[]);
-        };
-        round(&mut k);
-        assert_eq!(k.items.iter().map(|i| (i.record.request, i.record.record)).collect::<Vec<_>>(), [(9701, newer)]);
-        cat.merge_records(newer, older).unwrap();
-        round(&mut k);
-        assert_eq!(k.items.iter().map(|i| (i.record.request, i.record.record)).collect::<Vec<_>>(), [(9701, older)], "the next round names the record it went into");
-    }
-
-    /// F15.6: alice's open request on one record of a master and bob's on the other, a Soulseek item for each, none ticked; the two
-    /// records joined by their master (the newer into the older): both requests read the one record, one item searches it (alice's, the
-    /// first made) and bob's is taken off, his request reading the record's item. Where bob's is under way (fetching), it stays and
-    /// alice's is taken off, her request waiting on his: never two searching, never one under way taken off.
-    #[test]
-    fn a_merge_by_a_master_leaves_one_item_searching() {
-        let _one = cratarr_store::app::switches::TEST_STATE.blocking_read(); // reads now(), the turns' clock (`moment::PINNED`), which TN's tests move
-        for (case, bobs_fetching) in [("none ticked", false), ("bob's fetching", true)] {
-            let cat = cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap();
-            let (older, newer) = (cat.record_for_tests("Two Rooms", 0), cat.record_for_tests("Two Rooms", 0));
-            let request = |id: i64, user: &str, record: i64| cratarr_store::userdata::Request {
-                id,
-                user: AccountId::from_raw(user) /* I2: requests next */,
-                album_key: cratarr_domain::ids::AlbumKey::from_raw("glassharbour|tworooms"),
-                artist_key: "glass harbour".into(),
-                release_group: None,
-                album: "Two Rooms".into(),
-                artist: "Glass Harbour".into(),
-                year: None,
-                cover: None,
-                at: 1,
-                status: super::super::requests::APPROVED.into(),
-                reason: None,
-                decided_by: None,
-                decided_at: None,
-                fetched: None,
-                record: Some(record),
-            };
-            let asked = [request(9801, "alice", older), request(9802, "bob", newer)];
-            let mut k = Kept::default();
-            let round = |k: &mut Kept| {
-                let of = super::super::requests::records_of(&cat, &asked).unwrap();
-                take_requests(k, &asked, &of, &[])
-            };
-            round(&mut k);
-            assert_eq!(k.items.len(), 2, "{case}: an item each");
-            if bobs_fetching {
-                let bobs = k.items.iter_mut().find(|i| i.record.request == 9802).unwrap();
-                bobs.state = State::Fetching;
-                bobs.chosen = Some(0);
-            }
-            for (record, master) in [(older, "5000031"), (newer, "5000031")] {
-                cat.learn_from_read(record, &cratarr_store::catalogue::records::Ref::new("discogs", "release", &format!("36000{record}")), &[cratarr_store::catalogue::records::Ref::new("discogs", "master", master)], &[]).unwrap();
-            }
-            assert_eq!(cat.record(newer).unwrap().unwrap().id, older, "{case}: one record");
-            round(&mut k);
-            let records: Vec<i64> = super::super::requests::records_of(&cat, &asked).unwrap().into_iter().map(|o| o.unwrap().record).collect();
-            assert_eq!(records, [older, older], "{case}: both requests read the one record");
-            let searching: Vec<(i64, State)> = k.items.iter().map(|i| (i.record.request, i.state.clone())).collect();
-            if bobs_fetching {
-                assert_eq!(searching, [(9802, State::Fetching)], "{case}: the one under way stays, never taken off; alice's waits on it, taken off");
-            } else {
-                assert_eq!(searching, [(9801, State::Waiting)], "{case}: one item searches it, the first made; bob's taken off");
-            }
-        }
-    }
-
-    /// A1.4.1: an item Stuck with "No list to judge by", due in the past, whose record has since gained a MusicBrainz reference whose
-    /// list has lengths: the round takes it (the longest due first; one not due yet, one fetching or placed never), its list read again:
-    /// Searching, judged by it. With still no list: Stuck again, a day on.
-    #[tokio::test]
-    async fn a_stuck_item_is_searched_again_once_due() {
-        let sk = &Arc::new(Soulseek::without_server());
-        let _state = cratarr_records::app::references::TestState::set().await;
-        let t = now();
-        let stuck = |id: &str, due: i64| Item { id: id.into(), state: State::Stuck, why: Some("No list to judge by".into()), due, folders: Vec::new(), ..found_twice(id) };
-        let mut k = Kept::default();
-        k.items = vec![stuck("ss-a141-1", t - 10), stuck("ss-a141-2", t - 500), stuck("ss-a141-3", t + 3600), Item { state: State::Fetching, ..found_twice("ss-a141-4") }, Item { state: State::Placed, ..found_twice("ss-a141-5") }];
-        assert_eq!(next_to_search(&k, t).as_deref(), Some("ss-a141-2"), "the longest due first");
-        k.items.retain(|i| i.id != "ss-a141-2");
-        assert_eq!(next_to_search(&k, t).as_deref(), Some("ss-a141-1"));
-        k.items.retain(|i| i.id != "ss-a141-1");
-        assert_eq!(next_to_search(&k, t), None, "never one not due yet, fetching or placed");
-        let cat = Arc::new(cratarr_store::catalogue::Catalogue::open(None, vec![PathBuf::from("/music")]).unwrap());
-        for (id, found) in [("ss-a141-found", true), ("ss-a141-none", false)] {
-            let record = cat.record_for_tests("Two Rooms", 0);
-            assert!(cat.set_reference(&cratarr_library::ids::record(record), &cratarr_store::catalogue::records::Ref::new("musicbrainz", "release", &format!("r141-{id}")), "link").unwrap());
-            let it = Item { record: Record { record, ..found_twice(id).record }, ..stuck(id, t - 10) };
-            kept(sk, |q| q.items.push(it.clone()));
-            let read = move |_: cratarr_store::catalogue::records::Ref| {
-                let list: Vec<Track> = [("Lamplight", 200_000), ("Morning", 180_000)].into_iter().zip(1..).map(|((title, ms), n)| Track { side: None, disc: 1, position: n, title: title.into(), length_ms: Some(ms), recording: None }).collect();
-                std::future::ready(Ok::<_, anyhow::Error>(found.then(|| (list, None::<cratarr_store::catalogue::records::Ref>, cratarr_records::app::references::ReadMore::default()))))
-            };
-            let goes = read_its_list(sk, id, &it, &cat, read).await;
-            let now_it = item(sk, id).unwrap();
-            kept(sk, |q| q.items.retain(|i| i.id != id));
-            if found {
-                assert!(goes, "judged by its list: on to its search");
-                assert_eq!((now_it.state, now_it.tracks.len()), (State::Searching, 2));
-            } else {
-                assert!(!goes);
-                assert_eq!(now_it.state, State::Stuck, "still no list: Stuck again");
-                assert!((now_it.due - (t + 86_400)).abs() <= 5, "a day on: {}", now_it.due - t);
-            }
-        }
-    }
-
-    /// THE Bandcamp rule (0109, clause 1: no job reads Bandcamp on its own; request jobs use only facts already kept) and KM13's
-    /// Bandcamp half: Soulseek's search, a job, reads no Bandcamp page. A record whose only reference is a Bandcamp page with no list
-    /// kept waits (Waiting, a round on, never Stuck, never a day for a bot check), nothing asked of Bandcamp; one whose Bandcamp list
-    /// is kept (someone's open of the record read it) is judged by it, nothing asked either. Never a Bandcamp page read by the job.
-    #[tokio::test]
-    async fn soulseeks_search_reads_no_bandcamp_page() {
-        let sk = &Arc::new(Soulseek::without_server());
-        use cratarr_records::app::references_door::StandIn;
-        use cratarr_store::catalogue::records::Ref;
-        let _state = cratarr_records::app::references::TestState::set().await;
-        let cat = Arc::new(cratarr_store::catalogue::Catalogue::open(None, vec![PathBuf::from("/music")]).unwrap());
-        let reference = |title: &str, page: &str| {
-            let record = cat.record_for_tests(title, 0);
-            assert!(cat.set_reference(&cratarr_library::ids::record(record), &Ref::new("bandcamp", "album", page), "link").unwrap());
-            record
-        };
-        let only = reference("Tide Tables", "https://glassharbour.bandcamp.com/album/tide-tables");
-        let opened = reference("Low Tide", "https://glassharbour.bandcamp.com/album/low-tide");
-        let list: Vec<Track> = [("Slack Water", 200_000), ("Neap", 180_000)].into_iter().zip(1..).map(|((title, ms), n)| Track { side: None, disc: 1, position: n, title: title.into(), length_ms: Some(ms), recording: None }).collect();
-        cat.set_reference_tracks(opened, "bandcamp", &list).unwrap();
-        // The list's reader made for a server of the test's own, which it hands its stand-in door (G4).
-        let served = cratarr_served::serve::Serve::with_catalogue_for_tests(cat.clone());
-        let door = StandIn::new().hand(&served);
-        let t = now();
-        let mut seen = Vec::new();
-        for (id, record) in [("ss-bc-only", only), ("ss-bc-kept", opened)] {
-            let it = Item { record: Record { record, ..found_twice(id).record }, state: State::Waiting, due: 0, folders: Vec::new(), tracks: Vec::new(), untimed: Vec::new(), ..found_twice(id) };
-            kept(sk, |q| q.items.push(it.clone()));
-            let goes = read_its_list(sk, id, &it, &cat, list_reader(Some(&served), cratarr_outside::app::outside::By::for_tests())).await;
-            seen.push((goes, item(sk, id).unwrap()));
-            kept(sk, |q| q.items.retain(|i| i.id != id));
-        }
-        let (only_goes, only_now) = &seen[0];
-        assert!(!only_goes, "no list kept: it waits");
-        assert_eq!(only_now.state, State::Waiting, "Waiting, never Stuck: {:?}", only_now.why);
-        assert!(only_now.due <= t + ROUND_AT_LEAST + 5, "a round on, never a day: {}", only_now.due - t);
-        let (kept_goes, kept_now) = &seen[1];
-        assert!(kept_goes, "judged by the list kept");
-        assert_eq!(kept_now.tracks, list);
-        assert!(door.asked().is_empty(), "nothing asked of Bandcamp: {:?}", door.asked());
-        assert!(door.violations().is_empty(), "{:?}", door.violations());
-    }
-
-    /// WM.22's seeds (T-WM-9): Soulseek's items still Placed, listing their placing folder, go to the step as placements, with the
-    /// record each was fetched for; one fetching, one placed with no folder, and one whose folder no library holds give none; the
-    /// step seeds exactly those. Never a placement invented where 0.17 holds no evidence of one. Red first: `main` passed none.
-    #[test]
-    fn soulseeks_placed_items_seed_the_018_step() {
-        let d = std::env::temp_dir().join(format!("cratarr-wm22-seeds-{}", std::process::id()));
-        std::fs::remove_dir_all(&d).ok();
-        let (data, inc) = (d.join("data"), d.join("incoming"));
-        std::fs::create_dir_all(&data).unwrap();
-        std::fs::create_dir_all(inc.join("Glass Harbour").join("Tide Tables (2012)")).unwrap();
-        let cat = cratarr_store::catalogue::Catalogue::open(None, vec![inc.clone()]).unwrap();
-        let record = cat.record_for_tests("Tide Tables", 0);
-        let item = |id: &str, state: &str, placed: Option<std::path::PathBuf>| {
-            serde_json::json!({ "id": id, "record": { "record": record, "artist": "Glass Harbour", "album": "Tide Tables", "year": 2012, "request": 7 },
-                "state": state, "tracks": [], "folders": [], "failed": [], "misses": 0, "due": 0, "percent": 0.0, "set_aside": [], "placed": placed })
-        };
-        let queue = serde_json::json!({ "next": 4, "items": [
-            item("ss-1", "placed", Some(inc.join("Glass Harbour").join("Tide Tables (2012)"))),
-            item("ss-2", "fetching", None),
-            item("ss-3", "placed", None),
-            item("ss-4", "placed", Some(d.join("elsewhere").join("Tide Tables"))),
-        ] });
-        std::fs::write(data.join("soulseek.json"), serde_json::to_vec(&queue).unwrap()).unwrap();
-        let seeds = placed_seeds(&data, &cat);
-        assert_eq!(seeds, [(0, "Glass Harbour/Tide Tables (2012)".to_string(), record)], "the placed item with its folder, alone");
-        let (report, _) = cat.step_018_wm(&seeds, &|| Ok(())).unwrap().expect("the step's part ran");
-        let counts = serde_json::to_value(&report.counts).unwrap();
-        assert_eq!(counts["placements seeded from placed items"], 1, "{counts}");
-        std::fs::remove_dir_all(&d).ok();
     }
 
     /// WM.25's Soulseek half (T-WM-7): a folder's file names are read by the one reader (`hygiene::file_titles`), so a name whose
@@ -6627,241 +6242,6 @@ pub mod tests {
         kept(sk, |q| q.items.retain(|i| i.id != id));
     }
 
-    /// KM13's busy-source half (OQ-VR-10 (b), X21, decision 0105 rule 1; VR27): a busy source never stops another. Record 11:
-    /// MusicBrainz paused for a minute, Bandcamp's list kept (an open read it), Discogs giving no list now: judged by the list kept
-    /// and searched now, MusicBrainz asked again later. A second record, MusicBrainz paused and no list kept: Waiting until the pause
-    /// ends, never Stuck. A third whose only reference is a Bandcamp page with no list kept: Waiting a round, nothing asked of
-    /// Bandcamp. Never a Bandcamp page read by the job; never Stuck for a pause or a list not yet kept. Red first: `judge` stops a
-    /// Soulseek reading at the first source not read (R23).
-    #[tokio::test]
-    async fn a_busy_source_never_stops_another_for_soulseek() {
-        let sk = &Arc::new(Soulseek::without_server());
-        use cratarr_store::catalogue::records::Ref;
-        let _state = cratarr_records::app::references::TestState::set().await;
-        let cat = Arc::new(cratarr_store::catalogue::Catalogue::open(None, vec![PathBuf::from("/music")]).unwrap());
-        let refer = |title: &str, refs: &[(&str, &str, &str)]| {
-            let record = cat.record_for_tests(title, 0);
-            for (source, kind, value) in refs {
-                assert!(cat.set_reference(&cratarr_library::ids::record(record), &Ref::new(source, kind, value), "link").unwrap());
-            }
-            record
-        };
-        let page = |name: &str| format!("https://glassharbour.bandcamp.com/album/{name}");
-        let eleven = refer("Record 11", &[("musicbrainz", "release", "00000000-0000-4000-8000-000000000011"), ("discogs", "release", "2000011"), ("bandcamp", "album", &page("record-11"))]);
-        let second = refer("Record 12", &[("musicbrainz", "release", "00000000-0000-4000-8000-000000000012")]);
-        let third = refer("Record 13", &[("bandcamp", "album", &page("record-13"))]);
-        let list: Vec<Track> = [("Slack Water", 200_000), ("Neap", 180_000), ("Spring Tide", 240_000)].into_iter().zip(1..).map(|((title, ms), n)| Track { side: None, disc: 1, position: n, title: title.into(), length_ms: Some(ms), recording: None }).collect();
-        cat.set_reference_tracks(eleven, "bandcamp", &list).unwrap();
-        let t = now();
-        let asked: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
-        let read = {
-            let asked = asked.clone();
-            move |r: Ref| -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Option<cratarr_records::app::references::Read>>> + Send>> {
-                asked.lock().unwrap().push(r.source.clone());
-                Box::pin(std::future::ready(match r.source.as_str() {
-                    "musicbrainz" => Err(cratarr_outside::app::turn::Paused { source: "MusicBrainz", until: t + 60 }.into()),
-                    // The job reads no Bandcamp page (0109): as `list_reader` answers it.
-                    "bandcamp" => Err(NotKept.into()),
-                    _ => Ok(None),
-                }))
-            }
-        };
-        let mut seen = Vec::new();
-        for (id, record) in [("ss-km13-11", eleven), ("ss-km13-12", second), ("ss-km13-13", third)] {
-            let it = Item { record: Record { record, ..found_twice(id).record }, state: State::Waiting, due: 0, folders: Vec::new(), tracks: Vec::new(), untimed: Vec::new(), ..found_twice(id) };
-            kept(sk, |q| q.items.push(it.clone()));
-            let goes = read_its_list(sk, id, &it, &cat, read.clone()).await;
-            seen.push((goes, item(sk, id).unwrap()));
-            kept(sk, |q| q.items.retain(|i| i.id != id));
-        }
-        let (goes, now11) = &seen[0];
-        assert!(goes, "record 11 judged by the list kept, searched now: {:?}", now11.why);
-        assert_eq!(now11.tracks, list, "Bandcamp's kept list judges it");
-        assert_eq!(now11.state, State::Searching);
-        let (goes, now12) = &seen[1];
-        assert!(!goes);
-        assert_eq!(now12.state, State::Waiting, "a pause and no list kept: Waiting, never Stuck: {:?}", now12.why);
-        assert!((t + 59..=t + 61).contains(&now12.due), "until the pause ends: {}", now12.due - t);
-        let (goes, now13) = &seen[2];
-        assert!(!goes);
-        assert_eq!(now13.state, State::Waiting, "a Bandcamp list not kept: Waiting, never Stuck: {:?}", now13.why);
-        assert!(now13.due <= t + ROUND_AT_LEAST + 5, "a round on, never a day: {}", now13.due - t);
-        let asked = asked.lock().unwrap().clone();
-        assert_eq!(asked.iter().filter(|s| *s == "musicbrainz").count(), 2, "MusicBrainz asked for 11 and 12, again later: {asked:?}");
-    }
-
-    /// A1.4.2: 0.16.3's queue with items Stuck on "503 Service Temporarily Unavailable" and on "No list to judge by", due long since:
-    /// the first round takes each in turn (no step part needed: their due is past), its list read again; MusicBrainz busy now reads
-    /// `Later` (Waiting, R23), never Stuck again for that.
-    #[tokio::test]
-    async fn the_stuck_items_of_0_16_are_looked_at_in_the_first_round() {
-        let sk = &Arc::new(Soulseek::without_server());
-        let _state = cratarr_records::app::references::TestState::set().await;
-        let d = std::env::temp_dir().join(format!("cratarr-soulseek-a142-{}", std::process::id()));
-        std::fs::remove_dir_all(&d).ok();
-        std::fs::create_dir_all(&d).unwrap();
-        let p = d.join("soulseek.json");
-        let of_016 = |id: &str, n: i64, why: &str, due: i64| {
-            serde_json::json!({ "id": id, "record": { "artist": "Kite Theory", "album": format!("Record {n}"), "release_group": format!("00000000-0000-4000-8000-00000000014{n}"), "year": 2001, "request": n },
-                "state": "stuck", "tracks": [], "folders": [], "failed": [], "misses": 0, "due": due, "why": why, "percent": 0.0, "set_aside": [] })
-        };
-        let queue = serde_json::json!({ "next": 3, "items": [of_016("ss-a142-1", 1, "503 Service Temporarily Unavailable", 1_790_000_000), of_016("ss-a142-2", 2, "No list to judge by", 1_790_100_000)], "dropped": [] });
-        std::fs::write(&p, serde_json::to_vec(&queue).unwrap()).unwrap();
-        let mut k = load(&p);
-        assert_eq!(k.items.len(), 2, "0.16.3's queue read as it is");
-        let cat = Arc::new(cratarr_store::catalogue::Catalogue::open(None, vec![PathBuf::from("/music")]).unwrap());
-        let busy = |_: cratarr_store::catalogue::records::Ref| std::future::ready(Err::<Option<cratarr_records::app::references::Read>, _>(anyhow::anyhow!("MusicBrainz answered 503 Service Temporarily Unavailable")));
-        let mut taken = Vec::new();
-        while let Some(id) = next_to_search(&k, now()) {
-            let mut it = k.items.iter().find(|i| i.id == id).cloned().unwrap();
-            k.items.retain(|i| i.id != id);
-            // Its request's record, as the requests' read gives it (`take_requests`): a MusicBrainz reference.
-            it.record.record = cat.record_for_tests(&it.record.album, 0);
-            cat.set_reference(&cratarr_library::ids::record(it.record.record), &cratarr_store::catalogue::records::Ref::new("musicbrainz", "release", &format!("r142-{id}")), "link").unwrap();
-            kept(sk, |q| q.items.push(it.clone()));
-            let goes = read_its_list(sk, &id, &it, &cat, busy).await;
-            let now_it = item(sk, &id).unwrap();
-            kept(sk, |q| q.items.retain(|i| i.id != id));
-            assert!(!goes, "{id}: waits");
-            assert_eq!(now_it.state, State::Waiting, "{id}: Later (R23), never Stuck again for MusicBrainz being busy");
-            assert!(now_it.why.as_deref().is_some_and(|w| w.contains("503")), "{id}: {:?}", now_it.why);
-            taken.push(id);
-        }
-        assert_eq!(taken, ["ss-a142-1", "ss-a142-2"], "each in turn, the longest due first");
-        std::fs::remove_dir_all(&d).ok();
-    }
-
-    /// RG1 (the owner, 2026-11-18: "When the type agrees"), at 0.17's fold (PA1): alice's open Want "Kite EP", by its names alone (a
-    /// record of its own, as 0.16's step or preview 1 made it), being fetched by Soulseek (its batch 60% done), beside the house's had
-    /// "Kite". Where that "Kite" is an EP by the release type rule (four tracks), or a ten-track one set to EP by hand, the fold joins the
-    /// Want's record to it: the next round takes her item off with its fetch, to be cancelled (no second copy), and the Want is
-    /// delivered as had. Where it is a ten-track album, the two stay two: the Want stays open, its item keeps its record, its batch and
-    /// its share, nothing taken off. The same for "Kite LP": an album joins, an EP does not.
-    #[test]
-    fn the_fold_joins_a_wants_record_to_a_had_one_only_where_the_type_agrees() {
-        let _one = cratarr_store::app::switches::TEST_STATE.blocking_read(); // reads now(), the turns' clock (`moment::PINNED`), which TN's tests move
-        for (case, title, tracks, typed, joins) in [
-            ("EP, a had EP", "Kite EP", 4, None, true),
-            ("EP, a had album set to EP by hand", "Kite EP", 10, Some("ep"), true),
-            ("EP, a had album", "Kite EP", 10, None, false),
-            ("LP, a had album", "Kite LP", 10, None, true),
-            ("LP, a had EP", "Kite LP", 4, None, false),
-        ] {
-            let cat = cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap();
-            let ud = cratarr_store::userdata::UserData::open(None).unwrap();
-            let wanted = cratarr_store::catalogue::records::Wanted { artist: "Kite Theory".into(), title: title.into(), ..Default::default() };
-            let own = cat.record_for_request(&wanted).unwrap();
-            let artist = cat.artist_for("Kite Theory").unwrap();
-            let kite = cat.record_for_tests("Kite", tracks);
-            cat.execute_for_tests(&format!("UPDATE records SET artist = 'Kite Theory' WHERE id = {kite}; INSERT INTO record_artists (record, artist, position, how) VALUES ({kite}, {artist}, 0, 'files');"));
-            if let Some(t) = typed {
-                cat.keep_types(&[(kite, t.to_string())]).unwrap();
-            }
-            let id = ud
-                .add_request(&cratarr_store::userdata::Request {
-                    id: 0,
-                    user: AccountId::from_raw("alice"),
-                    album_key: cratarr_domain::ids::AlbumKey::from_raw(format!("kitetheory|{}", cratarr_store::catalogue::identity::fold(title))),
-                    artist_key: "kite theory".into(),
-                    release_group: None,
-                    album: title.into(),
-                    artist: "Kite Theory".into(),
-                    year: None,
-                    cover: None,
-                    at: 1,
-                    status: super::super::requests::APPROVED.into(),
-                    reason: None,
-                    decided_by: None,
-                    decided_at: None,
-                    fetched: None,
-                    record: Some(own),
-                })
-                .unwrap();
-            let asked = ud.request(id).unwrap().unwrap();
-            let mut k = Kept::default();
-            let round = |k: &mut Kept| -> Vec<Item> {
-                let of = super::super::requests::records_of(&cat, std::slice::from_ref(&asked)).unwrap();
-                take_requests(k, std::slice::from_ref(&asked), &of, &[])
-            };
-            assert!(round(&mut k).is_empty(), "{case}: nothing taken off at first");
-            let item = k.items.iter_mut().find(|i| i.record.request == id).expect("an item of her Want");
-            item.state = State::Fetching;
-            item.batch = Some("batch-60".into());
-            item.percent = 60.0;
-            let fetching = item.clone();
-            super::super::step_017::fold(&cat, &ud, &[], &|| Ok(())).unwrap();
-            let taken = round(&mut k);
-            if joins {
-                assert_eq!(cat.record(own).unwrap().unwrap().id, kite, "{case}: the Want's record joined the had one");
-                assert!(k.items.iter().all(|i| i.record.request != id), "{case}: her item taken off");
-                assert_eq!(taken.iter().map(|i| i.batch.clone()).collect::<Vec<_>>(), [Some("batch-60".to_string())], "{case}: its fetch handed back to be cancelled");
-                assert_eq!(super::super::requests::deliver_in(&ud, &cat, &[], None).len(), 1, "{case}: the Want delivered as had");
-                assert_ne!(ud.request(id).unwrap().unwrap().status, super::super::requests::APPROVED, "{case}: closed");
-            } else {
-                assert_eq!(cat.record(own).unwrap().unwrap().id, own, "{case}: two records");
-                assert!(taken.is_empty(), "{case}: nothing taken off");
-                assert_eq!(k.items.iter().find(|i| i.record.request == id), Some(&fetching), "{case}: its item, its record, its batch and its share untouched");
-                assert!(super::super::requests::deliver_in(&ud, &cat, &[], None).is_empty(), "{case}: nothing delivered");
-                assert_eq!(ud.request(id).unwrap().unwrap().status, super::super::requests::APPROVED, "{case}: the Want stays open");
-            }
-        }
-    }
-
-    /// A list reader that must not be asked.
-    fn never_read(_: cratarr_store::catalogue::records::Ref) -> std::future::Ready<Result<Option<cratarr_records::app::references::Read>>> {
-        panic!("no list is read while background reading is paused")
-    }
-
-    /// Y7: while background reading is paused Soulseek reads no list: the item waits a round, saying so, and is not Stuck. Unpaused,
-    /// its list is read again.
-    #[tokio::test]
-    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
-    async fn soulseek_reads_no_list_while_background_reading_is_paused() {
-        let sk = &Arc::new(Soulseek::without_server());
-        use cratarr_store::{
-            app::switches::BACKGROUND, app::switches::PAUSED, app::switches::set_for_tests, app::switches::TEST_STATE,
-        };
-        let _one = TEST_STATE.write().await;
-        let cat = Arc::new(cratarr_store::catalogue::Catalogue::open(None, vec![PathBuf::from("/music")]).unwrap());
-        let record = cat.record_for_tests("Two Rooms", 2);
-        waiting_with(sk, "ss-y7-paused", Vec::new(), Vec::new());
-        with_item(sk, "ss-y7-paused", |i| i.record.record = record);
-        let it = item(sk, "ss-y7-paused").unwrap();
-        let was = set_for_tests(BACKGROUND, false);
-        let paused = listing(&it, &cat, never_read).await;
-        set_for_tests(BACKGROUND, true);
-        let unpaused = listing(&it, &cat, |_| std::future::ready(Ok(None))).await;
-        set_for_tests(BACKGROUND, was);
-        assert_eq!(paused, Listing::Later(PAUSED.into(), ROUND_AT_LEAST));
-        assert_ne!(unpaused, paused, "unpaused, its list is read");
-    }
-
-    /// The owner, 2026-12-08 (0.19.1): a record waiting for its list to be chosen (C51a: had, no list agreeing with its files) leaves
-    /// the round as "Choose a list", and the round takes the next record. Before, it was Stuck a day and taken again first once due,
-    /// saying so in the log each time.
-    #[tokio::test]
-    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
-    async fn a_record_waiting_for_its_list_to_be_chosen_leaves_the_round() {
-        let sk = &Arc::new(Soulseek::without_server());
-        let _one = cratarr_store::app::switches::TEST_STATE.read().await; // reads now(), the turns' clock (`moment::PINNED`), which TN's tests move
-        let cat = Arc::new(cratarr_store::catalogue::Catalogue::open(None, vec![PathBuf::from("/music")]).unwrap());
-        let record = cat.record_for_tests("Tide Tables", 2);
-        let r1 = cratarr_store::catalogue::records::Ref::new("musicbrainz", "release", "r1");
-        assert!(cat.set_reference(&cratarr_library::ids::record(record), &r1, "files").unwrap());
-        let other = |position: u32, title: &str, ms: i64| cratarr_domain::facts::RefTrack { side: None, disc: 1, position, title: title.into(), length_ms: Some(ms), recording: None };
-        cat.set_reference_tracks(record, "musicbrainz", &[other(1, "Other", 1_000), other(2, "Neap", 180_000)]).unwrap();
-        waiting_with(sk, "ss-choose", Vec::new(), Vec::new());
-        with_item(sk, "ss-choose", |i| (i.record.record, i.due) = (record, 0));
-        let far = i64::MAX / 2;
-        waiting_with(sk, "ss-next", vec![track(1, "Neap", 180)], Vec::new());
-        with_item(sk, "ss-next", |i| (i.record.record, i.due) = (record + 1, far - 1));
-        assert_eq!(next_search(sk).as_deref(), Some("ss-choose"));
-        search_in(sk, "ss-choose", &cat, never_read, std::future::ready(Err(anyhow::anyhow!("slskd is not asked")))).await;
-        let i = item(sk, "ss-choose").unwrap();
-        assert_eq!((i.state, i.why.as_deref()), (State::Stuck, Some("Choose a list")), "said so in Requests");
-        assert_eq!(looked(sk, |k| next_to_search(k, far)).as_deref(), Some("ss-next"), "out of the round, however long it waits: the next record");
-    }
-
     /// The owner, 2026-12-08: a record out of the round until its list is chosen stays out while nothing counts, and comes back,
     /// the same item, once a list counts for it.
     #[test]
@@ -6878,33 +6258,6 @@ pub mod tests {
         take_requests(&mut k, &[asked(1, None)], &[counted], &[0]);
         assert_eq!((k.items[0].id.as_str(), k.items[0].state, k.items[0].why.as_deref()), (id.as_str(), State::Waiting, None));
         assert_eq!(next_to_search(&k, 1).as_deref(), Some(id.as_str()), "back in the round");
-    }
-
-    /// FX01's data after 0.17's step, and the Soulseek items its approved requests make, as `read_requests` takes them; the
-    /// data folder, to remove once the catalogue is let go.
-    fn fx01(name: &str) -> (Arc<cratarr_store::catalogue::Catalogue>, Vec<Item>, PathBuf) {
-        let d = std::env::temp_dir().join(format!("cratarr-soulseek-{name}-{}", std::process::id()));
-        std::fs::remove_dir_all(&d).ok();
-        cratarr_store::catalogue::records::data_0_16(&d).unwrap();
-        let cat = Arc::new(cratarr_store::catalogue::Catalogue::open(Some(&d.join("catalogue.sqlite")), vec![PathBuf::from("/music")]).unwrap());
-        let ud = cratarr_store::userdata::UserData::open(Some(&d.join("userdata.sqlite"))).unwrap();
-        super::super::step_017::run(&cat, &ud, &[], &cratarr_store::catalogue::FolderRules::default()).unwrap();
-        let approved = ud.requests(None, Some(super::super::requests::APPROVED), 100).unwrap();
-        let of = super::super::requests::records_of(&cat, &approved).unwrap();
-        let mut k = Kept::default();
-        take_requests(&mut k, &approved, &of, &[]);
-        (cat, k.items, d)
-    }
-
-    fn of_request(items: &[Item], request: i64) -> &Item {
-        items.iter().find(|i| i.record.request == request).expect("its item")
-    }
-
-    /// A Bandcamp album's list, as a stub reader answers it: two tracks, no recordings.
-    fn bandcamp_list(r: cratarr_store::catalogue::records::Ref) -> std::future::Ready<Result<Option<cratarr_records::app::references::Read>>> {
-        assert_eq!((r.source.as_str(), r.value.as_str()), ("bandcamp", "https://paperlantern.bandcamp.com/album/after-hours"));
-        let list = [("Night Ferry", 241_000), ("Last Lights", 198_000)].into_iter().zip(1..).map(|((t, ms), n)| Track { side: None, disc: 1, position: n, title: t.into(), length_ms: Some(ms), recording: None }).collect();
-        std::future::ready(Ok(Some((list, None, Default::default()))))
     }
 
     /// R25 (N7): Search now reads the record's counting list again, so a list chosen by hand since reaches the item; one in
@@ -6950,105 +6303,12 @@ pub mod tests {
         assert_eq!((fetching.state, fetching.tracks.len()), (State::Fetching, 1), "in flight: as it was");
     }
 
-    /// C51b, the owner's production case (FX01's look-alike, "Tape Club - After Hours (Paper Lantern)" asked by the label's own
-    /// account, no release group): its record not had holds only its Bandcamp album, and is searched by Bandcamp's list, named
-    /// as the record is; each track with no recording (judged by titles and lengths, Q29); a Soulseek folder of those titles and
-    /// lengths is a candidate.
-    #[tokio::test]
-    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
-    async fn a_labels_bandcamp_only_request_is_searched_by_its_list() {
-        // Its list is read in the background, whose switch other tests here move (TS01 item 9: they raced).
-        let _one = cratarr_store::app::switches::TEST_STATE.read().await;
-        let (cat, items, d) = fx01("bandcamp-list");
-        let it = of_request(&items, 11);
-        assert_eq!((it.record.artist.as_str(), it.record.album.as_str(), it.state), ("Tape Club", "After Hours", State::Waiting), "taken, though it has no release group");
-        // Changed by design (SCENARIOS-VR01 VR8; THE Bandcamp rule, AMENDMENTS 2026-11-21 02:03): the label's page, found by its
-        // names, is a guess, whose list is never read for the record, and no Soulseek job reads a Bandcamp page: Bandcamp asked
-        // nothing, and with every reference a guess it waits a round for one to be confirmed, never Stuck.
-        let asked = std::sync::atomic::AtomicUsize::new(0);
-        let reader = |r| {
-            asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            bandcamp_list(r)
-        };
-        assert_eq!(listing(it, &cat, reader).await, Listing::Later("Waits for a reference to be confirmed".into(), ROUND_AT_LEAST));
-        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0, "Bandcamp asked nothing");
-        assert_eq!(ladder(&it.record)[0], "Tape Club After Hours 2020");
-        drop(cat);
-        std::fs::remove_dir_all(&d).ok();
-    }
-
-    /// C51b: a record with no list to judge by says why, in few words: no reference at all. A source out of reach is no "none":
-    /// it waits for a round. A record had (FX01's Tide Tables, its files and no list agreeing) is no Soulseek's (R26, N9): no
-    /// item is made for it.
-    #[tokio::test]
-    async fn a_record_with_no_tracklist_says_why() {
-        let (cat, items, d) = fx01("no-list");
-        let checked = |_| std::future::ready(Err(anyhow::Error::from(cratarr_outside::bandcamp::NotRead)));
-        assert_eq!(listing(of_request(&items, 8), &cat, checked).await, Listing::None("No list to judge by".into()), "Quiet Lanes holds no reference");
-        assert!(items.iter().all(|i| i.record.request != 6), "Tide Tables is had");
-        let away = |_| std::future::ready(Err(anyhow::anyhow!("MusicBrainz could not be reached")));
-        assert!(matches!(listing(of_request(&items, 2), &cat, away).await, Listing::Later(_, ROUND_AT_LEAST)), "Harbour Lights holds its release group");
-        drop(cat);
-        std::fs::remove_dir_all(&d).ok();
-    }
-
     #[test]
     fn a_kept_item_reads_back_and_a_time_that_cannot_be_read_counts_as_due() {
         let _one = cratarr_store::app::switches::TEST_STATE.blocking_read(); // reads now(), the turns' clock (`moment::PINNED`), which TN's tests move
         let raw = r#"{"next":3,"items":[{"id":"ss-3","record":{"artist":"Air","album":"Moon Safari","release_group":"rg","request":7},"state":"waiting"}]}"#;
         let k: Kept = serde_json::from_str(raw).unwrap();
         assert_eq!((k.items[0].due, k.items[0].misses, k.items[0].record.request), (0, 0, 7), "no time kept: due");
-    }
-
-    /// AL02.8 ((c); INTERACTIONS top 12, I09): ann's request of R2, delivered into Music, closes at the requests' round. Months later
-    /// root deletes R2 from Music and the trash is emptied: R2 holds no copy, and no Placed item stands in the way. Soulseek's list,
-    /// kept by the requests it reads (`requests_taken`, `take_requests`), makes no item for R2: a delivered request is never
-    /// searched again, and never reads wanted.
-    #[tokio::test]
-    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
-    async fn a_delivered_album_deleted_from_a_kept_library_is_not_searched_again() {
-        let _one = cratarr_store::app::switches::TEST_STATE.read().await; // reads now(), the turns' clock (`moment::PINNED`), which TN's tests move
-        use crate::app::requests::tests::{Copies, Strict, with_accounts};
-        use crate::{app::requests::DELIVERED, app::requests::Hands, app::requests::round_with};
-        use cratarr_base::app::requests_base::RequestState;
-        use crate::app::room::tests::{MUSIC, Roomy, room_shape};
-        let serve = room_shape();
-        with_accounts(&serve);
-        let cat = serve.catalogue().clone();
-        let r2 = cat.record_for_tests("Quiet Lanes", 2);
-        cat.copy_for_tests(r2, cratarr_domain::ids::FolderKey::of_row(MUSIC));
-        cat.came_for_tests(cratarr_domain::ids::FolderKey::of_row(MUSIC), 250);
-        let asked = cratarr_store::userdata::Request {
-            id: 0,
-            user: AccountId::from_raw("ann"),
-            album_key: cratarr_domain::ids::AlbumKey::from_raw("k-r2"),
-            artist_key: "glass harbour".into(),
-            release_group: None,
-            album: "Quiet Lanes".into(),
-            artist: "Glass Harbour".into(),
-            year: None,
-            cover: None,
-            at: 150,
-            status: super::super::requests::APPROVED.into(),
-            reason: None,
-            decided_by: Some("ann".into()),
-            decided_at: Some(150),
-            fetched: Some(super::super::requests::SOULSEEK_SEARCHES.into()),
-            record: Some(r2),
-        };
-        let id = serve.userdata.add_request(&asked).unwrap();
-        let (strict, house) = (Strict::expecting_nothing(), Copies::none());
-        round_with(&Hands { lidarr: Some(&strict), soulseek: true, house: &house, disks: &Roomy }, &serve, cratarr_store::app::moment::now_secs(), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(serve.userdata.request(id).unwrap().unwrap().status, DELIVERED, "delivered into Music");
-        cat.mark_trashed(cratarr_domain::ids::FolderKey::of_row(MUSIC), &format!("copy-{r2}"), "300/Quiet Lanes").unwrap();
-        cat.execute_for_tests(&format!("DELETE FROM files WHERE folder = {MUSIC}"));
-        let (approved, of) = requests_taken(&serve.userdata, &cat, &serve.library.kinds()).unwrap();
-        assert!(!approved.iter().any(|r| r.id == id), "not among the requests Soulseek reads");
-        assert!(!items_of(&approved, &of).contains(&r2), "no item for R2");
-        let now = serve.userdata.request(id).unwrap().unwrap();
-        let held = super::super::requests::records_held(&cat, std::slice::from_ref(&now), &serve.library.kinds()).unwrap().pop().flatten().map_or_else(Default::default, |o| o.holding);
-        assert_eq!(super::super::requests::request_state(&now, held, None, None), RequestState::Delivered, "never wanted");
-        assert!(strict.violations().is_empty(), "{:?}", strict.violations());
     }
 
     /// An item of record 9700 found with peer-a's and peer-b's folders, waiting for a tick (RQ01.8).
@@ -7061,70 +6321,10 @@ pub mod tests {
         assert_eq!(wanted(&[]), 0);
     }
 
-    fn found_twice(id: &str) -> Item {
-        let folder = |user: &str| Folder {
-            user: user.into(),
-            dir: format!("@@{user}\\Music\\Night Ferry"),
-            format: "flac".into(),
-            lossless: true,
-            free_slot: true,
-            queue: 0,
-            speed: 1_000_000,
-            extra: 0,
-            files: Vec::new(),
-            unchecked: None,
-            tracks: Vec::new(),
-        };
-        Item {
-            id: id.into(),
-            record: Record { record: 9_700, artist: "Glass Harbour".into(), album: "Night Ferry".into(), year: None, request: 1, artists: Vec::new() },
-            state: State::Found,
-            tracks: Vec::new(),
-            untimed: Vec::new(),
-            folders: vec![folder("peer-a"), folder("peer-b")],
-            chosen: None,
-            failed: Vec::new(),
-            misses: 0,
-            due: 0,
-            why: None,
-            batch: None,
-            percent: 0.0,
-            placed: None,
-            set_aside: Vec::new(),
-            checked: None,
-            local_failures: 0,
-            placing: None,
-            placed_at: 0,
-            place_failures: 0,
-            ended_at: 0,
-            forgotten: 0,
-            auto: false,
-            found_at: 0,
-            notes: BTreeMap::new(),
-            prints: BTreeMap::new(),
-            held: Vec::new(),
-            refused: Vec::new(),
-        }
-    }
-
-    use cratarr_fetchers::slskd::scripted::Scripted;
-
     /// An item started as the downloads' worker's look starts it (its batch's id kept, sent through the lane); whether it is under way.
     async fn start_it(sk: &Soulseek, id: &str, slskd: &Slskd, folder: &Path) -> bool {
         start_downloads(sk, &|i: &Item| i.id == id, slskd, folder, &Look::roomy()).await;
         item(sk, id).is_some_and(|i| i.state == State::Fetching)
-    }
-
-    /// The workers' seams in turn for one item, as 0.17's one fetcher took it up (`fetch_from`, which the tests before round 1.3
-    /// drove; they assert what they did): its start (the disks as they are), its download followed to its end, its check and placing.
-    pub async fn fetch_from<G, Fut>(sk: &Soulseek, id: &str, slskd: &Slskd, folder: &Path, gate: G)
-    where
-        G: Fn(PathBuf, ReleaseTrack) -> Fut,
-        Fut: std::future::Future<Output = Result<f32>>,
-    {
-        start_downloads(sk, &|i: &Item| i.id == id, slskd, folder, &Look::of_disks(sk)).await;
-        follow_one(sk, id, slskd, folder).await;
-        check_one(sk, id, slskd, folder, &Places::of(sk), &gate).await;
     }
 
     /// Every one of `futures` run together, on this task; their outputs in order.
@@ -8209,13 +7409,13 @@ pub mod tests {
             item(sk, id).unwrap()
         };
         let mut one = picked_as("ss-sk37-1", &[("peer-a", true), ("peer-b", true)], true);
-        on_failed(&mut one, "peer-a", "peer-a is offline".into());
+        on_failed(&mut one, "peer-a", "peer-a is offline".into(), now());
         assert_eq!((one.state, one.auto, one.chosen, one.folders[0].user.as_str()), (State::Approved, true, Some(0), "peer-b"));
         let mut two = picked_as("ss-sk37-2", &[("peer-c", true), ("peer-d", false)], true);
-        on_failed(&mut two, "peer-c", "1 of its files failed the check; set aside".into());
+        on_failed(&mut two, "peer-c", "1 of its files failed the check; set aside".into(), now());
         assert_eq!((two.state, two.auto, two.chosen, two.folders[0].user.as_str()), (State::Found, false, None, "peer-d"));
         let mut three = picked_as("ss-sk37-3", &[("peer-e", true), ("peer-f", false)], false);
-        on_failed(&mut three, "peer-e", "peer-e is offline".into());
+        on_failed(&mut three, "peer-e", "peer-e is offline".into(), now());
         assert_eq!((three.state, three.auto, three.chosen, three.folders[0].user.as_str()), (State::Approved, false, Some(0), "peer-f"));
     }
 
@@ -8694,24 +7894,6 @@ pub mod tests {
         std::fs::remove_dir_all(&d).ok();
     }
 
-    /// The record-0 guard (Part 4's map): an item 0.16 kept with no record yet, taken up before the round gives it its record, waits
-    /// for it a while, never Stuck a day for want of it; nor is it picked by Cratarr.
-    #[tokio::test]
-    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
-    async fn an_item_with_no_record_yet_is_neither_stuck_by_a_search_nor_picked() {
-        let sk = &Arc::new(Soulseek::without_server());
-        let _one = cratarr_store::app::switches::TEST_STATE.read().await; // reads now(), the turns' clock (`moment::PINNED`), which TN's tests move
-        let it = Item { state: State::Waiting, due: 0, record: Record { record: 0, ..found_twice("ss-r0").record }, ..found_twice("ss-r0") };
-        let cat = Arc::new(cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap());
-        kept(sk, |k| k.items.push(it.clone()));
-        assert!(!read_its_list(sk, "ss-r0", &it, &cat, never_read).await);
-        let after = item(sk, "ss-r0").unwrap();
-        assert!(after.state == State::Waiting && after.due <= now() + 60, "it waits for its record, never Stuck a day: {after:?}");
-        let mut k = Kept::default();
-        k.items.push(Item { state: State::Found, found_at: now(), ..it });
-        assert!(pick_certain(&mut k, &|_: &Item| true, &Look::roomy()).is_empty());
-    }
-
     /// The review of part 3, H2: a look that could not read the server (its requests, the had rule, the floor) picks nothing by itself,
     /// and starts no pick of Cratarr's not yet sent: its own picks fail closed. A person's tick still goes.
     #[tokio::test]
@@ -8945,45 +8127,6 @@ pub mod tests {
         assert_eq!(i, was, "nothing changes: its fetch goes on");
     }
 
-    // ---- TN: Soulseek's searches, fetches and checks read the class (TN.5, TN.6, TN.12, TN.13): a pause holds to its source's
-    // deadline and uses no attempt, through the bulk queue's slskd and AcoustID fakes (`track_intake::tests`) on tokio's paused clock.
-    // slskd has no pause of its own in 0.17 (round 1.3's lane: a 429 is asked again there, SK2.6): where TN's tests held slskd by its
-    // 429, slskd is away (503) for that while instead (`FakeSlskd::away_until`), and its records hold as away holds them.
-
-    use std::collections::VecDeque;
-
-    use cratarr_base::app::track_intake_base::testing as bulk;
-    use cratarr_outside::{app::turn::Paused, app::turn::Turn};
-    use cratarr_store::catalogue::records::Ref;
-    use bulk::{Clock, FakeAcoustid, FakeSlskd, T0};
-            use cratarr_base::app::soulseek_base::Word;
-            use cratarr_fetchers::lidarr::main_artist;
-
-    /// A folder of the test's own with its list in it (`items`, its `soulseek.json`) and its settings naming its Soulseek library
-    /// (`incoming` in it), as a server's data folder holds them; the fetching whose list it is (`Soulseek::in_folder_for_tests`).
-    pub fn own_list(name: &str, items: Vec<Item>) -> (PathBuf, Arc<Soulseek>) {
-        let d = std::env::temp_dir().join(format!("cratarr-soulseek-own-{name}-{}", std::process::id()));
-        std::fs::remove_dir_all(&d).ok();
-        std::fs::create_dir_all(&d).unwrap();
-        let k = Kept { next: items.len() as u64, items, ..Kept::default() };
-        std::fs::write(d.join("soulseek.json"), serde_json::to_vec(&k).unwrap()).unwrap();
-        let library = cratarr_store::settings::LibrarySetting {
-            fetcher: Some(FETCHER.into()),
-            path: Some(d.join("incoming").to_string_lossy().into_owned()),
-            ..cratarr_store::settings::LibrarySetting::new("in", cratarr_store::settings::LibraryKind::Incoming)
-        };
-        let cfg = cratarr_store::settings::SourceConfig {
-            id: "cratarr".into(),
-            kind: cratarr_base::source::cratarr::KIND.id.into(),
-            enabled: true,
-            libraries: cratarr_store::settings::Libraries(vec![library]),
-            values: Default::default(),
-        };
-        cratarr_store::settings::save(&d.join("settings.json"), &cratarr_store::settings::Saved { sources: vec![cfg], ..cratarr_store::settings::Saved::default() }).unwrap();
-        let sk = Arc::new(Soulseek::in_folder_for_tests(&d));
-        (d, sk)
-    }
-
     /// 0.18.1 (the owner, 2026-12-02: "this goes into the hotfix"): the list read is never written. On production `soulseek.json`
     /// (2.9 MB, 470 items) was written whole every 4 s with nothing changed: the round's `next_search` at every tick, and every read
     /// of a request's part, the list's view, the requests' words, the records it holds and Health's two, all read through `kept`,
@@ -8997,745 +8140,23 @@ pub mod tests {
         ];
         let (d, sk) = own_list("reads-write-nothing", items);
         kept(&sk, |k| k.next += 1);
-        let written = sk.writes_for_tests();
+        let written = sk.list.writes_for_tests();
         let now = now();
         let _ = next_search(&sk);
         let _ = part_of(&sk, 11, Some(101), now);
         let _ = kept_view(&sk);
         let _ = item_words(&sk, &[(11, Some(101)), (12, Some(102))]);
-        let _ = sk.item_records();
+        let _ = sk.list.item_records();
         let _ = cant_store(&sk, now);
         let _ = cant_place(&sk, now);
-        assert_eq!(sk.writes_for_tests(), written, "a read of the list writes nothing");
+        assert_eq!(sk.list.writes_for_tests(), written, "a read of the list writes nothing");
         kept(&sk, |_| ());
-        assert_eq!(sk.writes_for_tests(), written, "nothing changed since its last write: nothing written");
+        assert_eq!(sk.list.writes_for_tests(), written, "nothing changed since its last write: nothing written");
         kept(&sk, |k| k.next += 1);
-        assert_eq!(sk.writes_for_tests(), written + 1, "a change is written, once");
+        assert_eq!(sk.list.writes_for_tests(), written + 1, "a change is written, once");
         let on_disk: Kept = serde_json::from_slice(&std::fs::read(d.join("soulseek.json")).unwrap()).unwrap();
         assert_eq!(on_disk.next, 4, "as changed: two items, two changes");
         own_done(&d);
-    }
-
-    /// The test done: its folder gone.
-    pub fn own_done(d: &Path) {
-        std::fs::remove_dir_all(d).ok();
-    }
-
-    /// G2.3 (Soulseek's fetching holds its server: no locator). Two servers in one process, each with its slskd settings, its list
-    /// (`soulseek.json`, a record of its own) and its Incoming library taking Soulseek's records; B beside it. Through A's handle each part reads A's: (a) single-track fetch's slskd (its folder), (b) the list's
-    /// records (retention keeps them), (c) the round's Incoming library, (d) where a check places and sets aside. RED before: each
-    /// read B's (or the process's list), through the process-wide locator.
-    #[tokio::test]
-    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
-    async fn g23_soulseek_reads_the_server_it_is_for() {
-        use cratarr_store::{app::switches::set_for_tests, app::switches::SLSKD, app::switches::TEST_STATE};
-        use crate::app::track_fetch::{SLSKD_FOLDER, SLSKD_KEY, SLSKD_URL};
-        use cratarr_store::{
-            settings::Libraries, settings::LibraryKind, settings::LibrarySetting, settings::Saved, settings::SourceConfig,
-        };
-        let _one = TEST_STATE.write().await;
-        let was = set_for_tests(SLSKD, true);
-        let server = |name: &str, record: i64| {
-            let d = std::env::temp_dir().join(format!("cratarr-g23-soulseek-{name}-{}", std::process::id()));
-            std::fs::remove_dir_all(&d).ok();
-            std::fs::create_dir_all(&d).unwrap();
-            let incoming = d.join("incoming").to_string_lossy().into_owned();
-            let library = LibrarySetting { fetcher: Some(FETCHER.into()), path: Some(incoming), ..LibrarySetting::new("in", LibraryKind::Incoming) };
-            let cfg = SourceConfig {
-                id: "cratarr".into(),
-                kind: cratarr_base::source::cratarr::KIND.id.into(),
-                enabled: true,
-                libraries: Libraries(vec![library]),
-                values: Default::default(),
-            };
-            cratarr_store::settings::save(&d.join("settings.json"), &Saved { sources: vec![cfg], ..Saved::default() }).unwrap();
-            let k = Kept { next: 1, items: vec![found_item_for_tests(&format!("ss-g23-{name}"), record)], ..Kept::default() };
-            std::fs::write(d.join("soulseek.json"), serde_json::to_vec(&k).unwrap()).unwrap();
-            let s = cratarr_served::serve::Serve::open(Some(&d), cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
-            let folder = d.join("slskd").to_string_lossy().into_owned();
-            for (key, value) in [(SLSKD_URL, format!("http://slskd-{name}.invalid:5030")), (SLSKD_KEY, format!("key-{name}")), (SLSKD_FOLDER, folder)] {
-                s.userdata.set_import_choice(key, &value).unwrap();
-            }
-            (d, s)
-        };
-        let ((da, a), (db, _b)) = (server("a", 101), server("b", 202));
-        let sk = Soulseek::of(&a);
-        let folder = sk.slskd_ready().await.map(|(_, folder)| folder).map_err(|e| format!("{e:#}"));
-        let records = sk.item_records();
-        let library = sk.library().map_err(|e| format!("{e:#}"));
-        let places = sk.places();
-        set_for_tests(SLSKD, was);
-        for d in [&da, &db] {
-            std::fs::remove_dir_all(d).ok();
-        }
-        assert_eq!(folder, Ok(da.join("slskd")), "(a) single-track fetch asks A's slskd");
-        assert_eq!(records, std::collections::BTreeSet::from([101]), "(b) A's list");
-        assert_eq!(library, Ok(da.join("incoming")), "(c) the round's Incoming library is A's");
-        assert_eq!((places.library, places.data), (Ok(da.join("incoming")), Some(da.clone())), "(d) A's checks place and set aside in A's");
-    }
-
-    /// `soulseek.json` as written, its items by id.
-    pub fn on_disk(d: &Path) -> HashMap<String, Item> {
-        let k: Kept = serde_json::from_slice(&std::fs::read(d.join("soulseek.json")).unwrap()).unwrap();
-        k.items.into_iter().map(|i| (i.id.clone(), i)).collect()
-    }
-
-    /// "Tide Tables"' list as a record's, each track ten seconds long, its recording as AcoustID's fake knows it.
-    pub fn tide_list() -> Vec<Track> {
-        [(1, "Slack Water", "rec-slack"), (2, "Neap", "rec-neap"), (3, "Spring Tide", "rec-spring")]
-            .into_iter()
-            .map(|(n, title, rec)| Track { side: None, disc: 1, position: n, title: title.into(), length_ms: Some(10_000), recording: Some(rec.into()) })
-            .collect()
-    }
-
-    /// `user`'s folder of Glass Harbour's `album`, holding the list's three files.
-    fn folder_of(user: &str, album: &str) -> Folder {
-        let file = |t: &Track| Offered {
-            filename: format!("Glass Harbour\\{album}\\0{} {}.flac", t.position, t.title),
-            size: 1000,
-            extension: Some("flac".into()),
-            bit_rate: None,
-            bit_depth: None,
-            sample_rate: None,
-            length: Some(10),
-            is_locked: false,
-        };
-        let files = tide_list().iter().map(file).collect();
-        Folder { user: user.into(), dir: format!("Glass Harbour\\{album}"), format: "flac".into(), lossless: true, free_slot: true, queue: 0, speed: 100, extra: 0, files, unchecked: None, tracks: Vec::new() }
-    }
-
-    /// slskd's answers to a search for `album`: `user`'s folder of it.
-    pub fn answers_of(user: &str, album: &str) -> serde_json::Value {
-        serde_json::json!([{ "username": user, "files": folder_of(user, album).files, "hasFreeUploadSlot": true, "queueLength": 0, "uploadSpeed": 100 }])
-    }
-
-    /// Glass Harbour's `album` on the list as `id`, at `state`, its list read; its record and its request both `record`.
-    pub fn tn_item(id: &str, record: i64, album: &str, state: State) -> Item {
-        Item {
-            id: id.into(),
-            record: Record { record, artist: "Glass Harbour".into(), album: album.into(), year: None, request: record, artists: Vec::new() },
-            state,
-            tracks: tide_list(),
-            untimed: Vec::new(),
-            folders: Vec::new(),
-            chosen: None,
-            failed: Vec::new(),
-            misses: 0,
-            due: 0,
-            why: None,
-            batch: None,
-            percent: 0.0,
-            placed: None,
-            set_aside: Vec::new(),
-            checked: None,
-            local_failures: 0,
-            placing: None,
-            placed_at: 0,
-            place_failures: 0,
-            ended_at: 0,
-            forgotten: 0,
-            auto: false,
-            found_at: 0,
-            notes: BTreeMap::new(),
-            prints: BTreeMap::new(),
-            held: Vec::new(),
-            refused: Vec::new(),
-        }
-    }
-
-    /// `i` ticked: its folders `users`' (the first chosen), its batch `batch`.
-    pub fn ticked(i: Item, users: &[&str], batch: Option<&str>) -> Item {
-        let folders = users.iter().map(|u| folder_of(u, &i.record.album)).collect();
-        Item { folders, chosen: Some(0), batch: batch.map(Into::into), ..i }
-    }
-
-    /// `album`'s three files as slskd lands a batch of them (`<slskd>/cratarr/<batch>`), each a copy of `tone`.
-    pub fn landed(slskd_dir: &Path, batch: &str, album: &str, tone: &Path) {
-        let at = slskd_dir.join(cratarr_fetchers::slskd::FOLDER).join(batch);
-        std::fs::create_dir_all(&at).unwrap();
-        for f in folder_of("peer-a", album).files {
-            std::fs::copy(tone, at.join(cratarr_fetchers::slskd::base_name(&f.filename))).unwrap();
-        }
-    }
-
-    /// slskd as Soulseek's rounds have it (`track_fetch::slskd_on`): `slskd` while it is switched on, else why not.
-    pub async fn ready(slskd: &Slskd) -> Result<Slskd> {
-        super::super::track_fetch::slskd_on()?;
-        Ok(slskd.clone())
-    }
-
-    /// The next item the downloads' or the checks' worker takes up now (`next_of`): one held waits for its time.
-    pub fn next_fetch(sk: &Soulseek) -> Option<String> {
-        let t = now();
-        kept(sk, |k| next_of(&k.items, t))
-    }
-
-    /// [`fetch_from`] as the downloads' worker takes it, slskd and its completed-downloads folder as `ready` gives them: not ready
-    /// (switched off, not set up), the item held as the worker holds it (`not_ready`).
-    async fn fetch_in<G, Fut>(sk: &Soulseek, id: &str, ready: impl std::future::Future<Output = Result<(Slskd, PathBuf)>>, gate: G)
-    where
-        G: Fn(PathBuf, ReleaseTrack) -> Fut,
-        Fut: std::future::Future<Output = Result<f32>>,
-    {
-        match ready.await {
-            Ok((slskd, folder)) => fetch_from(sk, id, &slskd, &folder, gate).await,
-            Err(e) => not_ready(sk, &|i: &Item| i.id == id, &e),
-        }
-    }
-
-    /// The gate as the server's (`gate_track`, background reading's switch with it), AcoustID asked through `heard` in `turn`.
-    pub fn gate_through(turn: Arc<Turn>, heard: Arc<FakeAcoustid>) -> impl Fn(PathBuf, ReleaseTrack) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<f32>>>> {
-        move |file, track| {
-            let (turn, heard) = (turn.clone(), heard.clone());
-            Box::pin(async move {
-                let lookup = |print: cratarr_outside::acoustid::Print| async move { cratarr_outside::acoustid::lookup_in(&turn, |form| heard.answer(form), "key", &print, &cratarr_outside::app::outside::By::for_tests()).await };
-                super::super::track_fetch::gate_track_with(&file, &track, lookup, super::super::track_fetch::door_prints).await
-            })
-        }
-    }
-
-    /// The 0.17-shaped list (`soulseek.json`), one item in each state as production's store holds them (Placed, Found, Waiting,
-    /// Approved, Fetching, Checking, Stuck), with the users that failed them, folders set aside and failures in a row as such a store
-    /// has them.
-    fn soulseek_store() -> Vec<Item> {
-        let aside = |user: &str| SetAside { user: user.into(), path: format!("soulseek-set-aside/ss-5 {user}"), why: BTreeMap::from([("02 Neap.flac".to_string(), "2 frames would not decode".to_string())]) };
-        vec![
-            Item { placed: Some("Glass Harbour/Tide Tables".into()), ..ticked(tn_item("ss-1", 9201, "Tide Tables", State::Placed), &["peer-a"], None) },
-            Item { chosen: None, ..ticked(tn_item("ss-2", 9202, "Neap Season", State::Found), &["peer-a", "peer-b"], None) },
-            Item { misses: 2, failed: vec!["peer-c".into()], ..tn_item("ss-3", 9203, "Harbour Lights", State::Waiting) },
-            Item { failed: vec!["peer-d".into()], local_failures: 1, ..ticked(tn_item("ss-4", 9204, "Undertow", State::Approved), &["peer-a", "peer-c"], None) },
-            Item { percent: 40.0, set_aside: vec![aside("peer-e")], local_failures: 2, ..ticked(tn_item("ss-5", 9205, "Quiet Lanes", State::Fetching), &["peer-b"], Some("b5")) },
-            Item { percent: 100.0, place_failures: 1, ..ticked(tn_item("ss-6", 9206, "Two Rooms", State::Checking), &["peer-a"], Some("b6")) },
-            Item { tracks: Vec::new(), why: Some("No list to judge by".into()), due: T0 + 86_400, ..tn_item("ss-7", 9207, "Spring Tide", State::Stuck) },
-        ]
-    }
-
-    /// TN.6: slskd away until t0+300 (503 to ss-3's search, ss-4's batch and ss-5's reads: slskd has no pause of its own in 0.17), and
-    /// AcoustID's code 14 (Retry-After 120) at ss-6's check. In `soulseek.json` as written: ss-3 Waiting with its misses, due a round
-    /// on, saying slskd would not search; ss-4 Approved with its folder chosen and every folder, due t0+300; ss-5 Fetching with its
-    /// batch, due t0+300; ss-6 at its check with b6's files where they were, due t0+120; the users that failed each, its folders set aside
-    /// and its failures in a row as they were; the others untouched. Then ss-6 is gated at AcoustID's deadline, not before, and ss-5
-    /// followed again once slskd is back. Never a user failed, a folder set aside, a miss counted, an item Stuck or Waiting that was not,
-    /// a DELETE sent or b6's folder removed while slskd is away or AcoustID paused.
-    #[tokio::test(start_paused = true)]
-    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
-    async fn a_rate_limit_uses_no_attempt_and_fails_nothing() {
-        let _one = cratarr_store::app::switches::TEST_STATE.write().await;
-        let (_pinned, clock) = Clock::at_t0();
-        let (d, sk) = own_list("rate-limit", soulseek_store());
-        let sk = &sk;
-        let slskd_dir = d.join("slskd");
-        let tone = bulk::tone(&d);
-        landed(&slskd_dir, "b6", "Two Rooms", &tone);
-        let fake = Arc::new(FakeSlskd { away_until: T0 + 300, folder: slskd_dir.clone(), file: tone.clone(), ..Default::default() });
-        let slskd = bulk::slskd_at("http://192.168.1.20:5053", &fake);
-        let heard = Arc::new(FakeAcoustid { limits: Mutex::new(VecDeque::from([true])), said: Some(120), ..Default::default() });
-        let gate = gate_through(Arc::new(Turn::new(cratarr_outside::app::turn::ACOUSTID)), heard.clone());
-        let cat = Arc::new(cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap());
-        let before = on_disk(&d);
-
-        // When: ss-3 searched, ss-4 fetched, ss-5 followed, ss-6 checked.
-        search_in(sk, "ss-3", &cat, never_read, ready(&slskd)).await;
-        for id in ["ss-4", "ss-5", "ss-6"] {
-            fetch_from(sk, id, &slskd, &slskd_dir, &gate).await;
-        }
-
-        // Then, in soulseek.json as written.
-        let after = on_disk(&d);
-        let (ss3, ss4, ss5, ss6) = (&after["ss-3"], &after["ss-4"], &after["ss-5"], &after["ss-6"]);
-        assert_eq!((ss3.state, ss3.misses, ss3.due), (State::Waiting, 2, T0 + ROUND_AT_LEAST), "ss-3");
-        assert!(ss3.why.as_deref().is_some_and(|w| w == "Soulseek would not search: it is busy"), "{:?}", ss3.why);
-        assert_eq!((ss4.state, ss4.chosen, &ss4.folders, ss4.due, ss4.batch.as_deref()), (State::Approved, Some(0), &before["ss-4"].folders, T0 + 300, None), "ss-4");
-        assert_eq!((ss5.state, ss5.batch.as_deref(), ss5.due, ss5.percent, ss5.chosen), (State::Fetching, Some("b5"), T0 + 300, 40.0, Some(0)), "ss-5");
-        let acoustid_pause = Paused { source: "acoustid", until: T0 + 120 }.to_string();
-        assert_eq!((ss6.state, ss6.batch.as_deref(), ss6.due, ss6.why.as_deref()), (State::Checking, Some("b6"), T0 + 120, Some(acoustid_pause.as_str())), "ss-6");
-        for id in ["ss-3", "ss-4", "ss-5", "ss-6"] {
-            let (a, b) = (&after[id], &before[id]);
-            assert_eq!((&a.failed, &a.set_aside, a.local_failures, a.place_failures, a.misses), (&b.failed, &b.set_aside, b.local_failures, b.place_failures, b.misses), "{id}");
-        }
-        for id in ["ss-1", "ss-2", "ss-7"] {
-            assert_eq!(after[id], before[id], "{id} untouched");
-        }
-        let b6 = slskd_dir.join(cratarr_fetchers::slskd::FOLDER).join("b6");
-        assert_eq!(files_under(&b6).len(), 3, "b6's files where they were");
-        assert_eq!(fake.asked.lock().unwrap().len(), 2 + READS as usize, "slskd asked once for each, away: ss-3's search, ss-4's batch, ss-5's reads in a row; no DELETE");
-        assert_eq!(heard.asked.lock().unwrap().len(), 1, "AcoustID asked once: ss-6's first file");
-
-        // AcoustID's deadline: ss-6 gated then, not before, on the files it had; slskd still away, b6's transfers left in its list.
-        clock.to(119).await;
-        assert_eq!(next_fetch(sk), None, "nothing taken up before t0+120");
-        clock.to(120).await;
-        assert_eq!(next_fetch(sk).as_deref(), Some("ss-6"));
-        fetch_from(sk, "ss-6", &slskd, &slskd_dir, &gate).await;
-        assert_eq!(on_disk(&d)["ss-6"].state, State::Placed, "gated after");
-        assert_eq!(heard.asked.lock().unwrap().iter().map(|(at, _)| *at).collect::<Vec<_>>(), [T0, T0 + 120, T0 + 120, T0 + 120]);
-        assert_eq!(fake.asked.lock().unwrap().len(), 3 + READS as usize, "slskd asked nothing more before t0+300 but b6's transfers, answered 503");
-
-        // slskd back: ss-5 followed again (its batch done meanwhile), on to its check, and placed.
-        landed(&slskd_dir, "b5", "Quiet Lanes", &tone);
-        clock.to(299).await;
-        assert_eq!(next_fetch(sk), None, "nothing taken up before t0+300");
-        clock.to(300).await;
-        assert_eq!(next_fetch(sk).as_deref(), Some("ss-5"));
-        fetch_from(sk, "ss-5", &slskd, &slskd_dir, &gate).await;
-        let last = on_disk(&d);
-        assert_eq!((last["ss-5"].state, last["ss-5"].failed.len()), (State::Placed, 0), "followed again");
-        let asked = fake.asked.lock().unwrap().clone();
-        assert!(asked.iter().any(|(m, p, at, _)| m == "GET" && p.ends_with("/batches/b5") && *at == T0 + 300), "{asked:?}");
-        assert!(asked.iter().filter(|(m, ..)| m == "DELETE").all(|(_, _, at, _)| *at >= T0 + 300), "no DELETE while slskd is away: {asked:?}");
-        assert!(last.values().all(|i| i.failed == before[&i.id].failed), "no user failed");
-        assert!(fake.violations.lock().unwrap().is_empty(), "{:?}", fake.violations.lock().unwrap());
-        assert!(heard.violations.lock().unwrap().is_empty(), "{:?}", heard.violations.lock().unwrap());
-        own_done(&d);
-    }
-
-    /// TN.12, Soulseek's half: slskd away until t0+300 (503 to all it is asked: slskd has no pause of its own in 0.17); then, each alone.
-    /// Background reading paused: the gate's AcoustID is not asked, the record holds at its check a while (`CHECK_AGAIN`) saying so, no
-    /// deadline; a record's list is not read, it waits a round. MusicBrainz switched off: a record's list passes to its next source
-    /// (Discogs'); one with MusicBrainz's alone waits a round, away, not Stuck; slskd still away holds the other a round. slskd switched off
-    /// (at t0+10): records wait "slskd is switched off" a round or a while, away with no deadline; switched on at t0+100, while slskd is
-    /// still away, they are taken up at once and held for slskd away; switched off again and on at t0+301, slskd back, the one waiting on
-    /// it is asked at once. None of it moves a miss or fails a user.
-    #[tokio::test(start_paused = true)]
-    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
-    async fn the_switches_are_not_pauses() {
-        use cratarr_store::{
-            app::switches::BACKGROUND, app::switches::MUSICBRAINZ as MUSICBRAINZ_ON, app::switches::PAUSED,
-            app::switches::set_for_tests, app::switches::SLSKD as SLSKD_ON, app::switches::TEST_STATE,
-        };
-        let _one = TEST_STATE.write().await;
-        let (_pinned, clock) = Clock::at_t0();
-        let cat = Arc::new(cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap());
-        let (both, alone) = (cat.record_for_tests("Harbour Lights", 0), cat.record_for_tests("Neap Season", 0));
-        for (record, source, value) in [(both, "musicbrainz", "r-harbour"), (both, "discogs", "2000013"), (alone, "musicbrainz", "r-neap")] {
-            assert!(cat.set_reference(&cratarr_library::ids::record(record), &Ref::new(source, "release", value), "link").unwrap());
-        }
-        let items = vec![
-            Item { percent: 100.0, ..ticked(tn_item("ss-c", 9301, "Two Rooms", State::Checking), &["peer-a"], Some("b-c")) },
-            Item { tracks: Vec::new(), misses: 1, ..tn_item("ss-b", both, "Harbour Lights", State::Waiting) },
-            Item { tracks: Vec::new(), ..tn_item("ss-n", alone, "Neap Season", State::Waiting) },
-            Item { misses: 2, ..tn_item("ss-s", 9304, "Low Water", State::Waiting) },
-            ticked(tn_item("ss-a", 9305, "Undertow", State::Approved), &["peer-a"], None),
-            Item { due: T0 + 7 * 86_400, ..tn_item("ss-x", 9306, "Spring Tide", State::Waiting) },
-        ];
-        let (d, sk) = own_list("switches", items);
-        let sk = &sk;
-        let slskd_dir = d.join("slskd");
-        let tone = bulk::tone(&d);
-        landed(&slskd_dir, "b-c", "Two Rooms", &tone);
-        let fake = Arc::new(FakeSlskd {
-            away_until: T0 + 300,
-            found: HashMap::from([("Glass Harbour Spring Tide", answers_of("peer-b", "Spring Tide"))]),
-            folder: slskd_dir.clone(),
-            file: tone.clone(),
-            ..Default::default()
-        });
-        let slskd = bulk::slskd_at("http://192.168.1.20:5054", &fake);
-        let given = slskd.search("Glass Harbour").await.unwrap_err();
-        assert!(matches!(cratarr_outside::app::turn::class(&given), Failure::Away(_)), "the given: slskd away, its 503: {given:#}");
-        let heard = Arc::new(FakeAcoustid::default());
-        let gate = gate_through(Arc::new(Turn::new(cratarr_outside::app::turn::ACOUSTID)), heard.clone());
-        let slskd_away = |w: Option<&str>| w.is_some_and(|w| w == "Soulseek would not search: it is busy");
-        let away = |e: &anyhow::Error| matches!(cratarr_outside::app::turn::class(e), Failure::Away(_));
-        let with_folder = |slskd: Result<Slskd>| slskd.map(|s| (s, slskd_dir.clone()));
-
-        // Background reading paused: AcoustID not asked at the check, a list not read; each waits a while saying so, no deadline.
-        let was = set_for_tests(BACKGROUND, false);
-        fetch_from(sk, "ss-c", &slskd, &slskd_dir, &gate).await;
-        search_in(sk, "ss-b", &cat, never_read, ready(&slskd)).await;
-        set_for_tests(BACKGROUND, was);
-        let held = on_disk(&d);
-        let (c, b) = (&held["ss-c"], &held["ss-b"]);
-        assert_eq!((c.state, c.batch.as_deref(), c.due, c.why.as_deref()), (State::Checking, Some("b-c"), T0 + CHECK_AGAIN, Some(PAUSED)), "held at its check");
-        assert!(heard.asked.lock().unwrap().is_empty(), "AcoustID not asked");
-        assert_eq!(files_under(&slskd_dir.join(cratarr_fetchers::slskd::FOLDER).join("b-c")).len(), 3, "its files kept");
-        assert_eq!((b.state, b.due, b.why.as_deref(), b.tracks.len()), (State::Waiting, T0 + ROUND_AT_LEAST, Some(PAUSED), 0), "no list read");
-
-        // MusicBrainz switched off: Harbour Lights judged by Discogs' list, then held a round for slskd away; Neap Season, with
-        // MusicBrainz's list alone, waits a round, away, not Stuck.
-        let read = |r: Ref| async move { if r.source == "musicbrainz" { cratarr_records::app::references::read_reference(cratarr_records::app::discogs::Discogs::anonymous(), r, cratarr_outside::app::outside::By::for_tests()).await } else { Ok(Some((tide_list(), None, Default::default()))) } };
-        let was = set_for_tests(MUSICBRAINZ_ON, false);
-        search_in(sk, "ss-b", &cat, &read, ready(&slskd)).await;
-        search_in(sk, "ss-n", &cat, &read, ready(&slskd)).await;
-        let off = cratarr_records::app::references::read_reference(cratarr_records::app::discogs::Discogs::anonymous(), Ref::new("musicbrainz", "release", "r-neap"), cratarr_outside::app::outside::By::for_tests()).await.unwrap_err();
-        set_for_tests(MUSICBRAINZ_ON, was);
-        assert!(away(&off), "switched off: away, no deadline");
-        let held = on_disk(&d);
-        let (b, n) = (&held["ss-b"], &held["ss-n"]);
-        assert_eq!((b.state, b.tracks.len(), b.due), (State::Waiting, 3, T0 + ROUND_AT_LEAST), "Discogs' list; held a round for slskd away");
-        assert!(slskd_away(b.why.as_deref()), "{:?}", b.why);
-        assert_eq!((n.state, n.due, n.why.as_deref()), (State::Waiting, T0 + ROUND_AT_LEAST, Some("MusicBrainz is switched off")), "a round, not Stuck");
-
-        // slskd switched off at t0+10: Low Water and Undertow wait for it, a round and a while, away with no deadline.
-        clock.to(10).await;
-        let slskd_was = set_for_tests(SLSKD_ON, false);
-        let Err(off) = ready(&slskd).await else { panic!("slskd switched off is not ready") };
-        assert!(off.is::<cratarr_outside::app::references_turn::SwitchedOff>() && away(&off), "switched off: away, no deadline");
-        search_in(sk, "ss-s", &cat, never_read, ready(&slskd)).await;
-        fetch_in(sk, "ss-a", async { with_folder(ready(&slskd).await) }, &gate).await;
-        let held = on_disk(&d);
-        let (s, a) = (&held["ss-s"], &held["ss-a"]);
-        let switched_off = off.to_string();
-        assert_eq!(switched_off, "Soulseek is switched off");
-        assert_eq!((s.state, s.due, s.why.as_deref()), (State::Waiting, T0 + 10 + ROUND_AT_LEAST, Some(switched_off.as_str())), "Low Water");
-        assert_eq!((a.state, a.chosen, a.due, a.why.as_deref()), (State::Approved, Some(0), T0 + 10 + SLSKD_AGAIN, Some(switched_off.as_str())), "Undertow");
-
-        // Switched on at t0+100, slskd still away: both taken up at once, and held for slskd away (a round, a while), asked once each.
-        clock.to(100).await;
-        set_for_tests(SLSKD_ON, true);
-        switched_on(sk);
-        assert_eq!((next_search(sk).as_deref(), next_fetch(sk).as_deref()), (Some("ss-s"), Some("ss-a")), "taken up at once");
-        search_in(sk, "ss-s", &cat, never_read, ready(&slskd)).await;
-        fetch_in(sk, "ss-a", async { with_folder(ready(&slskd).await) }, &gate).await;
-        let held = on_disk(&d);
-        assert_eq!((held["ss-s"].due, held["ss-a"].due, held["ss-a"].chosen), (T0 + 100 + ROUND_AT_LEAST, T0 + 100 + SLSKD_AGAIN, Some(0)), "held for slskd away");
-        assert_eq!(fake.asked.lock().unwrap().len(), 4, "slskd asked once for each while away: the given, ss-b's and ss-s's searches, ss-a's batch");
-        for (id, misses) in [("ss-c", 0), ("ss-b", 1), ("ss-n", 0), ("ss-s", 2), ("ss-a", 0)] {
-            assert_eq!((held[id].misses, held[id].failed.len(), held[id].set_aside.len()), (misses, 0, 0), "{id}: no miss, no user failed");
-        }
-
-        // Switched off again, Spring Tide waiting on it; switched on at t0+301, slskd back: asked at once.
-        set_for_tests(SLSKD_ON, false);
-        search_in(sk, "ss-x", &cat, never_read, ready(&slskd)).await;
-        assert_eq!(on_disk(&d)["ss-x"].why.as_deref(), Some(switched_off.as_str()));
-        clock.to(301).await;
-        set_for_tests(SLSKD_ON, true);
-        switched_on(sk);
-        assert_eq!(item(sk, "ss-x").map(|i| i.due), Some(T0 + 301), "taken up at once");
-        search_in(sk, "ss-x", &cat, never_read, ready(&slskd)).await;
-        set_for_tests(SLSKD_ON, slskd_was);
-        assert_eq!(on_disk(&d)["ss-x"].state, State::Found);
-        assert_eq!(fake.searches_asked().last().cloned(), Some(("Glass Harbour Spring Tide".to_string(), T0 + 301)));
-        assert!(fake.violations.lock().unwrap().is_empty(), "{:?}", fake.violations.lock().unwrap());
-        own_done(&d);
-    }
-
-    /// TN.13, Soulseek's list: MusicBrainz held a minute (its 503 saying Retry-After 60). At t0+1 Neap Season's list cannot be read:
-    /// the record waits to MusicBrainz's deadline, saying so, its misses as they were, not Stuck, and slskd is asked nothing; a record
-    /// with no list at all is Stuck (TN.1's class: someone must act). At t0+59 nothing is taken up; at t0+60 the list is read and the
-    /// record searched.
-    #[tokio::test(start_paused = true)]
-    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
-    async fn a_paused_musicbrainz_counts_no_try_against_a_list() {
-        let _one = cratarr_store::app::switches::TEST_STATE.write().await;
-        let (_pinned, clock) = Clock::at_t0();
-        let musicbrainz = Turn::new(cratarr_outside::app::turn::MUSICBRAINZ);
-        assert_eq!(musicbrainz.heard(true, Some(Duration::from_secs(60))), Some(Duration::from_secs(60)), "MusicBrainz's 503, Retry-After 60");
-        let cat = Arc::new(cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap());
-        let (neap, quiet) = (cat.record_for_tests("Neap Season", 0), cat.record_for_tests("Quiet Lanes", 0));
-        assert!(cat.set_reference(&cratarr_library::ids::record(neap), &Ref::new("musicbrainz", "release", "r-neap"), "link").unwrap());
-        let items = vec![Item { tracks: Vec::new(), misses: 2, ..tn_item("ss-p", neap, "Neap Season", State::Waiting) }, Item { tracks: Vec::new(), ..tn_item("ss-q", quiet, "Quiet Lanes", State::Waiting) }];
-        let (d, sk) = own_list("musicbrainz-paused", items);
-        let sk = &sk;
-        let fake = Arc::new(FakeSlskd { found: HashMap::from([("Glass Harbour Neap Season", answers_of("peer-a", "Neap Season"))]), ..Default::default() });
-        let slskd = bulk::slskd_at("http://192.168.1.20:5055", &fake);
-        let asked = Mutex::new(Vec::new());
-        let read = |r: Ref| {
-            let (turn, asked) = (&musicbrainz, &asked);
-            async move {
-                // As the background asks MusicBrainz, behind the pages, within its patience (OQ-T1 (a)).
-                turn.take_within(true, cratarr_outside::app::musicbrainz::PATIENCE).await?;
-                asked.lock().unwrap().push((r.value, cratarr_store::app::moment::now_secs()));
-                Ok::<Option<cratarr_records::app::references::Read>, anyhow::Error>(Some((tide_list(), None, Default::default())))
-            }
-        };
-
-        clock.to(1).await;
-        search_in(sk, "ss-p", &cat, &read, ready(&slskd)).await;
-        search_in(sk, "ss-q", &cat, &read, ready(&slskd)).await;
-        let held = on_disk(&d);
-        let (p, q) = (&held["ss-p"], &held["ss-q"]);
-        let pause = Paused { source: "musicbrainz", until: T0 + 60 }.to_string();
-        assert_eq!((p.state, p.misses, p.due, p.why.as_deref(), p.tracks.len()), (State::Waiting, 2, T0 + 60, Some(pause.as_str()), 0), "held to MusicBrainz's deadline, no try");
-        assert_eq!((q.state, q.why.as_deref()), (State::Stuck, Some("No list to judge by")), "no list at all");
-        assert!(asked.lock().unwrap().is_empty() && fake.asked.lock().unwrap().is_empty(), "nothing asked");
-        clock.to(59).await;
-        assert_eq!(next_search(sk), None, "not before its deadline");
-        clock.to(60).await;
-        assert_eq!(next_search(sk).as_deref(), Some("ss-p"));
-        search_in(sk, "ss-p", &cat, &read, ready(&slskd)).await;
-        assert_eq!(*asked.lock().unwrap(), [("r-neap".to_string(), T0 + 60)]);
-        assert_eq!((on_disk(&d)["ss-p"].state, on_disk(&d)["ss-p"].misses), (State::Found, 0));
-        assert_eq!(fake.searches_asked(), [("Glass Harbour Neap Season".to_string(), T0 + 60)]);
-        assert!(fake.violations.lock().unwrap().is_empty(), "{:?}", fake.violations.lock().unwrap());
-        own_done(&d);
-    }
-
-    // ---- TN, Soulseek's part two (TN.9, TN.10, TN.16): a restart mid-pause, two accounts' items waiting on one source, and the
-    // queues as they were kept. slskd has no pause of its own in 0.17 (round 1.3's lane): where TN held slskd by its 429, slskd is
-    // away (503) for that while instead (`FakeSlskd::away_until`), nothing of it kept across a restart (SK2.6)
-
-    /// TN.9's world for one start, slskd at `url`, the server's holds kept in the journal's rows (OQ-T3, RN's R4). Before the stop, at t0: slskd
-    /// away until t0+300 (503 to all it is asked; no hold of its own, so none kept), and AcoustID's code 14 to ss-6's first file at its
-    /// check (Retry-After 600): ss-6 held at its check to t0+600, b6's files in slskd's folder; ss-w waiting, its round's wait over at
-    /// t0+100. The server stops at t0+60 (b6's folder emptied meanwhile where `emptied`) and starts at t0+120, AcoustID's turn made anew
-    /// taking up its hold.
-    async fn restart_mid_pause(name: &str, url: &str, emptied: bool) {
-        use cratarr_outside::{app::turn::ACOUSTID, app::turn::class};
-        let (_pinned, clock) = Clock::at_t0();
-        let ud = Arc::new(cratarr_store::journal::Journal::open(None).unwrap());
-        let kept_until = |source: &str| ud.pause(source).unwrap().map(|p| p.until);
-        let items = vec![
-            Item { percent: 100.0, ..ticked(tn_item("ss-6", 9406, "Two Rooms", State::Checking), &["peer-a"], Some("b6")) },
-            Item { misses: 1, due: T0 + 100, why: Some("No folder holds every track of its release".into()), ..tn_item("ss-w", 9408, "Spring Tide", State::Waiting) },
-        ];
-        let (d, sk) = own_list(name, items);
-        let sk = &sk;
-        let slskd_dir = d.join("slskd");
-        let tone = bulk::tone(&d);
-        landed(&slskd_dir, "b6", "Two Rooms", &tone);
-        let b6 = slskd_dir.join(cratarr_fetchers::slskd::FOLDER).join("b6");
-        let fake = Arc::new(FakeSlskd {
-            away_until: T0 + 300,
-            found: HashMap::from([("Glass Harbour Spring Tide", answers_of("peer-b", "Spring Tide"))]),
-            folder: slskd_dir.clone(),
-            file: tone.clone(),
-            ..Default::default()
-        });
-        let heard = Arc::new(FakeAcoustid { limits: Mutex::new(VecDeque::from([true])), said: Some(600), ..Default::default() });
-        let cat = Arc::new(cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap());
-        // The turns as a start makes them: AcoustID's keeping its hold in its row, as `Outside::keep` keeps the server's own;
-        // slskd has none (round 1.3's lane).
-        let turns = || {
-            let acoustid = Arc::new(Turn::new(ACOUSTID));
-            acoustid.keep(ud.clone());
-            (acoustid, bulk::slskd_at(url, &fake))
-        };
-
-        // Before the stop, at t0.
-        let (acoustid, slskd) = turns();
-        let given = slskd.search("Glass Harbour").await.unwrap_err();
-        assert!(matches!(class(&given), Failure::Away(_)), "the given: slskd away, its 503: {given:#}");
-        fetch_from(sk, "ss-6", &slskd, &slskd_dir, gate_through(acoustid.clone(), heard.clone())).await;
-        let before = on_disk(&d);
-        let acoustid_pause = Paused { source: "acoustid", until: T0 + 600 }.to_string();
-        let ss6 = &before["ss-6"];
-        assert_eq!((ss6.state, ss6.batch.as_deref(), ss6.due, ss6.why.as_deref()), (State::Checking, Some("b6"), T0 + 600, Some(acoustid_pause.as_str())), "held at its check");
-        assert_eq!([kept_until("slskd"), kept_until("acoustid")], [None, Some(T0 + 600)], "AcoustID's hold kept as it is set; none of slskd's (SK2.6)");
-
-        // The stop at t0+60: nothing of the server kept but its stores. The start at t0+120.
-        clock.to(60).await;
-        drop((acoustid, slskd));
-        *sk.list.lock().unwrap() = None;
-        if emptied {
-            for f in files_under(&b6) {
-                std::fs::remove_file(f).unwrap();
-            }
-        }
-        clock.to(120).await;
-        restarted(sk);
-        sweep_at_start(sk).await;
-        let (acoustid, slskd) = turns();
-        let gate = gate_through(acoustid.clone(), heard.clone());
-        assert_eq!(on_disk(&d), before, "the list read back as it was written: ss-6 still at its check, nothing failed");
-        assert_eq!(files_under(&b6).len(), if emptied { 0 } else { 3 }, "b6 and its files where they were: the start took nothing");
-        assert_eq!(acoustid.paused_until(), Some(T0 + 600), "AcoustID's hold taken up, never lengthened");
-        assert_eq!([kept_until("slskd"), kept_until("acoustid")], [None, Some(T0 + 600)]);
-
-        // t0+120: ss-w's wait over, it meets slskd away and holds a round, no miss. ss-6 waits its time.
-        assert_eq!((next_search(sk).as_deref(), next_fetch(sk)), (Some("ss-w"), None));
-        search_in(sk, "ss-w", &cat, never_read, ready(&slskd)).await;
-        let w = &on_disk(&d)["ss-w"];
-        assert_eq!((w.state, w.misses, w.due), (State::Waiting, 1, T0 + 120 + ROUND_AT_LEAST), "held a round for slskd away");
-        assert!(w.why.as_deref().is_some_and(|w| w == "Soulseek would not search: it is busy"), "{:?}", w.why);
-        for at in [200, 299] {
-            clock.to(at).await;
-            assert_eq!((next_search(sk), next_fetch(sk)), (None, None), "nothing taken up at t0+{at}");
-        }
-        assert_eq!(fake.asked.lock().unwrap().len(), 2, "slskd asked nothing before t0+300 but the given and ss-w's search");
-
-        // ss-6 still waits for AcoustID.
-        clock.to(599).await;
-        assert_eq!(next_fetch(sk), None, "ss-6 not before AcoustID's deadline");
-        assert_eq!(heard.asked.lock().unwrap().iter().map(|(at, _)| *at).collect::<Vec<_>>(), [T0], "AcoustID asked nothing since its code 14");
-
-        // t0+600: ss-6 gated on its files; where they went while the server was down, fetched again from the same folder first.
-        clock.to(600).await;
-        assert_eq!(next_fetch(sk).as_deref(), Some("ss-6"));
-        fetch_from(sk, "ss-6", &slskd, &slskd_dir, &gate).await;
-        if emptied {
-            let gone = &on_disk(&d)["ss-6"];
-            assert_eq!((gone.state, gone.batch.as_deref(), gone.chosen, gone.due, gone.why.as_deref()), (State::Approved, None, Some(0), 0, Some(FILES_GONE)), "its checked files were gone: fetched again under its tick");
-            assert_eq!(next_fetch(sk).as_deref(), Some("ss-6"));
-            fetch_from(sk, "ss-6", &slskd, &slskd_dir, &gate).await;
-            let asked = fake.asked.lock().unwrap().clone();
-            let batches: Vec<(String, i64)> = asked.iter().filter(|(m, p, ..)| m == "POST" && p.ends_with("/batches")).map(|(_, _, at, b)| (b["username"].as_str().unwrap_or_default().to_string(), *at)).collect();
-            assert_eq!(batches, [("peer-a".to_string(), T0 + 600)], "the same folder, once");
-        }
-        let last = on_disk(&d);
-        let ss6 = &last["ss-6"];
-        assert_eq!((ss6.state, &ss6.failed, &ss6.set_aside), (State::Placed, &before["ss-6"].failed, &before["ss-6"].set_aside), "gated and placed, no user failed");
-        assert_eq!(heard.asked.lock().unwrap().iter().map(|(at, _)| *at).collect::<Vec<_>>(), [T0, T0 + 600, T0 + 600, T0 + 600]);
-        let asked = fake.asked.lock().unwrap().clone();
-        assert_eq!(asked.iter().filter(|(_, _, at, _)| *at < T0 + 300).count(), 2, "while away, slskd asked the given and ss-w's search alone: {asked:?}");
-
-        // ss-w's round over, slskd back: searched.
-        clock.to(120 + ROUND_AT_LEAST).await;
-        assert_eq!(next_search(sk).as_deref(), Some("ss-w"));
-        search_in(sk, "ss-w", &cat, never_read, ready(&slskd)).await;
-        assert_eq!(on_disk(&d)["ss-w"].state, State::Found);
-        assert!(fake.violations.lock().unwrap().is_empty(), "{:?}", fake.violations.lock().unwrap());
-        assert!(heard.violations.lock().unwrap().is_empty(), "{:?}", heard.violations.lock().unwrap());
-        own_done(&d);
-    }
-
-    /// TN.9 (OQ-T3), Soulseek's start: AcoustID held until t0+600, kept in the server's user data; slskd away until t0+300 (no hold of
-    /// its own in 0.17, so none kept, SK2.6); ss-6 held at its check to t0+600 with b6's files in slskd's folder. The server stops at
-    /// t0+60 and starts at t0+120: AcoustID's hold is taken up as its turn is made again, so nothing is asked of it before t0+600; ss-w,
-    /// due meanwhile, meets slskd away and holds a round, no miss; ss-6 is still at its check, b6 and its files kept, nothing failed,
-    /// and the start's sweep does not take b6; at t0+600 ss-6 is gated and placed. The variant, b6's folder emptied while the server
-    /// was down: at t0+600 ss-6 finds its files gone ("Its checked files were gone", X4) and is fetched again from the same folder, no
-    /// user failed. Never a question asked early, a held item failed by the restart, or a kept deadline lengthened.
-    #[tokio::test(start_paused = true)]
-    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
-    async fn a_restart_mid_pause_asks_nothing_early() {
-        let _one = cratarr_store::app::switches::TEST_STATE.write().await;
-        restart_mid_pause("restart-kept", "http://192.168.1.20:5056", false).await;
-        restart_mid_pause("restart-emptied", "http://192.168.1.20:5057", true).await;
-    }
-
-    /// `user`'s request of `record` (its album `album`, by Glass Harbour), approved at `at`, kept in `ud`: its id.
-    fn asked_by(ud: &cratarr_store::userdata::UserData, user: &str, record: i64, album: &str, at: i64) -> i64 {
-        let r = cratarr_store::userdata::Request {
-            id: 0,
-            user: AccountId::from_raw(user) /* I2: requests next */,
-            album_key: cratarr_domain::ids::AlbumKey::from_raw(format!("k-{record}")),
-            artist_key: "glass harbour".into(),
-            release_group: None,
-            album: album.into(),
-            artist: "Glass Harbour".into(),
-            year: None,
-            cover: None,
-            at,
-            status: super::super::requests::APPROVED.into(),
-            reason: None,
-            decided_by: Some("root".into()),
-            decided_at: Some(at),
-            fetched: None,
-            record: Some(record),
-        };
-        ud.add_request(&r).unwrap()
-    }
-
-    /// Glass Harbour's `album` on the list as `id`, at `state`, its list read: of `record`, for `request`.
-    fn asked_item(id: &str, record: i64, request: i64, album: &str, state: State) -> Item {
-        let mut i = tn_item(id, record, album, state);
-        i.record.request = request;
-        i
-    }
-
-    /// Soulseek's round reading the approved requests as `read_requests` does, Lidarr not connected: each one's record as the
-    /// catalogue holds it (Music folder 0, Incoming 1), the list taken by them, and the fetches of the items it took off stopped
-    /// through `slskd` and its folder (`take_in`).
-    async fn requests_read(sk: &Soulseek, ud: &cratarr_store::userdata::UserData, cat: &cratarr_store::catalogue::Catalogue, slskd: &Slskd, slskd_dir: &Path) {
-        use cratarr_store::settings::LibraryKind;
-        let (approved, of) = requests_taken(ud, cat, &[(0, LibraryKind::Main), (1, LibraryKind::Incoming)]).unwrap();
-        let firsts = firsts_of(&approved, &of, false);
-        take_in(sk, &approved, &of, &firsts, async { Ok::<_, anyhow::Error>((slskd.clone(), slskd_dir.to_path_buf())) }, None).await;
-    }
-
-    /// TN.10: ann's approved request of "Tide Tables" (record 11) and bob's of "Neap Season" (record 12), each a Soulseek item waiting;
-    /// bob's second request, of record 11 too (one item a record, X2); slskd away until t0+120 (503 to all it is asked: no pause of its
-    /// own in 0.17). The rounds read the requests and the searcher takes its work: each item meets slskd away and holds a round with
-    /// its misses; after it, one search at a time, the longest waiting first. The variant, ann cancelling at t0+60: record 11's item
-    /// passes to bob's request with its `due` (a round on) and its misses (X2), record 12's untouched. Never ann's cancel failing nor
-    /// bob's item searched early, two items of record 11, or the wait kept against a request (the requests as their accounts left
-    /// them).
-    #[tokio::test(start_paused = true)]
-    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
-    async fn two_accounts_items_wait_on_one_pause() {
-        use super::super::requests::{APPROVED, CANCELLED};
-        let _one = cratarr_store::app::switches::TEST_STATE.write().await;
-        for (cancels, url) in [(false, "http://192.168.1.20:5058"), (true, "http://192.168.1.20:5059")] {
-            let (_pinned, clock) = Clock::at_t0();
-            let cat = Arc::new(cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap());
-            // Not had: no tracks (a test catalogue's track with no file reads as present).
-            let (tide, neap) = (cat.record_for_tests("Tide Tables", 0), cat.record_for_tests("Neap Season", 0));
-            let ud = cratarr_store::userdata::UserData::open(None).unwrap();
-            let ann = asked_by(&ud, "ann", tide, "Tide Tables", T0 - 900);
-            let bob = asked_by(&ud, "bob", neap, "Neap Season", T0 - 600);
-            let bob_too = asked_by(&ud, "bob", tide, "Tide Tables", T0 - 300);
-            let items = vec![
-                Item { misses: 1, ..asked_item("ss-11", tide, ann, "Tide Tables", State::Waiting) },
-                Item { misses: 2, ..asked_item("ss-12", neap, bob, "Neap Season", State::Waiting) },
-            ];
-            let (d, sk) = own_list(&format!("two-accounts-{cancels}"), items);
-            let sk = &sk;
-            let slskd_dir = d.join("slskd");
-            let fake = Arc::new(FakeSlskd {
-                away_until: T0 + 120,
-                found: HashMap::from([("Glass Harbour Tide Tables", answers_of("peer-a", "Tide Tables")), ("Glass Harbour Neap Season", answers_of("peer-b", "Neap Season"))]),
-                folder: slskd_dir.clone(),
-                ..Default::default()
-            });
-            let slskd = bulk::slskd_at(url, &fake);
-            let given = slskd.search("Glass Harbour").await.unwrap_err();
-            assert!(matches!(cratarr_outside::app::turn::class(&given), Failure::Away(_)), "the given: slskd away, its 503: {given:#}");
-
-            // t0: the round reads the three requests (one item a record: none for bob's second), and the searcher meets slskd away.
-            requests_read(sk, &ud, &cat, &slskd, &slskd_dir).await;
-            for id in ["ss-11", "ss-12"] {
-                assert_eq!(next_search(sk).as_deref(), Some(id), "by due, then id");
-                search_in(sk, id, &cat, never_read, ready(&slskd)).await;
-            }
-            assert_eq!(next_search(sk), None);
-            let held = on_disk(&d);
-            assert_eq!(held.len(), 2, "one item a record");
-            for (id, record, request, misses) in [("ss-11", tide, ann, 1), ("ss-12", neap, bob, 2)] {
-                let i = &held[id];
-                assert_eq!((i.record.record, i.record.request, i.state, i.misses, i.due), (record, request, State::Waiting, misses, T0 + ROUND_AT_LEAST), "{id}");
-                assert!(i.why.as_deref().is_some_and(|w| w == "Soulseek would not search: it is busy"), "{id}: {:?}", i.why);
-            }
-
-            // The variant: ann cancels at t0+60, and the next round reads it.
-            if cancels {
-                clock.to(60).await;
-                assert!(ud.set_request_status(ann, APPROVED, CANCELLED, None, Some(&AccountId::from_raw("ann"))).unwrap(), "ann's cancel goes through");
-                requests_read(sk, &ud, &cat, &slskd, &slskd_dir).await;
-                let passed = on_disk(&d);
-                assert_eq!(passed.len(), 2, "one item a record still");
-                let to_bob = Item { record: Record { request: bob_too, ..held["ss-11"].record.clone() }, ..held["ss-11"].clone() };
-                assert_eq!(passed["ss-11"], to_bob, "record 11's item passed to bob's request, its due and its misses with it (X2)");
-                assert_eq!(passed["ss-12"], held["ss-12"], "record 12's untouched");
-                assert_eq!(next_search(sk), None, "nothing searched early");
-            }
-            clock.to(ROUND_AT_LEAST - 1).await;
-            assert_eq!(next_search(sk), None, "nothing before their round is over");
-            assert_eq!(fake.asked.lock().unwrap().len(), 3, "slskd asked once for each item while away, and the given");
-
-            // A round on, slskd back: one search at a time, the longest waiting first.
-            clock.to(ROUND_AT_LEAST).await;
-            for id in ["ss-11", "ss-12"] {
-                assert_eq!(next_search(sk).as_deref(), Some(id));
-                search_in(sk, id, &cat, never_read, ready(&slskd)).await;
-            }
-            let words = |w: &str, at: i64| (w.to_string(), at);
-            assert_eq!(
-                fake.searches_asked(),
-                [
-                    words("Glass Harbour", T0),
-                    words("Glass Harbour Tide Tables", T0),
-                    words("Glass Harbour Neap Season", T0),
-                    words("Glass Harbour Tide Tables", T0 + ROUND_AT_LEAST),
-                    words("Glass Harbour Neap Season", T0 + ROUND_AT_LEAST)
-                ]
-            );
-            let asked = fake.asked.lock().unwrap().clone();
-            let posted: Vec<usize> = asked.iter().enumerate().filter(|(_, (m, p, ..))| m == "POST" && p.ends_with("/searches")).map(|(n, _)| n).collect();
-            let forgot = asked.iter().position(|(m, p, ..)| m == "DELETE" && p.contains("/searches/")).expect("record 11's search forgotten");
-            assert!(posted[3] < forgot && forgot < posted[4], "record 11's search over before record 12's begins: {asked:?}");
-            let last = on_disk(&d);
-            let owner = if cancels { bob_too } else { ann };
-            assert_eq!((last["ss-11"].state, last["ss-11"].record.request, last["ss-12"].state), (State::Found, owner, State::Found));
-            // The wait on the items alone: each request as its account left it.
-            let status = |id: i64| ud.request(id).unwrap().map(|r| (r.status, r.reason, r.fetched));
-            assert_eq!(status(ann), Some(((if cancels { CANCELLED } else { APPROVED }).to_string(), None, None)), "ann's");
-            for id in [bob, bob_too] {
-                assert_eq!(status(id), Some((APPROVED.to_string(), None, None)), "bob's");
-            }
-            assert!(fake.violations.lock().unwrap().is_empty(), "{:?}", fake.violations.lock().unwrap());
-            own_done(&d);
-        }
     }
 
     /// Soulseek's list as production's held it at 0.17's previews (13 items: 7 found, 3 waiting, 3 stuck; 88 tracks; each tied to a
@@ -9779,112 +8200,29 @@ pub mod tests {
             .collect()
     }
 
-    /// TN.16, Soulseek's half: FX01's 0.16 `soulseek.json` (5 items: waiting with misses 2 and its time, placed, fetching with its
-    /// batch, found, stuck) and a 0.17-shaped store as production's (13 items) read after the turns as they did: each item's state,
-    /// misses, due, failed, folders, batch, set_aside and why as they were. A round with every source answering leaves them be (the
-    /// found waiting for a tick, the waiting for their time, 0.16's stuck one due to have its list read again as trunk's A1.4 has it,
-    /// the 0.17 store's stuck stuck), but for 0.16's fetching item, followed again as today;
-    /// 0.16's file is kept aside once as `soulseek.json.016`. The store written again holds every field it had, as it had it, and
-    /// none for a pause (the deadline is `due`, `paused_until` a view). Never an item searched, failed or dropped by the change, nor
-    /// a file refused.
+    /// TN.16, Soulseek's half: a store shaped as production's (13 items) read back as written: a round with every source answering
+    /// leaves it be (the found waiting for a tick, the waiting for their time, the stuck stuck), and it is written again as it was,
+    /// every field as it had it and none for a pause (the deadline is `due`, `paused_until` a view). Never a file refused.
     #[tokio::test]
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn the_queues_read_back_unchanged_after_the_turns() {
-        let _one = cratarr_store::app::switches::TEST_STATE.write().await;
-        // Before the 0.16 waiting item's time: a round as one could find it.
+        // Its App on a clock of its own at the round's time (PRF-1): no pin, the switches' state read beside the other readers.
+        let _one = cratarr_store::app::switches::TEST_STATE.read().await;
+        // A round as one could find it.
         let at = 1_794_000_000;
-        let _pinned = cratarr_outside::app::turn::Pinned(at);
-        cratarr_store::app::moment::PINNED.store(at, std::sync::atomic::Ordering::Relaxed);
-        const FIELDS: [&str; 25] = [
-            "id", "record", "state", "tracks", "untimed", "folders", "chosen", "failed", "misses", "due", "why", "batch", "percent", "placed", "set_aside", "checked",
-            "local_failures", "placing", "placed_at", "place_failures", "ended_at", "forgotten", "auto", "found_at", "notes",
-        ];
-        let keys = |v: &serde_json::Value| v.as_object().unwrap().keys().cloned().collect::<std::collections::BTreeSet<String>>();
         let stored = |d: &Path| serde_json::from_slice::<serde_json::Value>(&std::fs::read(d.join("soulseek.json")).unwrap()).unwrap();
-
-        // FX01's 0.16 file, as 0.16 left it, read whole.
-        let raw = include_str!("../../../../tests/fixtures/0.16/soulseek.json");
-        let (d, sk) = own_list("tn16-016", Vec::new());
-        let sk = &sk;
-        std::fs::write(d.join("soulseek.json"), raw).unwrap();
-        let fixture: serde_json::Value = serde_json::from_str(raw).unwrap();
-        let had = fixture["items"].as_array().unwrap();
-        let read = kept(sk, |k| k.items.clone());
-        assert_eq!(read.len(), had.len(), "a 0.16 file read whole");
-        assert!(!kept(sk, |k| k.frozen) && queues_set_aside(&d).is_empty(), "not refused");
-        assert_eq!(std::fs::read_to_string(d.join("soulseek.json.016")).unwrap(), raw, "kept aside, as today");
-        for (i, f) in read.iter().zip(had) {
-            let was = (
-                f["id"].as_str().unwrap(),
-                serde_json::from_value::<State>(f["state"].clone()).unwrap(),
-                f["misses"].as_u64().unwrap() as u32,
-                f["due"].as_i64().unwrap(),
-                serde_json::from_value::<Vec<String>>(f["failed"].clone()).unwrap(),
-                serde_json::from_value::<Vec<Folder>>(f["folders"].clone()).unwrap(),
-                f["batch"].as_str(),
-                serde_json::from_value::<Vec<SetAside>>(f["set_aside"].clone()).unwrap(),
-                f["why"].as_str(),
-            );
-            assert_eq!((i.id.as_str(), i.state, i.misses, i.due, i.failed.clone(), i.folders.clone(), i.batch.as_deref(), i.set_aside.clone(), i.why.as_deref()), was);
-        }
-
-        // One round, every source answering: nothing searched (the waiting one's time to come, the found waiting for a tick) but the
-        // stuck one, whose time came (A1.4: its list read again); the fetching one followed again, as today, on to its check and its
-        // placing.
-        let slskd_dir = d.join("slskd");
-        let b3 = "00000000-0000-4000-8000-00000000b003";
-        let b3_dir = slskd_dir.join(cratarr_fetchers::slskd::FOLDER).join(b3);
-        std::fs::create_dir_all(&b3_dir).unwrap();
-        for name in ["01 - Paper.mp3", "02 - Kites.mp3"] {
-            std::fs::write(b3_dir.join(name), b"mp3").unwrap();
-        }
-        let fake = Arc::new(FakeSlskd { folder: slskd_dir.clone(), ..Default::default() });
-        let slskd = bulk::slskd_at("http://192.168.1.20:5061", &fake);
-        assert_eq!(next_search(sk).as_deref(), Some("ss-5"), "nothing searched but the stuck one, due (A1.4)");
-        assert_eq!(next_fetch(sk).as_deref(), Some("ss-3"), "the fetching one followed again");
-        fetch_from(sk, "ss-3", &slskd, &slskd_dir, |_, _| std::future::ready(Ok(0.97))).await;
-        assert_eq!((next_search(sk).as_deref(), next_fetch(sk)), (Some("ss-5"), None));
-        let asked = fake.asked.lock().unwrap().clone();
-        assert!(asked.iter().any(|(m, p, ..)| m == "GET" && p.ends_with(&format!("/batches/{b3}"))), "{asked:?}");
-        assert!(asked.iter().all(|(m, ..)| m != "POST"), "nothing searched nor fetched anew: {asked:?}");
-        assert!(fake.violations.lock().unwrap().is_empty(), "{:?}", fake.violations.lock().unwrap());
-        let back = on_disk(&d);
-        for i in &read {
-            if i.id == "ss-3" {
-                let followed = &back["ss-3"];
-                assert_eq!((followed.state, &followed.failed, &followed.set_aside), (State::Placed, &i.failed, &i.set_aside), "followed to its end, no user failed");
-            } else {
-                assert_eq!(&back[&i.id], i, "{} as it was", i.id);
-            }
-        }
-        // Written again: every field it had (ss-3's batch gone with its placing), none for the pause.
-        let written = stored(&d);
-        assert_eq!(written["next"], fixture["next"]);
-        for (w, f) in written["items"].as_array().unwrap().iter().zip(had) {
-            let mut was = keys(f);
-            if f["id"] == "ss-3" {
-                was.remove("batch");
-            }
-            assert!(was.is_subset(&keys(w)), "{}: every field it had: {:?}", f["id"], was.difference(&keys(w)).collect::<Vec<_>>());
-            let other: Vec<String> = keys(w).into_iter().filter(|k| !FIELDS.contains(&k.as_str())).collect();
-            assert!(other.is_empty(), "{}: no field for the pause: {other:?}", f["id"]);
-        }
-        // Kept aside once: a start that reads 0.17's own copies nothing over it.
-        load(&d.join("soulseek.json"));
-        assert_eq!(std::fs::read_to_string(d.join("soulseek.json.016")).unwrap(), raw, "once");
-        own_done(&d);
 
         // A 0.17-shaped store as production's: read back as written, a round takes nothing of it, and it is written again as it was.
         let store = production_store(at);
         let count = |s: State| store.iter().filter(|i| i.state == s).count();
         assert_eq!((count(State::Found), count(State::Waiting), count(State::Stuck), store.iter().map(|i| i.tracks.len()).sum::<usize>()), (7, 3, 3, 88));
-        let (d, sk) = own_list("tn16-017", store.clone());
+        let (d, sk) = own_list_on("tn16-017", store.clone(), Some(cratarr_core::run::clock::Clock::at(at)));
         let sk = &sk;
         let before = stored(&d);
         assert_eq!(kept(sk, |k| k.items.clone()), store, "read back as written");
         assert_eq!((next_search(sk), next_fetch(sk)), (None, None), "the found wait for a tick, the waiting for their time, the stuck stay");
         assert_eq!(stored(&d), before, "every field as it had it, none for a pause");
-        assert!(!d.join("soulseek.json.016").exists() && queues_set_aside(&d).is_empty(), "0.17's own: nothing kept aside, nothing refused");
+        assert!(queues_set_aside(&d).is_empty(), "nothing refused");
         own_done(&d);
     }
 }

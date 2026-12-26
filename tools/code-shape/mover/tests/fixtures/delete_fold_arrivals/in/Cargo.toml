@@ -1,0 +1,11 @@
+# A fixture of the mover's tests: a renamed crate whose own files all leave, units of another crate arriving.
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"

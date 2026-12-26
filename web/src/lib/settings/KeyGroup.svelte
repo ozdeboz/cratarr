@@ -3,15 +3,16 @@
   // each key with whom it acts for, what it may do, when made and last used, to revoke; a new one asks for the password
   // again and shows once, here, with Copy. Home Assistant's (lib/settings/HomeAssistantPart: whom it acts for, Control
   // or Read only) and MCP's (lib/settings/McpPart: only ever reading). Acts at once, not with the Save bar.
-  import { newApiKey, revokeApiKey, type ApiKey } from '../api';
-  import { copyText } from '../clipboard';
-  import { me } from '../me.svelte';
-  import Seg from '../Seg.svelte';
-  import FormSheet from './FormSheet.svelte';
-  import Group from './Group.svelte';
-  import Item from './Item.svelte';
-  import { when } from './when';
-  import { errorWords } from '../said';
+  import { type ApiKey } from '../core/api';
+import { newApiKey, revokeApiKey } from './calls';
+  import { copyText } from '../core/clipboard';
+  import { me } from '../core/me.svelte';
+  import Seg from '../ui/Seg.svelte';
+  import FormSheet from '../ui/FormSheet.svelte';
+  import Group from '../ui/Group.svelte';
+  import Item from '../ui/Item.svelte';
+  import { when } from '../ui/when';
+  import { errorWords } from '../core/said';
 
   let {
     keys,

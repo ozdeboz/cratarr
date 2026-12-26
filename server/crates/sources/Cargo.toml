@@ -17,7 +17,6 @@ cratarr-domain.workspace = true
 cratarr-core.workspace = true
 cratarr-media.workspace = true
 anyhow.workspace = true
-md-5.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -25,8 +24,8 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-cratarr-store = { workspace = true, features = ["test-utils"] }
 tokio = { workspace = true, features = ["test-util"] }
+cratarr-discography = { workspace = true, features = ["test-utils"] }
 
 [lints]
 workspace = true

@@ -1,29 +1,22 @@
+// e2e: both (the real server's run and the stand-in's)
 // Settings' crumb on a phone (plans.md, 0.19's changes: the bar's glass). A part's name always shows in its glass, cut
 // with … at the least, never gone while there is room for it. Found on a phone: Settings › Authentication showed no
 // crumb at all, not even its name, though the pill beside it held two buttons. So it was a miscount of the row's room
 // (lib/glassRow), not a want of room. Red until the row counts its fixed parts as they end up, not as they are while
-// a glass moves (lib/glassMotion).
+// a glass moves (lib/ui/glassMotion).
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
-import { device, inModule, PAGE, signIn } from './browser.mjs';
+import { test } from 'node:test';
+import { fileDevice, inModule, PAGE, signedInPage } from './browser.mjs';
 
-let d;
-before(async () => (d = await device()));
-after(async () => {
-  assert.deepEqual(d.errors, [], 'the page threw nothing');
-  await d.browser.close();
-});
+const d = fileDevice();
 
 test("a Settings part's name shows on a phone, cut at the least, never gone", async () => {
-  const context = await d.browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  const page = await context.newPage();
-  page.on('pageerror', (e) => d.errors.push(String(e)));
-  await signIn(page, 'ann');
-  // Authentication by its address (lib/addresses: a part opened by its address shows whole, Basic or not).
+  const { context, page } = await signedInPage(d, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }, 'ann');
+  // Authentication by its address (lib/core/addresses: a part opened by its address shows whole, Basic or not).
   await page.goto(`${PAGE}/#/settings?view=settings:auth`);
   const here = page.locator('.page-row .here-box').first();
   await here.waitFor({ state: 'attached', timeout: 20_000 });
-  // Past every glass move (lib/glassMotion: well under a second), then the row as it stays.
+  // Past every glass move (lib/ui/glassMotion: well under a second), then the row as it stays.
   await page.waitForTimeout(1500);
   const seen = await here.evaluate((el) => {
     // What the row had to count, for a failure to say where the room went: the row's width, and each part in it laid
@@ -50,7 +43,7 @@ test("a Settings part's name shows on a phone, cut at the least, never gone", as
   });
   // And what the row itself last decided (lib/glassRow's rowStateOf): its room, the pieces it counted, those it showed,
   // the ids it holds. A crumb gone that the row doesn't hold, or holds and showed, is a mark left stale.
-  const state = await inModule(page, '/src/lib/glassRow.svelte.ts', (m) => {
+  const state = await inModule(page, '/src/lib/ui/glassRow.svelte.ts', (m) => {
     const el = document.querySelector('.page-row .here-box');
     return el ? m.rowStateOf(el) : null;
   });

@@ -13,8 +13,6 @@
 //! new libraries and own music start from). A reader finds a file's encoding by its catalogue folder ([`FolderRules`]).
 //! Genres, and every words field, split by the one split ([`cratarr_rules::genres::split`]): the owner's exceptions first,
 //! then the library's separators and keep list; artists by their own separators, as before.
-
-use cratarr_domain::ids::FolderKey;
 use std::collections::BTreeMap;
 
 use serde::Serialize;
@@ -38,6 +36,28 @@ pub struct FolderRules {
     own: std::collections::BTreeSet<String>,
 }
 
+impl FolderRules {
+    /// Its `folders`, read by a handle's method (an accessor the move made).
+    pub fn folders(&self) -> &BTreeMap<i64, Encoding> {
+        &self.folders
+    }
+
+    /// Its `install`, read by a handle's method (an accessor the move made).
+    pub fn install_field(&self) -> &Rules {
+        &self.install
+    }
+
+    /// Its `own`, read by a handle's method (an accessor the move made).
+    pub fn own(&self) -> &std::collections::BTreeSet<String> {
+        &self.own
+    }
+
+    /// Its `tied`, read by a handle's method (an accessor the move made).
+    pub fn tied(&self) -> &std::collections::BTreeSet<String> {
+        &self.tied
+    }
+}
+
 impl From<Rules> for FolderRules {
     /// The install's rules alone: every folder by the default.
     fn from(install: Rules) -> Self {
@@ -56,42 +76,5 @@ impl FolderRules {
         self.tied = tied;
         self.own = own;
         self
-    }
-
-    /// A file's ARTISTS as every reader takes them (SCENARIOS-JA, `cratarr_domain::joined_artists`): each but a value that is others
-    /// of them joined and that nothing backs: no MusicBrainz artist id beside it in the files (`ids`, one for one with `names`,
-    /// '' none), no tied artist of its name here, no artist of its name credited whole on a record.
-    /// `line` the file's ARTIST, which tells an ID3v2.3 list joined by a bare "/" from a name (CRED.24 (p19)-(p22)).
-    pub fn artists_listed(&self, names: Vec<String>, ids: &[String], line: &str) -> Vec<String> {
-        use cratarr_domain::joined_artists::{Backed, artists_kept};
-        // CRED.24 (p19)-(p22): an ID3v2.3 list joined by a bare "/", apart where its ids or its line say a list.
-        let names = cratarr_domain::list_values::listed_apart(&names, ids, line);
-        let pairs = ids.len() == names.len();
-        let values: Vec<(&str, Backed)> = names
-            .iter()
-            .enumerate()
-            .map(|(i, name)| {
-                let key = cratarr_domain::identity::artist_key(name);
-                let backed = Backed { id_in_files: pairs && !ids[i].trim().is_empty(), source_tied: self.tied.contains(&key), own_records: self.own.contains(&key) };
-                (name.as_str(), backed)
-            })
-            .collect();
-        artists_kept(&values).into_iter().map(str::to_string).collect()
-    }
-
-    /// The install's: the default encoding and the aliases. What a value of no file (a request's artist) is read by.
-    pub fn install(&self) -> &Rules {
-        &self.install
-    }
-
-    /// The encoding of the files in catalogue folder `folder`: its library's, else the default.
-    pub fn encoding(&self, folder: FolderKey) -> &Encoding {
-        self.folders.get(&folder.number()).unwrap_or(&self.install.encoding)
-    }
-
-    /// The values of one field of a file in `folder`, split and cleaned by its library's encoding and the install's
-    /// aliases (`Rules::values`).
-    pub fn values(&self, folder: FolderKey, field: &str, raw: &[String]) -> Vec<String> {
-        self.install.values_in(self.encoding(folder), field, raw)
     }
 }

@@ -1,124 +1,157 @@
 <script lang="ts">
-  import { installed } from './lib/offline.svelte';
-  import PanelBoundary from './lib/PanelBoundary.svelte';
-  import { rowRoot } from './lib/glassRow.svelte';
-  import { backdropUrl, nextBackdrop, SHUFFLE_EVERY_MS, shuffleStale, shuffleTurns } from './lib/backdrop.svelte';
+  import { installed } from './lib/core/offline.svelte';
+  import PanelBoundary from './lib/ui/PanelBoundary.svelte';
+  import { rowRoot } from './lib/ui/glassRow.svelte';
+  import { backdropUrl, nextBackdrop, SHUFFLE_EVERY_MS, shuffleStale, shuffleTurns } from './lib/home/backdrop.svelte';
   import Playlists from './Playlists.svelte';
-  import LinkSheet from './lib/LinkSheet.svelte';
+  import LinkSheet from './lib/ui/LinkSheet.svelte';
   import Discover from './Discover.svelte';
   import Health from './Health.svelte';
   import Settings from './Settings.svelte';
   import Library from './Library.svelte';
   import Home from './Home.svelte';
-  import PageLoading from './lib/PageLoading.svelte';
-  import Asking from './lib/Asking.svelte';
+  import PageLoading from './lib/ui/PageLoading.svelte';
+  import Asking from './lib/ui/Asking.svelte';
   import LocalAlbums from './LocalAlbums.svelte';
-  import ModeSwitcher from './lib/ModeSwitcher.svelte';
-  import { localMode, switchable } from './lib/deviceMusic.svelte';
-  import { serverMode } from './lib/serverMode.svelte';
-  import { serverConnection } from './lib/connection.svelte';
+  import ModeSwitcher from './lib/shell/ModeSwitcher.svelte';
+  import { localMode, switchable } from './lib/core/deviceMusic.svelte';
+  import { serverMode } from './lib/core/serverMode.svelte';
+  import { serverConnection } from './lib/settings/connection.svelte';
   import Insights from './Insights.svelte';
   import Downloads from './Downloads.svelte';
   import Requests from './Requests.svelte';
-  import SettingsPanel from './lib/SettingsPanel.svelte';
-  import HealthPanel from './lib/HealthPanel.svelte';
-  import { health, problems } from './lib/healthReport.svelte';
-  import { partsShown, SECTIONS, type SettingsSection } from './lib/settingsSections.svelte';
-  import { settingsBasic, settingsListed } from './lib/settings/basic.svelte';
-  import { appInfo, askDownloads, downloads, inApp, onApp, toApp } from './lib/app.svelte';
-  import { backDoes, overThePage } from './lib/deviceBack';
-  import { keyboard } from './lib/keyboard.svelte';
-  import './lib/described.svelte';
-  import { kept } from './lib/kept.svelte';
-  import { waitingHere } from './lib/later.svelte';
+  import SettingsPanel from './lib/settings/SettingsPanel.svelte';
+  import HealthPanel from './lib/health/HealthPanel.svelte';
+  import { health, problems } from './lib/health/healthReport.svelte';
+  import { partsShown, SECTIONS, type SettingsSection } from './lib/settings/settingsSections.svelte';
+  import { settingsBasic, settingsListed } from './lib/core/basic.svelte';
+  import { appInfo, askDownloads, downloads, inApp, onApp, toApp } from './lib/core/app.svelte';
+  import { backDoes, overThePage } from './lib/ui/deviceBack';
+  import { keyboard } from './lib/core/keyboard.svelte';
+  import './lib/playing/described.svelte';
+  import { kept } from './lib/core/kept.svelte';
+  import { waitingHere } from './lib/core/later.svelte';
   // What changed elsewhere while away, read again (decision 0087).
-  import './lib/changes.svelte';
+  import './lib/core/changes.svelte';
   // The person's preferences on their account (decision 0101 point 14).
-  import './lib/accountPrefs.svelte';
-  import { reach } from './lib/reach.svelte';
-  import { keepCoversAway } from './lib/coversAway.svelte';
+  import './lib/core/accountPrefs.svelte';
+  import { reach } from './lib/core/reach.svelte';
+  import { keepCoversAway } from './lib/library/coversAway.svelte';
   import Visuals from './lib/visuals/Visuals.svelte';
-  import { visuals } from './lib/visuals/shown.svelte';
+  import { visuals } from './lib/playing/shown.svelte';
   import Crates from './Crates.svelte';
-  import AboutSheet, { about } from './lib/AboutSheet.svelte';
-  import WhatsNewSheet from './lib/WhatsNewSheet.svelte';
-  import { whatsNew } from './lib/whatsNew.svelte';
-  import Icon, { type IconName } from './lib/Icon.svelte';
-  import { target } from './lib/playOnTarget.svelte';
-  import { listening, resumeGroup } from './lib/groupListen.svelte';
-  import { startWith, togglePlay } from './lib/localPlayer.svelte';
-  import NowPlaying from './lib/NowPlaying.svelte';
-  import SheetArea from './lib/SheetArea.svelte';
-  import Hold from './lib/Hold.svelte';
-  import { handing, HANDOVER_GIVE_UP_MS, nextHeld, NONE, type Places } from './lib/handover';
-  import MiniPlayer from './lib/MiniPlayer.svelte';
-  import ContentControls from './lib/ContentControls.svelte';
-  import InsightsPanel from './lib/InsightsPanel.svelte';
-  import { INSIGHTS_VIEWS, viewNow, type InsightsView } from './lib/insightsViews';
-  import Mark from './lib/Mark.svelte';
-  import LabelTip from './lib/LabelTip.svelte';
-  import { installLabels } from './lib/labels.svelte';
-  import { installKeyWind } from './lib/keyWind';
-  import { hasView, listReading, matchCrateBy, pageView } from './lib/pageView.svelte';
-  import { searchesAsTable } from './lib/layouts';
-  import { inSpotify, loadSpotify, spotify } from './lib/spotify.svelte';
-  import { art } from './lib/remote.svelte';
+  import AboutSheet, { about } from './lib/settings/AboutSheet.svelte';
+  import WhatsNewSheet from './lib/settings/WhatsNewSheet.svelte';
+  import { whatsNew } from './lib/settings/whatsNew.svelte';
+  import Icon, { type IconName } from './lib/ui/Icon.svelte';
+  import { target } from './lib/playing/playOnTarget.svelte';
+  import { listening, resumeGroup } from './lib/playing/groupListen.svelte';
+  import { startWith, togglePlay } from './lib/playing/localPlayer.svelte';
+  import NowPlaying from './lib/playing/NowPlaying.svelte';
+  import SheetArea from './lib/ui/SheetArea.svelte';
+  import Hold from './lib/ui/Hold.svelte';
+  import { handing, HANDOVER_GIVE_UP_MS, nextHeld, NONE, type Places } from './lib/ui/handover';
+  import MiniPlayer from './lib/playing/MiniPlayer.svelte';
+  import ContentControls from './lib/shell/ContentControls.svelte';
+  import InsightsPanel from './lib/listening/InsightsPanel.svelte';
+  import { INSIGHTS_VIEWS, viewNow, type InsightsView } from './lib/listening/insightsViews';
+  import Mark from './lib/ui/Mark.svelte';
+  import LabelTip from './lib/ui/LabelTip.svelte';
+  import { installLabels } from './lib/ui/labels.svelte';
+  import { installKeyWind } from './lib/playing/keyWind';
+  import { hasView, listReading, matchCrateBy, pageView } from './lib/lists/pageView.svelte';
+  import { searchesAsTable } from './lib/lists/layouts';
+  import { inSpotify, loadSpotify, spotify } from './lib/discover/spotify.svelte';
+  import { art } from './lib/playing/remote.svelte';
   import { fade, fly, slide } from 'svelte/transition';
   import { linear, quadInOut } from 'svelte/easing';
-  import { DECELERATE_CSS, reducedMotion, SHEET_OUT } from './lib/motion';
-  import { glass, panelBeside } from './lib/glass.svelte';
-  import { reveal, subjectIn } from './lib/reveal';
-  import GlobalResults from './lib/GlobalResults.svelte';
-  import SearchCrateCard from './lib/SearchCrateCard.svelte';
-  import { quickOn } from './lib/quickCrates.svelte';
-  import { crateCardOn } from './lib/quickCrate';
-  import NavigationControls from './lib/NavigationControls.svelte';
-  import { glassPart } from './lib/glassMotion';
-  import { chooseType, loadTypes, typeNow, typesOffered } from './lib/recordTypes.svelte';
-  import { DISCOVER_MODES, SPOTIFY_VIEWS, type DiscoverMode } from './lib/discoverModes';
-  import { globalSearch, homeLeavesSearch, readingPending } from './lib/globalSearch.svelte';
-  import { leaveOnArrival, leavePlayer, navPlace, onArrival } from './lib/navStep.svelte';
-  import { provideEverywhere } from './lib/everywhere.svelte';
-  import Toasts from './lib/Toasts.svelte';
-  import BackgroundAsk from './lib/BackgroundAsk.svelte';
-  import IndexAsk from './lib/IndexAsk.svelte';
-  import ManyConfirm from './lib/ManyConfirm.svelte';
-  import AddedSheet from './lib/AddedSheet.svelte';
-  import { toast } from './lib/toast.svelte';
-  import ProgressBar from './lib/ProgressBar.svelte';
+  import { DECELERATE_CSS, reducedMotion, SHEET_OUT } from './lib/ui/motion';
+  import { glass, panelBeside } from './lib/ui/glass.svelte';
+  import { reveal, subjectIn } from './lib/ui/reveal';
+  import GlobalResults from './lib/search/GlobalResults.svelte';
+  import SearchCrateCard from './lib/search/SearchCrateCard.svelte';
+  import { quickOn } from './lib/crates/quickCrates.svelte';
+  import { crateCardOn } from './lib/lists/quickCrate';
+  import NavigationControls from './lib/playlists/NavigationControls.svelte';
+  import { glassPart } from './lib/ui/glassMotion';
+  import { chooseType, loadTypes, typeNow, typesOffered } from './lib/library/recordTypes.svelte';
+  import { DISCOVER_MODES, SPOTIFY_VIEWS, type DiscoverMode } from './lib/discover/discoverModes';
+  import { globalSearch, readingPending } from './lib/search/globalSearch.svelte';
+  import { homeLeavesSearch, searchScope } from './lib/lists/searchScope.svelte';
+  import { leaveOnArrival, leavePlayer, navPlace, onArrival } from './lib/core/navStep.svelte';
+  import { provideEverywhere } from './lib/search/everywhere.svelte';
+  import { provideSettingsFinder } from './lib/settings/settingsFinder';
+  import { provideHealthFinder } from './lib/health/healthFinder';
+  import TrackMenu from './lib/records/TrackMenu.svelte';
+  import SubjectMenu from './lib/shell/SubjectMenu.svelte';
+  import VisualsAutoSheet from './lib/visuals/VisualsAutoSheet.svelte';
+  import BandSheet from './lib/visuals/BandSheet.svelte';
+  import SelectionMenu from './lib/shell/SelectionMenu.svelte';
+  import DownloadStep from './lib/playlists/DownloadStep.svelte';
+  import AlbumMenu from './lib/records/AlbumMenu.svelte';
+  import BandcampAlbumMenu from './lib/records/BandcampAlbumMenu.svelte';
+  import RecordEdit from './lib/records/RecordEdit.svelte';
+  import SeveralAlbums from './lib/files/SeveralAlbums.svelte';
+  import ReplaceTrackSheet from './lib/health/ReplaceTrackSheet.svelte';
+  import PlaylistMenu from './lib/playlists/PlaylistMenu.svelte';
+  import RecordSheet from './lib/records/sheet/Record.svelte';
+  import PlaylistsStep from './lib/playlists/PlaylistsStep.svelte';
+  import RowHeart from './lib/records/RowHeart.svelte';
+  import { fillSlots } from './lib/ui/slots';
+  import { startTicks } from './lib/playlists/playlistTicks';
+  import { provideCrates } from './lib/playing/playingCrates';
+  import { provideFacts } from './lib/playing/playingFacts';
+  import { provideMissingOpen } from './lib/listening/missingOpen';
+  import { provideLibraries } from './lib/playing/playingLibraries';
+  import { provideWordMerge } from './lib/crates/wordMerge';
+  import { provideSnapshotLibrary } from './lib/settings/snapshotLibrary';
+  import { libraryOf } from './lib/visuals/library';
+  import { wordsForCrates } from './lib/library/words.svelte';
+  import { missingOpenable } from './lib/records/missingOpenable';
+  import { librariesForPlaying, openNotHad } from './lib/library/albums.svelte';
+  import { cratesForPlaying } from './lib/crates/crates.svelte';
+  import { factsForPlaying } from './lib/library/trackFacts.svelte';
+  import Toasts from './lib/ui/Toasts.svelte';
+  import BackgroundAsk from './lib/settings/BackgroundAsk.svelte';
+  import IndexAsk from './lib/settings/IndexAsk.svelte';
+  import ManyConfirm from './lib/ui/ManyConfirm.svelte';
+  import { toast } from './lib/core/toast.svelte';
+  import ProgressBar from './lib/ui/ProgressBar.svelte';
   import { tick, untrack } from 'svelte';
-  import { inSidebar, live, panelShowsPlayer, player, playerOverPage, screenBack, sidePanel } from './lib/live.svelte';
-  import { desktop } from './lib/desktop';
-  import { longpress } from './lib/longpress';
-  import { followAddress, panelMoved, setBeside } from './lib/panel.svelte';
-  import { PANEL_MS, panelMs, panelSlide, SLIDE_IN } from './lib/panelMotion';
-  import { placeBack, type Restore } from './lib/placeBack';
-  import RadioSheet from './lib/RadioSheet.svelte';
-  import ReviewSheet from './lib/ReviewSheet.svelte';
-  import { radioSheet } from './lib/radioAsk.svelte';
-  import { closePlaylist, HEALTH as HEALTH_VIEW, healthOf, INSIGHTS as INSIGHTS_VIEW, insightsOf, keepViewed, openedHere, panel, REQUESTS as REQUESTS_VIEW, requestsOf, DOWNLOADS as DOWNLOADS_VIEW, downloadsOf, SETTINGS as SETTINGS_VIEW, settingsOf, viewInPlace, viewPlaylist } from './lib/panel.svelte';
-  import RequestsPanel from './lib/RequestsPanel.svelte';
-  import DownloadsPanel from './lib/DownloadsPanel.svelte';
-  import { DOWNLOADS_LISTS, type DownloadsList } from './lib/downloadsLists.svelte';
-  import { REQUESTS_LISTS, requests as requestsData, type RequestsList } from './lib/requests.svelte';
-  import PlaylistView from './lib/PlaylistView.svelte';
-  import { poll } from './lib/live.svelte';
-  import { known, remember } from './lib/sources.svelte';
-  import { getStatus, tookTooLong, type StatusView } from './lib/api';
-  import { pollEvery } from './lib/pollEvery';
-  import { prefs } from './lib/prefs.svelte';
-  import { followMoved } from './lib/follow.svelte';
-  import { jobs } from './lib/jobs.svelte';
-  import { loadMe, me } from './lib/me.svelte';
-  import { loadMine } from './lib/mySettings.svelte';
+  import { inSidebar, live, panelShowsPlayer, player, screenBack, sidePanel, playerOverPage } from './lib/core/live.svelte';
+  import { longpress } from './lib/ui/longpress';
+  import { followAddress, panelMoved, setBeside } from './lib/core/panel.svelte';
+  import { PANEL_MS, panelMs, panelSlide, SLIDE_IN } from './lib/ui/panelMotion';
+  import { placeBack, type Restore } from './lib/ui/placeBack';
+  import RadioSheet from './lib/playing/RadioSheet.svelte';
+  import ReviewSheet from './lib/files/ReviewSheet.svelte';
+  import { radioSheet } from './lib/playing/radioAsk.svelte';
+  import { closePlaylist, HEALTH as HEALTH_VIEW, healthOf, INSIGHTS as INSIGHTS_VIEW, insightsOf, keepViewed, openedHere, panel, REQUESTS as REQUESTS_VIEW, requestsOf, DOWNLOADS as DOWNLOADS_VIEW, downloadsOf, SETTINGS as SETTINGS_VIEW, settingsOf, viewInPlace, viewPlaylist } from './lib/core/panel.svelte';
+  import RequestsPanel from './lib/requests/RequestsPanel.svelte';
+  import DownloadsPanel from './lib/downloads/DownloadsPanel.svelte';
+  import { DOWNLOADS_LISTS, type DownloadsList } from './lib/search/downloadsLists.svelte';
+  import { REQUESTS_LISTS, requests as requestsData, type RequestsList } from './lib/requests/requests.svelte';
+  import PlaylistView from './lib/playlists/PlaylistView.svelte';
+  import { poll } from './lib/core/live.svelte';
+  import { known, remember } from './lib/core/sources.svelte';
+  import { tookTooLong, type StatusView } from './lib/core/api';
+import { getStatus } from './lib/lists/calls';
+  import { pollEvery } from './lib/core/pollEvery';
+  import { prefs } from './lib/core/prefs.svelte';
+  import { discoverPrefs } from './lib/discover/discoverPrefs';
+  import { jobs } from './lib/incoming/jobs.svelte';
+  import { loadMe, me } from './lib/core/me.svelte';
+  import { loadMine } from './lib/core/mySettings.svelte';
+  import AddedSheet from './lib/playing/AddedSheet.svelte';
+  import { desktop } from './lib/core/desktop';
   // The Downloads shelf (decision 0085, step 2): it follows the downloads from the start, so Downloads works offline.
-  import './lib/shelfStore.svelte';
+  import './lib/downloads/shelfStore.svelte';
   // The search's matcher (0.12): fetched once the page is idle, so it is on the device before the network may go; the
   // pill's lists read again when it is in.
-  import { loadMatcherWhenIdle } from './lib/matcherLoad';
-  import { matcherLoaded } from './lib/pageView.svelte';
-  import { addressOf, HOME as HOME_ID, hrefOf, pageIn, wordsIn, type PageId } from './lib/addresses';
-  import { lockScroll } from './lib/scrollLock';
+  import { loadMatcherWhenIdle } from './lib/core/matcherLoad';
+  import { matcherLoaded } from './lib/lists/pageView.svelte';
+  import { addressOf, HOME as HOME_ID, hrefOf, pageIn, wordsIn, type PageId } from './lib/core/addresses';
+  import { lockScroll } from './lib/ui/scrollLock';
   loadMatcherWhenIdle(matcherLoaded);
 
   type Page = { id: PageId; href: string; label: string; icon: IconName };
@@ -156,7 +189,7 @@
   /** A tab's least width in the bar: more fit on a wider screen. */
   const BAR_SLOT_PX = 72;
 
-  // The page is the address's (lib/addresses). None, or one no page has, is Home's, written as Home's address as it is
+  // The page is the address's (lib/core/addresses). None, or one no page has, is Home's, written as Home's address as it is
   // read, its words kept: what builds an address from the one shown never meets one without a page (the owner,
   // 2026-11-02: a moment's cover, on Home as the app first showed it, went to Playlists first).
   /** Opened without an address of its own (the app's downloads away from home, below). */
@@ -171,7 +204,7 @@
   // Where the player shows (decision 0018): beside the page on a roomy window while something plays (`sidebar`);
   // otherwise the mini-player along the bottom (`mini`), which opens it over everything (`overlay`). The player over
   // everything closes when the page changes or the navigation is used, and the page behind it does not scroll.
-  // A link in it: the player closes once the page gone to shows (lib/navStep: it covered it meanwhile); anything else
+  // A link in it: the player closes once the page gone to shows (lib/core/navStep: it covered it meanwhile); anything else
   // there, at once.
   const collapse = (e?: MouseEvent) => {
     if ((e?.target as Element | null)?.closest?.('a[href]')) leavePlayer();
@@ -309,7 +342,7 @@
   });
   // A viewed playlist without room beside the page: a layer of its own, under the mini-player and the player.
   const playlistLayer = $derived(!sidebar && panel.viewed !== null);
-  // One thing moving between its places (lib/handover; the owner, 2026-10-31: a panel made full screen closed first and
+  // One thing moving between its places (lib/ui/handover; the owner, 2026-10-31: a panel made full screen closed first and
   // the page flashed): the place it leaves stays drawn until the place it goes to shows, then goes in the frame after.
   let held = $state<Places>(NONE);
   let placesWere: Places = untrack(() => ({ beside: sidebar, over: playlistLayer, overlay }));
@@ -337,7 +370,7 @@
   const overlayDrawn = $derived(overlay || held.overlay);
   /** Coming in by a hand-over: no entrance (it covers what it takes over from at once). */
   const handingNow = $derived(handing(held));
-  // The panel's own motion (BACK, lib/panelMotion): in from its right edge as it opens, out to it as Back or its ✕ closes it;
+  // The panel's own motion (BACK, lib/ui/panelMotion): in from its right edge as it opens, out to it as Back or its ✕ closes it;
   // nothing for a page gone to or a hand-over. How long, read as each motion starts.
   const panelMsNow = (how: 'open' | 'close') => panelMs(panelMoved(), how, Date.now(), reducedMotion() || handingNow);
   /** The tablet's panel coming: back in the page's grid, if it was lifted out going, and in from its right edge. */
@@ -381,7 +414,7 @@
    *  in its place, the player unmade the panel's view and folding made it again, a reload). */
   const panelCovered = $derived(visualsBeside || playerInPanel);
   const mini = $derived(!playerInPanel);
-  /** The layer as it shows (lib/Hold): opening, it stays unseen until what it holds is ready, and the page's glass and
+  /** The layer as it shows (lib/ui/Hold): opening, it stays unseen until what it holds is ready, and the page's glass and
    *  its room stay as they are until then (0.9.18; the owner, 2026-10-29: a crate opened full screen took the glass
    *  away before it showed, and the page jumped). Under it the page keeps both, covered; on a phone the row shows the
    *  panel's glass once the layer is seen. */
@@ -389,7 +422,7 @@
   $effect(() => {
     if (sidebar) untrack(collapse);
   });
-  // The player and a playlist's layer hold the page still as every sheet does (lib/scrollLock: counted, so a sheet over them
+  // The player and a playlist's layer hold the page still as every sheet does (lib/ui/scrollLock: counted, so a sheet over them
   // doesn't let it go).
   $effect(() => {
     if (overlay || playlistLayer) return lockScroll();
@@ -455,14 +488,14 @@
   /** The mini-player's height with its margin (64 px and app.css's --gutter-x either side), kept free under the page
    *  and the toasts. */
   const MINI_SPACE = 80;
-  // Its place is always taken: the bar while something plays, else its Play on (lib/MiniPlayer; the owner, 2026-11-03).
+  // Its place is always taken: the bar while something plays, else its Play on (lib/playing/MiniPlayer; the owner, 2026-11-03).
   const miniSpace = $derived(mini ? MINI_SPACE : 0);
   // The page's row (Symfonium's, decided 2026-10-15), floating over the page's top: back on the left, when this visit
-  // has a step before this one; on the right, on a page with something to play, the pill (lib/ContentControls): the filter
+  // has a step before this one; on the right, on a page with something to play, the pill (lib/shell/ContentControls): the filter
   // always, the page's View, and where it plays when nothing else leads there (no mini-player, no player beside the
   // page). The page starts under the row, so at rest nothing lies under it.
   const PLAYABLE = ['playlists', 'crates', 'library', 'downloads', 'local'];
-  // A part of the settings in the panel (lib/SettingsPanel), when the panel shows one.
+  // A part of the settings in the panel (lib/settings/SettingsPanel), when the panel shows one.
   const settingsShown = $derived(SECTIONS.find((x) => x.id === settingsOf(panel.viewed))?.id ?? (null as SettingsSection | null));
   // What the panel showed when this page was entered (panel.arrived, see openedHere).
   $effect(() => {
@@ -509,22 +542,22 @@
     if (!insightsSplit || insightsShown || openedHere() || fromHash() !== 'insights') return;
     untrack(() => viewInPlace(INSIGHTS_VIEW + viewNow()));
   });
-  // What the page's place holds (lib/Hold): the page, local mode's Home being another (a switch of the mode, held until
+  // What the page's place holds (lib/ui/Hold): the page, local mode's Home being another (a switch of the mode, held until
   // it is ready, never half drawn).
   /** A mode of the device's own player (decision 0052's Local, 0098's servers): nothing of Cratarr's server. */
   const ownMode = $derived(localMode() || !!serverMode());
   const pageKey = $derived(page === 'home' && ownMode ? `home:${appInfo.mode}` : page);
   let shownKey = $state(untrack(() => pageKey));
-  /** The page whose content shows (lib/Hold): until the one asked for is ready, its row is there but not yet to be
+  /** The page whose content shows (lib/ui/Hold): until the one asked for is ready, its row is there but not yet to be
    *  used. The bar's highlight and the row follow the tap at once (the owner, 2026-10-27: always responsive, never what
    *  was there before). */
   const shownPage = $derived(shownKey.split(':')[0] as typeof page);
   const pagePill = $derived(PLAYABLE.includes(page));
   // An icon button's label on a long-press or right-click, everywhere (lib/labels).
   $effect(installLabels);
-  // ← and → as Previous and Next, held to wind (lib/keyWind).
+  // ← and → as Previous and Next, held to wind (lib/playing/keyWind).
   $effect(installKeyWind);
-  // A link to another site asks first, Open or Copy link (lib/LinkSheet; the owner, 2026-10-24), wherever it is.
+  // A link to another site asks first, Open or Copy link (lib/ui/LinkSheet; the owner, 2026-10-24), wherever it is.
   let outLink = $state<{ url: string; name: string } | null>(null);
   $effect(() => {
     const tapped = (e: MouseEvent) => {
@@ -539,13 +572,13 @@
     document.addEventListener('click', tapped, true);
     return () => document.removeEventListener('click', tapped, true);
   });
-  // Each page starts with its search empty (the pill's field), once it shows (lib/navStep: the page before keeps its
+  // Each page starts with its search empty (the pill's field), once it shows (lib/core/navStep: the page before keeps its
   // words until then; back to a search brings its words back instead).
   $effect(() => {
     void page;
     untrack(() => leaveOnArrival({ search: 'clear' }, true));
   });
-  // The page as asked and as shown, for a step's arrival (lib/navStep).
+  // The page as asked and as shown, for a step's arrival (lib/core/navStep).
   $effect(() => {
     navPlace.page = page;
     navPlace.shownPage = shownPage;
@@ -579,14 +612,14 @@
     const y = back ? Number(history.state?.scroll ?? 0) : 0;
     if (!y) return void window.scrollTo(0, 0);
     // Its content comes in a moment: tried again until it is long enough (four seconds at most: Home's sections load), by the
-    // one function every panel's place uses too (lib/placeBack, F25.4); the hand stops it.
+    // one function every panel's place uses too (lib/ui/placeBack, F25.4); the hand stops it.
     const f = requestAnimationFrame(
       () => (restoring = placeBack({ scrollTo: (to) => window.scrollTo(0, to), at: () => scrollY, long: () => document.documentElement.scrollHeight, target: window }, y)),
     );
     return () => (cancelAnimationFrame(f), restoring?.(), (restoring = null));
   });
   // What the panel opened beside the page, by a link or from a list of the page's own, is brought into sight in the
-  // page's list, which marks it (lib/reveal; the owner, 2026-10-30); in sight already, nothing moves.
+  // page's list, which marks it (lib/ui/reveal; the owner, 2026-10-30); in sight already, nothing moves.
   $effect(() => {
     const v = panel.viewed;
     const el = pageEl;
@@ -629,8 +662,8 @@
   }
   /** The page's Back as it shows (NavigationControls), or none. */
   const pageBack = $derived(navAt > 0 || backHome || globalSearch.all ? () => (globalSearch.all || !backHome ? history.back() : backToHome()) : null);
-  // The device's Back (the app asks; BACK's second part, lib/deviceBack): exactly the page's own, a sheet first (as Esc closes it,
-  // lib/MenuSheet), then what is a step over the page and the page's history, then Home; told back whether there was one, so the
+  // The device's Back (the app asks; BACK's second part, lib/ui/deviceBack): exactly the page's own, a sheet first (as Esc closes it,
+  // lib/ui/MenuSheet), then what is a step over the page and the page's history, then Home; told back whether there was one, so the
   // app goes to the background only where the page shows no Back.
   function deviceBack(): boolean {
     const does = backDoes({
@@ -650,7 +683,7 @@
   const pageHasRow = $derived(
     phone || navAt > 0 || backHome || pagePill || page === 'settings' || page === 'insights' || page === 'discover',
   );
-  /** The room at the page's top as the page shown has it (lib/Hold: the page before stays until the new one is ready;
+  /** The room at the page's top as the page shown has it (lib/ui/Hold: the page before stays until the new one is ready;
    *  the owner, 2026-10-28: its room changing under it made the content jump). */
   const rowOf = (p: string) => phone || navAt > 0 || p !== 'home';
   const shownHasRow = $derived(rowOf(shownPage));
@@ -841,7 +874,7 @@
   const SETTINGS_LIST = 400;
   const sideWidth = $derived(split ? Math.max(PLAYER_MIN, area.w - SETTINGS_LIST) : playerWidth);
   let contentEl = $state<HTMLElement>();
-  // The page's side and the panel's: sheets opened in either stand over it (lib/SheetArea.svelte).
+  // The page's side and the panel's: sheets opened in either stand over it (lib/ui/SheetArea.svelte).
   let pageEl = $state<HTMLElement>();
   let sideEl = $state<HTMLElement>();
   function grip(e: PointerEvent) {
@@ -916,7 +949,6 @@
   // Who is signed in (decision 0051): the administrators' parts show for them only. Their own choices (Radio's,
   // Autoplay's) for this page's player while nothing plays (in the app, the app's player keeps its own).
   loadMe();
-  followMoved();
   loadMine().then((c) => c && !inApp && startWith(c));
 
   // The conversion queue, followed on every page: its count on the Incoming tab, a toast when an album is done (an
@@ -929,10 +961,10 @@
   let status = $state<StatusView | null>(null);
   let statusFailed = $state(false);
   let toldProblem: string | null = null;
-  // Every 30 s on a timer, never a chain that awaits its answer (RC01, lib/pollEvery): one request that never ends can't stop it.
+  // Every 30 s on a timer, never a chain that awaits its answer (RC01, lib/core/pollEvery): one request that never ends can't stop it.
   $effect(() => {
     return pollEvery(30_000, getStatus, (r) => {
-      // Let go at its hard limit while Cratarr answered its health (lib/api's `watch`): busy, not away, so the line stays as it was.
+      // Let go at its hard limit while Cratarr answered its health (lib/core/api's `watch`): busy, not away, so the line stays as it was.
       if (!r.ok) {
         if (!tookTooLong(r.error)) statusFailed = true;
         return;
@@ -972,9 +1004,9 @@
   const typeShown = $derived(typeNow());
   const librarySubs = $derived<Sub[]>(typesOffered().map((k) => ({ id: k.id, label: k.label, on: typeShown === k.id, pick: () => chooseType(k.id, page === LIBRARY.id) })));
   const discoverSubs = $derived<Sub[]>([
-    ...DISCOVER_MODES.map((m) => ({ id: m.value, label: m.label, on: prefs.discoverMode === m.value, pick: () => (prefs.discoverMode = m.value) })),
+    ...DISCOVER_MODES.map((m) => ({ id: m.value, label: m.label, on: discoverPrefs.discoverMode === m.value, pick: () => (discoverPrefs.discoverMode = m.value) })),
     ...(spotify.state?.shown
-      ? [{ id: 'spotify', label: 'Spotify', on: inSpotify(), pick: () => (prefs.discoverMode = inSpotify() ? prefs.discoverMode : (SPOTIFY_VIEWS[0].value as DiscoverMode)) }]
+      ? [{ id: 'spotify', label: 'Spotify', on: inSpotify(), pick: () => (discoverPrefs.discoverMode = inSpotify() ? discoverPrefs.discoverMode : (SPOTIFY_VIEWS[0].value as DiscoverMode)) }]
       : []),
   ]);
   const subsOf = (id: string): Sub[] => (id === LIBRARY.id ? librarySubs : id === DISCOVER.id ? discoverSubs : []);
@@ -1063,7 +1095,27 @@
     ownMode ? [...(serverMode() ? [DOWNLOADS] : []), SETTINGS] : [...(mayRequest ? [REQUESTS] : []), ...(inApp || installed ? [DOWNLOADS] : []), INSIGHTS, ...(me.admin ? [HEALTH] : []), SETTINGS],
   );
   // The global search finds the pages shown and their parts, and Settings' (lib/everywhere).
+  // The menus and sheets lower owners open, drawn by the owners above them (lib/ui/slots): filled before anything is drawn.
+  fillSlots({ TrackMenu, SubjectMenu, VisualsAutoSheet, BandSheet, SelectionMenu, DownloadStep, AlbumMenu, BandcampAlbumMenu, RecordEdit, SeveralAlbums, ReplaceTrackSheet, PlaylistMenu, GlobalResults, ContentControls, RecordSheet, PlaylistsStep, RowHeart });
+  // A playlist tick's toast for the owners below playlists (lib/core/playlistTick), and the outbox's replay of one.
+  startTicks();
+  // The crates as the player reads them (lib/playing/playingCrates).
+  provideCrates(cratesForPlaying);
+  // A track's facts as the player reads them (lib/playing/playingFacts): the library's.
+  provideFacts(factsForPlaying);
+  // A record not had opened from Discover's list (lib/listening/missingOpen): by its references, its record made first.
+  provideMissingOpen((m) => openNotHad(missingOpenable(m)));
+  // The own server's libraries as the player reads them (lib/playing/playingLibraries).
+  provideLibraries(librariesForPlaying);
+  // A word's own actions in its crate's menu (lib/crates/wordMerge).
+  provideWordMerge(wordsForCrates);
+  // The visuals' snapshot library as Settings' visuals group lists it (lib/settings/snapshotLibrary).
+  provideSnapshotLibrary(libraryOf);
+  // The global search's finders, each its owner's, in the order its results keep for equals: Settings' parts, the control
+  // pages' (lib/search/everywhere), Health's problems.
+  provideSettingsFinder();
   provideEverywhere(() => [...MAIN, ...APART]);
+  provideHealthFinder(() => [...MAIN, ...APART]);
   // A switch of the mode (decision 0052) goes to the first page of the mode it went to, unless the page is one both
   // have (Settings, Home: local mode's its own, lib/localHome).
   $effect(() => {
@@ -1080,36 +1132,36 @@
   /** The page a link marks as current: Home not while it searches (0.19.4; the owner, 2026-12-11: the magnifier is lit then,
    *  and Home's button undoes the search). */
   const current = (id: string) => page === id && !(id === 'home' && pageView.query.trim() !== '');
-  /** The page's search has its globe (lib/ContentControls): everywhere's shown in the page's place. */
+  /** The page's search has its globe (lib/shell/ContentControls): everywhere's shown in the page's place. */
   const scoped = $derived(page !== 'home');
   /** Everywhere's results in the page's place: on a page's Everywhere tab, and on Home whenever it searches (it has
    *  nothing of its own to find; the owner, 2026-10-25: its results came after all of Home, out of sight). */
-  const everywhereShown = $derived(pageView.query.trim() !== '' && (page === 'home' || (scoped && globalSearch.scope === 'everywhere')));
+  const everywhereShown = $derived(pageView.query.trim() !== '' && (page === 'home' || (scoped && searchScope.scope === 'everywhere')));
   // Everywhere follows only as far as the next page (0.13; the owner, 2026-10-31: "when using the global search from
   // anywhere and navigating to another page, it should switch to a normal search"): another page opens on its own
   // results for the same words, the globe its count. Not back to a search: that step keeps its own scope, which it
-  // restores (lib/globalSearch rememberSearch).
+  // restores (lib/lists/searchScope rememberSearch).
   let scopedOn = untrack(() => page);
   $effect(() => {
     const p = page;
     if (p === scopedOn) return;
     scopedOn = p;
     untrack(() => {
-      if (!history.state?.search) globalSearch.scope = 'page';
+      if (!history.state?.search) searchScope.scope = 'page';
     });
   });
   /** A page's own search leads with the crate its words make (0.13; the owner, 2026-10-31: one card, as global search's,
-   *  lib/SearchCrateCard), on the pages that list music or crates; everywhere's results have their own. */
+   *  lib/search/SearchCrateCard), on the pages that list music or crates; everywhere's results have their own. */
   const pageCrate = $derived(quickOn() && !reach.away && crateCardOn(page) && pageView.query.trim() !== '' && !everywhereShown);
-  // Its list matches by the crate's terms there, not the whole line (lib/quickCrate pageQueries).
-  // While the words are read, the list as it was, then the loader in its place (lib/loader, the one rule): never "none
+  // Its list matches by the crate's terms there, not the whole line (lib/lists/quickCrate pageQueries).
+  // While the words are read, the list as it was, then the loader in its place (lib/core/loader, the one rule): never "none
   // found" first.
   matchCrateBy(() => {
     if (!pageCrate) return null;
     const q = pageView.query.trim();
     return { chips: globalSearch.crate?.q === q ? globalSearch.crate.chips : null, pending: readingPending(q) };
   });
-  // A list shown as the table while its page searches (lib/layouts; the owner, 2026-10-31) comes back where it was:
+  // A list shown as the table while its page searches (lib/lists/layouts; the owner, 2026-10-31) comes back where it was:
   // the page's place when the first word came, once the search is emptied on the same page.
   let placeBefore: { page: string; y: number } | null = null;
   $effect(() => {
@@ -1236,10 +1288,10 @@
          shifted the page up under the coming panel). -->
     <div class="page" class:under-row={shownHasRow} class:away={everywhereShown} bind:this={pageEl}>
     <SheetArea area={() => pageEl}>
-    <!-- One commit (lib/Hold; the owner, 2026-10-26, "Old page stays, then switch"): the page before stays until the new
+    <!-- One commit (lib/ui/Hold; the owner, 2026-10-26, "Old page stays, then switch"): the page before stays until the new
          one is ready, and the bar's highlight moves with it. -->
     {#if pageCrate}<div class="page-crate"><SearchCrateCard q={pageView.query.trim()} /></div>{/if}
-    <!-- The words read as a crate for longer than the list is kept (lib/loader): the loader in the list's place, the
+    <!-- The words read as a crate for longer than the list is kept (lib/core/loader): the loader in the list's place, the
          page kept as it is, unseen, behind it. -->
     {#if listReading()}<Asking now />{/if}
     <div class="listed" class:reading={listReading()}>
@@ -1302,7 +1354,7 @@
       <!-- The mini-player floats over the panel's end too: its lists leave room for it (--mini-h). -->
       <aside class="player-side" class:whole={split} aria-label={playerInPanel ? 'Player' : settingsShown ? 'Settings' : healthShown ? 'Health' : insightsShown ? 'Insights' : requestsShown ? 'Requests' : downloadsShown ? 'Downloads' : 'Playlist'} style:--mini-h={`${miniTop ? 0 : miniSpace}px`} bind:this={sideEl} in:asideIn={{ duration: panelMsNow('open') }} out:asideOut={{ duration: panelMsNow('close') }}>
         <SheetArea area={() => sideEl}>
-          <!-- One commit (lib/Hold): what the panel showed stays until the item opened is ready. -->
+          <!-- One commit (lib/ui/Hold): what the panel showed stays until the item opened is ready. -->
           <div class="under" class:covered={panelCovered} inert={panelCovered || undefined} aria-hidden={panelCovered || undefined}>
           <Hold key={panel.viewed} bind:shown={panel.shown} onshown={() => sidebar && letGoHeld()}><PanelBoundary key={panel.viewed}>
           {#if panel.viewed === null && !split}<!-- Nothing viewed: the player alone. -->{:else if split && panel.viewed === null}<!-- Its part comes in a moment. -->{:else if settingsShown}<SettingsPanel section={settingsShown} beside={settingsSplit} />{:else if healthShown}<HealthPanel problem={healthShown} beside={healthSplit} />{:else if insightsShown}<InsightsPanel view={insightsShown} beside={insightsSplit} />{:else if requestsShown}<RequestsPanel list={requestsShown} beside={requestsSplit} />{:else if downloadsShown}<DownloadsPanel list={downloadsShown} beside={downloadsSplit} />{:else}<PlaylistView />{/if}
@@ -1320,7 +1372,7 @@
     </div>
   {:else if navPlace.layerHeld && !besideDrawn}
     <!-- A panel closed for another page (a breadcrumb's): its layer, empty, over the page until the page gone to shows
-         (lib/navStep), not the page before for a moment. -->
+         (lib/core/navStep), not the page before for a moment. -->
     <div class="playlist-layer" aria-hidden="true" out:fade={{ duration: reducedMotion() ? 0 : 200 }}></div>
   {/if}
   {#if mini}
@@ -1395,7 +1447,7 @@
   {/if}
   {#if overlayDrawn}
     <!-- Over everything, as Finamp's: it slides up when it opens (300 ms, easeInOutQuad) and fades when it closes
-         (300 ms, linear); come from beside the page, it is there at once over it (lib/handover). -->
+         (300 ms, linear); come from beside the page, it is there at once over it (lib/ui/handover). -->
     <div class="overlay" role="dialog" aria-label="Player" {@attach overlayShown} in:fly={{ y: innerHeight, duration: reducedMotion() || handingNow ? 0 : 300, easing: quadInOut }} out:fade={{ duration: reducedMotion() ? 0 : 300, easing: linear }}>
       <NowPlaying place="overlay" />
     </div>
@@ -1621,7 +1673,7 @@
     flex-shrink: 1;
   }
 
-  /* The open search grown to meet back (lib/ContentControls): the right side takes the row's room. */
+  /* The open search grown to meet back (lib/shell/ContentControls): the right side takes the row's room. */
   .page-row .right:has(:global(.pill-row.fill)) {
     flex: 1 1 auto;
   }
@@ -2043,7 +2095,7 @@
     padding: 0 8px;
   }
 
-  /* The mark (lib/Mark): the record. */
+  /* The mark (lib/ui/Mark): the record. */
   .logo {
     display: grid;
     width: 34px;

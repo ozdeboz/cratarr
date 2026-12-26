@@ -1,0 +1,3 @@
+unit	crate	why
+crates/a/src/hub.rs#hub/impl#[Ended]as_str().	b	lifted to b
+crates/a/src/hub.rs#hub/impl#[Kind]as_str().	b	lifted to b

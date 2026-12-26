@@ -9,7 +9,7 @@ repository.workspace = true
 
 [features]
 # Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
-test-utils = ["cratarr-core/test-utils", "cratarr-media/test-utils"]
+test-utils = ["cratarr-core/test-utils", "cratarr-media/test-utils", "cratarr-domain/ts", "dep:ts-rs", "cratarr-store/test-utils"]
 
 [dependencies]
 cratarr-core.workspace = true
@@ -20,9 +20,21 @@ lofty.workspace = true
 rusqlite.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
+cratarr-rules.workspace = true
+cratarr-store.workspace = true
+md-5.workspace = true
+serde.workspace = true
+tokio.workspace = true
+ts-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
 cratarr-media = { workspace = true, features = ["test-utils"] }
+cratarr-core = { workspace = true, features = ["test-utils"] }
+cratarr-store = { workspace = true, features = ["test-utils"] }
+cratarr-test-utils.workspace = true
+ts-rs.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+cratarr-discography = { workspace = true, features = ["test-utils"] }
 
 [lints]
 workspace = true

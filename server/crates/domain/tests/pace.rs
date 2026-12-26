@@ -171,7 +171,7 @@ fn a_run_never_reads_past_its_budget() {
 /// S4.11: the search, the filter, Health's report, a crate's and a playlist's alike, and a crate's rows walk it too.
 #[test]
 fn whole_reads_route_by_route() {
-    use cratarr_domain::pace::whole_read;
+    use cratarr_domain::pace::whole_need_mb;
     let rows: [(&str, bool); 23] = [
         ("GET /api/index", true),
         ("GET /api/index/own", true),
@@ -198,7 +198,7 @@ fn whole_reads_route_by_route() {
         ("GET /api/playlists/{id}/rows", false),
     ];
     for (route, want) in rows {
-        assert_eq!(whole_read(route), want, "{route}");
+        assert_eq!(whole_need_mb(route).is_some(), want, "{route}");
     }
 }
 

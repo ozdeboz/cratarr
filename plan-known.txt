@@ -1,0 +1,2 @@
+# The plan check's findings known today (scripts/gate/plan.mjs), each with its reason: each goes when its question is
+# answered, and plan.mjs shrink drops it. A finding not here fails the gate.

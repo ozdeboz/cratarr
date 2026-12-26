@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { albumRowSub, isNotHad } = await import('../src/lib/recordPage.ts');
+const { albumRowSub, isNotHad } = await import('../src/lib/records/recordPage.ts');
 
 test("a record not had by its view's word or its entity's, whichever comes first", () => {
   assert.equal(isNotHad({ not_had: true }, null), true, 'the view before the head');
@@ -21,7 +21,7 @@ test('its rows, come before its head, say no missing file; a copy short of a fil
 });
 
 test("the record's page reads it from both, and keeps the view's word with its head", () => {
-  const view = readFileSync(new URL('../src/lib/PlaylistView.svelte', import.meta.url), 'utf8');
+  const view = readFileSync(new URL('../src/lib/playlists/PlaylistView.svelte', import.meta.url), 'utf8');
   assert.ok(view.includes("const notHad = $derived(!!album && isNotHad(albumHead, headEntity));"));
   assert.match(view, /albumHead = \{[^\n]*\bnot_had: r\.not_had\b/);
 });

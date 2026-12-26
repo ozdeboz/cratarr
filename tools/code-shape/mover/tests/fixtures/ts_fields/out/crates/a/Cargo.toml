@@ -1,0 +1,18 @@
+[package]
+name = "fix-a"
+version.workspace = true
+edition.workspace = true
+
+[features]
+# Test helpers and the page's types' writer, for the tests of the crates above.
+test-utils = []
+
+[dependencies]
+fix-n.workspace = true
+
+[dev-dependencies]
+# The page's types the tests write carry n's mark.
+fix-n = { workspace = true, features = ["test-utils"] }
+
+[lints]
+workspace = true

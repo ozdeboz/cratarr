@@ -10,14 +10,14 @@ const connection = { type: 'wifi', saveData: false };
 let persistAsked = 0;
 Object.defineProperty(globalThis, 'navigator', { value: { connection, storage: { persist: async () => (persistAsked++, true) } }, configurable: true });
 
-const { accountForgotten, accountLearnt, whoOf } = await import('../../src/lib/account.ts');
-const { closeReads, deviceAlbums, newEngine } = await import('../../src/lib/deviceIndex.svelte.ts');
-const { indexWord } = await import('../../src/lib/deviceIndexRule.ts');
-const { ANEW_AFTER_MS, answerMobile, FIRST_LOOK_MS, indexStands, indexSync, lookDone, startAnew, stopLooking, syncNow, tryIndexAgain } = await import('../../src/lib/deviceSync.svelte.ts');
-const { readBytes, readPart, writePart } = await import('../../src/lib/indexStore.ts');
-const { prefs } = await import('../../src/lib/prefs.svelte.ts');
-const { networkSaid, reached, refused, unreached } = await import('../../src/lib/reach.svelte.ts');
-const { LOOK_AGAIN_MS } = await import('../../src/lib/deviceIndexRule.ts');
+const { accountForgotten, accountLearnt, whoOf } = await import('../../src/lib/core/account.ts');
+const { closeReads, deviceAlbums, newEngine } = await import('../../src/lib/core/deviceIndex.svelte.ts');
+const { indexWord } = await import('../../src/lib/core/deviceIndexRule.ts');
+const { ANEW_AFTER_MS, answerMobile, FIRST_LOOK_MS, indexStands, indexSync, lookDone, startAnew, stopLooking, syncNow, tryIndexAgain } = await import('../../src/lib/core/deviceSync.svelte.ts');
+const { readBytes, readPart, writePart } = await import('../../src/lib/core/indexStore.ts');
+const { prefs } = await import('../../src/lib/core/prefs.svelte.ts');
+const { networkSaid, reached, refused, unreached } = await import('../../src/lib/core/reach.svelte.ts');
+const { LOOK_AGAIN_MS } = await import('../../src/lib/core/deviceIndexRule.ts');
 
 const vector = (name: string) => new Uint8Array(readFileSync(new URL(`../../../server/rules/tests/vectors/index/${name}`, import.meta.url)));
 const wasm = readFileSync(new URL('../../src/lib/wasm/index.wasm', import.meta.url));
@@ -533,7 +533,7 @@ test('a start again answered to a whole is a failure: it cannot be asked for any
 });
 
 test('the answers to the asking are kept with the device\'s settings', async () => {
-  const { DEFAULTS, fromSaved } = await import('../../src/lib/prefs.svelte.ts');
+  const { DEFAULTS, fromSaved } = await import('../../src/lib/core/prefs.svelte.ts');
   assert.equal(DEFAULTS.indexMobile, 'unasked');
   assert.equal(DEFAULTS.storageAsked, false);
   assert.equal(fromSaved('indexMobile', 'no'), 'no');

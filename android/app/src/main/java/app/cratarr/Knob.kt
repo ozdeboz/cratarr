@@ -3,7 +3,7 @@ package app.cratarr
 /**
  * The tape deck's direction knob and the holds against it (0.12.4: pure directions, the owner 2026-10-31: "continuous
  * hold winding should never alter the direction from what it was before initiating it. Directions should be pure"):
- * what [StartStop] does at each of those moments, said once, as the page's lib/player/knob says it (web/tests/
+ * what [StartStop] does at each of those moments, said once, as the page's lib/playing/player/knob says it (web/tests/
  * tape-knob.test.ts and KnobTest hold both to the same cases). The knob is the setting, `L` backwards, `R` forwards: only
  * the user's turn of it changes it, never a hold, a skip, a late stream or a backwards play that could not start; a new
  * queue alone starts at R. The deck's L and R are the way the tape goes (the page draws them from the deck's speed). Pure.

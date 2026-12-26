@@ -1,10 +1,10 @@
 // S4.16 (SCENARIOS-S4, red first): the page asks a filter once. The same ask while one is on its way gets that one's answer, not
-// a second request: the Library's Type axis (lib/recordTypes) and the filter sheet's axes (lib/FilterSheet) ask the same body, and
+// a second request: the Library's Type axis (lib/recordTypes) and the filter sheet's axes (lib/lists/FilterSheet) ask the same body, and
 // on speed-8's gate each waited its turn behind the other. Once it has answered (or failed) the next ask goes out anew.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const api = (await import('../src/lib/asksShared.ts')) as Record<string, unknown>;
+const api = (await import('../src/lib/core/asksShared.ts')) as Record<string, unknown>;
 
 type Shared = <T>(out: Map<string, Promise<T>>, key: string, ask: () => Promise<T>) => Promise<T>;
 function shared(): Shared {

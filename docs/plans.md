@@ -18,7 +18,7 @@ needed from an unreleased version, no other half waiting) ride point releases be
 release branch (now 0.19's), each landed on trunk too; a new item is checked against this as it is placed. The why lives in
 [decisions](decisions) and the scenarios; what each release changed is in its What's new; history is in git.
 
-**Shipped:** 0.18.0 to 0.18.12 ([versions/0.18](versions/0.18.md)); 0.19.0 to 0.19.9 ([versions/0.19](versions/0.19.md)); production runs 0.19.9.
+**Shipped:** 0.18.0 to 0.18.12 ([versions/0.18](versions/0.18.md)); 0.19.0 to 0.19.10 ([versions/0.19](versions/0.19.md)); production runs 0.19.10.
 
 **Due, in no version:** AudioMuse installed again ("after 0.19 ships"), its import keeping each track's analysis (no feature of 0.19's).
 
@@ -37,7 +37,8 @@ beyond what the moves need. Split from data and state on 2026-12-11 (the owner, 
   the MCP server's tool names) are 0.21's first landing (the owner, 2026-12-19, by question): 0.20.0 changes no answer
   and no data, so going back to 0.19 leaves the apps as they are. Extension traits carry the move, phased: B1a one
   mechanical pass for every owner, B1b the calls up that remain (the owner, 2026-12-18, by question). B0, one owner
-  first, landed 2026-12-19.
+  first, landed 2026-12-19. The tool goes at the end of the clean-up, the crates' edges staying as the guard; the code's names
+  that say album go to 0.21 (both the owner, 2026-12-25, on the sources).
 - The code moved to its owners by meaning ([0115](decisions/0115-owners-by-meaning-calls-point-down.md)): each owner's
   methods as its extension trait on the hub, a handle only where a measurement shows access must be cut, and the moves
   they list; the page's lib by owner, as the server; a flat crate graph, its levels ratcheted down. L.
@@ -59,8 +60,9 @@ beyond what the moves need. Split from data and state on 2026-12-11 (the owner, 
     rerun. S.
   - The browser and the routes in every proof, on every machine that proves, with Playwright's own browser installed
     there; no proof leaves them to another machine (they were missing from this machine's proofs for days). S.
-  - Tests hermetic: each test its own runner and switches, never the process's (a shared runner flaked the playing tests
-    under load on 12-19). M.
+  - Tests hermetic, with it the runner's signature (a schedule's wake and pause values a server owns, never a `&'static
+    Notify` or a bare `fn`; the owner, 2026-12-24, by question): each test its own runner and switches, never the
+    process's (a shared runner flaked the playing tests under load on 12-19). M.
   - A move keeps every list: the mover writes the complexity and clone lists' move and split arguments for what it moves,
     and its dry runs run those steps (B0's move broke both lists, mended by hand). S.
 - The gate's tiers and gaps (moved from 0.19.1): when each step runs, both browser runs, the crates' edge ratchet. And the
@@ -142,6 +144,30 @@ beyond what the moves need. Split from data and state on 2026-12-11 (the owner, 
   each red first: known failures as a list a machine reads, then the browser step's results and environment in the gate note,
   then each browser test's history with its cause. Every step's time by machine, with its memory, the crates it compiled
   and kills from outside, read by one command (the owner, 2026-12-20). S.
+- Slow found by measuring, for the tools and the gate ([0.20](versions/0.20.md), in *Flakes tracked, speed held*; the owner,
+  2026-12-23, by question): each long tool's phases timed and compared, a sampled profile before any cause is proposed, the
+  gate's three slowest steps profiled once. After B1a. S.
+- Heavy work behind a wall, after the move (the owner, 2026-12-20, by question), right after 0.20.2 (the owner, 2026-12-25, by
+  question; it was 0.20.1 before that was split the same day): every decode (the analysis pass, visuals
+  and waveforms, look ahead, Soulseek's and the intake's checks) and the tag reading of arrivals run in a child process of
+  the same binary, by a narrow contract (a file's path and its parameters in, a result or an error out), never writing the
+  databases: the parent stays the stores' one owner. A dead child is a failed runner job, retried, never a restart;
+  `DECODE` and `room_for` stay the scheduler, memwatch reads each child's peak; on Linux the child goes first under the
+  container's limit (`oom_score_adj`), an rlimit a second wall. Cover images not. 10 decode turns and the arrivals' tag
+  reads that day. L.
+- Complexity by the tools' own rules, after the move (the owner, 2026-12-20, by question: "aligned with standard
+  recommended best practices"), amending [0114](decisions/0114-proof-as-code.md)'s score of 15: the server's Clippy
+  `complexity` group denied with `too_many_lines` and `excessive_nesting`, `cognitive_complexity` dropped (its maintainers
+  keep it out of use as a measure), each function over them an `#[expect]` that warns once it is no longer needed; the
+  page's ESLint bulk suppressions and Android's detekt baseline; `complexity.mjs` and `complexity.txt` (479 lines that
+  day) retired; lint-staged in the pre-commit hook (the owner's yes to install it). The page's and Android's first, the
+  server's on the moved code after B1b. M.
+- Coverage as a map, not a gate (the owner, 2026-12-20, by question): cargo llvm-cov over nextest, vitest's coverage and
+  Kover, a scheduled report of the modules no test reaches, no percentage; each tool installed on the owner's yes. S.
+- The near-copies the move makes alike (the owner, 2026-12-22, by question: "Copying, not total"): B1a's landing makes the
+  clone list again from the moved tree, its check failing only on text defined more often after the move than before; the
+  total is reported, the lines that became alike (253 in the census: paths rewritten within one crate, a trait's
+  declaration beside its impl) named in the landing commit, then made one on the moved code after B1b. S.
 - The pure rules whose wiring is 0.21's land first: readiness and objectives, SRV-9's opening, which page runs, the release
   notes' fragments. S each. Which page runs: taken by a peer (the owner, 2026-12-11, by question). All landed on trunk.
 
@@ -150,6 +176,29 @@ beyond what the moves need. Split from data and state on 2026-12-11 (the owner, 
 - Credits, one list: every surface naming a record's or a track's artists, Subsonic answers and scrobbles included, a credit
   linked by id showing that artist's one name (CRD-5); with it Discover's cards read one way (CARD-1 to CARD-6). M.
 - Back, one place at a time (APP-6). S.
+- A page catches up when its live channel opens (the owner, 2026-12-22, by question, after a heart set from another app
+  showed up to a minute late): a hidden page closes its stream (the browser's six connections) and, shown again, waited for
+  the change log's next minute; whenever the stream opens, first time, shown again, after a drop or a restart, the page reads
+  the log since its rev at once, so one rule closes every gap and the server sends nothing new. Red first: a page test that
+  an opened stream reads the log, a browser test that a heart set through the API while the page is hidden shows within a
+  second of it being shown. Android's live path read against it. S.
+- Outside players' screens (the owner, 2026-12-22, by question; a music OSD and Home Assistant, each with a control key),
+  each red first: which player a screen drives, in its player's view to one who may reach that player, and a `drive`
+  command the page and Android carry out by their own follow paths (written on 0.19.9, landed again on the moved code). S.
+  The account's hearts on the players' stream such a client already follows, as the `favourite` the pages are sent, never
+  a field of the player's view (one player's, seen by every account that may see it). S. The desktop app opens a page it
+  is named, at its first start and from a second one (`--open`), an in-app route alone, never an address. S. Not needed:
+  an arrival kept or deleted from a key (the review routes, [0030](decisions/0030-cratarr-serves-opensubsonic.md), 0051's 2026-11-05
+  amendment), an album played from its Nth track (a player's `play` with `album` and `index`).
+- Keep and Replace on a playing album without a gap (the owner, 2026-12-22, by question; a voice Keep stopped the music 34 s
+  that evening): the files linked at their new place first, the library told, the player moved on, the old names removed
+  last, so no player ever points at a file or item that is gone. Cratarr's own player keeps its track ids across a move, so
+  it neither stops nor switches; an outside server's player goes on with its old item to the end of the track, the album's
+  rest queued by the new items once the server has them, and only then the old names go. A file a keep retags or converts
+  is written anew and renamed into place, never edited in place, as a link shares it. Red first: a keep of the playing
+  album, Cratarr's own player, no stop and no gap; an outside player's at its track's end. The library's folders on one
+  mount, so a move is a rename and a link is possible: made on the NAS apart, 2026-12-22 (own music's folder stays its own;
+  a move there is a copy by design). M.
 - A crate's panel as the Library: a crate's records in the Library's orders, columns and table (moved from 0.19, the owner
   2026-12-07; CRT-5). M.
 
@@ -172,8 +221,28 @@ ids and composers not yet checked. Placed: BPM, label names and covers in 0.21's
 - The names on the wire, first (0.20's B2 until the owner moved it, 2026-12-19, by question): the routes, the JSON fields
   and the MCP server's tool names that say album renamed record by the table, with the page and the apps, its oracle the
   API contract differing by the table exactly. M.
+- Home Assistant's contract, before those renames (the owner, 2026-12-22, by question): every route and JSON field Home
+  Assistant relies on (cratarr-ha, its rest commands and scripts) written into
+  [the Home Assistant spec](reference/spec/home-assistant.md), the HA session's earlier list folded in, and pinned by a
+  server test, so a change fails a test instead of HA. The renames change cratarr-ha and HA's config in the same release.
+  HA reads through the native API alone, with its key: Subsonic stays the adapter for outside apps. A record's library is
+  its copies' (`copies[].library`, the libraries' kinds from `/api/libraries`), never a path's prefix or a library's
+  number assumed. S.
+- What plays, one value whatever its source (the owner, 2026-12-22: "this should be totally abstract at this level"; a
+  Bandcamp track autoplay played reached the player's view with its library ids empty, its album's cover route 404, and
+  every client branching by source to find a cover): the player's view names what plays by its record, its track and one
+  cover, each an id the record and track routes take and a cover from the one picker, never a source to branch on; a track
+  played from a page not yet a record opens its record (a job, as Discover's Open), its length among the facts (a phone's
+  paused player was seen with none, 2026-12-22), so the record's own facts, its credit
+  by the one rule and the Bandcamp artist's lookup among them, are what every screen shows. The library-only top-level ids
+  and the page's source-branching cover rule retire with it. Red first: a library track and a Bandcamp track give the same
+  shape, every field set, and each id and cover answers through its route. Meanwhile cratarr-ha reads the queue entry's
+  source and id and the any-source cover route (the owner, the same day, by question). Seen there a day later: a Bandcamp
+  track that isn't in the library plays with its cover and its place, and no title, artist or album, for the player's view
+  is filled from the catalogue alone; its red with the others. M.
 - Also 0.21's, detailed in [versions/0.21](versions/0.21.md)'s first block and named here so the runway lists them (2026-12-07):
-  production observability's objectives (its error-path log line already in 0.19); T1/G0 with K4/K5; G4's rest (Clock,
+  production observability's objectives (its error-path log line already in 0.19), widened with each route's total time and a
+  profile per release on staging (the owner, 2026-12-23); T1/G0 with K4/K5; G4's rest (Clock,
   Hooks, TEST_STATE gone, with no process-wide globals).
 - The data's North Star in 0.21 (with J and SE2's second part, [versions/0.21](versions/0.21.md)): the served index and the
   filter's facts stop resolving (titles, credits, years, BPM, Added, key, label names); their resolution moves to the owners
@@ -535,6 +604,129 @@ takes the next item here as spare work, red first; the version's work comes firs
   sync of kept items, a play from the page after the app drops tracks, the queue under Repeat all and Autoplay) are
   held by another peer (the owner, by question, the same night), each red first or dropped with its reason.
 
+- **0.19.10, decided** (the owner, 2026-12-24, by question, from the audit of 0.20's moved tree, each finding read twice):
+  the five of its fifteen that cost a person something, each on production now, each red first. (1) A tag rewrite reaches the
+  disk before it takes the track's place, keeps the file's owner and leaves no copy behind (written 2026-12-16, on the
+  release branch): a power cut could lose the track. (2) A label put Out is kept while it is Out: with no record for a day
+  it was forgotten, its id never given again, and its music showed when it came back. (3) One rule for a tag's year, 1000 to
+  2100, a placeholder ("0001", "0000") none: a Keep would make a folder "(0001)" (68 files in 8 folders of the library carry
+  it; an opera dated 1870 keeps its year); and a playlist row's year is its record's, as its own page shows. (4) A heart
+  changes its own account's crates alone. (5) The memory a library's build takes after new music, four kills in the
+  fortnight before, at 768 MB: measured first, its fix to the owner before it goes in. Server. S each, (5) M. They merge
+  into the 0.20 line once, by hand where the move split a file.
+  With them (the owner, 2026-12-24, in talk with a peer, who relayed it): an outside pull request, #16, two fixes in the
+  discographies; the release workflow's actions pinned by commit, as this line has them; and CONTRIBUTING.md says again
+  that a red comes in the commit before its fix.
+
+- **0.20.1, decided** (the owner, 2026-12-24, by question, from the same audit; 0.20.0 changes nothing a person notices),
+  each in 0.19 too, each red first. One list ordered one way on the page, on the device and as a crate, by the one rule
+  there is (LK5: unknowns last both ways, a leading "The" aside), which the page never took up. M. Undoing several things at
+  once answers what was undone when one of them fails. S. A track's length and a file's size said one way (one track reads
+  2:59, 2:60 or 2:00 by where it is shown). S. A proxy's bare 403 said alike by the app and the page. S. Replace track signs
+  in again when the session ends under it. S. Discogs no longer asked for the genres of linked releases, which nothing has
+  read since 2026-12-08: some two questions a day, all 1,634 again from the end of April. S. With the Android app's next
+  build: a play counted by the one rule (it counts at 90%, a seek included), Mobile data doing what it says, and a shuffle
+  that leaves what was added by hand in front, as the page's does. S each.
+  Found the same day in B1b's work, so here by the same rule: playlists that come in when a Music folder is named after a
+  device has connected are told to that device, which hears nothing of them today (the change log is emptied and its floor
+  set at the very number the device asks from): each logged by its id. S.
+
+- **0.20.1, decided** (the owner, 2026-12-25, on the sources: a bug fix
+  [corrects incorrect behavior](https://semver.org/#spec-item-6), so it is a patch's), each found by peers reading B1b's code,
+  none seen on real data yet, each red first. (1) *Who may edit a record that is only in two people's own music*: a copy whose
+  date added is unknown counts as the first for the right to edit and as the last for what plays, so the right can go to the
+  wrong one of the two; unknown is last for both. S. (2) *The tracklist's mark names every agreeing source* (TRL-3): today one
+  of them, and none on a record had whose list was picked. Server. S. (3) *The day's forgetting waits for Soulseek's list*:
+  where `soulseek.json` could not be read and was set aside, an empty list stands in its place and protects nothing, so a
+  record not had that only that list holds can be forgotten; the pass waits while a copy set aside lies there, a restart
+  later too, or the list is frozen (an empty answer is never read as
+  [the whole of it](https://sre.google/sre-book/automation-at-google/)). S.
+- **0.20.2, decided** (the owner, 2026-12-25, by question; found by reading, not run): a request that never ends. Its asker's own
+  music is switched off and the record is whole only in someone else's own music: today it reads wanted, its line says it is
+  already in the library, and no later round looks at it again, also once own music is on. Wanted: it waits for an administrator
+  as any request does, and nothing is copied before they have ruled; approved, the copy that is here is copied into the main
+  Music, no fetcher asked ([0101](decisions/0101-own-music-one-track-id-library-on-the-device.md)); if the one who owns the only
+  copy deletes it before that, the request is cancelled by itself. A request already stuck so is looked at again. It replaces the
+  copy into Incoming of the same day. Two more kinds found by reading (2026-12-25): own music switched off for the one who holds
+  the only copy, where nobody may copy from it and the request goes to the fetchers; and, own music on, a record that waited in
+  Incoming when it was asked for and then went into someone else's own music, a plain bug in the same line of code. S-M.
+- **0.20.2, decided** (the owner, 2026-12-25, by question): the request and Soulseek machines nobody runs go, and what they say
+  better goes into production's own words first, each red first: Soulseek switched off or not answering, Lidarr stuck or not
+  answering, files being checked. Where production is right by ruling (someone else's own copy, a copy still owed, a record just
+  placed) it stays as it is. M.
+- **0.20.1, decided** (the owner, 2026-12-25, by question), each red first. (1) *An arrival is its asker's by when it came*, not by
+  when its record was first known: of a record partly held, what came for a request was nobody's, and a refused copy left the
+  request open. S. (2) *An artist's credit while Soulseek's list is set aside*: a read of their Discogs list can let go of it on a
+  record only the old list holds. S. (3) *Request records*: the right "Request albums" and its refusal say records. S.
+- **0.20.1 and 0.20.2** (the owner, 2026-12-25, by question): 0.20.1 is split. It takes what is finished and small, soon after
+  0.20.0: signing out in one way, the pictures' limit and their one turn, the playlists told, who may edit, the tracklist's mark,
+  the forgetting that waits, and the three above. The larger go to 0.20.2: repeat, the artist page's held records, a pasted link's
+  list, Fresh, the memory left, and whatever of the audit's list is not written when 0.20.1 is cut. *Heavy work behind a wall*
+  comes right after 0.20.2.
+
+- **0.20.1, decided** (the owner, 2026-12-25, by question with a peer, who relayed it; the cause likely, not proven, and said
+  so; first step, 0.20.0's memory step's figures, as the busy load of 2026-12-24 had 4 of its 12 whole reads refused): the
+  memory left after 0.19.10's
+  fixes. A busy run at 768 MB tops out 7 to 8 s after a new album, when the whole reads that waited for the library's
+  build are let in together: `/api/filter`, `/api/albums` and `/api/index/changes` count as 50 MB each against a budget
+  of 200, so four go at once (547, 577 and 605 MB). That the budget sets it is read from the timing, not yet run with
+  another. With it, memory counted by request and by job. M.
+
+- **0.20.1, decided** (the owner, 2026-12-21, in talk; placed the same day on a proposal: a fix of the queue growing a
+  round each time and the chip saying Off, server and page and app together, so not a 0.19 point release's, written
+  once on the moved code rather than carried across B1a; no version's theme takes it): repeat as
+  [0033](decisions/0033-cratarr-holds-the-queues.md)'s amendment of that day says. Repeat one goes; repeat all becomes
+  one of Autoplay's choices in the radio sheet, shown on the radio chip, its round a marked lane one round ahead (the
+  queue no longer grows), and a sheet asks "Stop after this track" or "Keep going" before the queue fills itself again
+  (Clear too, always; a command says which itself). The round ahead copies the queue's order as it stands. Page, app
+  and server; on Kodi the round is Cratarr's too, Kodi's own repeat off, the wake-up music asking Cratarr. First
+  checked: Play next on the playing track queues it again. Red first: the rules crate's queue vectors for the lane and
+  the refill moment. The Kodi half (the driver's first lane of its own) may follow in 0.20.2 if 0.20.1 is full; the
+  wake-up music's automation asks Cratarr for repeat from that deploy's day, not Kodi. M.
+
+- **0.20.1, decided** (the owner, 2026-12-21, by question; found by a peer reading production's catalogue the same day):
+  an artist page lists records the owner has under "Not in your library" (about 47 on a re-implementation of the had
+  rule; the real rule run first on a copy of production's catalogue to count them). Two causes, read in the code: the
+  names clause finds a record by its artist text alone (`held_by_names_in`'s key), so a record crediting the page's
+  artist beside another ("A & B") is not found from B's page, though its credits name B; and the title fold keeps
+  accents and "and" but drops "&", and does not normalise Unicode. Wanted, red first in the rules' vectors: a record
+  crediting the page's artist with the title is held, the contradiction and several-albums guards kept; one title fold
+  ("&" as "and", accents and Unicode forms one, a leading "The" left out), its effect on every other caller of `fold`
+  checked first. Written on the moved code (no port across B1a). Server. S-M. Not loosened: the 14 whose ids say they
+  are other releases (same title, a year apart at most) are judged one by one and linked where they are one album, the
+  guard keeping real namesakes apart (the owner, the same day, by question). Judged the same day: 12 one album, 11 of
+  them linked by hand on production with the owner's yes (Full Moon Ensemble's left as the shared-master join's case,
+  0.19.10), 2 rightly apart (a single, an EP); about 34 left for this fix (28 credits, 5 spellings, recounted first).
+  Editions, in the same pass (the owner, 2026-12-21, by question): a record's deluxe or expanded edition is held where
+  its regular edition is, and the regular where the deluxe or expanded is, so neither shows under "Not in your library";
+  remixes, live versions, reissues and other recordings of a held record stay listed. Red first in the same vectors.
+
+- **0.20.1, decided** (the owner, 2026-12-21, by question; found by a peer pasting Discogs links on production the same
+  day): a link pasted on a record becomes the reference that counts, but no read of its track list is queued (no job, the
+  list's table empty for it), so the sheet shows another release's list under it ("4 tracks; the record has 12"); and a
+  pasted master is put beside the record's old one, a dead (404) or wrong master staying stored. Wanted, red first: a paste
+  queues its list's read as a job (lookups are jobs); a list is shown only under the reference it was read from, "not
+  read yet" until then; a master pasted by hand replaces the record's other master of that source not set by hand. A dead
+  link found on a read goes to 0.21's production checks in Health. Server, page's words. S-M.
+- **0.20.1, decided** (the owner, 2026-12-21, by question; found by a peer on production the same day): a Soulseek search
+  nobody answered reads as "No folder holds every track", the same as answers without a whole folder (209 of 705 items
+  wait with it; one term got no answer each time while the album was found with it left out), and no search's response
+  count is kept: slskd's history is forgotten after each. Wanted, red first: each search's response count in the log and
+  kept with its item, and "Nobody answered" apart from "No folder holds every track". Server, a word. S. Later, sized by
+  those counts: a search no one answered retried with a word of the artist's name left out, the track match refusing
+  what is not the release.
+- **0.20.1, decided** (the owner, 2026-12-21, in talk with a peer, who relayed it the same day; seen on production two
+  days running): the Fresh page loses its ListenBrainz picks when ListenBrainz fails (a 502, or a hold), and says so with
+  the request's address and the account's name in it. Read in the code, not reproduced: Discover's look keeps the whole
+  list as one write, so a failed source's earlier picks go; one 5xx on the recommendations skips the Weekly Exploration and
+  drops what was fetched; a failed Weekly Exploration has no note; a hold set because the source was unreachable reads "asked
+  Cratarr to wait". Wanted, red first: a failing source keeps its last good picks with their date, what was since added,
+  dismissed or excluded still leaving them, an empty answer replacing them; a 5xx or a timeout asked again up to twice, a
+  few seconds apart, never after a limit answer or under the turn's hold (the retries counted towards it, checked);
+  recommendations, Weekly Exploration and new releases each failing on their own with a note of their own; plain notes, no
+  address or account name ("ListenBrainz didn't answer. Showing its picks from 20 December."), an unreachable hold saying
+  so. Written on the moved code (discover.rs and turn.rs are split by B1a). Server, page's words. M.
+
 ### Later, in rough order (numbered when they move up)
 
 - **Milestone 1.0.0: the stable data folder** ([0116](decisions/0116-the-upgrade-path-from-1-0.md)): any 1.x opens
@@ -581,6 +773,9 @@ takes the next item here as spare work, red first; the version's work comes firs
   DesktopEntry, no Shuffle or Loop, local playback only. Desktop app only. M.
 - **Discover and Want:** Fresh and Discover's reasons; Want whatever the version; Bandcamp and YouTube links; Uploads; other
   versions not in the library, shown with Discover (their detail in [versions/0.22](versions/0.22.md) until numbered).
+  And Collabs, a Discover page of its own (the owner, 2026-12-21, by question; detail when numbered): records two artists
+  made together that are not had while records of one of them are, and tracks crediting a favourite artist that are not
+  favourites yet. From the credits store, best after 0.22 reads artists by id.
 - **Interface text:** message catalogs for the page, the app and the desktop app (a missing message failing the build), the
   server sending message keys and values, never worded text; no second language yet (detail in
   [versions/0.20](versions/0.20.md) until numbered).
@@ -605,6 +800,11 @@ takes the next item here as spare work, red first; the version's work comes firs
   takes a word as an ad-hoc crate's condition, shuffled, about two hours of its tracks queued; then Autoplay takes over, as
   after any queue, and that is the "radio" (it keeps playing); cratarr-ha's play_media `genre:`/`style:`; the sentence before the
   playlist wildcard, the spoken word through the one matcher, the closest named where none fits. S.
+  Beside it, a record picked by the server (the owner, 2026-12-22, by question): "play a random album", "a random incoming
+  album", "the newest album", "a jazz album", "an album from the seventies" as play targets: an order (random, newest,
+  most played, recently played, highest rated) over the Library filter's own conditions (a library, Incoming's
+  unreviewed, a genre or style, years), the pick one pure rule, the play command's answer naming the record so HA can say
+  it; HA never downloads the list to pick. S.
 - **0.18's polish and outside services.** What 0.18 left: Soulseek's Cancel and "Take it anyway", the gate's runs as
   jobs, the rest of the credits and covers; Soulseek's search ladder, the update notice, AcoustID voting, Discogs' videos.
   And the labels' outside half (D2: a label's Bandcamp account and albums, search's Labels from the sources, Discover's
@@ -616,7 +816,9 @@ takes the next item here as spare work, red first; the version's work comes firs
   another server's behave as Cratarr's.
 - **Writing to files.** Writeback of what Cratarr knows into the files, and new outside sources behind 0.19's interface.
   Its comparison of a file's words with Cratarr's splits by the library's encoding, not `flat`'s ";" alone (the owner 2026-12-02:
-  "Dub, Reggae" would read as differing from Dub and Reggae).
+  "Dub, Reggae" would read as differing from Dub and Reggae). Until it lands Settings offers types and years alone: the
+  switches for genre, style, mood and tags are hidden, their choices kept (the owner, 2026-12-24, by question). Renumber waits
+  with it.
 - **Audiobooks.**
 - **The job runner simulated** (the owner, 2026-12-14, by question): the runner, its clock (taken already) and its
   scheduler under a seed, a failure replayed exactly (deterministic simulation, as FoundationDB's and TigerBeetle's), where

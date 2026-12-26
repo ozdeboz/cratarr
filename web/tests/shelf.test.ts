@@ -1,10 +1,10 @@
-// The Downloads shelf (lib/shelf, decision 0085 step 2): records follow what a place holds, details are filled in by
+// The Downloads shelf (lib/downloads/shelf, decision 0085 step 2): records follow what a place holds, details are filled in by
 // album once, search reads what was filled, and albums group and order as Downloads shows them, all with no network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 await import('./with-matcher.ts');
 
-const { recordOf, plan, toFill, filled, shelfMatches, albumsOf, albumMatches, orderAlbums, coverSize, keyOf, REFILL_MS, COVER_PX } = await import('../src/lib/shelf.ts');
+const { recordOf, plan, toFill, filled, shelfMatches, albumsOf, albumMatches, orderAlbums, coverSize, keyOf, REFILL_MS, COVER_PX } = await import('../src/lib/downloads/shelf.ts');
 
 const held = (id: string, album_id: string | null = 'al-1', more: Record<string, unknown> = {}) => ({
   source: 'cratarr',

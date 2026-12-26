@@ -4,9 +4,9 @@ import { afterEach, beforeEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
 
-const { networkSaid, reach, reached, refused, unreached } = await import('../../src/lib/reach.svelte.ts');
-const { readsNow, whenReadsMove } = await import('../../src/lib/deviceIndex.svelte.ts');
-const { LOOK_AGAIN_MS } = await import('../../src/lib/deviceIndexRule.ts');
+const { networkSaid, reach, reached, refused, unreached } = await import('../../src/lib/core/reach.svelte.ts');
+const { readsNow, whenReadsMove } = await import('../../src/lib/core/deviceIndex.svelte.ts');
+const { LOOK_AGAIN_MS } = await import('../../src/lib/core/deviceIndexRule.ts');
 
 /** What /api/health answers; null: the network fails. */
 let health: number | null = null;

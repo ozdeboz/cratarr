@@ -1,0 +1,5 @@
+unit	from	to	lines	why
+crates/a/src/analysis/mod.rs	a	c	2	the analysis goes to c
+crates/a/src/analysis/batch.rs	a	c	3	the analysis goes to c
+crates/b/src/analysis/mod.rs	b	c	8	the analysis goes to c
+crates/b/src/analysis/rhythm.rs	b	c	3	the analysis goes to c

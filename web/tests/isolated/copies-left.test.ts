@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
 
-const { copiesGone, copiesMoved, library, libraryDots, listedAlbum } = await import('../../src/lib/albums.svelte.ts');
+const { copiesGone, copiesMoved, library, libraryDots, listedAlbum } = await import('../../src/lib/library/albums.svelte.ts');
 
 const lib = (id: string, kind: string) => ({ id, name: id, kind, colour: `#${id}` });
 const two = { id: 'al-1', title: 'Two', copies: [{ library: 'music', plays: true }, { library: 'mine' }] };

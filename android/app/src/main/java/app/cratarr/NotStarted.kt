@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * SCENARIOS-PF PF11: a play the app cannot start says so. The page shows the line and logs it (lib/didNotStart): the app
+ * SCENARIOS-PF PF11: a play the app cannot start says so. The page shows the line and logs it (lib/playing/didNotStart): the app
  * reports why in its `notStarted` part, `{seq, reason, why, track}`, one per play (its `seq`), until a play starts.
  */
 internal object NotStarted {

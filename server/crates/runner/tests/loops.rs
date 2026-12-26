@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 
 /// The named exceptions (RN2.1's Then), each with its reason: woken by events, never lookups (the owner's ruling, 2026-11-22).
 const EXCEPTIONS: [(&str, &str); 14] = [
-    ("crates/store/src/catalogue/parts/folders.rs::run", "the catalogue's pass (`Catalogue::run`), woken by its Notify or its period: the owner keeps it outside the runner in 0.18"),
-    ("crates/served/src/serve/mod.rs::follow", "the served library's check (`refresh`): keeps the library in step with the catalogue, a core loop woken by its changes"),
+    ("crates/catalogue/src/catalogue_ext/folders.rs::run", "the catalogue's pass (`Catalogue::run`), woken by its Notify or its period: the owner keeps it outside the runner in 0.18"),
+    ("crates/app/src/app/app_serve.rs::follow", "the served library's check (`refresh`): keeps the library in step with the catalogue, a core loop woken by its changes"),
     ("crates/core/src/memwatch.rs::start", "memwatch: the process's own memory, read below every job (the runner's memory gate waits on it)"),
     ("crates/api/src/api/playing.rs::player_connect", "the players' sockets: a page that plays is a player while its socket is open"),
     ("crates/playing/src/app/kodi.rs::drive", "the players' sockets: one Kodi driven over its connection for as long as it is set"),

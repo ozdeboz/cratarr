@@ -1,10 +1,10 @@
-// One head for every table (lib/columnHead; the owner, 2026-10-30: "Table header rows are inconsistent"): a name the
+// One head for every table (lib/lists/columnHead; the owner, 2026-10-30: "Table header rows are inconsistent"): a name the
 // list orders by orders it on a tap, again the other way round, starting most first where its order says so; its arrow
 // on the name that orders it; a name it cannot order by is plain.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { headCells, headSort, tapped } = await import('../src/lib/columnHead.ts');
+const { headCells, headSort, tapped } = await import('../src/lib/lists/columnHead.ts');
 
 const fields = [{ value: 'title' }, { value: 'year' }, { value: 'plays', most: true as const }];
 const cols = [

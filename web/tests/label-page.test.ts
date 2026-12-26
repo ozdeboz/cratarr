@@ -1,4 +1,4 @@
-// A label's page (W11, C56; lib/labelPage), on the label's one entity (SCENARIOS-DC3 LBL.1, D1: `GET /api/labels/la-<n>`, its type
+// A label's page (W11, C56; lib/records/labelPage), on the label's one entity (SCENARIOS-DC3 LBL.1, D1: `GET /api/labels/la-<n>`, its type
 // generated, `LabelEntity`): its subject in the panel, a record's label chip, its two lists (LISTS' rows: `id`, `credit`, `type`, at
 // the place `label`, kind `record`), a row's line, what "More" reads on, Discogs credited where its rows came from it, the page's
 // picture and header (the server's), and a row opened by its record or its references with the label.
@@ -8,14 +8,15 @@ import { readFileSync } from 'node:fs';
 import type { LabelEntity } from '../src/lib/generated/LabelEntity';
 import type { LabelEntry } from '../src/lib/generated/LabelEntry';
 import type { LabelListRead } from '../src/lib/generated/LabelListRead';
+import { apiSource } from './api-source.ts';
 
-const page = (await import('../src/lib/labelPage.ts')) as Record<string, unknown> & typeof import('../src/lib/labelPage.ts');
+const page = (await import('../src/lib/records/labelPage.ts')) as Record<string, unknown> & typeof import('../src/lib/records/labelPage.ts');
 const { labelChip, labelOf, labelSubject, fromDiscogs } = page;
-const { sectionPlace } = await import('../src/lib/recordPage.ts');
-const { when } = await import('../src/lib/settings/when.ts');
-const { howToOpen } = await import('../src/lib/openRecord.ts');
+const { sectionPlace } = await import('../src/lib/records/recordPage.ts');
+const { when } = await import('../src/lib/ui/when.ts');
+const { howToOpen } = await import('../src/lib/library/openRecord.ts');
 
-/** A function of lib/labelPage's, or a failure on this line where it isn't there. */
+/** A function of lib/records/labelPage's, or a failure on this line where it isn't there. */
 function fn<T>(name: string): T {
   assert.equal(typeof page[name], 'function', `lib/labelPage.${name}`);
   return page[name] as T;
@@ -77,8 +78,8 @@ test("D1: a label's two lists are the entity's, in LISTS' rows (`id`, `credit`, 
   assert.deepEqual(rows(e).map((r) => r.title), ['Had One', 'Had Two', 'Not Had']);
   // A forgotten or merged label answers no lists' rows to show.
   assert.deepEqual(lists({ ...e, lists: [] }), { had: [], not_had: [] });
-  assert.match(source('labelPage.ts'), /import type \{ LabelEntry \} from '\.\/generated\/LabelEntry';/, "the row is the generated LabelEntry, never a hand-written copy");
-  assert.match(source('labelPage.ts'), /export type LabelRow = LabelEntry;/);
+  assert.match(source('records/labelPage.ts'), /import type \{ LabelEntry \} from '\.\.\/generated\/LabelEntry';/, "the row is the generated LabelEntry, never a hand-written copy");
+  assert.match(source('records/labelPage.ts'), /export type LabelRow = LabelEntry;/);
 });
 
 test("D1: a row says its credit, year, catalogue number, its type where it is not an album, and its editions", () => {
@@ -97,7 +98,7 @@ test("Discogs' \"none\" is no catalogue number, on a row as on a record's label 
 });
 
 test('D1: a row opens its record (`id`), else is opened by its references and tied to the label', () => {
-  const openable = fn<(r: LabelEntry) => import('../src/lib/openRecord.ts').Openable>('rowOpenable');
+  const openable = fn<(r: LabelEntry) => import('../src/lib/library/openRecord.ts').Openable>('rowOpenable');
   assert.deepEqual(howToOpen(openable(row({ id: 'al-9', release_group: 'g1' })), 'la-5'), { record: 'al-9' });
   assert.deepEqual(howToOpen(openable(row({ discogs_release: 99, year: 1992 })), 'la-5'), {
     open: { discogs_release: 99, title: 'Selected Ambient Works 85-92', artist: 'Aphex Twin', year: 1992, label: 'la-5' },
@@ -112,7 +113,7 @@ test("D1: More reads on each source whose list does and isn't read now, MusicBra
 });
 
 test("D1: Not in your library from the entity's reads: the loader naming what is read, then its rows, or why in F1's words", () => {
-  const listRead = fn<(e: LabelEntity) => import('../src/lib/api.ts').ListRead>('labelRead');
+  const listRead = fn<(e: LabelEntity) => import('../src/lib/core/api.ts').ListRead>('labelRead');
   const none = { not_had: [] as LabelEntry[] };
   assert.deepEqual(sectionPlace(listRead(warp({ ...none, reads: [read({ source: 'discogs', reading: true })] })), 0, when), { reading: 'Reading Discogs…' });
   assert.equal(sectionPlace(listRead(warp()), 1, when), 'rows');
@@ -124,7 +125,7 @@ test("Not in your library once a source answered: nothing, whatever another didn
   // Cunsanto (0.19.8): Discogs answered, its one release had; MusicBrainz didn't answer, and the section said "No list:
   // MusicBrainz didn't answer". The owner: "if there is a source for a label, then another source not answering is no reason to be
   // suspicious about unknown content."
-  const listRead = fn<(e: LabelEntity) => import('../src/lib/api.ts').ListRead>('labelRead');
+  const listRead = fn<(e: LabelEntity) => import('../src/lib/core/api.ts').ListRead>('labelRead');
   const none = { not_had: [] as LabelEntry[] };
   const answered = read({ source: 'discogs', at: 1_766_000_000 });
   assert.equal(sectionPlace(listRead(warp({ ...none, reads: [answered, read({ source: 'musicbrainz', said: 'unanswered' })] })), 0, when), null);
@@ -157,7 +158,7 @@ test("D1, LBL.1, SB4: the page's picture and header are the server's (its `pictu
   delete none.properties!.line;
   assert.equal(header(none), '', 'none had: no count, never "0"');
   assert.equal(header({ ...none, properties: undefined }), '', 'a forgotten label: none');
-  assert.doesNotMatch(source('labelPage.ts'), /export function labelCount|recordsWord/, 'no page-side count');
+  assert.doesNotMatch(source('records/labelPage.ts'), /export function labelCount|recordsWord/, 'no page-side count');
 });
 
 test("LBL.4: a Go to label's link: by its id the label's page; by a reference alone (`label-open:<source>/<id>`) its open by it, named as the link names it", () => {
@@ -169,17 +170,17 @@ test("LBL.4: a Go to label's link: by its id the label's page; by a reference al
 });
 
 test('D1: api.ts reads the label as its entity by its place, opens it by POST, and hearts it by its id; `?more=` is gone', () => {
-  const api = source('api.ts');
-  assert.match(api, /export const getLabel = \(id: string, place: \{ from: string \}\) =>\s*quietly<import\('\.\/generated\/LabelEntity'\)\.LabelEntity>\(`\/api\/labels\/\$\{encodeURIComponent\(id\)\}\?\$\{new URLSearchParams\(\{ from: place\.from \}\)\}`\);/);
-  assert.doesNotMatch(api, /\/api\/labels\/\$\{encodeURIComponent\(id\)\}\$\{more/, 'no `?more=` on the GET');
-  assert.match(api, /export const openLabel = \(label: string, more\?: [^=]*\) =>\s*post<OpenLabelAnswer>\('\/api\/labels\/open', more \? \{ label, more \} : \{ label \}\);/);
+  const api = apiSource();
+  assert.match(api, /export const getLabel = \(id: string, place: \{ from: string \}\) =>\s*quietly<import\('\.\.\/generated\/LabelEntity'\)\.LabelEntity>\(withQuery\(route\('\/api\/labels\/\{id\}', id\), `\?\$\{new URLSearchParams\(\{ from: place\.from \}\)\}`\)\);/);
+  assert.doesNotMatch(api, /route\('\/api\/labels\/\{id\}', id\)[^;\n]*more/, 'no `?more=` on the GET');
+  assert.match(api, /export const openLabel = \(label: string, more\?: [^=]*\) =>\s*post<OpenLabelAnswer>\(route\('\/api\/labels\/open'\), more \? \{ label, more \} : \{ label \}\);/);
   assert.match(source('generated/OpenLabelAnswer.ts'), /export type OpenLabelAnswer = \{ id: string, task: Task \| null, \};/, 'its id, and the task reading it');
-  assert.match(api, /export const favoriteLabel = \(id: string, on: boolean\) =>\s*later<Applied<LabelFavoriteAnswer>>\(`\/api\/labels\/\$\{encodeURIComponent\(id\)\}\/favorite\?on=\$\{on\}`/);
+  assert.match(api, /export const favoriteLabel = \(id: string, on: boolean\) =>\s*later<Applied<LabelFavoriteAnswer>>\(withQuery\(route\('\/api\/labels\/\{id\}\/favorite', id\), `\?on=\$\{on\}`\)/);
   assert.match(source('generated/LabelFavoriteAnswer.ts'), /export type LabelFavoriteAnswer = \{ favorite: boolean, \};/, 'its heart as it stands');
 });
 
 test("D1: LabelBody draws the entity's lists, In your library at once and apart; its open is a POST, its More a POST; no GET of its own", () => {
-  const body = source('LabelBody.svelte');
+  const body = source('records/LabelBody.svelte');
   assert.match(body, /entity: LabelEntity;/, 'the generated entity');
   assert.match(body, /const lists = \$derived\(labelLists\(entity\)\);/);
   // 0.19.2: each list through its own funnel (the server's `{ kind: 'label', id, had }`).
@@ -195,7 +196,7 @@ test("D1: LabelBody draws the entity's lists, In your library at once and apart;
 });
 
 test('D1: the panel shows the label from the one cache: its title, its picture and its header line, the tombstone where it is gone', () => {
-  const view = source('PlaylistView.svelte');
+  const view = source('playlists/PlaylistView.svelte');
   assert.match(view, /const labelShown = labelEntityOf\(\(\) => \(label \? \{ id: label, place: LABEL_PLACE \} : null\)\);/);
   assert.match(view, /if \(label\) return labelEntity \? labelHeader\(labelEntity\) : '';/);
   assert.match(view, /\{:else if label && labelShown\.shown\?\.gone\}\s*<Notice text=\{labelShown\.shown\.gone\} \/>/);

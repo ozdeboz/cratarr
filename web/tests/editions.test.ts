@@ -5,8 +5,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { editionsMark, withEditions } = await import('../src/lib/recordPage.ts');
-const { rowLine } = await import('../src/lib/labelPage.ts');
+const { editionsMark, withEditions } = await import('../src/lib/records/recordPage.ts');
+const { rowLine } = await import('../src/lib/records/labelPage.ts');
 
 const source = (file: string) => readFileSync(new URL(`../src/lib/${file}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const copy = (library: string, format: string | null) => ({ library, format }) as never;
@@ -24,7 +24,7 @@ test('a card standing for two editions is marked "2 editions" with its line piec
   assert.equal(editionsMark(2), '2 editions');
   assert.equal(editionsMark(3), '3 editions');
   for (const n of [undefined, null, 0, 1]) assert.equal(editionsMark(n), null, String(n));
-  const card = source('AlbumCard.svelte');
+  const card = source('library/AlbumCard.svelte');
   assert.match(card, /\{:else\}\{#if album\.year\}<span class="year">\{album\.year\}<\/span>\{\/if\}\{#if editionsMark\(album\.editions\)\}<span class="year">\{editionsMark\(album\.editions\)\}<\/span>\{\/if\}\{\/if\}/);
   // A listed album says it in the server's type (ListedAlbum, F12.1); none where one.
   assert.match(source('generated/ListedAlbum.ts'), /How many editions of one album this card stands for, its own among them \(F12\.1[\s\S]*?\*\/\neditions\?: number \| null,/);
@@ -36,7 +36,7 @@ test("search's Records and a label page's rows say it on their line", () => {
   assert.equal(withEditions(null, 2), '2 editions');
   assert.equal(rowLine({ title: "A Slave's Commitment", credit: 'Applescal', year: 2012, had: true, editions: 2 }), 'Applescal · 2012 · 2 editions');
   assert.equal(rowLine({ title: "A Slave's Commitment", credit: 'Applescal', year: 2012, had: true }), 'Applescal · 2012');
-  const results = source('GlobalResults.svelte');
+  const results = source('search/GlobalResults.svelte');
   assert.match(results, /\{@const line = withEditions\(it\.sub, it\.editions\)\}/);
   assert.match(results, /\{#snippet sub\(\)\}\{line\}\{#if it\.composers\?\.length\}<span class="why">\{line \? ' · ' : ''\}/);
 });

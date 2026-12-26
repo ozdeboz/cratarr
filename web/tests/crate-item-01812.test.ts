@@ -5,36 +5,37 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { apiSource } from './api-source.ts';
 
 const read = (f: string) => readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 test('part 1: an edited crate saves with the rev its editor read; the head’s change keeps it, and its libraries, in the draft', () => {
-  const api = read('lib/api.ts');
+  const api = apiSource();
   assert.match(api, /export const updateCrate = \([^)]*rev: number \| undefined\)/, 'the save takes the rev');
   assert.match(api, /JSON\.stringify\(\{ name, conditions, off, rev \}\)/, 'and says it');
-  const head = read('lib/CrateHead.svelte');
+  const head = read('lib/crates/CrateHead.svelte');
   assert.match(head, /keepDraft\(crate, \{[^}]*\boff\b[^}]*\brev\b[^}]*\}\)/, "the head's change: its draft keeps the rev and its libraries");
-  const view = read('lib/PlaylistView.svelte');
+  const view = read('lib/playlists/PlaylistView.svelte');
   assert.match(view, /resumable\(b\.id, keptDraft\(b\.id\)\)/, 'a kept draft without its rev is not gone on with');
   assert.match(view, /crateDraft = draftOf\(c\)/, "the crate's answer, rev and all, is the draft");
 });
 
 test("part 2: a draft's libraries left out are required by type, so the editor's bind:off is never undefined", () => {
-  assert.match(read('lib/crates.svelte.ts'), /export type CrateDraft = \{[^]*?\n  off: string\[\];\n[^]*?\n  rev\?: number;\n\};/);
+  assert.match(read('lib/crates/crates.svelte.ts'), /export type CrateDraft = \{[^]*?\n  off: string\[\];\n[^]*?\n  rev\?: number;\n\};/);
 });
 
 test('part 3: Delete asks first, from the menu and from the edit bar, and closes every view of the crate', () => {
-  const menu = read('lib/CrateMenu.svelte');
+  const menu = read('lib/crates/CrateMenu.svelte');
   assert.doesNotMatch(menu, /onclick=\{\(\) => run\(\(\) => deleteOwnCrate\(id\)/, 'the menu no longer deletes at once');
   assert.match(menu, /<ConfirmSheet[^>]*title=\{`Delete \$\{name\}\?`\}[^]*?deleteOwnCrate\(id\)/, 'it asks, then deletes');
-  const view = read('lib/PlaylistView.svelte');
+  const view = read('lib/playlists/PlaylistView.svelte');
   assert.doesNotMatch(view, /crateDeleteArmed/, 'the edit bar’s trash no longer arms');
   assert.match(view, /<ConfirmSheet[^>]*title=\{`Delete \$\{title\}\?`\}[^]*?deleteOwnCrate\(/, 'it asks too');
-  assert.match(read('lib/crates.svelte.ts'), /export async function deleteOwnCrate[^]*?crateDeleted\(id\)/, 'every view of it closed');
+  assert.match(read('lib/crates/crates.svelte.ts'), /export async function deleteOwnCrate[^]*?crateDeleted\(id\)/, 'every view of it closed');
 });
 
 test("part 4: each panel view in an error boundary that shows the error and logs it", () => {
-  const boundary = read('lib/PanelBoundary.svelte');
+  const boundary = read('lib/ui/PanelBoundary.svelte');
   assert.match(boundary, /<svelte:boundary onerror=\{[^}]*\}>/);
   assert.match(boundary, /\{#snippet failed\(/, 'the error shown');
   assert.match(boundary, /note\('warn', [^)]*'page'\)/, "logged, on the page's log");

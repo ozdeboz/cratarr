@@ -1,6 +1,6 @@
 /*
  * The library on this device, kept up to date by the app (PREVIEW2's D15; the owner's Q3): so a car or a sleeping WebView still has
- * it, where a page in a browser keeps its own (web/src/lib/deviceSync). Whole once, then what changes. What to do, and what each
+ * it, where a page in a browser keeps its own (web/src/lib/core/deviceSync). Whole once, then what changes. What to do, and what each
  * answer and each set of bytes came to, are the rule's (`index::sync` through UniFFI, the one the page asks), so this only fetches,
  * keeps and tells.
  * - What is kept is bytes (the owner's Q1), each account's apart ([Who]), hidden while another is signed in and there at its next
@@ -75,7 +75,7 @@ object DeviceIndex {
     private const val EVERY_HOURS = 4L
     private const val INDEX = "index"
 
-    /** Where the page reads what is kept of the index (web/src/lib/deviceIndex). */
+    /** Where the page reads what is kept of the index (web/src/lib/core/deviceIndex). */
     const val PAGE_PATH = "/__device/index"
 
     /** Where the page's service worker asks for a record's small cover, by its number (public/sw.js): a browser's opens them itself. */
@@ -188,17 +188,6 @@ object DeviceIndex {
         worker.execute { guarded { startHere(app) } }
     }
 
-    /** The library kept on this device let go, every account's (0.16's one fresh start, [FreshStart]), and its looks begun again. */
-    fun forget(context: Context) {
-        val app = context.applicationContext
-        worker.submit {
-            guarded {
-                File(app.filesDir, DIR).deleteRecursively()
-                startHere(app)
-            }
-        }.get()
-    }
-
     /** Looks now: the page's word, or a new network. [told]: the log said rows or sounds moved, and need not be asked. */
     fun look(context: Context, told: Boolean = false) {
         val app = context.applicationContext
@@ -243,7 +232,7 @@ object DeviceIndex {
         worker.submit { lookHere(app) }.get(10, TimeUnit.MINUTES)
     }
 
-    /** How it stands, for the page: facts, as the word is the page's (lib/deviceIndexRule's `indexShows`). */
+    /** How it stands, for the page: facts, as the word is the page's (lib/core/deviceIndexRule's `indexShows`). */
     fun report(context: Context): JSONObject {
         val app = context.applicationContext
         val who = Who.current(app)

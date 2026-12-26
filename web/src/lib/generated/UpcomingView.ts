@@ -3,12 +3,16 @@
 /**
  * A track the player plays after the current one.
  */
-export type UpcomingView = { id: string, name: string, artist: string | null, album: string | null, album_id: string | null, 
-/**
- * Its record's type and secondary types as the Library list serves them (GOTO.S1): a track's Go to names it.
- */
-album_type?: string, album_secondary?: Array<string>, addable: boolean, duration_secs: number | null, 
+export type UpcomingView = { 
 /**
  * Who asked for it, a queue request accepted (0.10).
  */
-asked_by?: string, };
+asked_by?: string, id: string, name: string, artist: string | null, album: string | null, album_id: string | null, 
+/**
+ * Its record's type and secondary types as the Library list serves them (GOTO.S1): a track's Go to names it.
+ */
+album_type?: string, album_secondary?: Array<string>, duration_secs: number | null, 
+/**
+ * Whether it can be added to a playlist: a file Cratarr can see.
+ */
+addable: boolean, };

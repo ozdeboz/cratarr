@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 await import('./with-matcher.ts');
 
-const { nameRank, words } = await import('../src/lib/search.ts');
+const { nameRank, words } = await import('../src/lib/core/search.ts');
 
 test('the name that matches the words better ranks higher', () => {
   const typed = words('blue');

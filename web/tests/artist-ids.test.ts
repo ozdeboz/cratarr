@@ -1,4 +1,4 @@
-// One artist page by id (W10, lib/artistIds): Cratarr's own artist asked for by their id for life, opened by name where only a
+// One artist page by id (W10, lib/records/artistIds): Cratarr's own artist asked for by their id for life, opened by name where only a
 // name is known and moved to the id the server answers; Bandcamp's and Discover's artists go to Cratarr's page, a server's and
 // the device's stay by name; a number only where a list shows two of one name; a related or Beyond artist opened by id, else by
 // their MusicBrainz id, else by name.
@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { albumChips, artistAsk, artistLabel, artistOpen, artistSource, artistTitle, cardArtists, isArtistId, movedTo } = await import('../src/lib/artistIds.ts');
+const { albumChips, artistAsk, artistLabel, artistOpen, artistSource, artistTitle, cardArtists, isArtistId, movedTo } = await import('../src/lib/records/artistIds.ts');
 
 test('an id is asked by id, a name by name, and an artist called like an id is no id', () => {
   assert.deepEqual(artistAsk('ar-12'), { id: 'ar-12' });
@@ -103,7 +103,7 @@ test("without the view's credit (another server, the device, an answer before it
 });
 
 test("the record page's chips are these, over its view's credit; each asks for its photo and heart, and opens, by its own ask", () => {
-  const src = readFileSync(new URL('../src/lib/PlaylistView.svelte', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../src/lib/playlists/PlaylistView.svelte', import.meta.url), 'utf8');
   assert.match(src, /album && albumHead \? albumChips\(albumHead\.artist, mainArtist\(albumHead\.artist\), albumHead\.artists, listedHere\?\.a\.artists, artistSource\(album\.source\) === 'cratarr'\) : \[\]/);
   assert.match(src, /labels: r\.labels, artists: r\.artists, bandcamp/, "the view's credit kept with its head");
   // Its photo by its own ask: by an id, that artist's one entry's (SCENARIOS-DC3 LVA.2); by a name, the artist store's.

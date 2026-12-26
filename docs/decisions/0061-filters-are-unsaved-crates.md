@@ -62,5 +62,6 @@ one.
 - **One endpoint**, `POST /api/filter {list, conditions, without}`: the list (the Library's albums, the playlists, a
   playlist's, a crate's, an album's or an artist's tracks) answers the keys of the items that pass, `passed` of
   `total`, and its axes over all its items (values with counts, most common first; the ranges' span; the tempo
-  spread). A crate's rows are paged, so the filter on a crate also travels with its rows, tempo, Play and export
+  spread). Amended (the owner, 2026-12-11, by question; 0.19.4): an axis's values are counted over the items the other
+  enabled conditions match, its own left out (disjunctive facets), in the Filter sheet as in the crate editor. A crate's rows are paged, so the filter on a crate also travels with its rows, tempo, Play and export
   (`filter`), and its keys are not sent.

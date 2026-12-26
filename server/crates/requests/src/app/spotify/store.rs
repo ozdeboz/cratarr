@@ -208,7 +208,6 @@ impl Store {
     }
 
     /// An account removed (0051): its Spotify forgotten.
-    #[allow(dead_code)]
     pub fn forget_account(&self, account: &str) -> Result<()> {
         // SE2: the requests' tables written here, made as the requests.
         let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
@@ -248,18 +247,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let store = Store::open(Some(&dir.join("spotify.sqlite"))).unwrap();
-        let holding = std::sync::Barrier::new(2);
-        std::thread::scope(|s| {
-            s.spawn(|| {
-                let _job = store.db();
-                holding.wait();
-                std::thread::sleep(std::time::Duration::from_millis(1_500));
-            });
-            holding.wait();
-            let t = std::time::Instant::now();
-            assert!(store.connected().unwrap().is_empty());
-            assert!(t.elapsed() < std::time::Duration::from_millis(500), "the read waited {:?} for the writer", t.elapsed());
-        });
+        cratarr_core::db::testing::read_while_written(|| store.db(), || assert!(store.connected().unwrap().is_empty()));
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
     }

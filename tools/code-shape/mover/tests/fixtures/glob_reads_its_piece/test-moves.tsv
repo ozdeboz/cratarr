@@ -1,0 +1,3 @@
+test	file	how	crate	methods	why
+crates/a/src/hub.rs#hub/tests/ones().	crates/a/src/hub.rs	move	b		its helper goes to b
+crates/a/src/hub.rs#hub/tests/threes().	crates/a/src/hub.rs	stay	a		its helper stays

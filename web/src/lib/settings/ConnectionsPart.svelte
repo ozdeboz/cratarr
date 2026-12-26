@@ -7,57 +7,37 @@
   // Remove last (the settings' North Star, 2026-10-19; the owner, 2026-10-25: Last.fm and Discogs the same way, no
   // longer rows of their own kind). Headed by what each is for, generic (the owner, 2026-10-25: Media servers, Download
   // stack, Discovery and metadata, Home automation), which the settings search finds too.
-  import { offers } from '../capabilities.svelte';
-  import type { Field } from '../api';
+  import { offers } from '../core/capabilities.svelte';
+  import type { Field } from '../core/api';
   import {
-    getAcoustid,
-    getBackground,
-    getBandcamp,
-    getConnectionStates,
-    getDiscogs,
-    getLastfmServerKey,
-    getLidarrOptions,
-    getMusicBrainz,
-    getSlskd,
-    getSources,
     missingCall,
-    setAcoustid,
-    setBackground,
-    setBandcampEnabled,
-    setDiscogs,
-    setDiscogsEnabled,
-    setLastfmEnabled,
-    setLastfmServerKey,
-    setMusicBrainzEnabled,
-    setSlskd,
-    setSlskdEnabled,
-    setSourceOn,
     type AcoustidSetting,
     type DiscogsSetting,
     type MusicBrainzStatus,
     type SlskdSetting,
-  } from '../api';
-  import { when } from './when';
-  import { connectionLine, stateTone, stateWord, type ConnectionStates } from '../connectionStates';
-  import { paceLine, plainSources, type SourceSetting } from '../sources';
-  import { backgroundPaused, bandcampHeld, bandcampRow, pausedBody, type BackgroundSetting, type BandcampSetting } from '../serverSwitches';
-  import FormSheet from './FormSheet.svelte';
-  import { toast } from '../toast.svelte';
-  import { backFromThing, openThing } from '../panel.svelte';
-  import { nameThing } from '../settingsSections.svelte';
-  import ChoiceSheet from './ChoiceSheet.svelte';
-  import ConfirmSheet from './ConfirmSheet.svelte';
+  } from '../core/api';
+import { getAcoustid, getBackground, getBandcamp, getConnectionStates, getDiscogs, getLastfmServerKey, getLidarrOptions, getMusicBrainz, getSlskd, getSources, setAcoustid, setBackground, setBandcampEnabled, setDiscogs, setDiscogsEnabled, setLastfmEnabled, setLastfmServerKey, setMusicBrainzEnabled, setSlskd, setSlskdEnabled, setSourceOn } from './calls';
+  import { when } from '../ui/when';
+  import { connectionLine, stateTone, stateWord, type ConnectionStates } from './connectionStates';
+  import { paceLine, plainSources, type SourceSetting } from './sources';
+  import { backgroundPaused, bandcampHeld, bandcampRow, pausedBody, type BackgroundSetting, type BandcampSetting } from './serverSwitches';
+  import FormSheet from '../ui/FormSheet.svelte';
+  import { toast } from '../core/toast.svelte';
+  import { backFromThing, openThing } from '../core/panel.svelte';
+  import { nameThing } from './settingsSections.svelte';
+  import ChoiceSheet from '../ui/ChoiceSheet.svelte';
+  import ConfirmSheet from '../ui/ConfirmSheet.svelte';
   import { ed, str, type Draft } from './editor.svelte';
-  import Group from './Group.svelte';
+  import Group from '../ui/Group.svelte';
   import HomeAssistantPart from './HomeAssistantPart.svelte';
-  import Item from './Item.svelte';
+  import Item from '../ui/Item.svelte';
   import McpPart from './McpPart.svelte';
-  import ValueSheet from './ValueSheet.svelte';
-  import { errorWords } from '../said';
+  import ValueSheet from '../ui/ValueSheet.svelte';
+  import { errorWords } from '../core/said';
 
   let { thing = null }: { thing?: string | null } = $props();
 
-  // Shown only once the settings are read (lib/SettingsPanel).
+  // Shown only once the settings are read (lib/settings/SettingsPanel).
   const s = $derived(ed.s!);
   const LIDARR = 'lidarr';
   const HOME_ASSISTANT = 'home-assistant';
@@ -69,7 +49,7 @@
   const ACOUSTID = 'acoustid';
   const BANDCAMP = 'bandcamp';
   // Every source the server asks (EQ1, EQ2; the owner, 2026-12-04: treated equally): its switch and its pace now, each a row and
-  // a page; those with no page of their own (lib/sources' `plainSources`) share one.
+  // a page; those with no page of their own (lib/settings/sources' `plainSources`) share one.
   let srcs = $state<SourceSetting[] | null>(null);
   const loadSources = () =>
     getSources().then(
@@ -175,7 +155,7 @@
     );
   if (offers('musicbrainz_settings')) loadMb();
   $effect(() => () => clearTimeout(mbRetry));
-  // Each service's state as Health's own row says it (HS01 HL.1's One state, T-HS01-10; lib/connectionStates): the server's word,
+  // Each service's state as Health's own row says it (HS01 HL.1's One state, T-HS01-10; lib/settings/connectionStates): the server's word,
   // read as the part opens; the page works out none of its own.
   let conn = $state<ConnectionStates | null>(null);
   getConnectionStates().then(

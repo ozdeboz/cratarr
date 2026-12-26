@@ -1,0 +1,2 @@
+file	line	col	end_line	end_col	unit	why
+crates/b/src/lib.rs	4	8	4	14	crates/a/src/hub.rs#hub/impl#[Hub]weight().	a call of a method lifted to b

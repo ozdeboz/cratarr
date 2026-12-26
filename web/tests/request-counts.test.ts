@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { keptUnder, mineLine, soulseekLine, withOlder } = await import('../src/lib/requestLists.ts');
+const { keptUnder, mineLine, soulseekLine, withOlder } = await import('../src/lib/requests/requestLists.ts');
 
 // The page writes a count in the reader's own locale (1,234 or 1.234), as everywhere: the expected text is written by it too.
 test("your requests: the server's totals, not the list's length", () => {

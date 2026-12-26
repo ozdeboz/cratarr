@@ -727,11 +727,13 @@ pub fn from_kept(kept: &[KeptTrack], queued: &[String], artists: &[String], any:
     places
 }
 
-#[cfg(test)]
-mod tests {
+/// Test helpers, for this module's tests and the server's radio's, which ask the same small library and F-SHELF.
+#[cfg(any(test, feature = "test-utils"))]
+pub mod testing {
     use super::*;
 
-    fn song(id: &str, album: u32, artist: u32, genre: u32, year: u32, playlists: &[u32]) -> Song {
+    /// Song `id` of album `album`, by artist `artist`, of genre `genre` and `year`, in `playlists`, in folder 0.
+    pub fn song(id: &str, album: u32, artist: u32, genre: u32, year: u32, playlists: &[u32]) -> Song {
         Song {
             id: id.into(),
             title: id.into(),
@@ -746,7 +748,7 @@ mod tests {
 
     /// Seed: album 1 (artist 1, genre 1, 1990, playlist 7). Kin: album 2 (same playlist, artist, genre, era).
     /// Strangers: albums 3.. (other artist, genre, 2020, no playlist).
-    fn library() -> Index {
+    pub fn library() -> Index {
         let mut s = vec![song("s1", 1, 1, 1, 1990, &[7]), song("s2", 1, 1, 1, 1990, &[7]), song("k1", 2, 1, 1, 1991, &[7]), song("k2", 2, 2, 1, 1992, &[7])];
         for n in 0..40 {
             s.push(song(&format!("x{n}"), 3 + n, 9, 9, 2020, &[]));
@@ -754,12 +756,48 @@ mod tests {
         Index::new(s)
     }
 
-    fn ids(index: &Index, picked: &[usize]) -> Vec<String> {
-        picked.iter().map(|&i| index.songs[i].id.clone()).collect()
+    /// A radio of `mode` seeded by album 1's two songs, the last s2, two asked for.
+    pub fn ask(mode: Mode) -> Ask {
+        Ask { mode, seed: vec!["s1".into(), "s2".into()], exclude: vec!["s1".into(), "s2".into()], last: Some("s2".into()), count: Some(2), albums: false, by: RadioBy::Track, skip_favourites: false, similar_by: None, folders: None }
     }
 
-    fn ask(mode: Mode) -> Ask {
-        Ask { mode, seed: vec!["s1".into(), "s2".into()], exclude: vec!["s1".into(), "s2".into()], last: Some("s2".into()), count: Some(2), albums: false, by: RadioBy::Track, skip_favourites: false, similar_by: None, folders: None }
+    /// One of F-SHELF's records: (id, tracks, genre in 0.17, genre after GEN, year, BPM, tags, heard).
+    pub type Shelved = (&'static str, usize, &'static str, &'static str, u32, Option<f32>, &'static [&'static str], bool);
+
+    /// F-SHELF's records (SCENARIOS-SIM): Rafting Goods (`al-rg`), the records around it, then 36 rock records of three years.
+    pub fn shelf() -> Vec<Shelved> {
+        let mut records: Vec<Shelved> = vec![
+            ("al-rg", 14, "Hip-Hop/Rap", "Hip Hop", 2026, None, &[], false),
+            ("al-aft", 15, "", "", 2025, Some(120.0), &["dance", "electronic", "france", "french"], true),
+            ("al-crash", 4, "", "", 2025, None, &[], false),
+            ("al-open", 9, "", "", 2024, Some(100.0), &[], true),
+            ("al-n26a", 10, "", "", 2026, None, &[], false),
+            ("al-n26b", 10, "", "", 2026, None, &[], false),
+            ("al-n26c", 10, "", "", 2026, None, &[], false),
+            ("al-rap26", 10, "rap", "Hip Hop", 2026, None, &[], false),
+            ("al-hh24", 10, "hip hop", "Hip Hop", 2024, None, &[], false),
+            ("al-hh19", 10, "hip-hop", "Hip Hop", 2019, Some(90.0), &[], true),
+            ("al-el26", 10, "electronic", "Electronic", 2026, Some(120.0), &[], true),
+        ];
+        for (n, year) in [1990; 9].into_iter().chain([2000; 9]).chain([2013; 18]).enumerate() {
+            let id: &'static str = Box::leak(format!("al-rock{n}").into_boxed_str());
+            records.push((id, 10, "rock", "Rock", year, None, &[], false));
+        }
+        records
+    }
+}
+
+/// RD1.1's rows: why Radio found nothing, the reasons as data.
+#[cfg(test)]
+mod nothing_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::testing::{ask, library, shelf, song};
+    use super::*;
+
+    fn ids(index: &Index, picked: &[usize]) -> Vec<String> {
+        picked.iter().map(|&i| index.songs[i].id.clone()).collect()
     }
 
     impl Index {
@@ -1432,25 +1470,7 @@ mod tests {
     /// F-SHELF: Rafting Goods and the records around it (SCENARIOS-SIM), each record's tracks alike and by its own artist; with
     /// 0.17's genre words or GEN's. The year's reach is 13, as production's, asserted first.
     fn f_shelf(split: bool) -> (Index, Vec<String>) {
-        // (id, tracks, genre in 0.17, genre after GEN, year, BPM, tags, heard)
-        type Record = (&'static str, usize, &'static str, &'static str, u32, Option<f32>, &'static [&'static str], bool);
-        let mut records: Vec<Record> = vec![
-            ("al-rg", 14, "hip-hop/rap", "Hip Hop", 2026, None, &[], false),
-            ("al-aft", 15, "", "", 2025, Some(120.0), &["dance", "electronic", "france", "french"], true),
-            ("al-crash", 4, "", "", 2025, None, &[], false),
-            ("al-open", 9, "", "", 2024, Some(100.0), &[], true),
-            ("al-n26a", 10, "", "", 2026, None, &[], false),
-            ("al-n26b", 10, "", "", 2026, None, &[], false),
-            ("al-n26c", 10, "", "", 2026, None, &[], false),
-            ("al-rap26", 10, "rap", "Hip Hop", 2026, None, &[], false),
-            ("al-hh24", 10, "hip hop", "Hip Hop", 2024, None, &[], false),
-            ("al-hh19", 10, "hip-hop", "Hip Hop", 2019, Some(90.0), &[], true),
-            ("al-el26", 10, "electronic", "Electronic", 2026, Some(120.0), &[], true),
-        ];
-        for (n, year) in [1990; 9].into_iter().chain([2000; 9]).chain([2013; 18]).enumerate() {
-            let id: &'static str = Box::leak(format!("al-rock{n}").into_boxed_str());
-            records.push((id, 10, "rock", "Rock", year, None, &[], false));
-        }
+        let records = shelf();
         let (mut genres, mut tags): (HashMap<&str, u32>, HashMap<&str, u32>) = Default::default();
         let number = |names: &mut HashMap<&'static str, u32>, w: &'static str| {
             let next = names.len() as u32;

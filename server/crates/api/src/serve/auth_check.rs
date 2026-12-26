@@ -16,26 +16,23 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 
-use cratarr_served::serve::Serve;
-use cratarr_served::{serve::access::admitted, serve::access::note_refused, serve::access::refuse, serve::access::split_signed};
-use cratarr_served::serve::signin::session_of;
+use cratarr_accounts::serve::accounts::Accounts;
+use cratarr_accounts::serve::access::{admitted, split_signed};
+use crate::serve::access::{note_refused, refuse};
+use cratarr_accounts::serve::signin::{session_of, text};
 
-pub fn router(serve: Arc<Serve>) -> Router {
-    Router::new().route("/api/auth/check", get(check)).with_state(serve)
+pub fn router(accounts: Arc<Accounts>) -> Router {
+    Router::new().route("/api/auth/check", get(check)).with_state(accounts)
 }
 
-fn text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    headers.get(name).and_then(|v| v.to_str().ok()).map(str::trim).filter(|v| !v.is_empty())
-}
-
-async fn check(State(serve): State<Arc<Serve>>, headers: HeaderMap) -> Response {
-    if let Some(s) = session_of(&serve, &headers) {
+async fn check(State(accounts): State<Arc<Accounts>>, headers: HeaderMap) -> Response {
+    if let Some(s) = session_of(&accounts, &headers) {
         return (StatusCode::NO_CONTENT, [("x-cratarr-user", HeaderValue::from_str(&s.user).unwrap_or(HeaderValue::from_static("")))]).into_response();
     }
     let uri = text(&headers, "x-forwarded-uri").unwrap_or("/");
     let method = text(&headers, "x-forwarded-method").unwrap_or("GET");
     let path = uri.split_once('?').map_or(uri, |(p, _)| p);
-    if admitted(&serve, method, &headers, path) {
+    if admitted(&accounts, method, &headers, path) {
         return StatusCode::NO_CONTENT.into_response();
     }
     let mut r = refuse(method, &headers, uri);
@@ -47,7 +44,8 @@ async fn check(State(serve): State<Arc<Serve>>, headers: HeaderMap) -> Response 
 
 #[cfg(test)]
 mod tests {
-    use cratarr_served::{serve::access::page_load, serve::access::public};
+    use crate::serve::access::page_load;
+    use cratarr_accounts::serve::access::public;
     use axum::http::{HeaderMap, HeaderValue};
 
     #[test]

@@ -1,0 +1,17 @@
+[package]
+name = "cratarr-privacy"
+description = "Cratarr's privacy check: names from a list kept outside the repository, and the commits' shape, over a landing's whole range"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+regex.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { mp3Offset } = await import('../src/lib/player/mp3Offset.ts');
+const { mp3Offset } = await import('../src/lib/playing/player/mp3Offset.ts');
 
 test('a seek inside the track of a fresh stream, managed: the audio starts at 0 and the frame or two before it plays untrimmed', () => {
   // 138.134 s into the track (start -138.134), its first frame 138.096 s in, the encoder's silence before that: below 0,

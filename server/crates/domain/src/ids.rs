@@ -29,7 +29,7 @@ fn for_life(id: &str, prefix: &str) -> Option<i64> {
 /// An account, by its name (the users' table's key).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
-pub struct AccountId(String);
+pub struct AccountId(pub String);
 
 impl AccountId {
     /// The account named `name`, as the access check or a row read has it. Only where an id comes in (I2's end: the access check,
@@ -81,6 +81,7 @@ macro_rules! numbered {
         }
     };
 }
+pub mod served;
 
 numbered!(
     /// A record (0100): what the lists call an album, whatever copies it has and wherever they lie.
@@ -100,7 +101,7 @@ numbered!(
 
 /// A track (decision 0011): Cratarr's own id for a song, for life, whichever file holds it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct TrackId(i64);
+pub struct TrackId(pub i64);
 
 impl TrackId {
     pub fn from_raw(n: i64) -> Self {
@@ -144,7 +145,7 @@ impl TrackId {
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
-pub struct FolderId(i64);
+pub struct FolderId(pub i64);
 
 impl FolderId {
     pub const fn from_raw(n: i64) -> Self {
@@ -161,7 +162,7 @@ impl FolderId {
 /// default, as its tests build one).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
-pub struct FolderKey(i64);
+pub struct FolderKey(pub i64);
 
 impl FolderKey {
     /// The key a row holds.
@@ -191,7 +192,7 @@ impl FolderKey {
 
 /// A playlist: `pl-` and 12 hex digits, kept through a rename.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct PlaylistId(String);
+pub struct PlaylistId(pub String);
 
 impl PlaylistId {
     /// The playlist `id` names, where it has a playlist's id's shape (userdata's `playlists::is_id`).
@@ -278,7 +279,7 @@ impl PlaylistRef {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
-pub struct CrateId(String);
+pub struct CrateId(pub String);
 
 impl CrateId {
     /// The crate `id` names, as a row or a route's path has it.
@@ -311,7 +312,7 @@ impl CrateId {
 /// let group: AlbumGroup = RecordId::from_raw(12).into();
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct AlbumGroup(String);
+pub struct AlbumGroup(pub String);
 
 impl AlbumGroup {
     /// The group `group` names, as its maker writes it or a row from before 0.16 kept it.
@@ -346,7 +347,7 @@ impl AlbumGroup {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
-pub struct AlbumKey(String);
+pub struct AlbumKey(pub String);
 
 impl AlbumKey {
     /// The key of an album by its release group where one is given, else by its names.

@@ -2,7 +2,7 @@
 import type { QueueLane } from "./QueueLane";
 
 /**
- * A track as players hold it: the page's own description (`LocalTrack` in web/src/lib/localPlayer.svelte.ts).
+ * A track as players hold it: the page's own description (`LocalTrack` in web/src/lib/playing/localPlayer.svelte.ts).
  */
 export type QueueTrack = { 
 /**

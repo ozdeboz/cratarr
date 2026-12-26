@@ -1,0 +1,18 @@
+#!/bin/sh
+# The privacy check on one message before its commit is made (0.20, server/crates/privacy/README.md): the writer's own
+# feedback. --no-verify skips it, so the gate's fast tier is the enforcement. Findings refuse the commit, and so does no
+# check made (unconfigured, the binary not built): an unchecked commit is never taken for a clean one (2026-12-11).
+top=$(git rev-parse --show-toplevel) || exit 1
+. "$top/scripts/hooks/privacy-run.sh"
+privacy_run --message "$1"
+case $? in
+  0) exit 0 ;;
+  1)
+    echo "privacy: commit refused by the findings above (the message is kept in .git/COMMIT_EDITMSG)" >&2
+    exit 1
+    ;;
+  *)
+    echo "privacy: commit refused: no check made (configure it, server/crates/privacy/README.md)" >&2
+    exit 1
+    ;;
+esac

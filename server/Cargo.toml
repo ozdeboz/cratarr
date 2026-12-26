@@ -17,7 +17,7 @@ exclude = ["rules-ffi"]
 
 # One version for every package of the server (scripts/version.sh writes it).
 [workspace.package]
-version = "0.19.10"
+version = "0.20.0"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/ozdeboz/cratarr"
@@ -27,9 +27,15 @@ publish = false
 
 # Cargo's own lints, every package's (`[lints] workspace = true`): a dependency no target uses fails the build (0.19's
 # crates' dependency gate, docs/versions/0.19.md). Cargo checks [dependencies] and [build-dependencies]; it cannot check
-# [dev-dependencies], as no one build selects every target that uses them.
+# [dev-dependencies], as no one build selects every target that uses them. Nor does it check a path dependency, another
+# crate of this workspace (tried on 1.100.1: an unused one builds): that stays an edge, which crate_edges reads.
 [workspace.lints.cargo]
 unused_dependencies = "deny"
+
+# Every ignored test says why (the owner, 2026-12-13): `#[ignore = "<why>"]`. Warned, so the warnings' list (warnings.txt) fails
+# a new bare one; domain's gate test holds it too.
+[workspace.lints.clippy]
+ignore_without_reason = "warn"
 
 # Every dependency's one spec: each package names what its files use (`x.workspace = true`), so a dependency has the
 # same features whichever package is built.
@@ -62,6 +68,10 @@ getrandom = "0.3"
 libc = "0.2"
 # A directory asked first at sign-in (decision 0040); TLS through rustls as reqwest has it.
 ldap3 = { version = "=0.12.1", default-features = false, features = ["tls-rustls-ring"] }
+# A directory stand-in for the tests (RFC 4511's bind and search, the server side of the protocol): a dev-dependency only.
+ldap3_proto = { version = "=0.9.0", default-features = false }
+# Its messages framed over a connection, in the tests.
+tokio-util = { version = "0.7.20", default-features = false, features = ["codec"] }
 argon2 = { version = "=0.5.3", default-features = false, features = ["alloc", "password-hash"] }
 sha2 = "0.11"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
@@ -70,6 +80,8 @@ rusqlite = { version = "0.41.0", features = ["bundled", "functions"] }
 rubato = { version = "=5.0.0", default-features = false, features = ["fft_resampler"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The privacy check's name list (0.20): filter-repo's `regex:` lines, read by the crate the history rewrite's list feeds.
+regex = "1"
 # Cratarr as an MCP server (0.13): the MCP Rust SDK (Apache-2.0), its streamable HTTP server on axum.
 rmcp = { version = "3.8", default-features = false, features = ["server", "macros", "transport-streamable-http-server"] }
 # The OpenSubsonic API's parameters, where a name may repeat (decision 0030).
@@ -84,6 +96,8 @@ realfft = "3.5"
 tract-onnx = "=0.23.11"
 # Decision 0046: a track's beats in an analysis' JSON line (already in the tree, through reqwest).
 base64 = "0.22"
+# An answer's body kept once and sent without a copy (already in the tree: axum's own `Bytes`): the devices' index.
+bytes = "1"
 thiserror = "2"
 # Single-track replacement's gate (0.9.8): Chromaprint's fingerprint in pure Rust (MIT), on Symphonia's decode, as
 # AcoustID takes it; no fpcalc binary.
@@ -108,14 +122,14 @@ cratarr-core = { path = "crates/core" }
 cratarr-media = { path = "crates/media" }
 # The catalogue's own tables (SE2), below the store.
 cratarr-catalogue = { path = "crates/catalogue" }
-cratarr-library = { path = "crates/library" }
+cratarr-index = { path = "crates/index" }
 cratarr-discography = { path = "crates/discography" }
 cratarr-store = { path = "crates/store" }
 cratarr-runner = { path = "crates/runner" }
 cratarr-outside = { path = "crates/outside" }
 cratarr-fetchers = { path = "crates/fetchers" }
 cratarr-sources = { path = "crates/sources" }
-cratarr-gate = { path = "crates/gate" }
+cratarr-file-changes = { path = "crates/file-changes" }
 cratarr-served = { path = "crates/served" }
 cratarr-base = { path = "crates/base" }
 cratarr-listening = { path = "crates/listening" }
@@ -129,6 +143,11 @@ cratarr-health = { path = "crates/health" }
 cratarr-search = { path = "crates/search" }
 cratarr-app = { path = "crates/app" }
 cratarr-api = { path = "crates/api" }
+cratarr-analyses = { path = "crates/analyses" }
+cratarr-libraries = { path = "crates/libraries" }
+cratarr-record-writes = { path = "crates/record-writes" }
+cratarr-accounts = { path = "crates/accounts" }
+cratarr-discover = { path = "crates/discover" }
 # Its serde attributes it cannot read (`deserialize_with`, which changes no type) it ignores, without a warning each (zero warnings).
 ts-rs = { version = "12.0.1", features = ["no-serde-warnings"] }
 tower = { version = "0.5", default-features = false, features = ["util"] }
@@ -136,6 +155,7 @@ tower = { version = "0.5", default-features = false, features = ["util"] }
 tower-http = { version = "0.6", default-features = false, features = ["compression-gzip", "compression-br"] }
 
 [dependencies]
+cratarr-accounts.workspace = true
 cratarr-api.workspace = true
 mimalloc.workspace = true
 # No transparent huge pages for the process (speed-12: `prctl(PR_SET_THP_DISABLE)` at the start).
@@ -162,7 +182,6 @@ cratarr-core.workspace = true
 cratarr-crates.workspace = true
 cratarr-incoming.workspace = true
 cratarr-listening.workspace = true
-cratarr-media.workspace = true
 cratarr-playing.workspace = true
 cratarr-playlists.workspace = true
 cratarr-records.workspace = true
@@ -172,7 +191,10 @@ cratarr-runner.workspace = true
 cratarr-search.workspace = true
 cratarr-served.workspace = true
 cratarr-store.workspace = true
-cratarr-library.workspace = true
+cratarr-index.workspace = true
+cratarr-catalogue.workspace = true
+cratarr-discography.workspace = true
+cratarr-analyses.workspace = true
 
 [dev-dependencies]
 cratarr-test-utils.workspace = true
@@ -190,13 +212,12 @@ cratarr-playing = { workspace = true, features = ["test-utils"] }
 cratarr-incoming = { workspace = true, features = ["test-utils"] }
 cratarr-health = { workspace = true, features = ["test-utils"] }
 cratarr-search = { workspace = true, features = ["test-utils"] }
-cratarr-gate = { workspace = true, features = ["test-utils"] }
+cratarr-file-changes = { workspace = true, features = ["test-utils"] }
 cratarr-outside = { workspace = true, features = ["test-utils"] }
 cratarr-sources = { workspace = true, features = ["test-utils"] }
 cratarr-fetchers = { workspace = true, features = ["test-utils"] }
 cratarr-store = { workspace = true, features = ["test-utils"] }
 cratarr-runner = { workspace = true, features = ["test-utils"] }
-cratarr-media = { workspace = true, features = ["test-utils"] }
 cratarr-core = { workspace = true, features = ["test-utils"] }
 # The page's types from the server's (generated, web/src/lib/generated): written by the tests, so a release build
 # compiles none of it (0.14, faster previews: the dependency check's one lever).
@@ -215,6 +236,14 @@ rusqlite.workspace = true
 sha2.workspace = true
 # A paused clock for what waits its turn (MusicBrainz's, S10): its seconds pass at once, and exactly.
 tokio = { workspace = true, features = ["test-util"] }
+# A directory on this machine answering as RFC 4511 has it (bind, search), for a sign-in the directory checks.
+ldap3_proto.workspace = true
+tokio-util.workspace = true
+cratarr-catalogue = { workspace = true, features = ["test-utils"] }
+cratarr-discography = { workspace = true, features = ["test-utils"] }
+cratarr-record-writes.workspace = true
+cratarr-accounts = { workspace = true, features = ["test-utils"] }
+cratarr-discover = { workspace = true, features = ["test-utils"] }
 
 # The page's rules.wasm (scripts/rules-wasm.sh, 0.12): as small as it gets, the page loads it with its first view.
 [profile.wasm]

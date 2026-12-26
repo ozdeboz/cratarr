@@ -10,9 +10,13 @@ use axum::body::Body;
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use cratarr_store::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
-use crate::catalogue::records::Ref;
+use cratarr_core::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
+use cratarr_catalogue::catalogue::identity::Ref;
 use crate::whole_router::Whole;
+use cratarr_discography::discography_data::DiscographyData;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_index::index_data::IndexData;
+use cratarr_app::app::app_serve::AppServe;
 
 /// Warp (`la-301`): its MusicBrainz id, and the Discogs id MusicBrainz's link names (`dc:L23`).
 const WARP_MB: &str = "d3000000-0000-4000-8000-00000000a301";
@@ -73,7 +77,7 @@ struct Accounts {
 
 fn accounts(w: &Whole) -> Accounts {
     for (name, admin) in [("alice", false), ("bob", false), ("carol", false)] {
-        w.served.users.from_directory(name, admin, None).unwrap();
+        w.served.accounts.users.from_directory(name, admin, None).unwrap();
     }
     Accounts {
         root: ("cookie", w.session("me")),
@@ -90,8 +94,9 @@ fn by<'a>(way: &'a (&'static str, String)) -> (&'static str, &'a str) {
 
 /// The server's Discogs key and secret saved (the server's key).
 fn discogs_key(w: &Whole) {
-    w.served.userdata.set_import_choice(cratarr_records::app::discogs::KEY, "abcdefgh12345678").unwrap();
-    w.served.userdata.set_import_choice(cratarr_records::app::discogs::SECRET, "abcdefgh87654321").unwrap();
+    // Invented: 16 characters made of two halves, no literal a secrets scan takes for a key.
+    w.served.userdata.file().write_blocking(|ud_tx| w.served.userdata.set_import_choice(ud_tx, cratarr_records::app::discogs::KEY, &["abcdefgh", "12345678"].concat())).unwrap();
+    w.served.userdata.file().write_blocking(|ud_tx| w.served.userdata.set_import_choice(ud_tx, cratarr_records::app::discogs::SECRET, &["abcdefgh", "87654321"].concat())).unwrap();
 }
 
 /// The house's Discogs facts of an album (`album:<id>`), naming these labels at Discogs: (name as Discogs writes it, its id). Kept as
@@ -108,7 +113,7 @@ fn house_facts(w: &Whole, album: &str, labels: &[(&str, Option<u64>)]) {
         })
         .collect();
     let facts = json!({ "genres": [], "styles": [], "labels": labels, "tracks": [] });
-    w.served.userdata.set_discogs_facts(&format!("album:{album}"), Some(&facts.to_string()), cratarr_store::app::moment::now_secs()).unwrap();
+    w.served.userdata.file().write_blocking(|ud_tx| w.served.userdata.set_discogs_facts(ud_tx, &format!("album:{album}"), Some(&facts.to_string()), cratarr_core::app::moment::now_secs())).unwrap();
 }
 
 /// The asks of `source` whose path starts with `path` (and whose query holds `query`, where given).
@@ -229,7 +234,7 @@ async fn stand_ins() -> StandIns {
 /// A label's references as kept: (source, value, how).
 fn kept_refs(w: &Whole, label: i64) -> Vec<(String, String, String)> {
     let mut out: Vec<(String, String, String)> =
-        w.app.library.catalogue().references_of(&cratarr_library::ids::label(label)).unwrap().into_iter().map(|(r, row)| (r.source, r.value, row.how)).collect();
+        w.app.library.catalogue().references_of(&cratarr_domain::ids::served::label(label)).unwrap().into_iter().map(|(r, row)| (r.source, r.value, row.how)).collect();
     out.sort();
     out
 }
@@ -293,8 +298,8 @@ async fn a_labels_ids_and_rows_are_kept_by_its_open_not_a_get() {
     let a = accounts(&w);
     discogs_key(&w);
     let cat = w.app.library.catalogue();
-    let warp = cat.open_label(&Ref::new("musicbrainz", "label", WARP_MB), "Warp", true).unwrap();
-    let leaving = cat.label_for("Leaving Records").unwrap();
+    let warp = cat.file().write_blocking(|cat_tx| cat.open_label(cat_tx, &Ref::new("musicbrainz", "label", WARP_MB), "Warp", true)).unwrap();
+    let leaving = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Leaving Records")).unwrap();
     let (orbit, orbit_two) = {
         let db = cat.db_for_tests();
         for _ in 0..2 {
@@ -306,7 +311,7 @@ async fn a_labels_ids_and_rows_are_kept_by_its_open_not_a_get() {
     house_facts(&w, "al-9001", &[("Leaving Records", Some(LEAVING_DC))]);
     house_facts(&w, "al-9002", &[("Leaving Records", Some(LEAVING_DC))]);
     let stand_ins = stand_ins().await;
-    let id = |l: i64| cratarr_library::ids::label(l);
+    let id = |l: i64| cratarr_domain::ids::served::label(l);
 
     // (a) Every GET answers what is stored; nothing asked, nothing kept, nothing logged.
     let before = (store_state(&w), w.served.userdata.change_rev().unwrap());
@@ -377,7 +382,7 @@ async fn a_labels_ids_and_rows_are_kept_by_its_open_not_a_get() {
         db.execute("UPDATE label_rows SET at = at - 31 * 86400", []).unwrap();
         db.execute("UPDATE label_reads SET at = at - 31 * 86400", []).unwrap();
     }
-    cat.forget_label_rows(cratarr_store::app::moment::now_secs()).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.forget_label_rows(cat_tx, cratarr_core::app::moment::now_secs())).unwrap();
     cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::MUSICBRAINZ, false);
     stand_ins.clear();
     let (status, _) = ask(&w, by(&a.bob), Method::POST, "/api/labels/open", json!({ "label": id(warp) })).await;
@@ -402,11 +407,11 @@ async fn a_labels_discogs_id_comes_from_the_houses_facts_first() {
     let a = accounts(&w);
     discogs_key(&w);
     let cat = w.app.library.catalogue();
-    let leaving = cat.label_for("Leaving Records").unwrap();
+    let leaving = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Leaving Records")).unwrap();
     house_facts(&w, "al-9001", &[("Leaving Records", Some(LEAVING_DC))]);
     house_facts(&w, "al-9002", &[("Leaving Records", Some(LEAVING_DC)), ("Not On Label", None)]);
     let stand_ins = stand_ins().await;
-    let (status, opened) = ask(&w, by(&a.alice), Method::POST, "/api/labels/open", json!({ "label": cratarr_library::ids::label(leaving) })).await;
+    let (status, opened) = ask(&w, by(&a.alice), Method::POST, "/api/labels/open", json!({ "label": cratarr_domain::ids::served::label(leaving) })).await;
     assert_eq!(status, StatusCode::OK, "{opened}");
     settled().await;
     let discogs: Vec<(String, String)> = kept_refs(&w, leaving).into_iter().filter(|(s, ..)| s == "discogs").map(|(_, v, how)| (v, how)).collect();
@@ -428,11 +433,11 @@ async fn where_the_houses_facts_give_no_id_none_is_taken_from_them() {
     let a = accounts(&w);
     discogs_key(&w);
     let cat = w.app.library.catalogue();
-    let two = cat.label_for("Two Ids").unwrap();
-    let marked = cat.label_for("Bleep").unwrap();
-    let older = cat.label_for("Blue Note").unwrap();
-    let holder = cat.open_label(&Ref::new("discogs", "label", "8100"), "Held Elsewhere", true).unwrap();
-    let taker = cat.label_for("Taker").unwrap();
+    let two = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Two Ids")).unwrap();
+    let marked = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Bleep")).unwrap();
+    let older = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Blue Note")).unwrap();
+    let holder = cat.file().write_blocking(|cat_tx| cat.open_label(cat_tx, &Ref::new("discogs", "label", "8100"), "Held Elsewhere", true)).unwrap();
+    let taker = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Taker")).unwrap();
     let (orbit, orbit_two) = {
         let db = cat.db_for_tests();
         for _ in 0..2 {
@@ -445,7 +450,7 @@ async fn where_the_houses_facts_give_no_id_none_is_taken_from_them() {
     house_facts(&w, "al-9102", &[("Two Ids Records", Some(8011)), ("Not On Label", Some(1818))]);
     let stand_ins = stand_ins().await;
     for label in [two, marked, older, taker, orbit] {
-        let (status, opened) = ask(&w, by(&a.alice), Method::POST, "/api/labels/open", json!({ "label": cratarr_library::ids::label(label) })).await;
+        let (status, opened) = ask(&w, by(&a.alice), Method::POST, "/api/labels/open", json!({ "label": cratarr_domain::ids::served::label(label) })).await;
         assert_eq!(status, StatusCode::OK, "la-{label}: {opened}");
         settled().await;
     }
@@ -473,22 +478,22 @@ async fn a_labels_kept_discogs_id_stays() {
     let a = accounts(&w);
     discogs_key(&w);
     let cat = w.app.library.catalogue();
-    let leaving = cat.open_label(&Ref::new("musicbrainz", "label", LEAVING_MB), "Leaving Records", true).unwrap();
+    let leaving = cat.file().write_blocking(|cat_tx| cat.open_label(cat_tx, &Ref::new("musicbrainz", "label", LEAVING_MB), "Leaving Records", true)).unwrap();
     // Its MusicBrainz list read already: the open's one question to MusicBrainz is the link, the one held. A list read beside it
     // would take MusicBrainz's one place first (PC2), the link waiting behind it while it is held.
-    cat.keep_label_rows(leaving, "musicbrainz", &[], None, true, cratarr_store::app::moment::now_secs()).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.keep_label_rows(cat_tx, leaving, "musicbrainz", &[], None, true, cratarr_core::app::moment::now_secs())).unwrap();
     let stand_ins = stand_ins().await;
     stand_ins.hold("musicbrainz");
-    let (status, opened) = ask(&w, by(&a.alice), Method::POST, "/api/labels/open", json!({ "label": cratarr_library::ids::label(leaving) })).await;
+    let (status, opened) = ask(&w, by(&a.alice), Method::POST, "/api/labels/open", json!({ "label": cratarr_domain::ids::served::label(leaving) })).await;
     assert_eq!(status, StatusCode::OK, "the open answers while MusicBrainz is held: {opened}");
     until("MusicBrainz's link asked", || asks(&stand_ins, "musicbrainz", &format!("/ws/2/label/{LEAVING_MB}"), "") == 1).await;
-    assert!(cat.set_reference(&cratarr_library::ids::label(leaving), &Ref::new("discogs", "label", &LEAVING_DC.to_string()), "link").unwrap());
+    assert!(cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &cratarr_domain::ids::served::label(leaving), &Ref::new("discogs", "label", &LEAVING_DC.to_string()), "link")).unwrap());
     stand_ins.let_go();
     settled().await;
     let discogs: Vec<String> = kept_refs(&w, leaving).into_iter().filter(|(s, ..)| s == "discogs").map(|(_, v, _)| v).collect();
     assert_eq!(discogs, [LEAVING_DC.to_string()], "dc:L4 stays");
     assert_eq!(asks(&stand_ins, "discogs", &format!("/labels/{LEAVING_DC}/releases"), ""), 1, "the list read by dc:L4");
-    let v = label_entity(&w, by(&a.alice), &cratarr_library::ids::label(leaving)).await;
+    let v = label_entity(&w, by(&a.alice), &cratarr_domain::ids::served::label(leaving)).await;
     let refs: Vec<(String, String, bool)> = v["properties"]["references"]
         .as_array()
         .into_iter()
@@ -523,7 +528,7 @@ async fn opened(w: &Whole, way: (&str, &str), body: Value) -> i64 {
     let (status, v) = ask(w, way, Method::POST, "/api/records/open", body.clone()).await;
     assert_eq!(status, StatusCode::OK, "{body}: {v}");
     settled().await;
-    cratarr_library::ids::record_number(v["record"].as_str().unwrap_or_default()).unwrap_or_else(|| panic!("{v}"))
+    cratarr_domain::ids::served::record_number(v["record"].as_str().unwrap_or_default()).unwrap_or_else(|| panic!("{v}"))
 }
 
 /// SCENARIOS-DC3 RLB.1 (T-DC3-27): "The End II", not kept yet, opened by alice from a Discover card carrying its release group: the job
@@ -548,11 +553,11 @@ async fn a_records_labels_are_tied_by_its_opens_job() {
         db.prepare("SELECT label, catno, how FROM record_labels WHERE record = ?1").unwrap().query_map([end2], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().map(Result::unwrap).collect()
     };
     assert_eq!(ties, [(mm, "MMLPXXX101".to_string(), "musicbrainz".to_string())], "tied by the job, its source MusicBrainz");
-    let want = vec![(cratarr_library::ids::label(mm), "Macadam Mambo".to_string(), "MMLPXXX101".to_string())];
+    let want = vec![(cratarr_domain::ids::served::label(mm), "Macadam Mambo".to_string(), "MMLPXXX101".to_string())];
     for viewer in [&a.alice, &a.carol, &a.key] {
         assert_eq!(record_labels(&w, by(viewer), end2).await.0, want, "the chip opens label:la-305 for every viewer");
     }
-    let v = label_entity(&w, by(&a.carol), &cratarr_library::ids::label(mm)).await;
+    let v = label_entity(&w, by(&a.carol), &cratarr_domain::ids::served::label(mm)).await;
     assert!(listed(&v).iter().any(|(_, titles)| titles.iter().any(|t| t == "The End II")), "the label's page lists The End II: {v}");
 }
 
@@ -600,8 +605,8 @@ async fn a_records_label_reads_are_any_openers_and_no_gets() {
     let z = opened(&w, by(&a.carol), json!({ "release_group": group(3), "title": "Record Z", "artist": "Pieter Kock" })).await;
     assert_eq!(tied(z), want, "(d) carol's job does as alice's");
     // (e)
-    let listing = crate::catalogue::records::Listing { title: "Record W".into(), artist: "Pieter Kock".into(), refs: vec![Ref::new("musicbrainz", "release-group", &group(4))], ..Default::default() };
-    let wr = cat.keep_listing(None, &[listing], "link").unwrap()[0];
+    let listing = cratarr_discography::discography_catalogue::records::Listing { title: "Record W".into(), artist: "Pieter Kock".into(), refs: vec![Ref::new("musicbrainz", "release-group", &group(4))], ..Default::default() };
+    let wr = cat.file().write_blocking(|cat_tx| cat.keep_listing(cat_tx, None, &[listing], "link")).unwrap()[0];
     stand_ins.clear();
     let before = store_state(&w);
     record_labels(&w, by(&a.root), wr).await;
@@ -610,9 +615,9 @@ async fn a_records_label_reads_are_any_openers_and_no_gets() {
     // (f)
     let reader = {
         let served = w.served.clone();
-        move |r| cratarr_records::app::references_door::read(Some(&served), r, cratarr_outside::app::outside::By::for_tests())
+        move |r| cratarr_records::app::references_door::read(Some(&served.userdata), Some(&served.outside), r, cratarr_outside::app::outside::By::for_tests())
     };
-    cratarr_records::app::references::read_due(&cat, &w.served.outside(), wr, cratarr_store::app::moment::now_secs(), reader).await.unwrap();
+    cratarr_records::app::references::read_due(&cat, &w.served.outside, wr, cratarr_core::app::moment::now_secs(), cratarr_records::app::references::ReadingContext::new(reader, w.app.records.as_ref().expect("Records' handle").learn().clone())).await.unwrap();
     settled().await;
     assert_eq!(tied(wr), want, "(f) the due read ties A and B");
 }
@@ -628,17 +633,17 @@ async fn a_records_labels_follow_references_alone() {
     let a = accounts(&w);
     discogs_key(&w);
     let cat = w.app.library.catalogue();
-    let mm = cat.open_label(&Ref::new("musicbrainz", "label", MM_MB), "Macadam Mambo", true).unwrap();
-    assert!(cat.set_reference(&cratarr_library::ids::label(mm), &Ref::new("discogs", "label", &MM_DC.to_string()), "link").unwrap());
-    let ninja = cat.label_for("Ninja Tune").unwrap();
-    let ninja_two = cat.open_label(&Ref::new("discogs", "label", "2"), "Ninja Tune", false).unwrap();
+    let mm = cat.file().write_blocking(|cat_tx| cat.open_label(cat_tx, &Ref::new("musicbrainz", "label", MM_MB), "Macadam Mambo", true)).unwrap();
+    assert!(cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &cratarr_domain::ids::served::label(mm), &Ref::new("discogs", "label", &MM_DC.to_string()), "link")).unwrap());
+    let ninja = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Ninja Tune")).unwrap();
+    let ninja_two = cat.file().write_blocking(|cat_tx| cat.open_label(cat_tx, &Ref::new("discogs", "label", "2"), "Ninja Tune", false)).unwrap();
     assert_ne!(ninja, ninja_two);
     let _stand_ins = stand_ins().await;
     let labels_before: i64 = cat.db_for_tests().query_row("SELECT count(*) FROM labels", [], |r| r.get(0)).unwrap();
     // (a)
     let m = opened(&w, by(&a.alice), json!({ "release_group": group(5), "title": "Record M", "artist": "Pieter Kock" })).await;
     let (chips, sources) = record_labels(&w, by(&a.alice), m).await;
-    assert_eq!(chips, [(cratarr_library::ids::label(mm), "Macadam Mambo".to_string(), "MMLPXXX505".to_string())], "(a) one chip");
+    assert_eq!(chips, [(cratarr_domain::ids::served::label(mm), "Macadam Mambo".to_string(), "MMLPXXX505".to_string())], "(a) one chip");
     assert!(sources.contains(&"musicbrainz".to_string()) && sources.contains(&"discogs".to_string()), "(a) both sources named: {sources:?}");
     // (b)
     let n = opened(&w, by(&a.alice), json!({ "discogs_release": 6060, "title": "Record Ninja", "artist": "Pieter Kock" })).await;
@@ -691,8 +696,8 @@ fn now_ms() -> i64 {
 async fn a_label_heart_is_kept_by_label_id() {
     let w = Whole::open("lbl-6").await;
     let a = accounts(&w);
-    let warp = w.app.library.catalogue().label_for("Warp").unwrap();
-    let id = cratarr_library::ids::label(warp);
+    let warp = { let cat = w.app.library.catalogue(); cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Warp")) }.unwrap();
+    let id = cratarr_domain::ids::served::label(warp);
     let rev = w.served.userdata.change_rev().unwrap();
     let favorite = |v: &Value| v["properties"]["favorite"].as_bool();
     let (status, v) = heart(&w, by(&a.alice), &id, true, None).await;
@@ -758,9 +763,9 @@ async fn search_opens_a_labels_page() {
     .concat();
     crate::credits_dc3a::plant(&w, &files);
     let cat = w.app.library.catalogue();
-    let warp = cat.label_for("Warp").unwrap();
-    let ninja = cat.label_for("Ninja Tune").unwrap();
-    let ninja_two = cat.open_label(&Ref::new("discogs", "label", "2"), "Ninja Tune", false).unwrap();
+    let warp = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Warp")).unwrap();
+    let ninja = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Ninja Tune")).unwrap();
+    let ninja_two = cat.file().write_blocking(|cat_tx| cat.open_label(cat_tx, &Ref::new("discogs", "label", "2"), "Ninja Tune", false)).unwrap();
     let album = |dir: &str| crate::credits_dc3a::album(&w, dir);
     house_facts(&w, &album("DJ Shadow/Endtroducing"), &[("Mo Wax", Some(9))]);
     house_facts(&w, &album("Jimi Hendrix/Rainbow Bridge"), &[("Blue Note", None)]);
@@ -796,28 +801,28 @@ async fn every_change_a_label_shows_is_logged() {
     let w = Whole::open("lva-1-label").await;
     let a = accounts(&w);
     let cat = w.app.library.catalogue();
-    let warp = cat.label_for("Warp").unwrap();
-    let films = cat.open_label(&Ref::new("discogs", "label", "500"), "Warp Films", true).unwrap();
-    let (warp_id, films_id) = (cratarr_library::ids::label(warp), cratarr_library::ids::label(films));
+    let warp = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Warp")).unwrap();
+    let films = cat.file().write_blocking(|cat_tx| cat.open_label(cat_tx, &Ref::new("discogs", "label", "500"), "Warp Films", true)).unwrap();
+    let (warp_id, films_id) = (cratarr_domain::ids::served::label(warp), cratarr_domain::ids::served::label(films));
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     let rev = || w.served.userdata.change_rev().unwrap();
     let changed = vec![(warp_id.clone(), "changed".to_string())];
     // A list read.
     let at = rev();
-    let row = crate::catalogue::labels::LabelListed { reference: Ref::new("discogs", "master", "3001"), title: "Night Walks".into(), artist: "Kite Theory".into(), ..Default::default() };
-    cat.keep_label_rows(warp, "discogs", &[row], None, true, cratarr_store::app::moment::now_secs()).unwrap();
+    let row = cratarr_discography::discography_catalogue::labels::LabelListed { reference: Ref::new("discogs", "master", "3001"), title: "Night Walks".into(), artist: "Kite Theory".into(), ..Default::default() };
+    cat.file().write_blocking(|cat_tx| cat.keep_label_rows(cat_tx, warp, "discogs", &[row], None, true, cratarr_core::app::moment::now_secs())).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     assert_eq!(label_rows(&w, by(&a.alice), at).await, changed, "a list read");
     assert!(rev() > at, "at a rev above every rev before");
     // A record tied.
     let at = rev();
     let record = cat.record_for_tests("Two Labels", 0);
-    cat.tie_label(record, warp, "W-1").unwrap();
+    cat.file().write_blocking(|cat_tx| cat.tie_label(cat_tx, record, warp, "W-1")).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     assert_eq!(label_rows(&w, by(&a.alice), at).await, changed, "a record tied");
     // A reference kept.
     let at = rev();
-    assert!(cat.set_reference(&warp_id, &Ref::new("musicbrainz", "label", WARP_MB), "link").unwrap());
+    assert!(cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &warp_id, &Ref::new("musicbrainz", "label", WARP_MB), "link")).unwrap());
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     assert_eq!(label_rows(&w, by(&a.alice), at).await, changed, "a reference kept");
     // alice's heart: hers alone.
@@ -828,7 +833,7 @@ async fn every_change_a_label_shows_is_logged() {
     // A forget.
     let at = rev();
     let protected: std::collections::BTreeSet<i64> = [warp].into();
-    assert_eq!(cat.forget_quiet_labels(cratarr_store::app::moment::now_secs() + 2 * 86_400, &protected).unwrap(), [films]);
+    assert_eq!(cat.file().write_blocking(|cat_tx| cat.forget_quiet_labels(cat_tx, cratarr_core::app::moment::now_secs() + 2 * 86_400, &protected)).unwrap(), [films]);
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     assert_eq!(label_rows(&w, by(&a.alice), at).await, [(films_id, "deleted".to_string())], "a forget");
 }

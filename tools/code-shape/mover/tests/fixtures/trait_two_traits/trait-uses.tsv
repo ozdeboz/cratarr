@@ -1,0 +1,4 @@
+file	line	col	end_line	end_col	unit	how	why
+crates/store/src/journal.rs	21	51	21	57	crates/store/src/journal.rs#journal/impl#[`Rows<'_>`]length().	use	the caller moves to the trait's crate
+crates/listening/src/lib.rs	4	6	4	12	crates/store/src/journal.rs#journal/impl#[Journal]weight().	use	the caller is the trait's crate
+crates/listening/src/lib.rs	4	22	4	28	crates/store/src/journal.rs#journal/impl#[`Rows<'_>`]length().	use	the caller is the trait's crate

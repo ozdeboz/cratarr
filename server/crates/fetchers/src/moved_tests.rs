@@ -3,8 +3,8 @@
 /// From `crate::app::reach`'s tests.
 #[cfg(test)]
 mod reach {
-    use cratarr_store::app::reach::*;
-    use cratarr_store::app::reach::testing::*;
+    use cratarr_core::app::reach::*;
+    use cratarr_core::app::reach::testing::*;
 
     /// O1: a service an administrator set up (slskd here) never follows a redirect: its key stays on the host given.
     #[tokio::test]

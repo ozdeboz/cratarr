@@ -40,7 +40,7 @@ async fn a_second_ask_of_crates_alike_comes_from_what_was_kept() {
         let artist = if n % 2 == 0 { "Glass Harbour" } else { "Kite Theory" };
         ids.push(crate_of(&l, &format!("Crate {n}"), artist).await);
     }
-    let read = || cratarr_playing::app::similar::crates_read(&l.w.served);
+    let read = || cratarr_playing::app::similar::crates_read(&l.w.served.userdata);
     alike(&l, &ids[0]).await;
     let first = read();
     assert!(first >= MANY, "the first ask reads every crate: {first} read");

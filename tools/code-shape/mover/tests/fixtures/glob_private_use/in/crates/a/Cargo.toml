@@ -1,0 +1,10 @@
+[package]
+name = "fix-a"
+version.workspace = true
+edition.workspace = true
+
+[features]
+test-utils = []
+
+[lints]
+workspace = true

@@ -39,9 +39,9 @@ pub fn restarted(sk: &Soulseek, ids: &[&str]) {
     }
 }
 
-/// Where they are kept: the journal of the server of `sk` (none without one, or before its app attached it).
+/// Where they are kept: the journal of the server of `sk` (none without one).
 pub(super) fn journal(sk: &Soulseek) -> Option<Arc<Journal>> {
-    sk.served().and_then(|s| s.journal().ok())
+    sk.journal()
 }
 
 /// What a search or a fetch is for, as kept: its track whole (what the page is not sent of it too).
@@ -109,7 +109,7 @@ pub(super) fn keep_search(sk: &Soulseek, id: &str, s: &SearchJob) {
 }
 
 /// A fetch kept as it is now: its state, its batch on its step; never its percent.
-pub(super) fn keep_fetch(sk: &Soulseek, id: &str, f: &FetchJob) {
+pub fn keep_fetch(sk: &Soulseek, id: &str, f: &FetchJob) {
     let Some((candidate, batch)) = f.candidate.clone() else { return };
     let fields = KeptFetch {
         wanted: KeptWanted::of(&f.wanted),
@@ -128,10 +128,10 @@ pub(super) fn keep_fetch(sk: &Soulseek, id: &str, f: &FetchJob) {
 fn keep<T: Serialize>(sk: &Soulseek, kind: &str, id: &str, state: &str, fields: &T, steps: Vec<StepRow>, asked_by: Option<String>) {
     let Some(j) = journal(sk) else { return };
     let row = ItemRow { id: id.to_string(), kind: kind.into(), seq: now_ms(), state: state.into(), asked_by, fields: serde_json::to_value(fields).unwrap_or_default() };
-    let kept = j.write(|tx| {
+    let kept = j.write_blocking(|tx| {
         // Its place in its queue is the one it came in at.
-        let seq = tx.intake_item(id)?.map_or(row.seq, |(r, _)| r.seq);
-        tx.keep_items(kind, None, &[(ItemRow { seq, ..row.clone() }, steps)], &[])
+        let seq = j.intake_item_in(tx, id)?.map_or(row.seq, |(r, _)| r.seq);
+        j.keep_items(tx, kind, None, &[(ItemRow { seq, ..row.clone() }, steps)], &[])
     });
     if let Err(e) = kept {
         tracing::warn!(target: "library", id, "a single track's {kind} not kept: {e:#}");
@@ -141,9 +141,14 @@ fn keep<T: Serialize>(sk: &Soulseek, kind: &str, id: &str, state: &str, fields: 
 /// A search or fetch forgotten.
 pub(super) fn forget(sk: &Soulseek, kind: &str, id: &str) {
     let Some(j) = journal(sk) else { return };
-    if let Err(e) = j.write(|tx| tx.keep_items(kind, None, &[], &[id.to_string()])) {
+    if let Err(e) = j.write_blocking(|tx| forget_in(&j, tx, kind, id)) {
         tracing::warn!(target: "library", id, "a single track's {kind} not forgotten: {e:#}");
     }
+}
+
+/// A search or fetch forgotten in a write its caller opened (S11): an Add's, so its row goes with the Add's run or not at all.
+pub(super) fn forget_in(journal: &Journal, tx: &cratarr_core::db::file::JournalTx, kind: &str, id: &str) -> anyhow::Result<()> {
+    journal.keep_items(tx, kind, None, &[], &[id.to_string()])
 }
 
 fn now_ms() -> i64 {

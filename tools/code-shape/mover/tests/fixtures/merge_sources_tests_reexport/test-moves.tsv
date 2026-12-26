@@ -1,0 +1,9 @@
+test	file	how	crate	methods	why
+crates/store/src/shouting.rs#shouting/tests/shouts().	crates/store/src/shouting.rs	move	listening	crates/store/src/userdata/words.rs#userdata/words/impl#[UserData]shouted().	its moved methods all go to listening
+crates/store/src/notes/checks.rs#notes/checks/tests/notes_doubles().	crates/store/src/notes/checks.rs	move	listening	crates/store/src/userdata.rs#userdata/impl#[UserData]doubled().	its moved methods all go to listening
+crates/store/src/talk/checks.rs#talk/checks/tests/talk_doubles().	crates/store/src/talk/checks.rs	move	listening	crates/store/src/userdata.rs#userdata/impl#[UserData]doubled().	its moved methods all go to listening
+crates/store/src/userdata.rs#userdata/tests/doubles().	crates/store/src/userdata.rs	move	listening	crates/store/src/userdata.rs#userdata/impl#[UserData]doubled().	its moved methods all go to listening
+crates/store/src/userdata/words.rs#userdata/words/tests/shouts().	crates/store/src/userdata/words.rs	move	listening	crates/store/src/userdata/words.rs#userdata/words/impl#[UserData]shouted().	its moved methods all go to listening
+crates/store/src/userdata/counts.rs#userdata/counts/tests/triples().	crates/store/src/userdata/counts.rs	move	listening	crates/store/src/userdata/counts.rs#userdata/counts/impl#[UserData]tripled().	its moved methods all go to listening
+crates/store/src/userdata/words.rs#userdata/words/tests/counts_words().	crates/store/src/userdata/words.rs	stay			reads nothing moved
+crates/store/src/userdata/counts.rs#userdata/counts/tests/halves().	crates/store/src/userdata/counts.rs	stay			reads nothing moved

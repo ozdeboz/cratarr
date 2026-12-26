@@ -19,11 +19,18 @@ desktop app (Electron) around the same page. This is how to build it, check a ch
 
 ## Before a change goes in
 
-- **The gate** ([0114](docs/decisions/0114-proof-as-code.md)): `scripts/gate.sh fast` from the repository's root, on a
-  clean checkout of the commit (GitHub's checks run it too), and `scripts/gate.sh full` on the project's own machine before
-  a landing; the script says what each tier runs. A green commit names its test in a `Red-Test:` trailer, and the full
-  tier runs it on the commit before (it must fail) and on the commit (it must pass). A function scoring over 15 in
-  cognitive complexity fails it unless `complexity.txt` lists it, and a listed one may only fall.
+- **The gate** ([0114](docs/decisions/0114-proof-as-code.md)): `scripts/gate.sh check` from the repository's root, on a
+  clean checkout of the commit (the quick checks and the test steps its diff reaches; GitHub's checks run the quick ones),
+  and `scripts/gate.sh landing` on the project's own machine before a landing; `scripts/gate.sh steps <step,...>` runs any
+  steps alone, each result kept for the commit's tree, and the script says what each tier runs. A green commit names its
+  test in a `Red-Test:` trailer, and the red step runs it on the commit before (it must fail) and on the commit (it must
+  pass). The page's types and the rules bridge are written by `scripts/generated.sh`. A function over 15 in cognitive
+  complexity fails it unless its tool holds it ([0117](docs/decisions/0117-complexity-by-the-tools-own-rules.md)): the
+  server's in `complexity.txt`, the page's in ESLint's bulk suppressions (`web/eslint-suppressions.json`), Android's in
+  detekt's baseline (`android/detekt-baseline.xml`); each holding only shrinks, never written by hand.
+- **The hooks**: `git config core.hooksPath scripts/hooks` once, in a clone, turns on the tracked hooks (never set for
+  you): before a commit the privacy check and ESLint on the page's staged files (lint-staged, after `pnpm install` in
+  `web/`), before a push what it publishes. `--no-verify` skips them; the gate still decides.
 - **Server**: `cargo check` and `cargo nextest run` in `server/` ([cargo-nextest](https://nexte.st), its config in
   `server/.config/nextest.toml`), then `cargo test --doc` for the doctests nextest does not run: the whole suite, not
   only the part changed, and no new warnings. Both, because a test build can compile what a real build cannot (a method kept for tests only, used in
@@ -43,14 +50,19 @@ desktop app (Electron) around the same page. This is how to build it, check a ch
 
 ## Proposing a change
 
-- For anything beyond a fix, open an issue first, so the decision behind it can be talked through before the work.
+- A fix, or a small change that stands on its own, can come as a pull request directly. A bigger feature, or a change
+  to a written decision (docs/decisions, docs/ui-conventions.md), starts with an issue, so the decision behind it can
+  be talked through before the work.
+- A bug is reported as an issue in product terms, its report checked by the privacy check before it is posted:
+  `cratarr-privacy --file report.md`, then `gh issue create -F report.md`.
 - Send a pull request against `main`, one task each, with the checks above run. `main` is the last release, so a
   change made on it fits the release it names.
 - **Commits**: one subject line of at most 72 characters that says what changed for the person using Cratarr, then why, and
   anything a reader of the code later needs: what was measured, what was tried and dropped, which decision it follows.
 - **The test first**: a fix or a feature comes as two commits: first its test alone, which fails (the red, its subject
   starting with `Red: `), then the change that makes it pass (the green), whose `Red-Test:` trailer names that test; the
-  gate runs it on both. A change no test can show carries a `No-Red:` line saying why.
+  gate's red step runs it on both. A test the green forgot goes back into it before it lands, never into a commit that
+  changes no file. A change no test can show carries a `No-Red:` line saying why.
 - **One rule, one place**: before adding a helper or a check, look for one that does it already and use that; where it does
   not fit, say why in the pull request.
 - **Licences**: what you contribute is under the AGPL-3.0-or-later ([LICENSE](LICENSE)), and under the GPL-2.0 in
@@ -89,7 +101,10 @@ desktop app (Electron) around the same page. This is how to build it, check a ch
   `vX.Y.Z`.
   - A new version (X.Y.0) is made on `trunk`, and `release/X.Y` is cut there.
   - A fix (X.Y.Z) is made on `release/X.Y`.
-  - Only that commit and its tag are pushed, the tag by its name, never with `git push --tags`.
+  - Only that commit and its tag are pushed, the tag by its name, never with `git push --tags`: by one command,
+    `node scripts/gate/publish.mjs vX.Y.Z`, which refuses a tree not proven for the gate's release tier, a version not
+    above the last published, or anything but a fast-forward of GitHub's `main`. The pre-push hook checks what a push
+    publishes, only what no ref of GitHub's reaches; on `main` and the version tags by names only.
   - The tag builds the image for amd64 and arm64 and makes the GitHub release
     ([.github/workflows/release.yml](.github/workflows/release.yml)), so what runs can always be found again.
   - Once X.Y+1.0 is out, `release/X.Y` gets no more fixes.

@@ -74,7 +74,7 @@ mod tests {
     fn a_condition_that_cannot_be_answered_is_unprocessable() {
         // 0.13, decision 0088: all of on a year.
         use axum::response::IntoResponse;
-        let r = super::ApiError(cratarr_store::app::error::ToggleError::Unanswerable("Year takes one value, not all of several.".into())).into_response();
+        let r = super::ApiError(cratarr_core::app::error::ToggleError::Unanswerable("Year takes one value, not all of several.".into())).into_response();
         assert_eq!(r.status(), axum::http::StatusCode::UNPROCESSABLE_ENTITY);
     }
 
@@ -124,14 +124,14 @@ mod tests {
     /// file is looked at here: its failure goes through `bandcamp_failed`.
     #[tokio::test]
     async fn a_users_bandcamp_failure_is_plain_on_every_route() {
-        use cratarr_core::{serve::who::Scope, serve::who::Who};
+        use cratarr_domain::{serve::who::Scope, serve::who::Who};
         let cause = || anyhow::anyhow!("192.168.1.20 refused the connection").context("cannot reach Bandcamp");
         let user = || Who { user: "bob".into(), admin: false, scope: Scope::Full, home: true };
         let admin = Who { user: "ann".into(), admin: true, scope: Scope::Full, home: true };
-        assert_eq!(async { super::bandcamp_failed(None, &cause(), &cratarr_core::serve::who::Acting::of(&user())) }.await, "Bandcamp could not be read");
+        assert_eq!(async { super::bandcamp_failed(None, &cause(), &cratarr_domain::serve::who::Acting::of(&user())) }.await, "Bandcamp could not be read");
         let check = anyhow::Error::from(cratarr_outside::bandcamp::NotRead);
-        assert_eq!(async { super::bandcamp_failed(None, &check, &cratarr_core::serve::who::Acting::of(&user())) }.await, check.to_string(), "its bot check in its own words");
-        assert!(async { super::bandcamp_failed(None, &cause(), &cratarr_core::serve::who::Acting::of(&admin)) }.await.contains("192.168.1.20"), "an administrator its cause");
+        assert_eq!(async { super::bandcamp_failed(None, &check, &cratarr_domain::serve::who::Acting::of(&user())) }.await, check.to_string(), "its bot check in its own words");
+        assert!(async { super::bandcamp_failed(None, &cause(), &cratarr_domain::serve::who::Acting::of(&admin)) }.await.contains("192.168.1.20"), "an administrator its cause");
         let code: Vec<&str> = cratarr_test_utils::code::module(concat!(env!("CARGO_MANIFEST_DIR"), "/src/api.rs")).unwrap().leak().lines().collect();
         let reads = ["::get().album(", "::get().stream(", "discover::bandcamp_artist("];
         let mut seen = 0;
@@ -227,7 +227,7 @@ mod tests {
         use tower::ServiceExt;
         let failed = || async {
             let cause = anyhow::anyhow!("error sending request for url (http://192.168.1.20:8686/api/v1/system?apikey=SECRETAPIKEY)").context("Lidarr could not be read");
-            Err::<(), super::ApiError>(cratarr_store::app::error::ToggleError::Upstream(cause).into())
+            Err::<(), super::ApiError>(cratarr_core::app::error::ToggleError::Upstream(cause).into())
         };
         let app = axum::Router::new().route("/api/lidarr/{id}", axum::routing::post(failed)).layer(axum::middleware::from_fn(super::request_ids));
         let log = cratarr_core::diagnostics::printed();
@@ -267,7 +267,7 @@ mod tests {
         assert_eq!(r.combine.as_deref(), Some("Chill + Jazz"));
         assert_eq!(form_decode("100%"), "100%", "a lone % stays");
         let o = ExportRequest::from_query("playlist=A&flat=1").options().ok().unwrap();
-        assert_eq!(o.arrange, cratarr_base::export::Arrange::Library, "one folder only applies with tracks");
+        assert_eq!(o.arrange, cratarr_playlists::export::Arrange::Library, "one folder only applies with tracks");
         assert!(ExportRequest::from_query("tracks=1").options().is_err(), "no playlist");
         assert!(ExportRequest::from_query("playlist=A&combine=+").options().is_err(), "a blank combined name");
     }
@@ -284,7 +284,7 @@ mod tests {
             mp3.extend(f);
         }
         let stream = "https://t4.bcbits.com/stream/fake/1".to_string();
-        let fake = cratarr_outside::app::fake::Fake::new(std::sync::Arc::new(|_: &cratarr_outside::app::fake::Asked| Some((404, String::new()))));
+        let fake = cratarr_outside::app::fake::Fake::new(std::sync::Arc::new(|_: &cratarr_core::app::reach::stand_ins::Asked| Some((404, String::new()))));
         let (body, at) = (mp3.clone(), stream.clone());
         fake.answer_whole(std::sync::Arc::new(move |req: &reqwest::Request| {
             if req.url().as_str() != at {
@@ -301,8 +301,9 @@ mod tests {
             };
             Some(reqwest::Response::from(r.expect("a stream's answer")))
         }));
-        let served = cratarr_served::serve::Serve::open(None, cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
-        assert!(served.attach_outside(cratarr_outside::app::outside::Outside::faked(fake)), "the fake attached before their first use");
+        let catalogue = cratarr_discography::discography_catalogue::open_steps::testing::open_as_top(None);
+        let made = cratarr_served::serve::Made { outside: cratarr_outside::app::outside::Outside::faked(fake), ..cratarr_served::serve::testing::made(None, catalogue) };
+        let served = cratarr_served::serve::Serve::open_made(None, &|_| None, made).unwrap();
         cratarr_outside::bandcamp::Bandcamp::get().keep(cratarr_outside::bandcamp::Album {
             url: page.into(),
             title: "Fake".into(),
@@ -334,27 +335,27 @@ mod tests {
         let page = "https://relay.bandcamp.com/album/fake";
         let (id, mp3, served) = fake_bandcamp(page, 60).await;
         // From its start: its MP3, its length from its page, Bandcamp's own length and ranges.
-        let r = super::bandcamp_relay(Some(&served), &id, None, 0, &cratarr_core::serve::who::Acting::Cratarr).await;
+        let r = super::bandcamp_relay(Some(&served), &id, None, 0, &cratarr_domain::serve::who::Acting::Cratarr).await;
         assert_eq!(r.status(), StatusCode::OK);
         assert_eq!(r.headers()["content-type"], "audio/mpeg");
         assert_eq!(r.headers()["x-duration-ms"], "12500");
         assert_eq!(r.headers()["accept-ranges"], "bytes");
         assert_eq!(body(r).await, mp3);
         // A player's own range (the app's, Kodi's) passed on, and Bandcamp's answer to it.
-        let r = super::bandcamp_relay(Some(&served), &id, Some("bytes=1000-"), 0, &cratarr_core::serve::who::Acting::Cratarr).await;
+        let r = super::bandcamp_relay(Some(&served), &id, Some("bytes=1000-"), 0, &cratarr_domain::serve::who::Acting::Cratarr).await;
         assert_eq!(r.status(), StatusCode::PARTIAL_CONTENT);
         assert_eq!(r.headers()["content-range"], format!("bytes 1000-{}/{}", mp3.len() - 1, mp3.len()).as_str());
         assert_eq!(body(r).await, &mp3[1000..]);
         // From a moment (the page's seek, `from_ms`): one second is 16000 bytes in, the next whole frame (the 40th) 263
         // bytes on, 16 ms later; no length of its own.
-        let r = super::bandcamp_relay(Some(&served), &id, Some("bytes=5-"), 1000, &cratarr_core::serve::who::Acting::Cratarr).await;
+        let r = super::bandcamp_relay(Some(&served), &id, Some("bytes=5-"), 1000, &cratarr_domain::serve::who::Acting::Cratarr).await;
         assert_eq!(r.status(), StatusCode::OK);
         assert_eq!(r.headers()["x-start-ms"], "1016");
         assert!(r.headers().get("content-range").is_none());
         assert_eq!(body(r).await, &mp3[39 * 417..]);
         // Not a preview's track: nothing asked of Bandcamp.
-        assert_eq!(super::bandcamp_relay(Some(&served), "bc.!!", None, 0, &cratarr_core::serve::who::Acting::Cratarr).await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(super::bandcamp_relay(Some(&served), "bc.!!", None, 0, &cratarr_domain::serve::who::Acting::Cratarr).await.status(), StatusCode::NOT_FOUND);
         let album = cratarr_outside::bandcamp::track_id(page, 0);
-        assert_eq!(super::bandcamp_relay(Some(&served), &album, None, 0, &cratarr_core::serve::who::Acting::Cratarr).await.status(), StatusCode::NOT_FOUND, "the album is no track");
+        assert_eq!(super::bandcamp_relay(Some(&served), &album, None, 0, &cratarr_domain::serve::who::Acting::Cratarr).await.status(), StatusCode::NOT_FOUND, "the album is no track");
     }
 }

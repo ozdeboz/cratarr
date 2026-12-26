@@ -9,6 +9,11 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::whole_router::Whole;
+use cratarr_index::index_data::IndexData;
+use cratarr_playlists::app::playlists_data::PlaylistsData;
+use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_app::app::app_serve::AppServe;
 
 const PLAYLISTS: &str = "Changing playlists is not on for this account.";
 const OFFLINE: &str = "Downloading is not on for this account.";
@@ -23,14 +28,14 @@ async fn send(w: &Whole, cookie: &str, method: Method, path: &str, body: Value) 
 async fn accounts(name: &str) -> Whole {
     let w = Whole::open(name).await;
     for user in ["alice", "bob", "carol", "dave"] {
-        w.served.users.from_directory(user, false, None).unwrap();
+        w.served.accounts.users.from_directory(user, false, None).unwrap();
     }
     w
 }
 
 /// An account's playlists' store: the administrator `me`'s are the first administrator's.
-fn store_of(w: &Whole, owner: &str) -> std::sync::Arc<crate::playlists::Store> {
-    w.app.playlists.lib().store_for((owner != "me").then_some(owner)).unwrap()
+fn store_of(w: &Whole, owner: &str) -> std::sync::Arc<cratarr_playlists::playlists::Store> {
+    w.app.playlists.stores().store_for((owner != "me").then_some(owner)).unwrap()
 }
 
 /// A playlist of `owner`'s holding these lines: its id.
@@ -53,11 +58,11 @@ async fn as_now(w: &Whole, owner: &str, name: &str) -> (Option<Vec<String>>, Opt
 
 /// Where an account's playlist's `.m3u` copy is written.
 fn store_copy(w: &Whole, owner: &str, name: &str) -> std::path::PathBuf {
-    w.dir().join(crate::playlists::PLAYLIST_DIR).join(owner).join(format!("{name}.m3u"))
+    w.dir().join(cratarr_playlists::playlists::PLAYLIST_DIR).join(owner).join(format!("{name}.m3u"))
 }
 
-fn no_rights() -> cratarr_served::serve::users::Permissions {
-    cratarr_served::serve::users::Permissions { offline: false, playlists: false, share: false, links: false, request: false, manage_requests: false }
+fn no_rights() -> cratarr_domain::serve::users::Permissions {
+    cratarr_domain::serve::users::Permissions { offline: false, playlists: false, share: false, links: false, request: false, manage_requests: false }
 }
 
 /// RI2's doors: every route that makes, copies, changes, renames, names for voice, repairs or deletes a playlist, as carol asks it
@@ -96,16 +101,16 @@ async fn change_playlists_holds_on_every_door() {
     let gym = made(&w, "bob", "Gym", &["B/1.mp3"]).await;
     let drive = made(&w, "alice", "Drive", &["C/1.mp3"]).await;
     for id in [&gym, &drive] {
-        w.served.userdata.set_playlist_shared(&cratarr_domain::ids::PlaylistKey::Id(cratarr_domain::ids::PlaylistId::from_raw(id.clone())), true).unwrap();
+        w.served.userdata.file().write_blocking(|ud_tx| w.served.userdata.set_playlist_shared(ud_tx, &cratarr_domain::ids::PlaylistKey::Id(cratarr_domain::ids::PlaylistId::from_raw(id.clone())), true)).unwrap();
     }
     let carol = w.session("carol");
     // Her crate, made while she had every right.
     let (status, made_crate) = send(&w, &carol, Method::POST, "/api/crates", json!({ "name": "Old Dub", "conditions": [] })).await;
     assert_eq!(status, StatusCode::CREATED, "{made_crate}");
     let crate_id = made_crate["id"].as_str().unwrap().to_string();
-    assert!(w.served.users.set_permissions("carol", no_rights()).unwrap());
+    assert!(w.served.accounts.users.set_permissions("carol", no_rights()).unwrap());
     let before = as_now(&w, "carol", "Old").await;
-    let mine_before = w.app.playlists.lib().store_for(Some("carol")).unwrap().view(None).await.unwrap().len();
+    let mine_before = w.app.playlists.stores().store_for(Some("carol")).unwrap().view(None).await.unwrap().len();
     for (method, path, body) in doors(&old, &gym, &crate_id) {
         let (status, answer) = send(&w, &carol, method.clone(), &path, body).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}: {answer}");
@@ -116,12 +121,12 @@ async fn change_playlists_holds_on_every_door() {
     assert_eq!((status, answer["error"].as_str()), (StatusCode::FORBIDDEN, Some(PLAYLISTS)), "{answer}");
     // Nothing written: no row, no copy, no journal row, no change-log row, no playlist made.
     assert_eq!(as_now(&w, "carol", "Old").await, before, "Old as before");
-    assert_eq!(w.app.playlists.lib().store_for(Some("carol")).unwrap().view(None).await.unwrap().len(), mine_before, "no playlist made");
+    assert_eq!(w.app.playlists.stores().store_for(Some("carol")).unwrap().view(None).await.unwrap().len(), mine_before, "no playlist made");
     // She still plays, hearts and pins "Old" and Gym: no door of those is this right's.
     for id in [&old, &gym] {
         let (status, answer) = send(&w, &carol, Method::POST, &format!("/api/playlists/{id}/favorite?on=true"), Value::Null).await;
         assert_ne!(status, StatusCode::FORBIDDEN, "the heart is one's own mark: {answer}");
-        let (status, answer) = send(&w, &carol, Method::POST, &format!("/api/playlists/{id}/play"), json!({})).await;
+        let (status, answer) = send(&w, &carol, Method::POST, "/api/play", json!({ "what": { "kind": "playlist", "id": id }, "how": "play" })).await;
         assert!(answer["error"].as_str() != Some(PLAYLISTS) && status != StatusCode::FORBIDDEN, "Play is no change: {answer}");
     }
 }
@@ -143,12 +148,10 @@ async fn app(w: &Whole, user: &str, call: &str) -> Value {
 #[tokio::test]
 async fn an_app_changes_playlists_by_the_right() {
     let w = accounts("ri2-app").await;
-    // As `main` has it: OpenSubsonic reaches the playlists through the served instance.
-    w.served.set_playlists(w.app.crates.clone());
     for user in ["alice", "carol"] {
-        w.served.users.set_app_password(user, "pw").unwrap();
+        w.served.accounts.users.set_app_password(user, "pw").unwrap();
     }
-    assert!(w.served.users.set_permissions("carol", no_rights()).unwrap());
+    assert!(w.served.accounts.users.set_permissions("carol", no_rights()).unwrap());
     let store = store_of(&w, "alice");
     let made = app(&w, "alice", "createPlaylist?name=Bus").await;
     assert_eq!(made["status"], "ok", "createPlaylist: {made}");
@@ -175,9 +178,9 @@ fn every_playlist_writer_decides_first() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let api = cratarr_test_utils::code::module(root.join("crates/api/src/api.rs")).unwrap();
     let api = api.as_str();
-    // The routes that name a playlist and change something, but its lines, name or being: one's own marks (a heart), playing it,
+    // The routes that name a playlist and change something, but its lines, name or being: one's own marks (a heart),
     // sharing it (its own right), its media servers' links (Sync…, administrators'), and a read sent as a POST.
-    let not_a_change = ["/api/playlists/{id}/favorite", "/api/playlists/{id}/play", "/api/playlists/{id}/shared", "/api/playlists/{id}/link", "/api/batch/playlists/favorite", "/api/batch/playlists/rows", "/api/batch/playlists/link"];
+    let not_a_change = ["/api/playlists/{id}/favorite", "/api/playlists/{id}/shared", "/api/playlists/{id}/link", "/api/batch/playlists/favorite", "/api/batch/playlists/rows", "/api/batch/playlists/link"];
     let asked: Vec<String> = doors("{id}", "{id}", "{id}").into_iter().map(|(_, p, _)| p.split('?').next().unwrap().replace("tr-1", "{id}").replace("/cratarr/", "/{source}/")).collect();
     let mut rest = api;
     let mut writers = Vec::new();
@@ -207,8 +210,10 @@ fn every_playlist_writer_decides_first() {
             let body = &f[..f.find("\n    }\n").unwrap_or(f.len())];
             let name = &body[..body.find('(').unwrap_or(0)];
             let Some(first) = writes.iter().filter_map(|w| body.find(w)).min() else { continue };
-            // What restores a playlist from the journal acts for its maker (the Undo's own rule, `undo`).
-            if ["undo", "keep", "reverse"].contains(&name) {
+            // What restores a playlist from the journal acts for its maker (the Undo's own rule, `undo`): since OWN-1 the
+            // playlists' part of the one Undo, `reverse_playlists`, which the top's `undo_change` runs once `undoer` lets the
+            // asker undo that change.
+            if ["undo", "keep", "reverse", "reverse_playlists"].contains(&name) {
                 continue;
             }
             let asks = ["self.may(", "self.own("].iter().filter_map(|m| body.find(m)).min();
@@ -235,8 +240,8 @@ async fn offline_holds_on_every_door_that_keeps() {
     let w = accounts("ri3").await;
     let track = plant_night_ferry(&w);
     made(&w, "carol", "Old", &["Glass Harbour/Night Ferry/03 Track 3.wav"]).await;
-    let old = w.app.playlists.lib().store_for(Some("carol")).unwrap().key("Old").as_str().to_string();
-    assert!(w.served.users.set_permissions("carol", no_rights()).unwrap());
+    let old = w.app.playlists.stores().store_for(Some("carol")).unwrap().key("Old").as_str().to_string();
+    assert!(w.served.accounts.users.set_permissions("carol", no_rights()).unwrap());
     let carol = w.session("carol");
     let tracks = json!({ "tracks": [{ "source": "cratarr", "id": track }] });
     for form in [json!({}), json!({ "as": "stream" })] {
@@ -288,7 +293,7 @@ async fn plays(w: &Whole, cookie: &str, track: &str) {
 async fn playback_is_never_refused_by_offline() {
     let w = accounts("ri3-plays").await;
     let track = plant_night_ferry(&w);
-    assert!(w.served.users.set_permissions("carol", no_rights()).unwrap());
+    assert!(w.served.accounts.users.set_permissions("carol", no_rights()).unwrap());
     let carol = w.session("carol");
     plays(&w, &carol, &track).await;
 }
@@ -300,7 +305,7 @@ async fn playback_is_never_refused_by_offline() {
 async fn offline_facts_carry_the_asking_accounts_own() {
     let w = accounts("a2-offline").await;
     let track = plant_night_ferry(&w);
-    w.served.userdata.set_starred(&AccountId::from_raw("bob"), cratarr_store::userdata::Kind::Song, std::slice::from_ref(&track), true).unwrap();
+    w.served.userdata.file().write_blocking(|ud_tx| w.served.userdata.set_starred(ud_tx, &AccountId::from_raw("bob"), cratarr_store::userdata::Kind::Song, std::slice::from_ref(&track), true)).unwrap();
     let body = json!({ "tracks": [{ "source": "cratarr", "id": track }] });
     for (who, starred) in [("bob", true), ("carol", false)] {
         let cookie = w.session(who);
@@ -347,7 +352,7 @@ fn plant_night_ferry(w: &Whole) -> String {
         let tags = [("album", "Night Ferry"), ("albumartist", "Glass Harbour"), ("artist", "Glass Harbour"), ("title", title.as_str()), ("tracknumber", number.as_str())];
         cat.tag_for_tests(FolderKey::of_row(0), rel, &tags);
     }
-    cat.identify().unwrap();
+    cat.file().write_blocking(|cat_tx| cat.identify(cat_tx)).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     cat.track_of_line("Glass Harbour/Night Ferry/03 Track 3.wav").expect("track 3 in the catalogue")
 }
@@ -364,6 +369,6 @@ async fn a_reading_key_changes_nothing_at_the_door() {
         let (status, answer) = w.send(("authorization", &key), method.clone(), &path, body).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}: {answer}");
     }
-    let (status, _) = w.send(("authorization", &key), Method::POST, &format!("/api/playlists/{old}/play"), Body::from("{}")).await;
+    let (status, _) = w.send(("authorization", &key), Method::POST, "/api/play", Body::from("{}")).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "Play is a POST: never a reading key's");
 }

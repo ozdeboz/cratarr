@@ -3,16 +3,16 @@
   // owner's choice): no plays kept, nothing sent to listening services, no taste profile, nothing learned from plays;
   // favourites, ratings and exclusions stay (things one said, not tracking). What is kept stays until deleted (asked
   // once more). Then one's listening services (decision 0068), each person their own, moved here from Connections.
-  import { deleteHistory } from '../api';
-  import { loadMine, mine, setTracking } from '../mySettings.svelte';
-  import { toast } from '../toast.svelte';
-  import ConfirmSheet from './ConfirmSheet.svelte';
-  import Group from './Group.svelte';
-  import Item from './Item.svelte';
+  import { deleteHistory } from './calls';
+  import { loadMine, mine, setTracking } from '../core/mySettings.svelte';
+  import { toast } from '../core/toast.svelte';
+  import ConfirmSheet from '../ui/ConfirmSheet.svelte';
+  import Group from '../ui/Group.svelte';
+  import Item from '../ui/Item.svelte';
   import ListeningPart from './ListeningPart.svelte';
-  import ChoiceRow from './ChoiceRow.svelte';
+  import ChoiceRow from '../ui/ChoiceRow.svelte';
   import DeviceListening from './DeviceListening.svelte';
-  import { readWay, scrobbling, setWay, type ScrobbleWay } from '../scrobbles.svelte';
+  import { readWay, scrobbling, setWay, type ScrobbleWay } from '../listening/scrobbles.svelte';
 
   let { thing = null }: { thing?: string | null } = $props();
 

@@ -11,12 +11,14 @@ use cratarr_domain::can::{Decision, Scope, Viewer, Why, said};
 use cratarr_domain::change::{Change, ChangeId, ChangeKind, Refusal};
 use serde::{Deserialize, Serialize};
 
-use cratarr_store::app::error::ToggleError;
+use cratarr_core::app::error::ToggleError;
 use cratarr_base::{
     app::commands::Applied, app::commands::Boxed, app::commands::Command, app::commands::Commands, app::commands::Failed,
     app::commands::Plan, app::commands::Planned, app::commands::Shows, app::commands::Undoable, app::commands::Undone,
 };
-use cratarr_served::serve::Serve;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use crate::app::crates_data::CratesData;
+use cratarr_index::index_data::IndexData;
 
 /// What it answers: the artist as listed (put on), or their key alone (taken off).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -42,7 +44,8 @@ struct Data {
 
 /// Put on the asking account's everywhere list, or taken off.
 pub struct Out {
-    serve: Arc<Serve>,
+    catalogue: Arc<cratarr_store::catalogue::Catalogue>,
+    userdata: Arc<cratarr_store::userdata::UserData>,
     key: String,
     name: String,
     out: bool,
@@ -50,36 +53,28 @@ pub struct Out {
 
 impl Out {
     /// `name` put on the list: `key` an artist's id (a page's or a chip's Out), else the name's (NAMES.17: kept by artist, `entry_of`).
-    pub fn on(serve: Arc<Serve>, key: &str, name: &str) -> Self {
-        Self { serve, key: key.trim().to_string(), name: name.trim().to_string(), out: true }
+    pub fn on(catalogue: Arc<cratarr_store::catalogue::Catalogue>, userdata: Arc<cratarr_store::userdata::UserData>, key: &str, name: &str) -> Self {
+        Self { catalogue, userdata, key: key.trim().to_string(), name: name.trim().to_string(), out: true }
     }
 
     /// The entry of `key` taken off it (an artist's id, or a name's key).
-    pub fn off(serve: Arc<Serve>, key: &str) -> Self {
-        Self { serve, key: key.trim().to_string(), name: String::new(), out: false }
+    pub fn off(catalogue: Arc<cratarr_store::catalogue::Catalogue>, userdata: Arc<cratarr_store::userdata::UserData>, key: &str) -> Self {
+        Self { catalogue, userdata, key: key.trim().to_string(), name: String::new(), out: false }
     }
 }
 
 /// What an Out names (NAMES.17 (d), T-NAMES-6, T-NAMES-8): an artist here by its id (`key` `ar-<n>`, one joined into another being
 /// that one), else the artist a bare name opens, kept by its id and shown by its one name; a name no artist here has, by its key.
 /// `name` none: `key` read as the name. The entry's key and the name it shows. Blocking.
-pub fn entry_of(serve: &Serve, key: &str, name: &str) -> anyhow::Result<(String, String)> {
-    // No catalogue attached (a server before its catalogue opens): no artist here, the id or the name as given.
-    if !serve.has_catalogue() {
-        let name = if name.trim().is_empty() { key.trim() } else { name.trim() };
-        return Ok(match cratarr_library::ids::artist_number(key) {
-            Some(id) => (cratarr_library::ids::artist(id), name.to_string()),
-            None => (cratarr_rules::excluded_artists::key(name), name.to_string()),
-        });
-    }
-    let cat = serve.catalogue();
-    let shown = |id: i64, or: &str| -> anyhow::Result<(String, String)> { Ok((cratarr_library::ids::artist(id), cat.artist_named(ArtistId::from_raw(id))?.map_or_else(|| or.to_string(), |n| n.name))) };
-    if let Some(id) = cratarr_library::ids::artist_number(key) {
+pub fn entry_of(catalogue: &Arc<cratarr_store::catalogue::Catalogue>, key: &str, name: &str) -> anyhow::Result<(String, String)> {
+    let cat = catalogue;
+    let shown = |id: i64, or: &str| -> anyhow::Result<(String, String)> { Ok((cratarr_domain::ids::served::artist(id), cat.artist_named(ArtistId::from_raw(id))?.map_or_else(|| or.to_string(), |n| n.name))) };
+    if let Some(id) = cratarr_domain::ids::served::artist_number(key) {
         return match cat.artist_state(ArtistId::from_raw(id))? {
-            cratarr_store::catalogue::ArtistState::Known => shown(id, name),
-            cratarr_store::catalogue::ArtistState::Merged { into } => shown(into, name),
+            cratarr_discography::discography_catalogue::artists::ArtistState::Known => shown(id, name),
+            cratarr_discography::discography_catalogue::artists::ArtistState::Merged { into } => shown(into, name),
             // Forgotten (its entry kept as it was) or never made: the id as given.
-            _ => Ok((cratarr_library::ids::artist(id), name.trim().to_string())),
+            _ => Ok((cratarr_domain::ids::served::artist(id), name.trim().to_string())),
         };
     }
     let name = if name.trim().is_empty() { key.trim() } else { name.trim() };
@@ -91,15 +86,11 @@ pub fn entry_of(serve: &Serve, key: &str, name: &str) -> anyhow::Result<(String,
 
 /// The account's list as Settings shows it (NAMES.17): each entry by its artist's one name now (its number where another artist has
 /// the name, C55), an entry by a name as said, an entry kept as its own list with its records. Blocking.
-pub fn named_list(serve: &Serve, user: &str) -> anyhow::Result<Vec<cratarr_store::userdata::ExcludedArtist>> {
-    let mut list = serve.userdata.excluded_artist_list(&AccountId::from_raw(user) /* I2: crates next */)?;
-    // No catalogue attached yet: each entry as kept.
-    if !serve.has_catalogue() {
-        return Ok(list);
-    }
+pub fn named_list(catalogue: &cratarr_store::catalogue::Catalogue, userdata: &cratarr_store::userdata::UserData, user: &str) -> anyhow::Result<Vec<cratarr_store::userdata::ExcludedArtist>> {
+    let mut list = userdata.excluded_artist_list(&AccountId::from_raw(user) /* I2: crates next */)?;
     for a in &mut list {
         let Some(id) = ArtistId::of_served(&a.key) else { continue };
-        if let Some(shown) = shown_name(serve, id)? {
+        if let Some(shown) = shown_name(catalogue, id)? {
             a.name = shown;
         }
     }
@@ -108,8 +99,8 @@ pub fn named_list(serve: &Serve, user: &str) -> anyhow::Result<Vec<cratarr_store
 
 /// An artist here by its one name, its number where another artist has the name (C55): how an Out entry and a crate's "Artist is"
 /// kept by id show it. None for an id the catalogue never gave. Blocking.
-pub fn shown_name(serve: &Serve, artist: ArtistId) -> anyhow::Result<Option<String>> {
-    Ok(serve.catalogue().artist_named(artist)?.map(|n| match n.number.filter(|_| n.namesakes) {
+pub fn shown_name(catalogue: &cratarr_store::catalogue::Catalogue, artist: ArtistId) -> anyhow::Result<Option<String>> {
+    Ok(catalogue.artist_named(artist)?.map(|n| match n.number.filter(|_| n.namesakes) {
         Some(number) => format!("{} ({number})", n.name),
         None => n.name,
     }))
@@ -125,9 +116,9 @@ fn blocking<T: Send + 'static>(f: impl FnOnce() -> anyhow::Result<T> + Send + 's
 }
 
 /// The account's list as it stands: `key`'s row, if they are on it, named as the list shows it (`named_list`).
-async fn listed(serve: &Arc<Serve>, user: &str, key: &str) -> Result<Option<cratarr_store::userdata::ExcludedArtist>, ToggleError> {
-    let (serve, user, key) = (serve.clone(), user.to_string(), key.to_string());
-    blocking(move || Ok(named_list(&serve, &user)?.into_iter().find(|a| a.key == key))).await
+async fn listed(catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, user: &str, key: &str) -> Result<Option<cratarr_store::userdata::ExcludedArtist>, ToggleError> {
+    let (catalogue, userdata, user, key) = (catalogue.clone(), userdata.clone(), user.to_string(), key.to_string());
+    blocking(move || Ok(named_list(&catalogue, &userdata, &user)?.into_iter().find(|a| a.key == key))).await
 }
 
 fn user(v: &Viewer) -> Result<String, ToggleError> {
@@ -152,19 +143,19 @@ impl Command for Out {
                 return Err(ToggleError::Refused("Which artist?".into()));
             }
             // Kept by artist (NAMES.17): the entry's key and the name it shows.
-            let (serve, key_in, name_in) = (self.serve.clone(), self.key.clone(), self.name.clone());
-            let (key, said) = blocking(move || entry_of(&serve, &key_in, &name_in)).await?;
+            let (catalogue, key_in, name_in) = (self.catalogue.clone(), self.key.clone(), self.name.clone());
+            let (key, said) = blocking(move || entry_of(&catalogue, &key_in, &name_in)).await?;
             if key.is_empty() {
                 return Err(ToggleError::Refused("Which artist?".into()));
             }
-            let now = listed(&self.serve, &user, &key).await?;
+            let now = listed(&self.catalogue, &self.userdata, &user, &key).await?;
             let name = match (&now, self.out) {
                 // On already: the name is the latest said, and nothing to undo (as before the path).
                 (Some(_), true) => {
-                    let (serve, k, n) = (self.serve.clone(), key.clone(), said.clone());
+                    let (userdata, k, n) = (self.userdata.clone(), key.clone(), said.clone());
                     let u = user.clone();
-                    blocking(move || serve.userdata.set_artist_out(&AccountId::from_raw(u.clone()) /* I2: crates next */, &k, &n, true)).await?;
-                    let a = listed(&self.serve, &user, &key).await?;
+                    blocking(move || userdata.file().write_blocking(|ud_tx| userdata.set_artist_out(ud_tx, &AccountId::from_raw(u.clone()) /* I2: crates next */, &k, &n, true))).await?;
+                    let a = listed(&self.catalogue, &self.userdata, &user, &key).await?;
                     return Ok(Plan::Nothing(Outed { key, name: a.as_ref().map(|a| a.name.clone()), at: a.map(|a| a.at) }));
                 }
                 (None, false) => return Ok(Plan::Nothing(Outed { key, name: None, at: None })),
@@ -185,21 +176,24 @@ impl Command for Out {
         Box::pin(async move {
             let user = user(v)?;
             let d: Data = serde_json::from_value(planned.data.clone()).map_err(|e| anyhow::anyhow!("{e}"))?;
-            let (serve, u, key, name, out) = (self.serve.clone(), user.clone(), d.key.clone(), d.name.clone(), d.out);
+            let (userdata, u, key, name, out) = (self.userdata.clone(), user.clone(), d.key.clone(), d.name.clone(), d.out);
+            // SE1: the entry and the view it changes in one write, so neither stands without the other.
             let Some(rev) = blocking(move || {
-                let rev = serve.userdata.set_artist_out(&AccountId::from_raw(u.clone()) /* I2: crates next */, &key, &name, out)?;
-                // LVA.1: the view of the entry's artist changed for this account alone (kept by artist, NAMES.17).
-                if rev.is_some() && cratarr_library::ids::artist_number(&key).is_some() {
-                    serve.userdata.artist_changed_for(&AccountId::from_raw(u.clone()) /* I2: crates next */, &key)?;
-                }
-                Ok(rev)
+                userdata.file().write_blocking(|ud_tx| {
+                    let rev = userdata.set_artist_out(ud_tx, &AccountId::from_raw(u.clone()) /* I2: crates next */, &key, &name, out)?;
+                    // LVA.1: the view of the entry's artist changed for this account alone (kept by artist, NAMES.17).
+                    if rev.is_some() && cratarr_domain::ids::served::artist_number(&key).is_some() {
+                        userdata.artist_changed_for(ud_tx, &AccountId::from_raw(u.clone()) /* I2: crates next */, &key)?;
+                    }
+                    Ok(rev)
+                })
             })
             .await?
             else {
                 return Err(ToggleError::Refused(Refusal::ChangedSince(None).words().into()));
             };
             let result = if out {
-                let a = listed(&self.serve, &user, &d.key).await?;
+                let a = listed(&self.catalogue, &self.userdata, &user, &d.key).await?;
                 Outed { key: d.key, name: Some(d.name), at: a.map(|a| a.at) }
             } else {
                 Outed { key: d.key, name: None, at: None }
@@ -211,7 +205,8 @@ impl Command for Out {
 
 /// Its Undo: the artist back as they were, where the list still holds what the Change left; the Undo's Change is the Redo.
 pub struct OutKind {
-    pub serve: Arc<Serve>,
+    pub catalogue: Arc<cratarr_store::catalogue::Catalogue>,
+    pub userdata: Arc<cratarr_store::userdata::UserData>,
 }
 
 fn data(c: &Change) -> Result<Data, ToggleError> {
@@ -231,7 +226,7 @@ impl Undoable for OutKind {
         Box::pin(async move {
             let d = data(c)?;
             let Some(user) = c.who.as_deref() else { return Ok(Shows::NotApplied) };
-            let on = listed(&self.serve, user, &d.key).await?.is_some();
+            let on = listed(&self.catalogue, &self.userdata, user, &d.key).await?.is_some();
             Ok(if on == d.out { Shows::Applied } else { Shows::NotApplied })
         })
     }
@@ -240,10 +235,10 @@ impl Undoable for OutKind {
         Box::pin(async move {
             let d = data(c).map_err(Failed::Error)?;
             let user = c.who.as_deref().ok_or(Failed::Refused(Refusal::NoLonger))?;
-            if listed(&self.serve, user, &d.key).await.map_err(Failed::Error)?.is_some() != d.out {
+            if listed(&self.catalogue, &self.userdata, user, &d.key).await.map_err(Failed::Error)?.is_some() != d.out {
                 return Err(Failed::Refused(Refusal::ChangedSince(None)));
             }
-            let back = Out { serve: self.serve.clone(), key: d.key, name: d.name, out: !d.out };
+            let back = Out { catalogue: self.catalogue.clone(), userdata: self.userdata.clone(), key: d.key, name: d.name, out: !d.out };
             let answer = path.run(by, None, &back).await.map_err(Failed::Error)?;
             let redo = answer.undo.as_deref().and_then(ChangeId::of).ok_or(Failed::Refused(Refusal::ChangedSince(None)))?;
             Ok(Undone { rev: Some(answer.rev), redo: Some(redo), records: Vec::new() })

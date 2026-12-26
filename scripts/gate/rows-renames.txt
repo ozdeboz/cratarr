@@ -1,0 +1,3 @@
+# The upgrade rehearsal's tables renamed (scripts/gate/rows.mjs): `<store>.<table> <store>.<table>`, the name before the
+# candidate's first start, then after it. A migration that renames a table adds its line in the same change; the rows
+# counted under the old name are then looked for under the new one.

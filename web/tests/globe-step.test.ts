@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { backTo } from '../src/lib/searchStep.ts';
+import { backTo } from '../src/lib/lists/searchStep.ts';
 
 const LIB = fileURLToPath(new URL('../src/lib/', import.meta.url));
 const read = (f: string) => readFileSync(join(LIB, f), 'utf8').replace(/\r\n/g, '\n');
@@ -38,13 +38,13 @@ test("a step over this same page never brings back a search the words left (the 
 });
 
 test("the globe is a step while the search has words, and its back is the scope's", () => {
-  const search = read('globalSearch.svelte.ts');
+  const search = read('lists/searchScope.svelte.ts');
   const at = search.indexOf('export function chooseScope(');
-  assert.ok(at > 0, 'globalSearch gives chooseScope');
+  assert.ok(at > 0, 'searchScope gives chooseScope');
   const fn = search.slice(at, search.indexOf('\n}\n', at));
   assert.ok(fn.includes('history.pushState(') && fn.includes('globe: true'), "a step, marked as the globe's");
   assert.ok(fn.includes('history.back()'), "off on its own step: back, not a second step");
   const pop = search.slice(search.indexOf("addEventListener('popstate', () => {\n    const kept"));
   assert.ok(pop.includes("=== 'scope'"), "back's scope alone is taken");
-  assert.ok(read('ContentControls.svelte').includes("onclick={() => chooseScope(globeOn ? 'page' : 'everywhere')}"), 'the globe goes through it');
+  assert.ok(read('shell/ContentControls.svelte').includes("onclick={() => chooseScope(globeOn ? 'page' : 'everywhere')}"), 'the globe goes through it');
 });

@@ -1,0 +1,2 @@
+# downloads' door: the files owners above it may import (APP-5; scripts/gate/fronts.mjs wrote it from the imports of the day).
+OfflineSheet.svelte

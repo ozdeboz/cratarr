@@ -1,0 +1,30 @@
+#!/bin/sh
+# Before a commit is made, from the tracked hooks (on once `git config core.hooksPath scripts/hooks` is set; never set for
+# anyone). --no-verify skips both, so the gate is the enforcement.
+# The privacy check on the staged change (0.20, server/crates/privacy/README.md): its added lines through the name list, as
+# the gate reads a commit's files. Findings refuse the commit, and so does no check made (2026-12-11).
+# Then the page's staged files through ESLint (decision 0117, lint-staged; web/package.json says which): a finding the bulk
+# suppressions do not hold, or a suppression no longer needed, refuses it, the gate's own answer said sooner. lint-staged
+# runs with --no-stash: a check that changes no file needs no backup, and the stash stack is shared across worktrees.
+top=$(git rev-parse --show-toplevel) || exit 1
+. "$top/scripts/hooks/privacy-run.sh"
+privacy_run --staged
+case $? in
+  0)
+    if git diff --cached --name-only --diff-filter=ACMR -- web/src | grep -q .; then
+      (cd "$top/web" && corepack pnpm exec lint-staged --no-stash) || {
+        echo "eslint: commit refused by the findings above (the staged change is kept)" >&2
+        exit 1
+      }
+    fi
+    exit 0
+    ;;
+  1)
+    echo "privacy: commit refused by the findings above (the staged change is kept)" >&2
+    exit 1
+    ;;
+  *)
+    echo "privacy: commit refused: no check made (configure it, server/crates/privacy/README.md)" >&2
+    exit 1
+    ;;
+esac

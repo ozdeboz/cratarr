@@ -1,11 +1,12 @@
+// e2e: both (the real server's run and the stand-in's)
 // The types picker's label by fit (APP-1, the owner's ladder; the rules are tests/record-types'): the longest form that fits its
 // glass, not a breakpoint. Wide, everything spelled out; at a phone's width, the short form. Albums taken in, EPs and Singles
 // left out, each by its own gesture: "Albums excluding EPs, singles" → "Albums excl.".
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { device, inModule, PAGE, signIn } from './browser.mjs';
+import { device, inModule, PAGE, signedInPage } from './browser.mjs';
 
-const TYPES = '/src/lib/recordTypes.svelte.ts';
+const TYPES = '/src/lib/library/recordTypes.svelte.ts';
 let d;
 before(async () => (d = await device()));
 after(async () => {
@@ -21,10 +22,7 @@ const label = (page) =>
   });
 
 async function shownAt(width, height) {
-  const context = await d.browser.newContext({ viewport: { width, height } });
-  const page = await context.newPage();
-  page.on('pageerror', (e) => d.errors.push(String(e)));
-  await signIn(page, 'ann');
+  const { context, page } = await signedInPage(d, { viewport: { width, height } }, 'ann');
   await page.goto(`${PAGE}/#/library`);
   await page.waitForFunction(() => [...document.querySelectorAll('button.shown .label')].some((e) => e.textContent === 'Records'), null, { timeout: 20_000 });
   await inModule(page, TYPES, (m) => void (m.typeGestured('Album', 'tap'), m.typeGestured('EP', 'hold'), m.typeGestured('Single', 'hold')));

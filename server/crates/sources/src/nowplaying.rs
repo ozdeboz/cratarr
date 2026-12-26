@@ -41,7 +41,7 @@ pub fn playing_from_activity(entries: &[ActivityEntry], now_epoch: i64, max_age_
     out
 }
 
-use cratarr_store::source::Progress;
+use cratarr_core::source::Progress;
 
 const TICKS_PER_SEC: f64 = 10_000_000.0;
 
@@ -103,7 +103,7 @@ pub fn has_audio_history(entries: &[ActivityEntry]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-        use cratarr_store::source::Progress;
+        use cratarr_core::source::Progress;
 
     const LOG: &str = include_str!("../../../tests/fixtures/activity.json");
 

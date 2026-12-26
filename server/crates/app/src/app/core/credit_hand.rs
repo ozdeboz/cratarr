@@ -17,16 +17,21 @@ use std::sync::Arc;
 use anyhow::Result;
 use cratarr_domain::artist::{NAME_MOST, said};
 use cratarr_domain::can::{Decision, Viewer};
-use cratarr_domain::change::{Change, ChangeId, ChangeKind, Refusal};
+use cratarr_domain::change::{Change, ChangeId, ChangeKind};
 use serde::{Deserialize, Serialize};
 
 use cratarr_base::{
     app::commands::Applied, app::commands::Boxed, app::commands::Command, app::commands::Commands, app::commands::Failed,
     app::commands::Plan, app::commands::Planned, app::commands::Shows, app::commands::Undoable, app::commands::Undone,
 };
-use cratarr_store::app::error::ToggleError;
-use cratarr_store::{catalogue::ArtistState, catalogue::HandCredit, catalogue::HandMain};
+use cratarr_core::app::error::ToggleError;
+use cratarr_discography::discography_catalogue::artists::ArtistState;
+use cratarr_discography::credit_hand::HandCredit;
+use cratarr_discography::credit_hand::HandMain;
 use cratarr_served::serve::Serve;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use crate::app::app_data::AppData;
+use super::{blocking, undone};
 
 /// What a hand credit does: a split of the artist's credit into parts, a change of it to one artist, or the record's Reset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,6 +128,8 @@ pub struct PickId {
 /// `record`'s Reset.
 pub struct CreditByHand {
     pub serve: Arc<Serve>,
+    /// What the library's changes are told to: its builder.
+    pub notices: std::sync::Arc<dyn cratarr_core::serve::notices::Notices>,
     pub how: How,
     pub artist: ArtistId,
     pub record: i64,
@@ -165,10 +172,6 @@ pub struct Credited {
     pub records: Vec<String>,
     pub artists: Vec<String>,
     pub offer: Vec<String>,
-}
-
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T, ToggleError> {
-    Ok(cratarr_core::run::spawn_blocking(f).await.map_err(|e| anyhow::anyhow!("{e}"))??)
 }
 
 /// The phrases printed between a split's parts (MATCH.11's readings): the text between each part and the next in the credit's name
@@ -215,7 +218,7 @@ impl CreditByHand {
             _ => {}
         }
         for p in &self.parts {
-            let id = p.artist.as_deref().map(|a| cratarr_library::ids::artist_number(a).ok_or_else(|| ToggleError::NotFound(said::UNKNOWN.into()))).transpose()?;
+            let id = p.artist.as_deref().map(|a| cratarr_domain::ids::served::artist_number(a).ok_or_else(|| ToggleError::NotFound(said::UNKNOWN.into()))).transpose()?;
             if self.how == How::Change && id == Some(self.artist.number()) {
                 return Err(ToggleError::BadSettings(said::CHANGE_ITSELF.into()));
             }
@@ -256,11 +259,11 @@ impl Command for CreditByHand {
             }
             if how == How::Reset {
                 let held = blocking(move || cat.hand_credit(record)).await?;
-                let nothing = Credited { records: vec![cratarr_library::ids::record(record)], ..Credited::default() };
+                let nothing = Credited { records: vec![cratarr_domain::ids::served::record(record)], ..Credited::default() };
                 return Ok(match held {
                     None => Plan::Nothing(nothing),
                     Some(_) => Plan::Change(Planned {
-                        object: cratarr_library::ids::record(record),
+                        object: cratarr_domain::ids::served::record(record),
                         name: "Artists reset".into(),
                         data: serde_json::to_value(Planning { how, artist: ArtistId::from_raw(0), records: vec![record], parts: Vec::new() }).map_err(|e| anyhow::anyhow!("{e}"))?,
                     }),
@@ -285,7 +288,7 @@ impl Command for CreditByHand {
                 let between = phrases_between(&shown, &names);
                 let mut resolved = Vec::new();
                 for (i, p) in parts.iter().enumerate() {
-                    let picked = p.artist.as_deref().and_then(cratarr_library::ids::artist_number);
+                    let picked = p.artist.as_deref().and_then(cratarr_domain::ids::served::artist_number);
                     let id = match picked {
                         Some(a) => match cat.artist_state(ArtistId::from_raw(a))? {
                             ArtistState::Known => Some(ArtistId::from_raw(a)),
@@ -319,7 +322,7 @@ impl Command for CreditByHand {
                 _ => format!("Changed to {}", planning.parts.first().map_or("", |p| p.name.as_str())),
             };
             Ok(Plan::Change(Planned {
-                object: cratarr_library::ids::record(record),
+                object: cratarr_domain::ids::served::record(record),
                 name: words,
                 data: serde_json::to_value(&planning).map_err(|e| anyhow::anyhow!("{e}"))?,
             }))
@@ -329,11 +332,11 @@ impl Command for CreditByHand {
     fn apply<'a>(&'a self, v: &'a Viewer, id: ChangeId, planned: &'a Planned) -> Boxed<'a, Result<Applied<Credited>, ToggleError>> {
         Box::pin(async move {
             let p: Planning = serde_json::from_value(planned.data.clone()).map_err(|e| anyhow::anyhow!("{e}"))?;
-            let serve = self.serve.clone();
+            let (serve, notices) = (self.serve.clone(), self.notices.clone());
             let who = Some(v.account.clone()).filter(|a| !a.is_empty());
             let credited = blocking(move || -> Result<Credited> {
                 let cat = serve.catalogue();
-                let now = cratarr_store::app::moment::now_secs();
+                let now = cratarr_core::app::moment::now_secs();
                 let mut moved = Moved::default();
                 // MATCH.12's offer, read before the record moves: the others credited the same way, those it moves now left out.
                 let first = p.records.first().copied().unwrap_or_default();
@@ -341,7 +344,7 @@ impl Command for CreditByHand {
                 if p.how == How::Reset {
                     for &record in &p.records {
                         let before = cat.hand_credit(record)?;
-                        if cat.reset_hand_credit(record, now)? {
+                        if cat.file().write_blocking(|cat_tx| cat.reset_hand_credit(cat_tx, record, now))? {
                             moved.records.push((record, before));
                         }
                     }
@@ -352,11 +355,11 @@ impl Command for CreditByHand {
                         let a = match r.artist {
                             Some(a) => a,
                             None => {
-                                let a = cat.artist_by_hand(&r.name, now)?;
-                                cat.set_hand_name(ArtistId::from_raw(a), Some(&r.name), who.as_deref().map(AccountId::from_raw).as_ref() /* I2: app next */, Some(id.0), now)?;
+                                let a = cat.file().write_blocking(|cat_tx| cat.artist_by_hand(cat_tx, &r.name, now))?;
+                                cat.file().write_blocking(|cat_tx| cat.set_hand_name(cat_tx, ArtistId::from_raw(a), Some(&r.name), who.as_deref().map(AccountId::from_raw).as_ref() /* I2: app next */, Some(id.0), now))?;
                                 moved.made.push(a);
                                 // The hand's word that it is another artist: kept apart from those alike, undone with this Change.
-                                cat.keep_made_apart(a, id.0, now)?;
+                                cat.file().write_blocking(|cat_tx| cat.keep_made_apart(cat_tx, a, id.0, now))?;
                                 ArtistId::from_raw(a)
                             }
                         };
@@ -368,7 +371,7 @@ impl Command for CreditByHand {
                         let Some(at) = mains.iter().position(|m| m.artist == p.artist) else { continue };
                         let held = before.as_ref().map(|h| h.mains.clone()).unwrap_or_default();
                         // What each main stands for: the hand's word where it set one, else the files' spelling.
-                        let stands = |i: usize, m: &cratarr_store::catalogue::MainNow| -> String {
+                        let stands = |i: usize, m: &cratarr_discography::credit_hand::MainNow| -> String {
                             held.get(i).filter(|h| h.artist == m.artist).map(|h| h.replaces.clone()).or_else(|| m.spelled_key.clone()).unwrap_or_else(|| {
                                 cat.artist_named(m.artist).ok().flatten().map(|n| cratarr_domain::identity::artist_key(&n.name)).unwrap_or_default()
                             })
@@ -386,16 +389,16 @@ impl Command for CreditByHand {
                                 new.push(HandMain { artist: m.artist, phrase: m.phrase.clone(), replaces: stands(i, m) });
                             }
                         }
-                        cat.set_hand_credit(record, &new, Some(id.0), now)?;
+                        cat.file().write_blocking(|cat_tx| cat.set_hand_credit(cat_tx, record, &new, Some(id.0), now))?;
                         moved.records.push((record, before));
                     }
                 }
-                cat.keep_hand_change(id.0, &serde_json::to_string(&moved)?)?;
+                cat.file().write_blocking(|cat_tx| cat.keep_hand_change(cat_tx, id.0, &serde_json::to_string(&moved)?))?;
                 let records: Vec<i64> = moved.records.iter().map(|(r, _)| *r).collect();
-                cat.owe_records(&records)?;
-                serve.refresh(cratarr_core::run::job::ByHand::hand_edit().into())?;
-                let artists = cat.record_mains(first)?.into_iter().map(|m| cratarr_library::ids::artist(m.artist.number())).collect();
-                Ok(Credited { records: records.into_iter().map(cratarr_library::ids::record).collect(), artists, offer: offer.into_iter().map(cratarr_library::ids::record).collect() })
+                cat.file().write_blocking(|cat_tx| cat.owe_records(cat_tx, &records))?;
+                notices.library_changed(cratarr_core::run::job::ByHand::hand_edit().into())?;
+                let artists = cat.record_mains(first)?.into_iter().map(|m| cratarr_domain::ids::served::artist(m.artist.number())).collect();
+                Ok(Credited { records: records.into_iter().map(cratarr_domain::ids::served::record).collect(), artists, offer: offer.into_iter().map(cratarr_domain::ids::served::record).collect() })
             })
             .await?;
             Ok(Applied { result: credited, rev: None, records: Vec::new() })
@@ -407,6 +410,8 @@ impl Command for CreditByHand {
 /// where its credit is still the one this Change set (CP5), and each artist it made forgotten where it holds nothing else.
 pub struct HandKind {
     pub serve: Arc<Serve>,
+    /// What the library's changes are told to: its builder.
+    pub notices: std::sync::Arc<dyn cratarr_core::serve::notices::Notices>,
     pub kind: ChangeKind,
 }
 
@@ -430,12 +435,12 @@ impl Undoable for HandKind {
 
     fn undo<'a>(&'a self, _path: &'a Commands, c: &'a Change, _by: &'a Viewer, _parts: Option<&'a [String]>) -> Boxed<'a, Result<Undone, Failed>> {
         Box::pin(async move {
-            let (serve, id) = (self.serve.clone(), c.id.0);
-            let undone = cratarr_core::run::spawn_blocking(move || -> Result<bool> {
+            let (serve, notices, id) = (self.serve.clone(), self.notices.clone(), c.id.0);
+            undone(move || {
                 let cat = serve.catalogue();
                 let Some(kept) = cat.hand_change_kept(id)? else { return Ok(false) };
                 let moved: Moved = serde_json::from_str(&kept)?;
-                let now = cratarr_store::app::moment::now_secs();
+                let now = cratarr_core::app::moment::now_secs();
                 let mut records = Vec::new();
                 for (record, before) in &moved.records {
                     let now_held = cat.hand_credit(*record)?;
@@ -448,33 +453,27 @@ impl Undoable for HandKind {
                         continue;
                     }
                     match before {
-                        Some(h) => cat.set_hand_credit(*record, &h.mains, h.change, now)?,
+                        Some(h) => cat.file().write_blocking(|cat_tx| cat.set_hand_credit(cat_tx, *record, &h.mains, h.change, now))?,
                         None => {
-                            cat.reset_hand_credit(*record, now)?;
+                            cat.file().write_blocking(|cat_tx| cat.reset_hand_credit(cat_tx, *record, now))?;
                         }
                     }
                     records.push(*record);
                 }
                 // An artist it made, holding nothing else now (no record, heart, Out or kept reference): forgotten with it.
                 let mut kept_ids = serve.userdata.artists_named()?;
-                kept_ids.extend(cratarr_base::app::retention_protected::stores_name(serve.data_dir.as_deref(), |text| cratarr_library::ids::artists_named(text).collect())?);
+                kept_ids.extend(cratarr_requests::app::retention_protected::stores_name(serve.data_dir.as_deref(), |text| cratarr_domain::ids::served::artists_named(text).collect())?);
                 for a in &moved.made {
-                    cat.forget_made_artist(ArtistId::from_raw(*a), &kept_ids, now)?;
+                    cat.file().write_blocking(|cat_tx| cat.forget_made_artist(cat_tx, ArtistId::from_raw(*a), &kept_ids, now))?;
                 }
                 // The new artists it kept apart from those alike, listed again where they still are.
-                cat.unkeep_apart(id)?;
-                cat.forget_hand_change(id)?;
-                cat.owe_records(&records)?;
-                serve.refresh(cratarr_core::run::job::ByHand::hand_edit().into())?;
+                cat.file().write_blocking(|cat_tx| cat.unkeep_apart(cat_tx, id))?;
+                cat.file().write_blocking(|cat_tx| cat.forget_hand_change(cat_tx, id))?;
+                cat.file().write_blocking(|cat_tx| cat.owe_records(cat_tx, &records))?;
+                notices.library_changed(cratarr_core::run::job::ByHand::hand_edit().into())?;
                 Ok(true)
             })
             .await
-            .map_err(|e| Failed::Error(anyhow::anyhow!("{e}").into()))?
-            .map_err(|e| Failed::Error(e.into()))?;
-            if !undone {
-                return Err(Failed::Refused(Refusal::ChangedSince(None)));
-            }
-            Ok(Undone { rev: None, redo: None, records: Vec::new() })
         })
     }
 }

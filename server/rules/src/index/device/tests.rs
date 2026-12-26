@@ -597,7 +597,7 @@ fn one_copy_of_a_sound_serves_the_crates_and_radio() {
 /// What a device answers in at the real library's size, on this PC, in an unoptimised test build: read the times for how much there is
 /// to do, as the tablet's are D22's.
 #[test]
-#[ignore = "a measure, read in a release build: --ignored --nocapture --test-threads=1"]
+#[ignore = "not a test: a measure, read in a release build: --ignored --nocapture --test-threads=1"]
 fn measured_device_answers_at_34_000_tracks() {
     use std::time::{Duration, Instant};
     let (rows, heard) = crate::index::made_up(34_000, 1);

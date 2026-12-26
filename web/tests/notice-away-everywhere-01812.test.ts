@@ -1,6 +1,6 @@
 // One offline mode, everywhere (0.18.12, from the offline check of 2026-12-07): every Notice in the page's components has its line out
 // of reach (`away`: its page's "… needs Cratarr.", or '' for a part whose page says it), but those named here, each with why: a
-// sheet's or a menu's keeps its Notice (lib/noticeAway's own rule), a tombstone or a finding is no failure, and another server's reach
+// sheet's or a menu's keeps its Notice (lib/core/noticeAway's own rule), a tombstone or a finding is no failure, and another server's reach
 // is not Cratarr's. A new Notice without `away` fails here until it has one or a why. The Library's own failure is a Notice too.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,16 +12,16 @@ const src = (f: string) => readFileSync(new URL(f, root), 'utf8').replace(/\r\n/
 
 /** The Notices without `away` that keep their Notice out of reach: file, a piece of the tag, why. */
 const KEEPS: [file: string, piece: string, why: string][] = [
-  ['lib/sheet/Record.svelte', 'rec.shown?.gone', 'a tombstone, not a failure'],
-  ['lib/sheet/Record.svelte', 'rec.shown?.error', "a record's sheet: keeps its Notice (noticeAway)"],
-  ['lib/RecordReferences.svelte', 'text={failed}', "a part of the record's sheet, which keeps its Notice"],
-  ['lib/TrackMenu.svelte', 'versionsError', 'a menu: keeps its Notice'],
-  ['lib/TrackMenu.svelte', 'detailsFailed', 'a menu: keeps its Notice'],
-  ['lib/QueuesSheet.svelte', 'queues.error', 'a sheet: keeps its Notice'],
-  ['lib/PlaylistView.svelte', 'artistShown.gone', 'a tombstone, not a failure'],
-  ['lib/PlaylistView.svelte', 'labelShown.shown.gone', 'a tombstone, not a failure'],
-  ['lib/HealthPanel.svelte', 'f.detail', "a check's finding, not a failure"],
-  ['lib/SettingsPanel.svelte', 'tone="warn"', 'a warning (the settings file), not a failure'],
+  ['lib/records/sheet/Record.svelte', 'rec.shown?.gone', 'a tombstone, not a failure'],
+  ['lib/records/sheet/Record.svelte', 'rec.shown?.error', "a record's sheet: keeps its Notice (noticeAway)"],
+  ['lib/records/RecordReferences.svelte', 'text={failed}', "a part of the record's sheet, which keeps its Notice"],
+  ['lib/records/TrackMenu.svelte', 'versionsError', 'a menu: keeps its Notice'],
+  ['lib/records/TrackMenu.svelte', 'detailsFailed', 'a menu: keeps its Notice'],
+  ['lib/playing/QueuesSheet.svelte', 'queues.error', 'a sheet: keeps its Notice'],
+  ['lib/playlists/PlaylistView.svelte', 'artistShown.gone', 'a tombstone, not a failure'],
+  ['lib/playlists/PlaylistView.svelte', 'labelShown.shown.gone', 'a tombstone, not a failure'],
+  ['lib/health/HealthPanel.svelte', 'f.detail', "a check's finding, not a failure"],
+  ['lib/settings/SettingsPanel.svelte', 'tone="warn"', 'a warning (the settings file), not a failure'],
   ['Playlists.svelte', 'fromServer.error', "another server's reach (decision 0098), not Cratarr's"],
   ['Home.svelte', 'serverFailed[which]', "another server's reach (decision 0098), not Cratarr's"],
   ['Home.svelte', 'failedOf(part)', 'drawn only while reached (`!away()`); out of reach Home says "The rest of Home needs Cratarr."'],

@@ -1,0 +1,14 @@
+#!/bin/sh
+# Nothing lands untested (docs/plans.md, "The gate after the week of 2026-12-15"): an update of a protected branch to a
+# commit whose tree may not land is refused, whatever makes it (a merge, a fast-forward, a reset, a rebase's end,
+# update-ref, a fetch into it), the whole transaction with it (scripts/hooks/landing-run.sh). Asked in the prepared state
+# alone, before any ref moves. Only notes and diffs are read; a deletion, and every ref outside the protected ones (a
+# fetch into refs/peer/*, a remote's), pass without either.
+[ "$1" = prepared ] || exit 0
+top=$(git rev-parse --show-toplevel) || exit 1
+. "$top/scripts/hooks/landing-run.sh"
+refused=0
+while read -r _ new ref; do
+  landing_check "$ref" "$new" || refused=1
+done
+exit "$refused"

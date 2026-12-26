@@ -1,0 +1,703 @@
+# The rehearsal copy's fields (scripts/gate/scrub.mjs reads it; SRV-12, the owner's fields): every column, file, folder
+# and JSON value of the data folder has a rule here, or the copy stops before writing anything and lists what has none.
+# A field added later gets its line here in the change that adds it.
+
+# Dropped: sessions and keys (their rows); passwords and secrets (emptied, below).
+table sessions:sessions drop
+table sessions:api_keys drop
+# A player's log lines already shown, keyed by the line (diagnostics, rebuilt as players log again): its key is free text.
+table diagnostics:lines_held drop
+# The logs, left out of the rehearsal's second-start count (scripts/gate/rows.mjs).
+table diagnostics:* runtime
+# The rehearsal's rules for one table each (rows.mjs). A finished job is forgotten after its hour (the runner's KEPT_SECS),
+# one not finished never. A library whose folder is not there has its links forgotten by its next full listing, and found
+# again when the folder is back.
+table journal:jobs until finished
+table catalogue:source_ids needs-folders
+# What the catalogue owes the change log, a queue: any start fills it and delivers it.
+table catalogue:record_owed owed record al-
+table catalogue:artist_owed owed artist ar-
+# Read one artist every few seconds from the start on, each a row, found or not.
+table artist-info:artist_facts grows
+
+# Columns by what they hold, in any table: accounts, devices and players, paths, secrets and free text.
+column catalogue:bandcamp_credits.outcome keep
+column *.account account
+column *.asked_by account
+column *.cause clear
+column *.changed_by device
+column *.client device
+column *.client_id clear
+column *.comment clear
+column *.decided_by account
+column *.device device
+column *.dir path
+column *.error clear
+column *.failure clear
+column *.issue_detail clear
+column *.key_hash clear
+column *.log clear
+column *.notes clear
+column *.output device
+column *.owner account
+column *.player player
+column *.reason clear
+column *.refresh clear
+column *.rel path
+column *.secret clear
+column *.seen_by account
+column *.server_user account
+column *.sync_error clear
+column *.token_hash clear
+column *.trashed path
+column *.undone_by account
+column *.user account
+column *.was_rel path
+column *.why clear
+# Columns by table: paths, logs, JSON, listening history's times, playlist and account names.
+column folders.path path
+column folders.was path
+column placements.path path
+column songs.path path
+column album_moved.old path
+column album_review.base path
+column album_review.undo json
+column intake_steps.file path
+column handovers.replaces path
+column diagnostics:events.what clear
+column diagnostics:events.fields json
+column entries.data json
+column change_steps.data json
+column jobs.result json
+column intake_items.item json
+column records.was_folders json
+column plays.context json
+column preference.value json
+column user_settings.settings json
+column visual_snapshot.settings json
+column plays.at time
+column play_seen.at time
+column scrobble_queue.at time
+column scrobble_seen.at time
+column annotation.play_date time
+column annotation.own_date time
+column imported.played time
+column userdata:playlist.name playlist
+column links.name playlist
+column links.remote_name playlist
+column spoken.name playlist
+column scrobble_target.name account
+column spotify:accounts.name account
+column spotify:lists.body clear
+column spotify:lists.file path
+# The rest kept: record, artist and label names and ids, facts, counts and the stores' own times.
+column *.a keep
+column *.adb keep
+column *.added keep
+column *.after keep
+column *.album keep
+column *.album_artist keep
+column *.album_count keep
+column *.album_id keep
+column *.album_key keep
+column *.alias_of keep
+column *.aliases keep
+column *.also keep
+column *.analysed_at keep
+column *.answer keep
+column *.answering keep
+column *.applied keep
+column *.area keep
+column *.artist keep
+column *.artist_id keep
+column *.artist_key keep
+column *.artist_name keep
+column *.asked keep
+column *.at keep
+column *.attributes keep
+column *.b keep
+column *.back keep
+column *.band_wave keep
+column *.bands keep
+column *.base keep
+column *.base_ids keep
+column *.batch keep
+column *.beats keep
+column *.beats_by keep
+column *.bio keep
+column *.bitrate keep
+column *.bits keep
+column *.blocks keep
+column *.body keep
+column *.born keep
+column *.bpm keep
+column *.bpm_confidence keep
+column *.broken keep
+column *.by keep
+column *.by_id keep
+column *.bytes keep
+column *.came keep
+column *.catno keep
+column *.change keep
+column *.changed keep
+column *.checked_by_hand keep
+column *.choice keep
+column *.chosen keep
+column *.commons keep
+column *.compilation keep
+column *.complete keep
+column *.composers keep
+column *.confirmed keep
+column *.conflict keep
+column *.context keep
+column *.copy keep
+column *.count keep
+column *.counted keep
+column *.counted_by_hand keep
+column *.counting keep
+column *.counting_ref keep
+column *.cover keep
+column *.created keep
+column *.credit keep
+column *.credit_by keep
+column *.credited_as keep
+column *.current keep
+column *.data keep
+column *.decided_at keep
+column *.direction keep
+column *.disc keep
+column *.disc_no keep
+column *.discogs keep
+column *.discs keep
+column *.downbeats keep
+column *.duration_ms keep
+column *.duration_secs keep
+column *.edition_year keep
+column *.embedding keep
+column *.ended keep
+column *.energy keep
+column *.entry keep
+column *.event keep
+column *.fact keep
+column *.facts keep
+column *.featuring keep
+column *.fetched keep
+column *.field keep
+column *.fields keep
+column *.file keep
+column *.files keep
+column *.finished keep
+column *.folder keep
+column *.followed keep
+column *.form keep
+column *.format keep
+column *.found keep
+column *.four keep
+column *.genre keep
+column *.genres keep
+column *.gone keep
+column *.gone_at keep
+column *.groups keep
+column *.guess keep
+column *.handler keep
+column *.heard keep
+column *.heard_secs keep
+column *.home keep
+column *.how keep
+column *.id keep
+column *.into_item keep
+column *.issue keep
+column *.item keep
+column *.kbps keep
+column *.key keep
+column *.kind keep
+column *.label keep
+column *.last keep
+column *.last_used keep
+column *.length_secs keep
+column *.level keep
+column *.library keep
+column *.limits keep
+column *.line keep
+column *.link keep
+column *.loudness_lufs keep
+column *.mark keep
+column *.master keep
+column *.mbid keep
+column *.merged_into keep
+column *.meter keep
+column *.meter_sure keep
+column *.mime keep
+column *.min_kbps keep
+column *.modified keep
+column *.moods keep
+column *.mtime keep
+column *.n keep
+column *.name keep
+column *.named keep
+column *.named_rank keep
+column *.names keep
+column *.namesake keep
+column *.next keep
+column *.next_at keep
+column *.number keep
+column *.object keep
+column *.of keep
+column *.off keep
+column *.ok keep
+column *.old keep
+column *.one keep
+column *.op keep
+column *.op_id keep
+column *.opened_at keep
+column *.order_name keep
+column *.order_title keep
+column *.origin keep
+column *.original_year keep
+column *.own keep
+column *.own_count keep
+column *.own_date keep
+column *.page keep
+column *.parent keep
+column *.part keep
+column *.past keep
+column *.path keep
+column *.person keep
+column *.photo keep
+column *.phrase keep
+column *.picture keep
+column *.pid keep
+column *.place keep
+column *.placed keep
+column *.play_count keep
+column *.play_date keep
+column *.played keep
+column *.playlist keep
+column *.plays keep
+column *.position keep
+column *.position_ms keep
+column *.preview keep
+column *.primary_type keep
+column *.print keep
+column *.purpose keep
+column *.rank keep
+column *.rate keep
+column *.rating keep
+column *.raw keep
+column *.read_at keep
+column *.realname keep
+column *.record keep
+column *.records keep
+column *.ref keep
+column *.ref_kind keep
+column *.ref_value keep
+column *.refs keep
+column *.release keep
+column *.release_group keep
+column *.release_type keep
+column *.released keep
+column *.remote keep
+column *.remote_name keep
+column *.replaces keep
+column *.report keep
+column *.result keep
+column *.retired_at keep
+column *.rev keep
+column *.rg keep
+column *.rg_album_gain keep
+column *.rg_album_peak keep
+column *.rg_track_gain keep
+column *.rg_track_peak keep
+column *.role keep
+column *.rule keep
+column *.run keep
+column *.scope keep
+column *.secondary keep
+column *.seen keep
+column *.seen_at keep
+column *.seq keep
+column *.server_item keep
+column *.set_fields keep
+column *.settings keep
+column *.shared keep
+column *.short keep
+column *.signals keep
+column *.since keep
+column *.size keep
+column *.song keep
+column *.song_count keep
+column *.song_id keep
+column *.songs keep
+column *.sort keep
+column *.source keep
+column *.spectrum keep
+column *.spelled keep
+column *.spelled_key keep
+column *.src keep
+column *.stamp keep
+column *.starred keep
+column *.starred_at keep
+column *.started keep
+column *.state keep
+column *.status keep
+column *.step keep
+column *.steps keep
+column *.streamable keep
+column *.style keep
+column *.subject keep
+column *.suffix keep
+column *.sync_at keep
+column *.tag keep
+column *.target keep
+column *.thumb keep
+column *.times keep
+column *.title keep
+column *.track keep
+column *.track_gain_db keep
+column *.track_id keep
+column *.track_no keep
+column *.track_peak keep
+column *.track_total keep
+column *.tracks keep
+column *.tracks_said keep
+column *.tried keep
+column *.tries keep
+column *.type_from keep
+column *.type_why keep
+column *.typed keep
+column *.undo keep
+column *.undo_rev keep
+column *.undone_at keep
+column *.unshown keep
+column *.until keep
+column *.url keep
+column *.value keep
+column *.verdict keep
+column *.version keep
+column *.was keep
+column *.was_album keep
+column *.was_artist keep
+column *.was_folder keep
+column *.was_folders keep
+column *.was_gone keep
+column *.was_ms keep
+column *.was_recording keep
+column *.was_title keep
+column *.waveform keep
+column *.way keep
+column *.weight keep
+column *.what keep
+column *.who keep
+column *.whole_tracks keep
+column *.word keep
+column *.words keep
+column *.work keep
+column *.year keep
+
+# The data folder's files and folders.
+file settings.json json
+file players.json json
+file queues.json json
+file crates.json json
+file favourites.json json
+file incoming-albums.json json
+file convert-queue.json json
+file soulseek.json json
+file subsonic-users.json json
+file users/*/crates.json json
+file ldap.json drop
+file ldap-verifiers.json drop
+file ldap-bind drop
+file backup-shared-copies.txt drop
+file *.bak* drop
+file *.json.0* drop
+file users/*/*.bak* drop
+file users/*/*.json.0* drop
+folder artist-photos keep
+folder audiomuse keep
+folder beats keep
+folder cover-cache keep
+folder cover-undo drop
+folder device-covers drop
+folder export drop
+folder fix-undo drop
+folder keys drop
+folder opus-copies drop
+folder playlists drop
+folder run-files drop
+folder soulseek-held drop
+folder soulseek-set-aside drop
+folder users accounts
+
+# Objects whose keys are data, and their keys' rule.
+map crates.json favourite_albums keep
+map crates.json favourites keep
+map crates.json fits keep
+map crates.json left_out keep
+map crates.json left_out_albums keep
+map users/*/crates.json favourite_albums keep
+map users/*/crates.json favourites keep
+map users/*/crates.json fits keep
+map users/*/crates.json left_out keep
+map users/*/crates.json left_out_albums keep
+map incoming-albums.json . keep
+map players.json delays device
+map queues.json . player
+map soulseek.json items[].notes path
+map soulseek.json items[].prints keep
+map soulseek.json items[].set_aside[].why path
+
+# JSON files' values by their paths (`*` a map's key, `[]` a list's items): the personal ones, then the rest kept.
+json convert-queue.json list[].dir path
+json convert-queue.json list[].files[] path
+json convert-queue.json list[].album.path path
+json convert-queue.json list[].by account
+json convert-queue.json list[].to path
+json convert-queue.json list[].undo path
+json crates.json crates[].name crate
+json users/*/crates.json crates[].name crate
+json favourites.json user account
+json players.json kodi[].name player
+json players.json kodi[].password clear
+json players.json kodi[].user account
+json players.json grouped[] player
+json players.json webhooks[] clear
+json queues.json *.name player
+json queues.json *.owner account
+json queues.json *.played_on[].name player
+json queues.json *.played_on[].player player
+json queues.json *.kept[].name player
+json queues.json *.kept[].played_on[].name player
+json queues.json *.kept[].played_on[].player player
+json settings.json lidarr.api_key clear
+json settings.json music_folder path
+json settings.json sources[].libraries[].path path
+json settings.json sources[].values.api_key clear
+json settings.json sources[].values.folders[] path
+json settings.json sources[].values.player player
+json settings.json sources[].values.own_music path
+json soulseek.json items[].folders[].user account
+json soulseek.json items[].held[].user account
+json soulseek.json items[].refused[].user account
+json soulseek.json items[].set_aside[].user account
+json soulseek.json items[].folders[].dir path
+json soulseek.json items[].folders[].files[] keep
+json soulseek.json items[].folders[].files[].filename path
+json soulseek.json items[].held[].dir path
+json soulseek.json items[].held[].path path
+json soulseek.json items[].held[].note path
+json soulseek.json items[].refused[].dir path
+json soulseek.json items[].refused[].file path
+json soulseek.json items[].refused[].kept path
+json soulseek.json items[].set_aside[].path path
+json soulseek.json items[].placed path
+json soulseek.json items[].notes clear
+json soulseek.json items[].set_aside[].why clear
+json subsonic-users.json [].name account
+json subsonic-users.json [].display_name account
+json subsonic-users.json [].password clear
+json convert-queue.json list[].action keep
+json convert-queue.json list[].album.added keep
+json convert-queue.json list[].album.artist keep
+json convert-queue.json list[].album.artists[].id keep
+json convert-queue.json list[].album.artists[].name keep
+json convert-queue.json list[].album.bitrate_kbps keep
+json convert-queue.json list[].album.classical keep
+json convert-queue.json list[].album.copies[].added keep
+json convert-queue.json list[].album.copies[].bits keep
+json convert-queue.json list[].album.copies[].deletable keep
+json convert-queue.json list[].album.copies[].format keep
+json convert-queue.json list[].album.copies[].job keep
+json convert-queue.json list[].album.copies[].kbps keep
+json convert-queue.json list[].album.copies[].keep_to keep
+json convert-queue.json list[].album.copies[].keepable keep
+json convert-queue.json list[].album.copies[].library keep
+json convert-queue.json list[].album.copies[].plays keep
+json convert-queue.json list[].album.copies[].rate keep
+json convert-queue.json list[].album.copies[].size keep
+json convert-queue.json list[].album.copies[].tracks keep
+json convert-queue.json list[].album.duration_secs keep
+json convert-queue.json list[].album.format keep
+json convert-queue.json list[].album.id keep
+json convert-queue.json list[].album.library keep
+json convert-queue.json list[].album.title keep
+json convert-queue.json list[].album.tracks keep
+json convert-queue.json list[].album.type keep
+json convert-queue.json list[].album.type_from keep
+json convert-queue.json list[].album.type_why keep
+json convert-queue.json list[].album.year keep
+json convert-queue.json list[].done keep
+json convert-queue.json list[].event keep
+json convert-queue.json list[].finished keep
+json convert-queue.json list[].folder keep
+json convert-queue.json list[].id keep
+json convert-queue.json list[].learning keep
+json convert-queue.json list[].library keep
+json convert-queue.json list[].limit.bits keep
+json convert-queue.json list[].limit.rate keep
+json convert-queue.json list[].release_group keep
+json convert-queue.json list[].source keep
+json convert-queue.json list[].state keep
+json convert-queue.json list[].swap keep
+json convert-queue.json list[].target keep
+json convert-queue.json list[].why keep
+json convert-queue.json list[].year keep
+json convert-queue.json next keep
+json crates.json crates[].conditions[].axis keep
+json crates.json crates[].conditions[].enabled keep
+json crates.json crates[].conditions[].not keep
+json crates.json crates[].conditions[].value.kind keep
+json crates.json crates[].conditions[].value.max keep
+json crates.json crates[].conditions[].value.min keep
+json crates.json crates[].conditions[].value.values[] keep
+json crates.json crates[].id keep
+json crates.json excluded[] keep
+json crates.json favourite_albums.* keep
+json crates.json favourites.* keep
+json crates.json fits.*.rules[].axis keep
+json crates.json fits.*.rules[].not keep
+json crates.json fits.*.rules[].value.kind keep
+json crates.json left_out.*[] keep
+json crates.json left_out_albums.*[] keep
+json crates.json version keep
+json favourites.json lines[] keep
+json favourites.json source keep
+json incoming-albums.json *[] keep
+json players.json delays.* keep
+json players.json kodi[].stream_from keep
+json players.json kodi[].url keep
+json queues.json *.autoplay.albums keep
+json queues.json *.autoplay.mode keep
+json queues.json *.autoplay.restart keep
+json queues.json *.entry keep
+json queues.json *.from keep
+json queues.json *.heard_at keep
+json queues.json *.id keep
+json queues.json *.kept[].autoplay.albums keep
+json queues.json *.kept[].autoplay.mode keep
+json queues.json *.kept[].autoplay.restart keep
+json queues.json *.kept[].autoplay.within.id keep
+json queues.json *.kept[].autoplay.within.kind keep
+json queues.json *.kept[].entry keep
+json queues.json *.kept[].from keep
+json queues.json *.kept[].id keep
+json queues.json *.kept[].played_on[].type keep
+json queues.json *.kept[].playing keep
+json queues.json *.kept[].position_ms keep
+json queues.json *.kept[].radio_count keep
+json queues.json *.kept[].repeat keep
+json queues.json *.kept[].skip_favourites keep
+json queues.json *.kept[].started keep
+json queues.json *.kept[].tracks[].album keep
+json queues.json *.kept[].tracks[].album_id keep
+json queues.json *.kept[].tracks[].artist keep
+json queues.json *.kept[].tracks[].duration_secs keep
+json queues.json *.kept[].tracks[].entry keep
+json queues.json *.kept[].tracks[].id keep
+json queues.json *.kept[].tracks[].lane keep
+json queues.json *.kept[].tracks[].n keep
+json queues.json *.kept[].tracks[].name keep
+json queues.json *.kept[].tracks[].source keep
+json queues.json *.kept[].updated keep
+json queues.json *.kept[].version keep
+json queues.json *.played_on[].type keep
+json queues.json *.playing keep
+json queues.json *.position_ms keep
+json queues.json *.radio_count keep
+json queues.json *.repeat keep
+json queues.json *.skip_favourites keep
+json queues.json *.started keep
+json queues.json *.tracks[].album keep
+json queues.json *.tracks[].album_id keep
+json queues.json *.tracks[].artist keep
+json queues.json *.tracks[].duration_secs keep
+json queues.json *.tracks[].entry keep
+json queues.json *.tracks[].id keep
+json queues.json *.tracks[].lane keep
+json queues.json *.tracks[].n keep
+json queues.json *.tracks[].name keep
+json queues.json *.tracks[].source keep
+json queues.json *.version keep
+json settings.json lidarr.enabled keep
+json settings.json lidarr.url keep
+json settings.json naming keep
+json settings.json sources[].enabled keep
+json settings.json sources[].id keep
+json settings.json sources[].kind keep
+json settings.json sources[].libraries[].fetcher keep
+json settings.json sources[].libraries[].id keep
+json settings.json sources[].libraries[].kind keep
+json settings.json sources[].libraries[].tag_rules.artist_separators[] keep
+json settings.json sources[].libraries[].tag_rules.genre_separators[] keep
+json settings.json sources[].values.url keep
+json settings.json tag_rules.artist_separators[] keep
+json settings.json tag_rules.genre_separators[] keep
+json settings.json trash_days keep
+json settings.json version keep
+json soulseek.json dropped_records[] keep
+json soulseek.json items[].auto keep
+json soulseek.json items[].chosen keep
+json soulseek.json items[].due keep
+json soulseek.json items[].ended_at keep
+json soulseek.json items[].failed[] keep
+json soulseek.json items[].folders[].extra keep
+json soulseek.json items[].folders[].format keep
+json soulseek.json items[].folders[].free_slot keep
+json soulseek.json items[].folders[].lossless keep
+json soulseek.json items[].folders[].queue keep
+json soulseek.json items[].folders[].speed keep
+json soulseek.json items[].folders[].tracks[][] keep
+json soulseek.json items[].folders[].unchecked keep
+json soulseek.json items[].forgotten keep
+json soulseek.json items[].found_at keep
+json soulseek.json items[].held[].disc keep
+json soulseek.json items[].held[].position keep
+json soulseek.json items[].id keep
+json soulseek.json items[].local_failures keep
+json soulseek.json items[].misses keep
+json soulseek.json items[].percent keep
+json soulseek.json items[].place_failures keep
+json soulseek.json items[].placed_at keep
+json soulseek.json items[].prints.* keep
+json soulseek.json items[].record.album keep
+json soulseek.json items[].record.artist keep
+json soulseek.json items[].record.artists[] keep
+json soulseek.json items[].record.record keep
+json soulseek.json items[].record.request keep
+json soulseek.json items[].record.year keep
+json soulseek.json items[].refused[].disc keep
+json soulseek.json items[].refused[].position keep
+json soulseek.json items[].refused[].why keep
+json soulseek.json items[].state keep
+json soulseek.json items[].tracks[].disc keep
+json soulseek.json items[].tracks[].length_ms keep
+json soulseek.json items[].tracks[].position keep
+json soulseek.json items[].tracks[].side keep
+json soulseek.json items[].tracks[].recording keep
+json soulseek.json items[].tracks[].title keep
+json soulseek.json items[].untimed[].disc keep
+json soulseek.json items[].untimed[].length_ms keep
+json soulseek.json items[].untimed[].position keep
+json soulseek.json items[].untimed[].side keep
+json soulseek.json items[].untimed[].recording keep
+json soulseek.json items[].untimed[].title keep
+json soulseek.json items[].why keep
+json soulseek.json next keep
+json soulseek.json notes_passed keep
+json subsonic-users.json [].active keep
+json subsonic-users.json [].admin keep
+json subsonic-users.json [].directory keep
+json subsonic-users.json [].permissions.auto_approve keep
+json subsonic-users.json [].permissions.links keep
+json subsonic-users.json [].permissions.manage_requests keep
+json subsonic-users.json [].permissions.offline keep
+json subsonic-users.json [].permissions.playlists keep
+json subsonic-users.json [].permissions.request keep
+json subsonic-users.json [].permissions.share keep
+json users/*/crates.json crates[].conditions[].axis keep
+json users/*/crates.json crates[].conditions[].not keep
+json users/*/crates.json crates[].conditions[].value.kind keep
+json users/*/crates.json crates[].conditions[].value.values[] keep
+json users/*/crates.json crates[].id keep
+json users/*/crates.json favourite_albums.* keep
+json users/*/crates.json version keep

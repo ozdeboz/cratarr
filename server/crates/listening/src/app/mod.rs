@@ -2,15 +2,18 @@
 //! below it and above it.
 
 
+pub mod history;
 pub mod plays;
 pub mod import;
 pub mod resume;
 pub mod lastfm;
 pub mod listening;
-#[cfg(test)]
-mod served_tests_listening;
 pub mod queues_listening;
 pub mod scrobble;
 pub mod listenbrainz;
+pub mod listening_base;
+pub mod listening_data;
+pub mod taste;
+pub mod tracks;
 
 pub use plays::{PlayEvent, Plays};

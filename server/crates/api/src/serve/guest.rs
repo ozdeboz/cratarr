@@ -21,7 +21,6 @@ use axum::{Extension, Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use cratarr_served::serve::Serve;
 use cratarr_playing::{app::queue_requests::Asker, app::queue_requests::QueueRequestAnswer, app::queue_requests::State as Asked};
 use cratarr_base::{app::runtime_base::Guest, app::runtime_base::GuestHost};
 use cratarr_playing::app::playon::PlayOn;
@@ -46,7 +45,10 @@ const WAITING_MOST: usize = 3;
 #[derive(Clone)]
 pub struct Portal {
     on: Arc<PlayOn>,
-    serve: Arc<Serve>,
+    library: Arc<cratarr_index::serve::library::Library>,
+    /// Whose secret signs a cover's address.
+    accounts: Arc<cratarr_accounts::serve::accounts::Accounts>,
+    outside: Arc<cratarr_outside::app::outside::Outside>,
     guests: Arc<Guests>,
     /// The guest setting in force (`runtime`'s; a test's own).
     setting: Arc<dyn Fn() -> Guest + Send + Sync>,
@@ -63,12 +65,12 @@ struct Guests {
 #[derive(Clone)]
 struct Client(String);
 
-pub fn router(on: Arc<PlayOn>, serve: Arc<Serve>) -> Router {
-    router_with(on, serve, Arc::new(|| cratarr_base::app::runtime_base::now().guest))
+pub fn router(on: Arc<PlayOn>, library: Arc<cratarr_index::serve::library::Library>, accounts: Arc<cratarr_accounts::serve::accounts::Accounts>, outside: Arc<cratarr_outside::app::outside::Outside>) -> Router {
+    router_with(on, library, accounts, outside, Arc::new(|| cratarr_base::app::runtime_base::now().guest))
 }
 
-fn router_with(on: Arc<PlayOn>, serve: Arc<Serve>, setting: Arc<dyn Fn() -> Guest + Send + Sync>) -> Router {
-    let p = Portal { on, serve, guests: Arc::default(), setting };
+fn router_with(on: Arc<PlayOn>, library: Arc<cratarr_index::serve::library::Library>, accounts: Arc<cratarr_accounts::serve::accounts::Accounts>, outside: Arc<cratarr_outside::app::outside::Outside>, setting: Arc<dyn Fn() -> Guest + Send + Sync>) -> Router {
+    let p = Portal { on, library, accounts, outside, guests: Arc::default(), setting };
     Router::new()
         .route("/guest", get(page))
         .route("/api/guest/hello", post(hello))
@@ -89,7 +91,7 @@ fn now_secs() -> i64 {
 /// it); else nothing is here.
 async fn gate(State(p): State<Portal>, mut request: Request, next: Next) -> Response {
     let peer = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0);
-    let client = cratarr_served::serve::signin::client(request.headers(), peer);
+    let client = cratarr_accounts::serve::signin::client(request.headers(), peer);
     if !(p.setting)().on || !cratarr_core::serve::proxy::at_home(&client) {
         return StatusCode::NOT_FOUND.into_response();
     }
@@ -99,9 +101,7 @@ async fn gate(State(p): State<Portal>, mut request: Request, next: Next) -> Resp
 
 /// A guest token: 16 random bytes, as hex.
 fn new_token() -> String {
-    let mut b = [0u8; 16];
-    getrandom::fill(&mut b).expect("the operating system's random source");
-    b.iter().map(|x| format!("{x:02x}")).collect()
+    cratarr_core::random::random_hex(16)
 }
 
 fn token_of(headers: &HeaderMap) -> Option<String> {
@@ -120,10 +120,10 @@ fn seg(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
-/// A path of Cratarr's signed for a day by `serve`, the page's own server (`access::signed`), so it loads without a session.
-fn signed(serve: &Serve, path: &str) -> String {
+/// A path of Cratarr's signed for a day by `accounts`, the page's own server's (`access::signed`), so it loads without a session.
+fn signed(accounts: &cratarr_accounts::serve::accounts::Accounts, path: &str) -> String {
     const BASE: &str = "http://cratarr.invalid";
-    let url = cratarr_served::serve::access::signed(serve, &format!("{BASE}{path}"));
+    let url = cratarr_accounts::serve::access::signed(accounts, &format!("{BASE}{path}"));
     url.strip_prefix(BASE).map(str::to_string).unwrap_or(url)
 }
 
@@ -166,15 +166,15 @@ struct GuestAsked {
     state: Asked,
 }
 
-fn track_view(serve: &Serve, t: &QueueTrack) -> GuestTrack {
-    GuestTrack { track: for_a_guest(t), cover: signed(serve, &format!("/api/cover/{}/{}", seg(&t.source), seg(&t.id))) }
+fn track_view(accounts: &cratarr_accounts::serve::accounts::Accounts, t: &QueueTrack) -> GuestTrack {
+    GuestTrack { track: for_a_guest(t), cover: signed(accounts, &format!("/api/cover/{}/{}", seg(&t.source), seg(&t.id))) }
 }
 
 /// A library song as a queue holds it.
-fn own_track(s: cratarr_store::serve::api::Song) -> QueueTrack {
+fn own_track(s: cratarr_index::serve::api::Song) -> QueueTrack {
     let named = |s: String| Some(s).filter(|s| !s.is_empty());
     QueueTrack {
-        source: cratarr_base::source::cratarr::KIND.id.to_string(),
+        source: cratarr_core::source::cratarr::KIND.id.to_string(),
         id: s.id,
         name: s.title,
         artist: named(s.artist),
@@ -285,7 +285,7 @@ async fn now(State(p): State<Portal>, headers: HeaderMap) -> Response {
     let view = p.host().and_then(|(player, _)| p.on.view_of(&player)).filter(|v| v.track.is_some());
     match view {
         Some(v) => {
-            let cover = v.track.as_ref().map(|t| track_view(&p.serve, t).cover);
+            let cover = v.track.as_ref().map(|t| track_view(&p.accounts, t).cover);
             let track = v.track.as_ref().map(for_a_guest);
             Json(GuestNow { track, playing: v.playing, position_ms: v.position_ms, position_at: v.position_at, cover }).into_response()
         }
@@ -300,8 +300,8 @@ struct Search {
 }
 
 /// An album as a guest sees it, with its cover, signed.
-fn album_view(serve: &Serve, a: &cratarr_store::serve::api::Album) -> GuestAlbum {
-    GuestAlbum { id: a.id.clone(), name: a.name.clone(), artist: a.artist.clone(), year: a.year, cover: signed(serve, &format!("/api/albums/cratarr/{}/cover", seg(&a.id))) }
+fn album_view(accounts: &cratarr_accounts::serve::accounts::Accounts, a: &cratarr_index::serve::api::Album) -> GuestAlbum {
+    GuestAlbum { id: a.id.clone(), name: a.name.clone(), artist: a.artist.clone(), year: a.year, cover: signed(accounts, &format!("/api/albums/cratarr/{}/cover", seg(&a.id))) }
 }
 
 /// An album as a guest sees it: its cover signed (SCENARIOS-S3 T2: generated for the guest page).
@@ -346,11 +346,11 @@ async fn search(State(p): State<Portal>, Extension(Client(addr)): Extension<Clie
     if text.is_empty() {
         return Json(GuestFound { albums: Vec::new(), tracks: Vec::new() }).into_response();
     }
-    let lib = p.serve.library.clone();
-    let found = cratarr_core::run::spawn_blocking(move || lib.search(&text, (0, 0), (FOUND_MOST, 0), (FOUND_MOST, 0), None)).await;
+    let library = p.library.clone();
+    let found = cratarr_core::run::spawn_blocking(move || library.search(&text, (0, 0), (FOUND_MOST, 0), (FOUND_MOST, 0), None)).await;
     let Ok(Ok((_, albums, songs))) = found else { return refused(StatusCode::INTERNAL_SERVER_ERROR, "The library cannot be searched now.") };
-    let albums = albums.iter().map(|a| album_view(&p.serve, a)).collect();
-    let tracks = songs.into_iter().map(|s| track_view(&p.serve, &own_track(s))).collect();
+    let albums = albums.iter().map(|a| album_view(&p.accounts, a)).collect();
+    let tracks = songs.into_iter().map(|s| track_view(&p.accounts, &own_track(s))).collect();
     Json(GuestFound { albums, tracks }).into_response()
 }
 
@@ -363,11 +363,11 @@ async fn album(State(p): State<Portal>, Extension(Client(addr)): Extension<Clien
     if let Err(why) = p.guests.may(&[format!("search:{token}"), format!("search@{addr}")], SEARCHES, now_secs()) {
         return too_many(&why);
     }
-    let lib = p.serve.library.clone();
-    match cratarr_core::run::spawn_blocking(move || lib.album(&id)).await {
+    let library = p.library.clone();
+    match cratarr_core::run::spawn_blocking(move || library.album(&id)).await {
         Ok(Ok(Some(a))) => {
-            let album = album_view(&p.serve, &a);
-            let tracks = a.song.clone().unwrap_or_default().into_iter().map(|s| track_view(&p.serve, &own_track(s))).collect();
+            let album = album_view(&p.accounts, &a);
+            let tracks = a.song.clone().unwrap_or_default().into_iter().map(|s| track_view(&p.accounts, &own_track(s))).collect();
             Json(GuestAlbumTracks { album, tracks }).into_response()
         }
         Ok(Ok(None)) => refused(StatusCode::NOT_FOUND, "No such album."),
@@ -388,7 +388,7 @@ async fn ask(State(p): State<Portal>, Extension(Client(addr)): Extension<Client>
         Ok(g) => g,
         Err(r) => return r,
     };
-    if b.track.source != cratarr_base::source::cratarr::KIND.id || b.track.id.trim().is_empty() {
+    if b.track.source != cratarr_core::source::cratarr::KIND.id || b.track.id.trim().is_empty() {
         return refused(StatusCode::BAD_REQUEST, "Ask for a track of the library.");
     }
     let how = match super::along::how_of(b.how.as_deref()) {
@@ -396,8 +396,8 @@ async fn ask(State(p): State<Portal>, Extension(Client(addr)): Extension<Client>
         Err(e) => return crate::api::ApiError::from(e).into_response(),
     };
     // The library's own facts of it, not the guest's words.
-    let (lib, id) = (p.serve.library.clone(), b.track.id.clone());
-    let track = match cratarr_core::run::spawn_blocking(move || lib.songs_by_id(&[id])).await {
+    let (library, id) = (p.library.clone(), b.track.id.clone());
+    let track = match cratarr_core::run::spawn_blocking(move || library.songs_by_id(&[id])).await {
         Ok(Ok(mut songs)) => match songs.pop() {
             Some(s) => own_track(s),
             None => return refused(StatusCode::NOT_FOUND, "No such track."),
@@ -411,7 +411,7 @@ async fn ask(State(p): State<Portal>, Extension(Client(addr)): Extension<Client>
     if let Err(why) = p.guests.may(&[format!("ask:{token}"), format!("ask@{addr}")], REQUESTS, now_secs()) {
         return too_many(&why);
     }
-    match p.on.ask_for(Asker::Guest(name), &player, &leader, track, how, Some(token), false, cratarr_outside::app::outside::By::listed_page(&p.serve.outside())).await {
+    match p.on.ask_for(Asker::Guest(name), &player, &leader, track, how, Some(token), false, cratarr_outside::app::outside::By::listed_page(&p.outside)).await {
         Ok(r) => Json(QueueRequestAnswer::from(&r)).into_response(),
         Err(e) => crate::api::ApiError::from(e).into_response(),
     }
@@ -427,7 +427,7 @@ async fn own_requests(State(p): State<Portal>, headers: HeaderMap) -> Response {
                 .requests
                 .of_guest(&token)
                 .into_iter()
-                .map(|r| GuestAsked { id: r.id, from: r.from, track: track_view(&p.serve, &r.track), how: r.how, at: r.at, player: r.player, state: r.state })
+                .map(|r| GuestAsked { id: r.id, from: r.from, track: track_view(&p.accounts, &r.track), how: r.how, at: r.at, player: r.player, state: r.state })
                 .collect();
             Json(mine).into_response()
         }
@@ -435,39 +435,20 @@ async fn own_requests(State(p): State<Portal>, headers: HeaderMap) -> Response {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// Tests: a guest's request as it comes from a phone, here and in the server's own tests.
+#[cfg(any(test, feature = "test-utils"))]
+pub mod testing {
+    use std::net::SocketAddr;
+
+    use axum::Router;
     use axum::body::Body;
+    use axum::extract::ConnectInfo;
+    use axum::http::{StatusCode, header};
     use serde_json::Value;
     use tower::ServiceExt;
 
-    /// A library of one album, two songs.
-    fn served() -> Arc<Serve> {
-        let s = Serve::open(None, cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
-        let row = |track: i64, n: &str, title: &str| cratarr_store::catalogue::ServedRow {
-            rel: format!("Miles Davis/Kind of Blue (1959)/{n} {title}.flac"),
-            track: Some(track),
-            born: Some(1_700_000_000),
-            format: Some("FLAC".into()),
-            kbps: Some(900),
-            duration_ms: Some(540_000),
-            size: 50_000_000,
-            mtime: 1,
-            tags: [("title", title), ("artist", "Miles Davis"), ("albumartist", "Miles Davis"), ("album", "Kind of Blue"), ("tracknumber", n)]
-                .iter()
-                .map(|(k, v)| (k.to_string(), v.to_string()))
-                .collect(),
-            analysis: None,
-            ..cratarr_store::catalogue::ServedRow::default()
-        };
-        let folders = [cratarr_store::serve::library::FolderRows { folder: cratarr_domain::ids::FolderKey::of_row(0), root: "/music".into(), rows: vec![row(1, "01", "So What"), row(2, "02", "Freddie Freeloader")] }];
-        s.library.refresh(&folders, &cratarr_store::catalogue::FolderRules::default()).unwrap();
-        s
-    }
-
     /// A request from `from`, with the guest's cookie when given; its answer's status, cookie and body.
-    async fn send(app: &Router, method: &str, uri: &str, from: &str, cookie: Option<&str>, body: Option<Value>) -> (StatusCode, Option<String>, Value) {
+    pub async fn send(app: &Router, method: &str, uri: &str, from: &str, cookie: Option<&str>, body: Option<Value>) -> (StatusCode, Option<String>, Value) {
         let mut b = axum::http::Request::builder().method(method).uri(uri);
         if let Some(c) = cookie {
             b = b.header("cookie", c);
@@ -483,6 +464,37 @@ mod tests {
         let bytes = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
         (status, cookie, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::testing::send;
+    use cratarr_served::serve::Serve;
+
+    /// A library of one album, two songs.
+    fn served() -> Arc<Serve> {
+        let s = Serve::open(None, &|_| None).unwrap();
+        let row = |track: i64, n: &str, title: &str| cratarr_catalogue::catalogue_ext::served::ServedRow {
+            rel: format!("Miles Davis/Kind of Blue (1959)/{n} {title}.flac"),
+            track: Some(track),
+            born: Some(1_700_000_000),
+            format: Some("FLAC".into()),
+            kbps: Some(900),
+            duration_ms: Some(540_000),
+            size: 50_000_000,
+            mtime: 1,
+            tags: [("title", title), ("artist", "Miles Davis"), ("albumartist", "Miles Davis"), ("album", "Kind of Blue"), ("tracknumber", n)]
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            analysis: None,
+            ..cratarr_catalogue::catalogue_ext::served::ServedRow::default()
+        };
+        let folders = [cratarr_discography::serve::served_library::FolderRows { folder: cratarr_domain::ids::FolderKey::of_row(0), root: "/music".into(), rows: vec![row(1, "01", "So What"), row(2, "02", "Freddie Freeloader")] }];
+        cratarr_discography::serve::served_library::refresh(&s.library, &folders, &cratarr_store::catalogue::FolderRules::default()).unwrap();
+        s
+    }
 
     const HOME: &str = "192.168.1.20";
     const AWAY: &str = "203.0.113.9";
@@ -493,18 +505,18 @@ mod tests {
     #[tokio::test]
     async fn a_guests_cover_is_signed_by_its_own_server() {
         let (a, b) = (served(), served());
-        let on = PlayOn::for_tests().await;
-        let _salon = on.connect("Salon", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
+        let on = cratarr_app::app::playon::for_tests().await;
+        let _salon = on.connect("Salon", &cratarr_domain::serve::who::Acting::Cratarr).unwrap();
         on.own("Salon", "ann");
-        let app = router_with(on, a.clone(), Arc::new(|| Guest { on: true, host: Some(GuestHost::Player("Salon".into())) }));
+        let app = router_with(on, a.library.clone(), a.accounts.clone(), a.outside.clone(), Arc::new(|| Guest { on: true, host: Some(GuestHost::Player("Salon".into())) }));
         let (status, cookie, _) = send(&app, "POST", "/api/guest/hello", HOME, None, Some(json!({ "name": "Sam" }))).await;
         assert_eq!(status, StatusCode::OK);
         let (status, _, found) = send(&app, "GET", "/api/guest/search?q=freddie", HOME, cookie.as_deref(), None).await;
         assert_eq!(status, StatusCode::OK, "{found}");
         let cover = found["tracks"][0]["cover"].as_str().expect("a cover").to_string();
         let path = cover.split('?').next().unwrap_or(&cover);
-        assert!(cratarr_served::serve::access::split_signed(path).is_some(), "signed in its path: {cover}");
-        let opens = |s: &Serve| cratarr_served::serve::access::admitted(s, "GET", &HeaderMap::new(), path);
+        assert!(cratarr_accounts::serve::access::split_signed(path).is_some(), "signed in its path: {cover}");
+        let opens = |s: &Serve| cratarr_accounts::serve::access::admitted(&s.accounts, "GET", &HeaderMap::new(), path);
         assert!(opens(&a), "A's: {cover}");
         assert!(!opens(&b), "never B's: {cover}");
     }
@@ -513,16 +525,16 @@ mod tests {
     async fn a_guest_at_home_names_themselves_sees_what_plays_searches_and_asks_the_host() {
         let serve = served();
         let so_what = cratarr_rules::ids::song(1);
-        let on = PlayOn::for_tests().await;
-        let _salon = on.connect("Salon", &cratarr_core::serve::who::Acting::Cratarr).unwrap();
+        let on = cratarr_app::app::playon::for_tests().await;
+        let _salon = on.connect("Salon", &cratarr_domain::serve::who::Acting::Cratarr).unwrap();
         on.own("Salon", "ann");
         let track = QueueTrack { source: "cratarr".into(), id: so_what.clone(), name: "So What".into(), from: Some("/media/incoming".into()), ..QueueTrack::default() };
-        on.command("Salon", cratarr_base::app::playon_base::Command::play(vec![track], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
-        let version = on.get("Salon", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_version;
-        on.report("Salon", cratarr_playing::app::playon::Report { index: 0, version: Some(version), position_ms: 60_000, playing: true, ..Default::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
+        on.command("Salon", cratarr_base::app::playon_base::Command::play(vec![track], 0, 0), &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
+        let version = on.get("Salon", &cratarr_domain::serve::who::Acting::Cratarr).unwrap().queue_version;
+        on.report("Salon", cratarr_playing::app::playon::Report { index: 0, version: Some(version), position_ms: 60_000, playing: true, ..Default::default() }, &cratarr_domain::serve::who::Acting::Cratarr).unwrap();
         let setting = Arc::new(Mutex::new(Guest { on: false, host: Some(GuestHost::Player("Salon".into())) }));
         let s = setting.clone();
-        let app = router_with(on.clone(), serve, Arc::new(move || s.lock().unwrap().clone()));
+        let app = router_with(on.clone(), serve.library.clone(), serve.accounts.clone(), serve.outside.clone(), Arc::new(move || s.lock().unwrap().clone()));
         let sam = Some(json!({ "name": " Sam " }));
 
         // Off, or away from home: nothing is here.
@@ -547,7 +559,7 @@ mod tests {
         assert_eq!(now["track"].get("from"), None, "a library's id is a place on the disk");
         assert!(now["position_ms"].as_u64().unwrap() >= 60_000);
         let cover = now["cover"].as_str().unwrap();
-        assert!(cratarr_served::serve::access::split_signed(cover).map_or(cover, |(_, _, p)| p).starts_with("/api/cover/cratarr/"), "{cover}");
+        assert!(cratarr_accounts::serve::access::split_signed(cover).map_or(cover, |(_, _, p)| p).starts_with("/api/cover/cratarr/"), "{cover}");
 
         // The library.
         let (status, _, found) = send(&app, "GET", "/api/guest/search?q=freddie", HOME, me, None).await;
@@ -569,7 +581,7 @@ mod tests {
         assert_eq!(mine.as_array().map(Vec::len), Some(1));
         // TYPED-CONTRACT-CLIENTS B-M4 (red first): one's own requests show their covers, signed, as what plays and a search do.
         let cover = mine[0]["track"]["cover"].as_str().expect("a request's cover");
-        assert!(cratarr_served::serve::access::split_signed(cover).map_or(cover, |(_, _, p)| p).starts_with("/api/cover/cratarr/"), "{cover}");
+        assert!(cratarr_accounts::serve::access::split_signed(cover).map_or(cover, |(_, _, p)| p).starts_with("/api/cover/cratarr/"), "{cover}");
         assert_eq!((mine[0]["track"]["name"].as_str(), mine[0]["state"].as_str()), (Some("Freddie Freeloader"), Some("pending")), "the rest as before");
 
         // One request every 30 seconds.
@@ -585,20 +597,21 @@ mod tests {
 
     #[tokio::test]
     async fn a_host_player_whose_music_was_handed_over_is_where_it_went() {
-        let on = PlayOn::for_tests().await;
-        let (_salon, _kitchen) = (on.connect("Salon", &cratarr_core::serve::who::Acting::Cratarr).unwrap(), on.connect("Kitchen", &cratarr_core::serve::who::Acting::Cratarr).unwrap());
+        let on = cratarr_app::app::playon::for_tests().await;
+        let (_salon, _kitchen) = (on.connect("Salon", &cratarr_domain::serve::who::Acting::Cratarr).unwrap(), on.connect("Kitchen", &cratarr_domain::serve::who::Acting::Cratarr).unwrap());
         on.own("Salon", "ann");
         on.own("Kitchen", "ann");
         let track = QueueTrack { source: "cratarr".into(), id: "tr-1".into(), name: "So What".into(), ..QueueTrack::default() };
-        on.command("Salon", cratarr_base::app::playon_base::Command::play(vec![track], 0, 0), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
+        on.command("Salon", cratarr_base::app::playon_base::Command::play(vec![track], 0, 0), &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
         let setting = Guest { on: true, host: Some(GuestHost::Player("Salon".into())) };
-        let p = Portal { on: on.clone(), serve: served(), guests: Arc::default(), setting: Arc::new(move || setting.clone()) };
+        let s = served();
+        let p = Portal { on: on.clone(), library: s.library.clone(), accounts: s.accounts.clone(), outside: s.outside.clone(), guests: Arc::default(), setting: Arc::new(move || setting.clone()) };
         assert_eq!(p.host(), Some(("Salon".to_string(), "ann".to_string())));
-        on.command("Salon", cratarr_base::app::playon_base::Command::Handover { to: "Kitchen".into() }, &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
+        on.command("Salon", cratarr_base::app::playon_base::Command::Handover { to: "Kitchen".into() }, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
         assert_eq!(p.host(), Some(("Kitchen".to_string(), "ann".to_string())), "where the music went");
         // A user host picks the player they listen on: the one the music went to, once it says it plays.
-        let version = on.get("Kitchen", &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_version;
-        on.report("Kitchen", cratarr_playing::app::playon::Report { index: 0, version: Some(version), playing: true, ..Default::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
+        let version = on.get("Kitchen", &cratarr_domain::serve::who::Acting::Cratarr).unwrap().queue_version;
+        on.report("Kitchen", cratarr_playing::app::playon::Report { index: 0, version: Some(version), playing: true, ..Default::default() }, &cratarr_domain::serve::who::Acting::Cratarr).unwrap();
         assert_eq!(on.playing_of("ann").as_deref(), Some("Kitchen"));
     }
 

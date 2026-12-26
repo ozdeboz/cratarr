@@ -4,7 +4,8 @@
 # the pure rules at the bottom, the store, records in the middle, the api at the top), each built again with its tests, so
 # the cost of a change by its height is a number a landing can be held to. Run in the Dockerfile's edits stage (its own
 # target, incremental, no compile cache between: a developer's edit loop). Its lines in /report/times, `<step> <seconds>s
-# exit <status>`; /report/status the first failure's, else 0.
+# exit <status>`, then ` series=<settings>` where EDITS_SERIES names them (its jobs and debug info: times under other
+# settings are another series, scripts/gate/timing.mjs); /report/status the first failure's, else 0.
 cd /app/server || exit 1
 mkdir -p /report
 : >/report/times
@@ -15,7 +16,7 @@ timed() {
   start=$(date +%s)
   "$@" >"/report/$name.log" 2>&1
   s=$?
-  echo "$name $(($(date +%s) - start))s exit $s" >>/report/times
+  echo "$name $(($(date +%s) - start))s exit $s${EDITS_SERIES:+ series=$EDITS_SERIES}" >>/report/times
   if [ "$s" -ne 0 ] && [ "$status" = 0 ]; then status=$s; fi
   return "$s"
 }

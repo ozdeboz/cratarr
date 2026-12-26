@@ -22,76 +22,25 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-use cratarr_store::{app::import::Counter, app::import::Matcher, app::import::Tally, app::import::Track};
+use crate::{app::import::Counter, app::import::Matcher, app::import::Tally, app::import::Track};
 use super::{import::into_history, import::Listened};
 use cratarr_rules::names::key;
 use crate::serve::import_base::{Seen, decide};
 use cratarr_store::{userdata::ImportChange, userdata::ImportKey, userdata::Kind};
 use cratarr_outside::app::outside::Source;
+use cratarr_outside::app::lastfm::Auth;
+use cratarr_outside::app::lastfm::ProRequired;
+use cratarr_outside::app::lastfm::RATE_LIMITED;
+use cratarr_outside::app::lastfm::gate;
+use cratarr_outside::app::lastfm::heard;
+use cratarr_outside::app::lastfm::limited;
+use cratarr_outside::app::lastfm::pro_required;
+use cratarr_outside::app::lastfm::refused;
+use crate::app::listening_data::ListeningData;
 
 const API: &str = "https://ws.audioscrobbler.com/2.0/";
 /// Last.fm's largest page of recent tracks (and of loved ones).
 const PAGE: usize = 200;
-/// Last.fm's error for its rate limit: no question for a minute after it (O6).
-const RATE_LIMITED: i64 = 29;
-
-/// Whether Last.fm's answer is its rate limit (error 29).
-pub fn said_limit(body: &serde_json::Value) -> bool {
-    body["error"].as_i64() == Some(RATE_LIMITED)
-}
-
-/// Last.fm said its rate limit: no question for a minute, whoever asks of `outside`, its App's (O6).
-pub async fn limited(outside: &cratarr_outside::app::outside::Outside) {
-    outside.turn(cratarr_outside::app::outside::Source::LastFm).limited(None);
-    tracing::warn!(target: "lastfm", "Last.fm said its rate limit: no question for a minute");
-}
-
-/// A read refused at once (SCENARIOS-LF LF.1): Last.fm said this key's account has no Pro, which its reads need; scrobbling needs
-/// none (`is_read`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ProRequired;
-
-impl std::fmt::Display for ProRequired {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Last.fm reads need a Pro account")
-    }
-}
-
-impl std::error::Error for ProRequired {}
-
-/// Whether Last.fm's answer refuses a read to a key whose account has no Pro (LF.1).
-pub fn pro_required(body: &serde_json::Value) -> bool {
-    body.get("error").is_some() && body["message"].as_str().is_some_and(|m| m.trim_start().starts_with("Pro Required") || m.contains("active Pro subscription"))
-}
-
-/// Whether a method reads (LF.2): every one but signing in, scrobbling and what plays now, which Last.fm answers without Pro.
-pub fn is_read(method: &str) -> bool {
-    !matches!(method, "track.scrobble" | "track.updateNowPlaying" | "auth.getSession" | "auth.getToken" | "auth.getMobileSession")
-}
-
-/// The keys Last.fm refused reads, each with when it said so (LF.1, per key: Q-LF-a). Kept while the server runs: after a start a
-/// key's first read asks once, and that answer refuses it again.
-fn refused() -> &'static Mutex<BTreeMap<String, i64>> {
-    static REFUSED: std::sync::OnceLock<Mutex<BTreeMap<String, i64>>> = std::sync::OnceLock::new();
-    REFUSED.get_or_init(Default::default)
-}
-
-/// A question with `key` asked now: a read refused at once while Last.fm refuses that key (LF.1); a write never (LF.2).
-pub fn gate(key: &str, method: &str) -> Result<(), ProRequired> {
-    let refusing = refused().lock().is_ok_and(|r| r.contains_key(key));
-    if refusing && is_read(method) { Err(ProRequired) } else { Ok(()) }
-}
-
-/// What Last.fm answered `key`, heard (LF.1): its refusal of a read refuses that key's reads from `at`, said once in the log.
-pub fn heard(key: &str, body: &serde_json::Value, at: i64) -> Result<(), ProRequired> {
-    if !pro_required(body) {
-        return Ok(());
-    }
-    if refused().lock().is_ok_and(|mut r| r.insert(key.to_string(), at).is_none()) {
-        tracing::warn!(target: "lastfm", "Last.fm refused a key's reads: its account has no Pro; asked again once a day");
-    }
-    Err(ProRequired)
-}
 
 /// The keys refused now (LF.3's Health row, LF.4's job).
 pub fn refused_keys() -> Vec<String> {
@@ -203,7 +152,8 @@ struct Item {
     artist: Named,
     album: Option<Text>,
     date: Option<Date>,
-    /// `{"nowplaying": "true"}` on the track playing now, which has no date and is no scrobble yet.
+    /// `{"nowplaying": "true"}` on the track playing now, which is no scrobble yet, though it may carry a date (the reference's
+    /// sample gives it one).
     #[serde(rename = "@attr")]
     attr: Option<serde_json::Value>,
 }
@@ -250,17 +200,6 @@ const TRY_AGAIN: [i64; 4] = [8, 11, 16, 29];
 
 /// Last.fm's error for a history its user keeps private, asked without their sign-in.
 const PRIVATE: i64 = 17;
-
-/// How Cratarr asks Last.fm: with an API key, and the account's Last.fm sign-in where it has one (signed with the
-/// secret its key came with), which also reads a history kept private.
-#[derive(Debug, Clone)]
-pub struct Auth {
-    pub key: String,
-    pub signed: Option<(String, String)>,
-    /// Whose key it is, as the outside sources' gate asks with it (OS1): the server's (`Source::LastFm`, held by Last.fm's switch)
-    /// or a person's own (`Source::LastFmAccount`, never).
-    pub source: Source,
-}
 
 /// Where a long read is: what it does, how many done, of how many.
 pub type Progress = dyn Fn(&str, u64, Option<u64>) + Send + Sync;
@@ -327,7 +266,7 @@ async fn read(
         }
         if let Some((session, secret)) = &auth.signed {
             q.insert("sk", session.clone());
-            let sig = super::scrobble::signature(&q, secret);
+            let sig = cratarr_outside::app::scrobble::signature(&q, secret);
             q.insert("api_sig", sig);
         }
         q.insert("format", "json".into());
@@ -360,7 +299,7 @@ async fn read(
             break (ok, body);
         };
         if let Ok(said) = serde_json::from_str::<serde_json::Value>(&body) {
-            heard(&auth.key, &said, cratarr_store::app::moment::now_secs())?;
+            heard(&auth.key, &said, cratarr_core::app::moment::now_secs())?;
         }
         if let Some(r) = serde_json::from_str::<Refused>(&body).ok().filter(|r| !ok || r.error.is_some()) {
             if r.error == Some(PRIVATE) {
@@ -496,7 +435,7 @@ async fn track_album(auth: &Auth, artist: &str, title: &str, by: cratarr_outside
         .context("Last.fm did not answer")?
         .json()
         .await?;
-    heard(&auth.key, &body, cratarr_store::app::moment::now_secs())?;
+    heard(&auth.key, &body, cratarr_core::app::moment::now_secs())?;
     Ok(body["track"]["album"]["title"].as_str().map(str::trim).filter(|a| !a.is_empty()).map(str::to_string))
 }
 
@@ -570,8 +509,8 @@ async fn scrobbles_and_loves(dir: &Path, account: &str, user: &str, auth: &Auth,
 }
 
 /// Reads Last.fm and does the work, writing nothing for a preview. Blocking parts run apart.
-async fn run(serve: &Arc<cratarr_served::serve::Serve>, account: &str, user: &str, auth: &Auth, choice: Choice, preview: bool, progress: &Progress, by: cratarr_outside::app::outside::By) -> Result<Imported> {
-    let dir = serve.data_dir.clone().context("the history needs Cratarr's data folder")?;
+async fn run(index: &Arc<cratarr_index::serve::library::Library>, userdata: &Arc<cratarr_store::userdata::UserData>, data_dir: &Option<std::path::PathBuf>, account: &str, user: &str, auth: &Auth, choice: Choice, preview: bool, progress: &Progress, by: cratarr_outside::app::outside::By) -> Result<Imported> {
+    let dir = data_dir.clone().context("the history needs Cratarr's data folder")?;
     let (scrobbles, loved) = match scrobbles_and_loves(Path::new(&dir), account, user, auth, progress, by.clone()).await {
         Ok(read) => read,
         // Stopped part of the way (0.9.7): the scrobbles read so far go in now (an import, not a preview), and the next
@@ -583,11 +522,11 @@ async fn run(serve: &Arc<cratarr_served::serve::Serve>, account: &str, user: &st
             }
             let n = spool.items.len();
             let partial: Vec<Scrobble> = spool.items;
-            let (serve, account) = (serve.clone(), account.to_string());
+            let (index, userdata, account) = (index.clone(), userdata.clone(), account.to_string());
             cratarr_core::run::spawn_blocking(move || -> Result<Tally> {
-                let songs = Matcher::read(&Path::new(&dir).join("library.sqlite"))?;
+                let songs = Matcher::read(&*index.reader_apart()?)?;
                 let listens: Vec<Listened> = partial.iter().map(|s| Listened { track: track(s), at: s.at, event: event(s), player: None }).collect();
-                into_history(&serve, &songs, &account, CONTEXT, "Last.fm", &listens, false)
+                into_history(&index, &userdata, &songs, &account, CONTEXT, "Last.fm", &listens, false)
             })
             .await??;
             return Err(e.context(format!("the {n} scrobbles read before it stopped are in; the next import goes on from where it stopped")));
@@ -597,9 +536,9 @@ async fn run(serve: &Arc<cratarr_served::serve::Serve>, account: &str, user: &st
     // The loved tracks' albums: from the scrobbles (`fill_albums`); then, for those still without one and not in the
     // library, from Last.fm's track info. An album found also matches the library's track by album and title, under
     // whichever artist it was loved.
-    let at = dir.clone();
+    let library = index.clone();
     let (songs, mut loved, scrobbles, asks) = cratarr_core::run::spawn_blocking(move || -> Result<(Matcher, Vec<Scrobble>, Vec<Scrobble>, Vec<usize>)> {
-        let songs = Matcher::read(&Path::new(&at).join("library.sqlite"))?;
+        let songs = Matcher::read(&*library.reader_apart()?)?;
         let mut loved = loved;
         fill_albums(&mut loved, &scrobbles);
         let asks = loved.iter().enumerate().filter(|(_, s)| s.album.is_none() && songs.find(&track(s)).is_none()).map(|(i, _)| i).take(TRACK_LOOKUPS).collect();
@@ -613,17 +552,17 @@ async fn run(serve: &Arc<cratarr_served::serve::Serve>, account: &str, user: &st
         }
     }
     progress("Matching", 0, None);
-    let (serve, account, user) = (serve.clone(), account.to_string(), user.to_string());
+    let (index, userdata, account, user) = (index.clone(), userdata.clone(), account.to_string(), user.to_string());
     cratarr_core::run::spawn_blocking(move || -> Result<Imported> {
         let listens: Vec<Listened> = scrobbles.iter().map(|s| Listened { track: track(s), at: s.at, event: event(s), player: None }).collect();
         // The scrobbles only when chosen (they are still read: the loved tracks' albums come from them).
-        let scrobbled = if choice.scrobbles { into_history(&serve, &songs, &account, CONTEXT, "Last.fm", &listens, preview)? } else { Tally::default() };
+        let scrobbled = if choice.scrobbles { into_history(&index, &userdata, &songs, &account, CONTEXT, "Last.fm", &listens, preview)? } else { Tally::default() };
         // Loved: stars, as an import keeps them; one loved there no more is unstarred here, only when asked (the owner: "leave
         // unstarring off"), and only where the loves were imported.
         let key = ImportKey { account: &AccountId::from_raw(account.clone()) /* I2: listening next */, source: SOURCE, server_user: &user };
         let loved_missing = wanted(&loved, |s| songs.find(&track(s)).is_some());
         let loves: Vec<(Track<'_>, i64)> = loved.iter().filter(|_| choice.loves).map(|s| (track(s), s.at)).collect();
-        let l = loves_into_stars(&serve, &songs, key, &loves, choice.loves && choice.unstar, preview)?;
+        let l = loves_into_stars(&userdata, &songs, key, &loves, choice.loves && choice.unstar, preview)?;
         Ok(Imported { scrobbles: scrobbled, loved: l, loved_missing })
     })
     .await?
@@ -632,7 +571,7 @@ async fn run(serve: &Arc<cratarr_served::serve::Serve>, account: &str, user: &st
 /// Loved tracks as stars, as an import keeps them (decision 0067), for Last.fm's import and ListenBrainz's (SCENARIOS-LF LF.8)
 /// alike: each one found starred from when it was loved; with `unstar`, one this import starred before and loved no more is
 /// unstarred, where it is still as the import set it. Written unless `preview`. Blocking.
-pub fn loves_into_stars(serve: &cratarr_served::serve::Serve, songs: &Matcher, key: ImportKey<'_>, loved: &[(Track<'_>, i64)], unstar: bool, preview: bool) -> Result<Tally> {
+pub fn loves_into_stars(userdata: &cratarr_store::userdata::UserData, songs: &Matcher, key: ImportKey<'_>, loved: &[(Track<'_>, i64)], unstar: bool, preview: bool) -> Result<Tally> {
     let mut l = Counter::default();
     let mut found: HashMap<String, Option<i64>> = HashMap::new();
     for (t, at) in loved {
@@ -644,7 +583,7 @@ pub fn loves_into_stars(serve: &cratarr_served::serve::Serve, songs: &Matcher, k
         }
     }
     let items: Vec<String> = found.keys().cloned().collect();
-    let last = serve.userdata.imported(key, Kind::Song, &items)?;
+    let last = userdata.imported(key, Kind::Song, &items)?;
     let mut changes = Vec::new();
     for (song, at) in &found {
         let before = last.get(song);
@@ -652,7 +591,7 @@ pub fn loves_into_stars(serve: &cratarr_served::serve::Serve, songs: &Matcher, k
         l.found(d.star.is_some());
         changes.push(ImportChange { kind: Kind::Song, item: song.clone(), star: d.star, now: d.now, ..ImportChange::default() });
     }
-    let unstarring = if unstar { serve.userdata.imported_starred(key, Kind::Song)? } else { Default::default() };
+    let unstarring = if unstar { userdata.imported_starred(key, Kind::Song)? } else { Default::default() };
     for (song, was) in unstarring {
         if !found.contains_key(&song) {
             let d = decide(Some(&was), &Seen { server_item: song.clone(), star: Some((false, None)), ..Seen::default() });
@@ -660,15 +599,15 @@ pub fn loves_into_stars(serve: &cratarr_served::serve::Serve, songs: &Matcher, k
         }
     }
     if !preview {
-        serve.userdata.apply_import(key, &changes)?;
+        userdata.file().write_blocking(|ud_tx| userdata.apply_import(ud_tx, key, &changes))?;
     }
     Ok(l.tally())
 }
 
 /// What importing `user`'s Last.fm into `account` would bring (nothing written), or imports it (decision 0067).
-pub async fn bring(serve: &Arc<cratarr_served::serve::Serve>, account: &str, user: &str, auth: &Auth, choice: Choice, preview: bool, progress: &Progress, by: cratarr_outside::app::outside::By) -> Result<Imported> {
+pub async fn bring(library: &Arc<cratarr_index::serve::library::Library>, userdata: &Arc<cratarr_store::userdata::UserData>, data_dir: &Option<std::path::PathBuf>, account: &str, user: &str, auth: &Auth, choice: Choice, preview: bool, progress: &Progress, by: cratarr_outside::app::outside::By) -> Result<Imported> {
     // LF.3: Last.fm's refusal said as the way that still works.
-    run(serve, account, user, auth, choice, preview, progress, by).await.map_err(|e| {
+    run(library, userdata, data_dir, account, user, auth, choice, preview, progress, by).await.map_err(|e| {
         if e.downcast_ref::<ProRequired>().is_some() {
             anyhow::anyhow!("Last.fm's history needs a Pro key. Connect Last.fm in ListenBrainz, then import from ListenBrainz here.")
         } else {
@@ -690,16 +629,23 @@ pub struct Undone {
 
 /// Every scrobble imported from Last.fm out of `account`'s history, and the stars its loved tracks set taken away where
 /// they are still as it set them (decision 0067).
-pub fn undo(serve: &cratarr_served::serve::Serve, account: &str, user: &str) -> Result<Undone> {
-    let scrobbles = serve.userdata.forget_heard(&AccountId::from_raw(account) /* I2: listening next */, CONTEXT)?;
+pub fn undo(userdata: &cratarr_store::userdata::UserData, account: &str, user: &str) -> Result<Undone> {
+    let scrobbles = userdata.file().write_blocking(|ud_tx| userdata.forget_heard(ud_tx, &AccountId::from_raw(account) /* I2: listening next */, CONTEXT))?;
     let key = ImportKey { account: &AccountId::from_raw(account) /* I2: listening next */, source: SOURCE, server_user: user };
-    let stars = serve.userdata.undo_import(key, |_| None)?;
+    let stars = userdata.undo_import(key, |_| None)?;
     Ok(Undone { scrobbles, unstarred: stars.unstarred })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cratarr_outside::app::lastfm::Auth;
+    use cratarr_outside::app::lastfm::ProRequired;
+    use cratarr_outside::app::lastfm::gate;
+    use cratarr_outside::app::lastfm::heard;
+    use cratarr_outside::app::lastfm::is_read;
+    use cratarr_outside::app::lastfm::pro_required;
+    use cratarr_outside::app::lastfm::said_limit;
 
     /// SCENARIOS-LF LF.1, Q-LF-a: one "Pro Required" answer stops every read with that key, on every path; another key reads on.
     #[test]
@@ -747,7 +693,7 @@ mod tests {
         let own = cratarr_test_utils::code::production(include_str!("lastfm.rs"));
         assert_eq!(own.matches(gate_call.as_str()).count(), 2, "read() and track_album()");
         assert_eq!(own.matches(heard_call.as_str()).count(), 2, "read() and track_album()");
-        let discover = cratarr_test_utils::code::production(include_str!("../../../records/src/app/discover.rs"));
+        let discover = cratarr_test_utils::code::production(concat!(include_str!("../../../discover/src/app/discover.rs"), include_str!("../../../outside/src/app/discover.rs"), include_str!("../../../records/src/app/discover.rs")));
         assert_eq!(discover.matches(gate_call.as_str()).count(), 1, "fm()");
         assert_eq!(discover.matches(heard_call.as_str()).count(), 1, "fm()");
     }
@@ -807,6 +753,61 @@ mod tests {
         let got = wanted(&loved, |_| false);
         assert_eq!(got[0], Wanted { artist: "Action Bronson, Alchemist".into(), title: "Eggs on the Third Floor".into(), album: Some("Rare Chandeliers (Extended Version)".into()) });
         assert_eq!(got.len(), 3, "the other two as they were");
+    }
+
+    /// Last.fm's answers as its reference has them, the values made up: user.getRecentTracks' and user.getLovedTracks' samples
+    /// (last.fm/api/show/…), in JSON by last.fm/api/rest's rules (an attribute a string member, an element's text with attributes
+    /// `#text`, a repeated element an array). Its paging, and the track playing now, as independent clients read them, the
+    /// reference giving neither in JSON: the list's `@attr` {user, page, perPage, totalPages, total} and a track's `@attr`
+    /// {nowplaying} (the R package scrobbler, R/api_helpers.R: recenttracks → @attr → totalPages; Go clients' recenttracks
+    /// models; the Rust crate lastfm, src/recent_tracks_page.rs). The track playing now carries a date, as the sample's does.
+    fn answered(method: &str, page: &str) -> serde_json::Value {
+        let track = |title: &str, uts: &str| {
+            serde_json::json!({ "artist": { "mbid": "", "#text": "Glass Harbour" }, "name": title, "mbid": "", "album": { "mbid": "", "#text": "Tide Tables" },
+                "url": "www.last.fm/music/Glass+Harbour/_/x", "date": { "uts": uts, "#text": "13 Dec 2026, 15:00" }, "streamable": "0" })
+        };
+        let attr = |page: &str, total: &str| serde_json::json!({ "user": "tide-listener", "page": page, "perPage": "200", "totalPages": "2", "total": total });
+        match (method, page) {
+            ("user.getrecenttracks", "1") => {
+                let mut now = track("Neap", "1797174000");
+                now["@attr"] = serde_json::json!({ "nowplaying": "true" });
+                serde_json::json!({ "recenttracks": { "track": [now, track("Slack Water", "1797166800"), track("Spring Tide", "1797156800")], "@attr": attr("1", "3") } })
+            }
+            ("user.getrecenttracks", "2") => serde_json::json!({ "recenttracks": { "track": [track("Neap", "1797146800")], "@attr": attr("2", "3") } }),
+            ("user.getlovedtracks", "1") => serde_json::json!({ "lovedtracks": { "track": [{ "name": "Slack Water", "mbid": "", "url": "www.last.fm/music/Glass+Harbour/_/Slack+Water",
+                "date": { "uts": "1797046800", "#text": "12 Dec 2026, 03:40" },
+                "artist": { "name": "Glass Harbour", "mbid": "", "url": "http://www.last.fm/music/Glass+Harbour" },
+                "image": [{ "size": "small", "#text": "" }, { "size": "medium", "#text": "" }, { "size": "large", "#text": "" }] }],
+                "@attr": { "user": "tide-listener", "page": "1", "perPage": "200", "totalPages": "1", "total": "1" } } }),
+            _ => serde_json::json!({ "error": 6, "message": "Invalid parameters" }),
+        }
+    }
+
+    /// An import reads every page its answers' `@attr` counts, and never the track playing now, though it carries a date; a loved
+    /// track as the loved list's sample has it.
+    #[tokio::test]
+    async fn an_import_reads_every_page_and_never_the_track_playing_now() {
+        use cratarr_core::app::reach::stand_ins::{Asked, StandIns};
+        let stand_ins = StandIns::set(std::sync::Arc::new(|a: &Asked| {
+            let q: HashMap<String, String> = a.query.split('&').filter_map(|p| p.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            let (method, page) = (q.get("method").cloned().unwrap_or_default(), q.get("page").cloned().unwrap_or_default());
+            Some((200, answered(&method, &page).to_string()))
+        }))
+        .await;
+        let auth = Auth { key: "an-import-key".into(), signed: None, source: Source::LastFmAccount };
+        let by = || cratarr_outside::app::outside::By::for_tests();
+        let read_all = |method: &'static str| {
+            let (auth, by) = (auth.clone(), by());
+            async move { read(method, "tide-listener", &auth, None, None, "Reading", &|_: &str, _: u64, _: Option<u64>| {}, None, by).await.unwrap() }
+        };
+        let scrobbles = read_all("user.getrecenttracks").await;
+        let heard: Vec<(&str, i64)> = scrobbles.iter().map(|s| (s.title.as_str(), s.at)).collect();
+        assert_eq!(heard, [("Slack Water", 1_797_166_800), ("Spring Tide", 1_797_156_800), ("Neap", 1_797_146_800)], "both pages, not the one playing now");
+        assert_eq!(scrobbles[0].album.as_deref(), Some("Tide Tables"));
+        let pages: Vec<String> = stand_ins.asked().iter().filter(|a| a.query.contains("method=user.getrecenttracks")).map(|a| a.query.split('&').find(|p| p.starts_with("page=")).unwrap_or_default().to_string()).collect();
+        assert_eq!(pages, ["page=1", "page=2"], "each page once");
+        let loved = read_all("user.getlovedtracks").await;
+        assert_eq!(loved.iter().map(|s| (s.artist.as_str(), s.title.as_str(), s.at)).collect::<Vec<_>>(), [("Glass Harbour", "Slack Water", 1_797_046_800)]);
     }
 
     #[test]

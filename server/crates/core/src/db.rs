@@ -10,12 +10,44 @@ use cratarr_domain::store::StoreName;
 // K3: what a part may read and write, on its statements (tests).
 #[cfg(any(test, feature = "test-utils"))]
 pub mod fence;
+// S11: a store's file by which it is, and its write transaction.
+pub mod file;
 pub mod marks;
 pub mod owned;
+pub mod step;
 pub mod store;
 pub use owned::{Owned, Owns, as_owner};
 pub use store::{Reading, Store, Turns, Writing};
 use rusqlite::{Connection, OpenFlags};
+
+/// Test helpers, for the stores' tests in the crates above.
+#[cfg(any(test, feature = "test-utils"))]
+pub mod testing {
+    use std::time::{Duration, Instant};
+
+    /// SE0 (SCENARIOS-S3: every store a `db::Store`, its reads on its WAL reader): `read` answers within 500 ms while a job holds
+    /// the store's writer, taken by `hold` and kept 1.5 s on another thread.
+    pub fn read_while_written<W>(hold: impl Fn() -> W + Sync, read: impl FnOnce()) {
+        let holding = std::sync::Barrier::new(2);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let _job = hold();
+                holding.wait();
+                std::thread::sleep(Duration::from_millis(1_500));
+            });
+            holding.wait();
+            let t = Instant::now();
+            read();
+            assert!(t.elapsed() < Duration::from_millis(500), "the read waited {:?} for the writer", t.elapsed());
+        });
+    }
+
+    /// A store file's tables, but SQLite's own, by name: what a store's steps made of it.
+    pub fn tables(db: &rusqlite::Connection) -> Vec<String> {
+        let mut q = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").unwrap();
+        q.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+    }
+}
 
 /// A file to read and write (created when missing); `None`: in memory.
 pub fn open(file: Option<&Path>) -> Result<Connection> {

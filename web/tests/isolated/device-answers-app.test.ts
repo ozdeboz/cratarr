@@ -3,15 +3,10 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
+import '../harness/pageWindow.ts';
 
 const g = globalThis as Record<string, unknown>;
 g.CratarrApp = { postMessage() {}, onmessage: null };
-g.window = globalThis;
-const every = setInterval;
-g.setInterval = (...args: Parameters<typeof setInterval>) => every(...args).unref();
-g.matchMedia = () => ({ matches: false, addEventListener() {} });
-g.screen = { width: 1000, height: 800 };
-Object.defineProperty(globalThis, 'navigator', { value: { onLine: true, serviceWorker: { addEventListener() {} } }, configurable: true });
 localStorage.setItem('cratarr-who', '"ann"');
 
 let answer: (() => Response) | null = null;
@@ -21,7 +16,7 @@ globalThis.fetch = (async (input: string) => {
   return answer ? answer() : new Response('', { status: 404 });
 }) as typeof fetch;
 
-const { deviceAsk, deviceCrateRows } = await import('../../src/lib/deviceAnswers.svelte.ts');
+const { deviceAsk, deviceCrateRows } = await import('../../src/lib/core/deviceAnswers.svelte.ts');
 
 const said = (ask: string) => JSON.parse(decodeURIComponent(ask.slice(ask.indexOf('ask=') + 4)));
 

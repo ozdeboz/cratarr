@@ -9,6 +9,7 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::lists_dc1b::{Late, send, world};
+use cratarr_listening::app::listening_data::ListeningData;
 
 /// Every run at `site` so far was on the blocking pool, and there was one.
 fn on_pool_only(site: &str) {
@@ -45,11 +46,7 @@ async fn the_state_with_a_track_playing_reads_on_the_pool() {
     let on = cratarr_playing::app::playon::PlayOn::instance().expect("Play On");
     let name = "pool-s3e";
     let queue = json!({ "version": 1, "tracks": [{ "source": "cratarr", "id": l.night_song, "name": "Night Ferry", "entry": "e1" }], "entry": "e1", "playing": true, "owner": "alice" });
-    on.keep_for_tests(name, queue);
-    let mut told = on.connect(name, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
-    tokio::spawn(async move { while tokio_stream::StreamExt::next(&mut told).await.is_some() {} });
-    let version = on.get(name, &cratarr_core::serve::who::Acting::Cratarr).unwrap().queue_version;
-    on.report(name, cratarr_playing::app::playon::Report { index: 0, version: Some(version), position_ms: 1_000, playing: true, ..Default::default() }, &cratarr_core::serve::who::Acting::Cratarr).unwrap();
+    let _told = crate::lists_dc1b::online(&on, name, queue);
     let state = ok(&l, Method::GET, "/api/state", Value::Null).await;
     assert_eq!(state["now_playing"]["id"], l.night_song.as_str(), "Night Ferry plays: {state}");
     on_pool_only("state record types");
@@ -63,7 +60,7 @@ async fn the_state_with_a_track_playing_reads_on_the_pool() {
 async fn the_sources_hearts_and_ratings_read_on_the_pool() {
     let l = world("pool-s3e-hearts").await;
     let _instance = instance(&l).await;
-    l.w.served.userdata.set_starred(&AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Song, std::slice::from_ref(&l.night_song), true).unwrap();
+    l.w.served.userdata.file().write_blocking(|ud_tx| l.w.served.userdata.set_starred(ud_tx, &AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Song, std::slice::from_ref(&l.night_song), true)).unwrap();
     ok(&l, Method::POST, "/api/favorites/cratarr", json!({ "ids": [l.night_song, l.signal_song] })).await;
     ok(&l, Method::GET, "/api/favorites/cratarr/tracks", Value::Null).await;
     ok(&l, Method::GET, "/api/favorites/cratarr/albums", Value::Null).await;

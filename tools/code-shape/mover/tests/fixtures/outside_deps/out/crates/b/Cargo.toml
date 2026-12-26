@@ -1,0 +1,21 @@
+[package]
+name = "fix-b"
+version.workspace = true
+edition.workspace = true
+
+[features]
+# Test helpers, for the tests of the crates above.
+test-utils = ["dep:outside-sample", "fix-c/test-utils"]
+
+[dependencies]
+fix-c.workspace = true
+outside-thing.workspace = true
+outside-wrap.workspace = true
+outside-sample = { workspace = true, optional = true }
+
+[dev-dependencies]
+outside-probe.workspace = true
+outside-sample.workspace = true
+
+[lints]
+workspace = true

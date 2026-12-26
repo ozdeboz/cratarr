@@ -1,10 +1,10 @@
-// What a read answers from the device (lib/deviceReads): the rules a list holds that the small library of the both-ways test does not
+// What a read answers from the device (lib/core/deviceReads): the rules a list holds that the small library of the both-ways test does not
 // reach. That test, tests/isolated/reads-both-ways, reads it field by field against Cratarr's answers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { artistPanel, foundView, listView, recordNumber, recordView } = await import('../src/lib/deviceReads.ts');
-type LibraryRow = import('../src/lib/deviceReads.ts').LibraryRow;
+const { artistPanel, foundView, listView, recordNumber, recordView } = await import('../src/lib/core/deviceReads.ts');
+type LibraryRow = import('../src/lib/core/deviceReads.ts').LibraryRow;
 
 const library = (id: number, order: number, kind: LibraryRow['kind'], name: string): LibraryRow => ({ id, key: `k${id}`, name, kind, order, colour: null, owner: null });
 const record = {

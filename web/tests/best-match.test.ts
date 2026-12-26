@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { bestFirst } = await import('../src/lib/bestMatch.ts');
+const { bestFirst } = await import('../src/lib/library/bestMatch.ts');
 
 type Rec = { id: string; title: string };
 const RECORDS: Rec[] = ['Train', 'Kind of Blue', 'Blue', 'Blue Train', 'Bluesette'].map((title, i) => ({ id: `al-${i}`, title }));

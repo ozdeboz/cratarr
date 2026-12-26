@@ -1,5 +1,5 @@
 // A stand-in for Cratarr, for the browser tests with no built server (`pnpm run e2e:standin`, e2e/standin-run.mjs; the real
-// one is scripts/browser-e2e.sh): sign-in and its session as server/crates/served/src/serve/signin.rs makes them, the 401 of access.rs,
+// one is scripts/browser-e2e.sh): sign-in and its session as server/crates/api/src/serve/signin.rs makes them, the 401 of access.rs,
 // /api/me, preferences, an account's few reads, a player's connection and reports, kept for a test to read at
 // /api/standin/reports, and the library's index, its feed and each account's own, the rules crate's own bytes
 // (server/rules/tests/vectors/index), with small covers in their plain form: it stands at rev 5 until a test moves it to 9 by /api/standin/index-moves, which adds one cover.
@@ -13,7 +13,7 @@ import { createServer } from 'node:http';
 
 const COOKIE = 'cratarr-session';
 const challenge = `Cookie realm="Cratarr", form-action="/signin", cookie-name="${COOKIE}"`;
-const script = readFileSync(new URL('../../server/crates/served/src/serve/signin.rs', import.meta.url), 'utf8')
+const script = readFileSync(new URL('../../server/crates/api/src/serve/signin.rs', import.meta.url), 'utf8')
   .match(/<script nonce="\{nonce\}">([\s\S]*?)<\/script>/)[1]
   .replaceAll('{{', '{')
   .replaceAll('}}', '}');
@@ -51,6 +51,15 @@ const json = (res, status, v, headers = {}) => {
   res.writeHead(status, { 'content-type': 'application/json', ...headers });
   res.end(JSON.stringify(v));
 };
+
+/** A port free on this machine now, for a server the run starts (the stand-in's, the page's). */
+export const freePort = () =>
+  new Promise((done) => {
+    const s = createServer().listen(0, '127.0.0.1', () => {
+      const { port } = s.address();
+      s.close(() => done(port));
+    });
+  });
 
 /** On `port`, with three invented accounts, `ann` an administrator, `bob` and `cy` (accounts.e2e's alone), their passwords in `accounts` (`name password` a
  *  line, as e2e/browser.mjs reads them). Returns the server, for closing. */
@@ -169,7 +178,6 @@ export function standIn(port, accounts) {
       return bytes(vector(path.includes('sounds') ? 'sound-changes.bin' : 'changes.bin'));
     }
     if (path === '/api/albums') return json(res, 200, { whose: me, albums: [], sources: [], trash_days: 14, music: null });
-    if (path === '/api/playlists') return json(res, 200, []);
     if (path === '/api/players') return json(res, 200, { players: [] });
     const player = path.match(/^\/api\/players\/[^/]+\/(connect|state)$/)?.[1];
     if (player === 'connect') {

@@ -4,6 +4,7 @@
 //! for the albums missing a genre or a year; a release group in a Discover look. An album's genres and styles go into
 //! the library's words as Discogs' too (as the harvest's), so every place the words reach has them.
 
+use cratarr_discography::serve::served_library::ServedLibrary;
 use cratarr_domain::ids::ArtistId;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -11,8 +12,12 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use super::discogs::{AlbumFacts, ArtistFacts, MbLabel};
-use cratarr_store::catalogue::records::Ref;
+use cratarr_catalogue::catalogue::identity::Ref;
 use cratarr_store::userdata::words::RawWord;
+use cratarr_discography::discography_data::DiscographyData;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use crate::app::records_catalogue::RecordsCatalogue;
+use cratarr_base::app::base_data::BaseData;
 
 /// Asked again after this long; where Discogs had nothing, sooner.
 const AGAIN: i64 = 30 * 86_400;
@@ -27,20 +32,20 @@ fn parse<T: serde::de::DeserializeOwned>(kept: Option<(i64, Option<String>)>) ->
 }
 
 /// An album's subject, as its words are kept.
-pub(crate) fn album_subject(album: &str) -> String {
+pub fn album_subject(album: &str) -> String {
     format!("album:{album}")
 }
 
 /// An album's facts as kept, not asked for. Blocking.
-pub fn album_kept(served: &cratarr_served::serve::Serve, album: &str) -> Result<Option<AlbumFacts>> {
-    Ok(parse(served.userdata.discogs_facts(&album_subject(album))?))
+pub fn album_kept(userdata: &cratarr_store::userdata::UserData, album: &str) -> Result<Option<AlbumFacts>> {
+    Ok(parse(userdata.discogs_facts(&album_subject(album))?))
 }
 
 /// Every album's labels as kept from Discogs, by its id (0.11, quick crates: the crates' Label where an
 /// album's files name none): what the rounds kept so far, never asked for here. Blocking.
-pub fn kept_labels(served: &cratarr_served::serve::Serve) -> Result<HashMap<String, Vec<String>>> {
+pub fn kept_labels(userdata: &cratarr_store::userdata::UserData) -> Result<HashMap<String, Vec<String>>> {
     let mut out = HashMap::new();
-    for (subject, json) in served.userdata.discogs_facts_of("album:")? {
+    for (subject, json) in userdata.discogs_facts_of("album:")? {
         let (Some(album), Ok(kept)) = (subject.strip_prefix("album:"), serde_json::from_str::<Labelled>(&json)) else { continue };
         let names = label_names(&kept.labels);
         if !names.is_empty() {
@@ -60,14 +65,14 @@ struct Labelled {
 /// Where an album's labels at MusicBrainz are kept (F9): beside its Discogs facts, as the files' release names them.
 const MUSICBRAINZ_LABELS: &str = "musicbrainz-labels:";
 
-fn musicbrainz_subject(album: &str) -> String {
+pub fn musicbrainz_subject(album: &str) -> String {
     format!("{MUSICBRAINZ_LABELS}{album}")
 }
 
 /// An album's labels as its files' MusicBrainz release names them (F9), as kept beside its facts; none where none were read.
 /// Blocking.
-pub fn musicbrainz_labels(served: &cratarr_served::serve::Serve, album: &str) -> Result<Vec<MbLabel>> {
-    Ok(parse(served.userdata.discogs_facts(&musicbrainz_subject(album))?).unwrap_or_default())
+pub fn musicbrainz_labels(userdata: &cratarr_store::userdata::UserData, album: &str) -> Result<Vec<MbLabel>> {
+    Ok(parse(userdata.discogs_facts(&musicbrainz_subject(album))?).unwrap_or_default())
 }
 
 /// `GET /api/albums/{source}/{album}/discogs`'s answer (F9): Discogs' facts as given (`album`), their `labels` as About shows them
@@ -190,8 +195,8 @@ impl From<Option<ArtistFacts>> for ArtistAnswer {
     }
 }
 
-pub fn answer(served: &cratarr_served::serve::Serve, album: &str, facts: Option<&AlbumFacts>) -> Result<AlbumAnswer> {
-    answer_with(served.catalogue(), facts, &musicbrainz_labels(served, album)?)
+pub fn answer(catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &cratarr_store::userdata::UserData, album: &str, facts: Option<&AlbumFacts>) -> Result<AlbumAnswer> {
+    answer_with(catalogue, facts, &musicbrainz_labels(userdata, album)?)
 }
 
 /// `answer`, MusicBrainz's labels given. Blocking.
@@ -202,14 +207,14 @@ fn answer_with(cat: &cratarr_store::catalogue::Catalogue, facts: Option<&AlbumFa
 
 /// The name a label's reference was kept with (F9: who may make a label by it, `labels::open_label`): an album's label at Discogs by
 /// its id (its facts), or at MusicBrainz by its MBID (its release's, kept beside them); none where nothing kept names it. Blocking.
-pub fn label_named(served: &cratarr_served::serve::Serve, r: &Ref) -> Result<Option<(String, bool)>> {
+pub fn label_named(userdata: &cratarr_store::userdata::UserData, r: &Ref) -> Result<Option<(String, bool)>> {
     if r.kind != "label" {
         return Ok(None);
     }
     match r.source.as_str() {
         "discogs" => {
             let Ok(id) = r.value.parse::<u64>() else { return Ok(None) };
-            for (_, json) in served.userdata.discogs_facts_of("album:")? {
+            for (_, json) in userdata.discogs_facts_of("album:")? {
                 if let Ok(kept) = serde_json::from_str::<Labelled>(&json)
                     && let Some(l) = kept.labels.into_iter().find(|l| l.id == Some(id))
                 {
@@ -218,7 +223,7 @@ pub fn label_named(served: &cratarr_served::serve::Serve, r: &Ref) -> Result<Opt
             }
         }
         "musicbrainz" => {
-            for (_, json) in served.userdata.discogs_facts_of(MUSICBRAINZ_LABELS)? {
+            for (_, json) in userdata.discogs_facts_of(MUSICBRAINZ_LABELS)? {
                 if let Ok(kept) = serde_json::from_str::<Vec<MbLabel>>(&json)
                     && let Some(l) = kept.into_iter().find(|l| l.mbid == r.value)
                 {
@@ -234,9 +239,9 @@ pub fn label_named(served: &cratarr_served::serve::Serve, r: &Ref) -> Result<Opt
 /// The Discogs ids the house's own facts give a label's bare name (A1.7: what the albums' facts kept say, never an outside call): each
 /// id their labels of that bare name carry, unmarked, once; and whether any of them is namesake-marked ("Source (2)": Discogs itself
 /// says the name is shared, so it is searched nowhere: the reading of A17.2). Facts kept before C46 carry no id. Blocking.
-pub fn label_ids_named(served: &cratarr_served::serve::Serve, name: &str) -> Result<(Vec<u64>, bool)> {
+pub fn label_ids_named(userdata: &cratarr_store::userdata::UserData, name: &str) -> Result<(Vec<u64>, bool)> {
     let (mut ids, mut marked) = (std::collections::BTreeSet::new(), false);
-    for (_, json) in served.userdata.discogs_facts_of("album:")? {
+    for (_, json) in userdata.discogs_facts_of("album:")? {
         let Ok(kept) = serde_json::from_str::<Labelled>(&json) else { continue };
         for l in kept.labels.iter().filter(|l| cratarr_domain::identity::same_label(&l.name, name)) {
             if l.namesake {
@@ -264,10 +269,10 @@ const LISTED_FOR: i64 = 60;
 
 /// Every label the house's kept facts name by a reference (LBL.3): Discogs' of each album's facts, MusicBrainz's kept beside them; "Not
 /// On Label" none, nor one with no id. Read again at most once a minute per library. Blocking.
-pub fn listed_labels(served: &cratarr_served::serve::Serve) -> Result<Arc<Vec<ListedLabel>>> {
-    type Kept = std::sync::Mutex<Option<(usize, i64, Arc<Vec<ListedLabel>>)>>;
+pub fn listed_labels(userdata: &cratarr_store::userdata::UserData) -> Result<Arc<Vec<ListedLabel>>> {
+    type Kept = std::sync::Mutex<Option<(u64, i64, Arc<Vec<ListedLabel>>)>>;
     static KEPT: Kept = std::sync::Mutex::new(None);
-    let (at, now) = (std::ptr::from_ref(served) as usize, cratarr_store::app::moment::now_secs());
+    let (at, now) = (userdata.id(), cratarr_core::app::moment::now_secs());
     if let Some((of, read, kept)) = KEPT.lock().unwrap_or_else(|p| p.into_inner()).as_ref()
         && *of == at
         && now - *read < LISTED_FOR
@@ -275,14 +280,14 @@ pub fn listed_labels(served: &cratarr_served::serve::Serve) -> Result<Arc<Vec<Li
         return Ok(kept.clone());
     }
     let mut out = Vec::new();
-    for (subject, json) in served.userdata.discogs_facts_of("album:")? {
+    for (subject, json) in userdata.discogs_facts_of("album:")? {
         let (Some(album), Ok(kept)) = (subject.strip_prefix("album:"), serde_json::from_str::<Labelled>(&json)) else { continue };
         for l in kept.labels {
             let Some(id) = l.id.filter(|_| !l.name.to_lowercase().starts_with("not on label")) else { continue };
             out.push(ListedLabel { album: album.to_string(), source: "discogs", id: id.to_string(), name: l.name });
         }
     }
-    for (subject, json) in served.userdata.discogs_facts_of(MUSICBRAINZ_LABELS)? {
+    for (subject, json) in userdata.discogs_facts_of(MUSICBRAINZ_LABELS)? {
         let (Some(album), Ok(kept)) = (subject.strip_prefix(MUSICBRAINZ_LABELS), serde_json::from_str::<Vec<MbLabel>>(&json)) else { continue };
         out.extend(kept.into_iter().map(|l| ListedLabel { album: album.to_string(), source: "musicbrainz", id: l.mbid, name: l.name }));
     }
@@ -293,8 +298,8 @@ pub fn listed_labels(served: &cratarr_served::serve::Serve) -> Result<Arc<Vec<Li
 
 /// An album's labels as its kept Discogs facts name them (LBL.4: a label the house's facts name with no tie, opened by its reference),
 /// read whatever else the facts hold; none where none are kept. Blocking.
-pub fn album_labels(served: &cratarr_served::serve::Serve, album: &str) -> Result<Vec<super::discogs::Label>> {
-    Ok(served.userdata.discogs_facts(&album_subject(album))?.and_then(|(_, f)| f).and_then(|f| serde_json::from_str::<Labelled>(&f).ok()).map(|l| l.labels).unwrap_or_default())
+pub fn album_labels(userdata: &cratarr_store::userdata::UserData, album: &str) -> Result<Vec<super::discogs::Label>> {
+    Ok(userdata.discogs_facts(&album_subject(album))?.and_then(|(_, f)| f).and_then(|f| serde_json::from_str::<Labelled>(&f).ok()).map(|l| l.labels).unwrap_or_default())
 }
 
 /// Labels' names as the crates offer them: each once, Discogs' "Not On Label" (self-released, no label) none.
@@ -317,19 +322,18 @@ pub const READ_KIND: &str = "record:discogs";
 /// open of the record, once while its stored facts are fresh (their time, the one due marker: T-CRED-28), only while Discogs is
 /// switched on, with the server's key; never on a GET, and the open never waits on it. None begun where its facts are fresh,
 /// Discogs is off (nothing queued for later), or its read runs already (one read per record at a time). Whether one was begun.
-pub async fn begin_read(served: Arc<cratarr_served::serve::Serve>, record: i64) -> bool {
+pub async fn begin_read(library: Arc<cratarr_index::serve::library::Library>, catalogue: Arc<cratarr_store::catalogue::Catalogue>, userdata: Arc<cratarr_store::userdata::UserData>, outside: Arc<cratarr_outside::app::outside::Outside>, record: i64) -> bool {
     if !cratarr_store::app::switches::is_on(cratarr_store::app::switches::DISCOGS) {
         return false;
     }
-    let album = cratarr_library::ids::record(record);
-    let (ud, subject) = (served.userdata.clone(), album_subject(&album));
+    let album = cratarr_domain::ids::served::record(record);
+    let (ud, subject) = (userdata.clone(), album_subject(&album));
     let Ok(Ok(kept)) = cratarr_core::run::spawn_blocking(move || ud.discogs_facts(&subject)).await else { return false };
-    if !due(kept.as_ref(), cratarr_store::app::moment::now_secs()) {
+    if !due(kept.as_ref(), cratarr_core::app::moment::now_secs()) {
         return false;
     }
     let Ok(handle) = cratarr_runner::runner().begin_keyed(READ_KIND, &album, None) else { return false };
-    let outside = served.outside();
-    cratarr_runner::jobs::run(Arc::new(handle), move |running| read_record(served, record, cratarr_outside::app::outside::By::job(&outside, running.job()))).is_ok()
+    cratarr_runner::jobs::run(Arc::new(handle), move |running| read_record(library, catalogue, userdata, record, cratarr_outside::app::outside::By::job(&outside, running.job()))).is_ok()
 }
 
 /// A record's Discogs facts read (`begin_read`'s work; CRED.6, CRED.11, T-CRED-13): its Discogs master and release by MusicBrainz's
@@ -338,30 +342,30 @@ pub async fn begin_read(served: Arc<cratarr_served::serve::Serve>, record: i64) 
 /// opened by); never by Discogs' search for its names. Its facts kept with their time (the due marker), its genres and styles as
 /// Discogs' words, its master and release as its references by that link (`how` naming it, never "search"), its main release's
 /// list as Discogs', and its credits by that release. Nothing to read it by: "asked, none" with its time.
-pub async fn read_record(served: Arc<cratarr_served::serve::Serve>, record: i64, by: cratarr_outside::app::outside::By) -> Result<()> {
-    read_record_as(served, record, None, false, by).await
+pub async fn read_record(library: Arc<cratarr_index::serve::library::Library>, catalogue: Arc<cratarr_store::catalogue::Catalogue>, userdata: Arc<cratarr_store::userdata::UserData>, record: i64, by: cratarr_outside::app::outside::By) -> Result<()> {
+    read_record_as(library, catalogue, userdata, record, None, false, by).await
 }
 
 /// `read_record`, as the one scheduled job reads: `names`, the record's artist and title, a Discogs search by them where it has no
 /// link nor reference that counts (never a name two artists here share, X8; what it finds a guess until today's pairing confirms it
 /// whole: T-CRED-13, the owner's 02:32 rule); `typing`, its release type kept from the release's formats where MusicBrainz typed it
 /// not (`types_pass`'s, folded).
-pub async fn read_record_as(served: Arc<cratarr_served::serve::Serve>, record: i64, names: Option<(String, String)>, typing: bool, by: cratarr_outside::app::outside::By) -> Result<()> {
-    let album = cratarr_library::ids::record(record);
+pub async fn read_record_as(library: Arc<cratarr_index::serve::library::Library>, catalogue: Arc<cratarr_store::catalogue::Catalogue>, userdata: Arc<cratarr_store::userdata::UserData>, record: i64, names: Option<(String, String)>, typing: bool, by: cratarr_outside::app::outside::By) -> Result<()> {
+    let album = cratarr_domain::ids::served::record(record);
     let subject = album_subject(&album);
-    let (s, a) = (served.clone(), album.clone());
+    let (library2, catalogue2, userdata2, a) = (library.clone(), catalogue.clone(), userdata.clone(), album.clone());
     let (kept, release, refs, linked) = cratarr_core::run::spawn_blocking(move || -> Result<_> {
-        let kept = s.userdata.discogs_facts(&album_subject(&a))?;
-        let release = s.library.album_names(&a)?.and_then(|(release, _, _)| release).filter(|r| cratarr_store::userdata::is_mbid(r));
-        let refs = s.catalogue().references_of(&a)?;
+        let kept = userdata2.discogs_facts(&album_subject(&a))?;
+        let release = library2.album_names(&a)?.and_then(|(release, _, _)| release).filter(|r| cratarr_store::userdata::is_mbid(r));
+        let refs = catalogue2.references_of(&a)?;
         let linked: Vec<String> = match &release {
-            Some(r) => s.userdata.mb_release(r)?.and_then(|j| serde_json::from_str::<super::works::Stored>(&j).ok()).map(|st| st.discogs).unwrap_or_default(),
+            Some(r) => userdata2.mb_release(r)?.and_then(|j| serde_json::from_str::<super::works::Stored>(&j).ok()).map(|st| st.discogs).unwrap_or_default(),
             None => Vec::new(),
         };
         Ok((kept, release, refs, linked))
     })
     .await??;
-    let now = cratarr_store::app::moment::now_secs();
+    let now = cratarr_core::app::moment::now_secs();
     if !due(kept.as_ref(), now) {
         return Ok(());
     }
@@ -372,11 +376,11 @@ pub async fn read_record_as(served: Arc<cratarr_served::serve::Serve>, record: i
     if master.is_none()
         && release_id.is_none()
         && let Some(r) = &release
-        && let Ok((group, labels)) = super::discogs::release_group_and_labels(&served, r, by.clone()).await
+        && let Ok((group, labels)) = super::discogs::release_group_and_labels(&userdata, r, by.clone()).await
     {
         musicbrainz = Some(labels);
         if let Some(g) = group {
-            master = super::discogs::master_of(&super::discogs::Discogs::of(&served), Some(&g), "", "", by.clone()).await?;
+            master = super::discogs::master_of(&super::discogs::Discogs::with(userdata.clone()), Some(&g), "", "", by.clone()).await?;
         }
     }
     // Else a Discogs reference the record holds that counts (T-CRED-13): never a name search's guess.
@@ -399,15 +403,15 @@ pub async fn read_record_as(served: Arc<cratarr_served::serve::Serve>, record: i
         && release_id.is_none()
         && let Some((artist, title)) = &names
     {
-        let (cat, key) = (served.catalogue().clone(), cratarr_domain::identity::artist_key(artist));
+        let (cat, key) = (catalogue.clone(), cratarr_domain::identity::artist_key(artist));
         let shared = cratarr_core::run::spawn_blocking(move || -> Result<bool> { Ok(cat.artists_of_key(&key)? > 1) }).await??;
         if !shared {
-            master = super::discogs::masters_by_names(&super::discogs::Discogs::of(&served), artist, title, by.clone()).await?.into_iter().next();
+            master = super::discogs::masters_by_names(&super::discogs::Discogs::with(userdata.clone()), artist, title, by.clone()).await?.into_iter().next();
             searched = master.is_some();
             how = "search";
         }
     }
-    let found = if master.is_some() || release_id.is_some() { super::discogs::album_facts_by(&super::discogs::Discogs::of(&served), master, release_id, by).await? } else { None };
+    let found = if master.is_some() || release_id.is_some() { super::discogs::album_facts_by(&super::discogs::Discogs::with(userdata.clone()), master, release_id, by).await? } else { None };
     let (mut facts, credits) = match found {
         Some((f, c)) => (Some(f), c),
         None => (None, Vec::new()),
@@ -415,7 +419,7 @@ pub async fn read_record_as(served: Arc<cratarr_served::serve::Serve>, record: i
     // Today's pairing: a name-found master whose main release's list pairs whole with a copy's files is a reference (HS01); one that
     // doesn't stays a guess, its list kept with its facts.
     if searched && let Some(f) = facts.as_mut() {
-        let (cat, list) = (served.catalogue().clone(), f.tracks.clone());
+        let (cat, list) = (catalogue.clone(), f.tracks.clone());
         let confirmed = cratarr_core::run::spawn_blocking(move || -> Result<bool> {
             Ok(cat.copy_files(record)?.values().any(|files| cratarr_domain::facts::confirms(&list, files)))
         })
@@ -425,18 +429,18 @@ pub async fn read_record_as(served: Arc<cratarr_served::serve::Serve>, record: i
             f.list = Some(f.tracks.clone());
         }
     }
-    keep_read(&served, &album, &subject, facts, credits, musicbrainz, how, now, typing).await
+    keep_read(&library, &catalogue, &userdata, &album, &subject, facts, credits, musicbrainz, how, now, typing).await
 }
 
 /// What a record's Discogs read found, kept (`read_record`): its facts and time, Discogs' words, MusicBrainz's labels where asked,
 /// its references by `how` with Discogs' list, and its credits by the release (FA15's "asked, none" where it found none).
 #[allow(clippy::too_many_arguments)]
 async fn keep_read(
-    served: &Arc<cratarr_served::serve::Serve>,
+    library: &Arc<cratarr_index::serve::library::Library>, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>,
     album: &str,
     subject: &str,
     facts: Option<AlbumFacts>,
-    credits: Vec<cratarr_store::catalogue::credits::CreditRow>,
+    credits: Vec<cratarr_catalogue::catalogue::credits::CreditRow>,
     musicbrainz: Option<Vec<MbLabel>>,
     how: &'static str,
     now: i64,
@@ -452,27 +456,34 @@ async fn keep_read(
             genres.chain(f.styles.iter().map(|s| RawWord { word: s.clone(), kind: "style".into(), weight: 1.0 }))
         })
         .collect();
-    let (s, a, subject) = (served.clone(), album.to_string(), subject.to_string());
+    let (library, catalogue, userdata, a, subject) = (library.clone(), catalogue.clone(), userdata.clone(), album.to_string(), subject.to_string());
     let json = facts.as_ref().map(serde_json::to_string).transpose()?;
     let labels = musicbrainz.as_ref().map(serde_json::to_string).transpose()?;
     cratarr_core::run::spawn_blocking(move || -> Result<()> {
-        if let Some(labels) = &labels {
-            s.userdata.set_discogs_facts(&musicbrainz_subject(&a), Some(labels), now)?;
-        }
-        s.userdata.set_discogs_facts(&subject, json.as_deref(), now)?;
-        s.userdata.set_words(&subject, "discogs", &words, true, now)?;
-        if let Some(f) = &facts {
-            if !guess {
-                super::references::keep_discogs_as(&s, &a, f, how)?;
+        // SE1: the facts, the read's due marker, in one write with what they say (Discogs' words, the library's genres and
+        // type): a failure keeps none of them, so the record stays due. The catalogue's references and credits after it.
+        userdata.file().write_blocking(|ud_tx| {
+            if let Some(labels) = &labels {
+                userdata.set_discogs_facts(ud_tx, &musicbrainz_subject(&a), Some(labels), now)?;
+            }
+            userdata.set_discogs_facts(ud_tx, &subject, json.as_deref(), now)?;
+            userdata.set_words(ud_tx, &subject, "discogs", &words, true, now)?;
+            if let Some(f) = facts.as_ref().filter(|_| !guess) {
                 // `genres_pass`'s and `types_pass`'s, folded: the library's extra genres, and its Discogs type where MusicBrainz gave none.
-                s.userdata.set_discogs_genres(&[(a.clone(), f.genres.iter().chain(&f.styles).cloned().collect())], now)?;
+                userdata.set_discogs_genres(ud_tx, &[(a.clone(), f.genres.iter().chain(&f.styles).cloned().collect())], now)?;
                 if typing {
-                    let (primary, secondary) = cratarr_store::serve::library::release_words(f.formats.iter().map(String::as_str));
-                    s.userdata.set_release_types(&[(format!("dc:{a}"), primary, secondary)], now)?;
+                    let (primary, secondary) = cratarr_discography::serve::library::release_words(f.formats.iter().map(String::as_str));
+                    userdata.set_release_types(ud_tx, &[(format!("dc:{a}"), primary, secondary)], now)?;
                 }
             }
-            if let (Some(record), Some(release)) = (cratarr_library::ids::record_number(&a), f.release.or(f.master)) {
-                s.catalogue().keep_credits(record, "discogs", &format!("release:{release}"), Some(&credits), guess, now)?;
+            Ok(())
+        })?;
+        if let Some(f) = &facts {
+            if !guess {
+                super::references::keep_discogs_as(&library, &catalogue, &a, f, how)?;
+            }
+            if let (Some(record), Some(release)) = (cratarr_domain::ids::served::record_number(&a), f.release.or(f.master)) {
+                { let cat = &catalogue; cat.file().write_blocking(|cat_tx| cat.keep_credits(cat_tx, record, "discogs", &format!("release:{release}"), Some(&credits), guess, now)) }?;
             }
         }
         Ok(())
@@ -494,33 +505,32 @@ const PASS_BATCH: usize = 100;
 /// two artists here share, X8), and what that finds is a guess until today's pairing confirms it whole (the owner's 02:32 rule,
 /// HS01): kept with its facts, its credits unshown, its genres, styles and types counted nowhere, and no reference kept. How many
 /// it read.
-pub async fn scheduled_pass(served: Arc<cratarr_served::serve::Serve>, by: cratarr_outside::app::outside::By) -> Result<usize> {
+pub async fn scheduled_pass(reader: &super::reader::RecordReader, by: cratarr_outside::app::outside::By) -> Result<usize> {
     if !cratarr_store::app::switches::is_on(cratarr_store::app::switches::DISCOGS) {
         return Ok(0);
     }
-    let (due, typed) = pass_due(served.clone(), cratarr_store::app::moment::now_secs()).await?;
+    let (due, typed) = pass_due(reader.library.clone(), reader.catalogue.clone(), reader.userdata.clone(), cratarr_core::app::moment::now_secs()).await?;
     if due.is_empty() {
         return Ok(0);
     }
     let Ok(job) = cratarr_runner::runner().begin_keyed(PASS_KIND, PASS_KIND, None) else { return Ok(0) };
-    let n = pass_with(served, due, &typed, &job, by).await;
+    let n = pass_with(reader, due, &typed, &job, by).await;
     job.finish(Ok::<_, anyhow::Error>(n));
     Ok(n)
 }
 
 /// What the one scheduled Discogs job reads now, asked without a job (SCENARIOS-RN2 RN2.1: Discogs' round begins one only where
 /// something is due): its records due, `PASS_BATCH` at most, those lacking a genre, a year or a type first; and those to type.
-pub async fn pass_due(served: Arc<cratarr_served::serve::Serve>, now: i64) -> Result<(Vec<(String, String, String)>, std::collections::HashSet<String>)> {
+pub async fn pass_due(library: Arc<cratarr_index::serve::library::Library>, catalogue: Arc<cratarr_store::catalogue::Catalogue>, userdata: Arc<cratarr_store::userdata::UserData>, now: i64) -> Result<(Vec<(String, String, String)>, std::collections::HashSet<String>)> {
     if !cratarr_store::app::switches::is_on(cratarr_store::app::switches::DISCOGS) {
         return Ok((Vec::new(), Default::default()));
     }
     cratarr_core::run::spawn_blocking(move || -> Result<_> {
-        let s = served;
-        let lacking: std::collections::HashSet<String> = s.lacking()?.into_iter().filter(|l| l.genre || l.year).map(|l| l.id).collect();
-        let untyped: std::collections::HashSet<String> = s.library.albums_to_type()?.into_iter().map(|a| a.0).collect();
+        let lacking: std::collections::HashSet<String> = library.lacking(&catalogue.sourced_records(None)?)?.into_iter().filter(|l| l.genre || l.year).map(|l| l.id).collect();
+        let untyped: std::collections::HashSet<String> = library.albums_to_type()?.into_iter().map(|a| a.0).collect();
         let mut out: Vec<(bool, String, String, String)> = Vec::new();
-        for (album, _, artist, title) in s.library.album_subjects()? {
-            if due(s.userdata.discogs_facts(&album_subject(&album))?.as_ref(), now) {
+        for (album, _, artist, title) in library.album_subjects()? {
+            if due(userdata.discogs_facts(&album_subject(&album))?.as_ref(), now) {
                 out.push((!(lacking.contains(&album) || untyped.contains(&album)), album, artist, title));
             }
         }
@@ -532,16 +542,16 @@ pub async fn pass_due(served: Arc<cratarr_served::serve::Serve>, now: i64) -> Re
 
 /// The pass's records `due` read on `job`, each on Discogs' turn, stopping where background reading is paused or Discogs switched
 /// off. How many it read.
-pub async fn pass_with(served: Arc<cratarr_served::serve::Serve>, due: Vec<(String, String, String)>, typed: &std::collections::HashSet<String>, job: &cratarr_runner::Handle, by: cratarr_outside::app::outside::By) -> usize {
+pub async fn pass_with(reader: &super::reader::RecordReader, due: Vec<(String, String, String)>, typed: &std::collections::HashSet<String>, job: &cratarr_runner::Handle, by: cratarr_outside::app::outside::By) -> usize {
     let (total, mut n) = (due.len() as u64, 0usize);
     for (i, (album, artist, title)) in due.into_iter().enumerate() {
         if cratarr_store::app::switches::background_paused() || !cratarr_store::app::switches::is_on(cratarr_store::app::switches::DISCOGS) {
             break;
         }
         job.step("Reading Discogs", i as u64, Some(total));
-        super::discogs::on_turn(&job, served.outside().turn(cratarr_outside::app::outside::Source::Discogs));
-        let Some(record) = cratarr_library::ids::record_number(&album) else { continue };
-        match read_record_as(served.clone(), record, Some((artist, title)), typed.contains(&album), by.clone()).await {
+        super::discogs::on_turn(job, reader.outside.turn(cratarr_outside::app::outside::Source::Discogs));
+        let Some(record) = cratarr_domain::ids::served::record_number(&album) else { continue };
+        match read_record_as(reader.library.clone(), reader.catalogue.clone(), reader.userdata.clone(), record, Some((artist, title)), typed.contains(&album), by.clone()).await {
             Ok(()) => n += 1,
             Err(e) => tracing::info!("discogs: {album}: {e:#}"),
         }
@@ -551,21 +561,21 @@ pub async fn pass_with(served: Arc<cratarr_served::serve::Serve>, due: Vec<(Stri
 
 /// An artist's Discogs facts' subject, kept by the artist here (UPG.8: `artist:ar-<n>`).
 pub fn artist_subject(artist: ArtistId) -> String {
-    format!("artist:{}", cratarr_library::ids::artist(artist.number()))
+    format!("artist:{}", cratarr_domain::ids::served::artist(artist.number()))
 }
 
 /// An artist's Discogs facts as kept, never asked for (REL.9: every account's GET reads them): none where none are kept or Discogs had
 /// none. Blocking.
-pub fn artist_kept(served: &cratarr_served::serve::Serve, artist: ArtistId) -> Result<Option<ArtistFacts>> {
-    Ok(parse(served.userdata.discogs_facts(&artist_subject(artist))?))
+pub fn artist_kept(userdata: &cratarr_store::userdata::UserData, artist: ArtistId) -> Result<Option<ArtistFacts>> {
+    Ok(parse(userdata.discogs_facts(&artist_subject(artist))?))
 }
 
 /// When the artist's Discogs facts were last asked for and whether Discogs had them (`artist_reads::Discogs`). Facts kept before
 /// their relations were kept on Discogs' ids (`ArtistFacts::named_without_ids`; 0.18.11's regression, the owner's choice of
 /// 2026-12-07), or kept in a shape no longer read, count as never asked: the artist's next open reads them again once, by the Discogs
 /// id it holds, and keeps its relations on ids (`read_artist`). Blocking.
-pub fn artist_asked(served: &cratarr_served::serve::Serve, artist: ArtistId) -> Result<Option<cratarr_domain::artist_reads::Asked>> {
-    let Some((at, facts)) = served.userdata.discogs_facts(&artist_subject(artist))? else { return Ok(None) };
+pub fn artist_asked(userdata: &cratarr_store::userdata::UserData, artist: ArtistId) -> Result<Option<cratarr_domain::artist_reads::Asked>> {
+    let Some((at, facts)) = userdata.discogs_facts(&artist_subject(artist))? else { return Ok(None) };
     if let Some(json) = facts.as_deref()
         && serde_json::from_str::<ArtistFacts>(json).ok().is_none_or(|f| f.named_without_ids())
     {
@@ -583,12 +593,12 @@ pub const ARTIST_NONE_AGAIN: i64 = NONE_AGAIN;
 /// (Discogs having none kept as "asked, none"), its relations kept as Discogs' (`keep_relations`), the id MusicBrainz linked kept on
 /// it. Discogs switched off, or MusicBrainz's link not had, keeps nothing (silence is not "none"). Whether anything its view shows
 /// changed.
-pub async fn read_artist(served: Arc<cratarr_served::serve::Serve>, artist: ArtistId, by: cratarr_outside::app::outside::By) -> Result<bool> {
+pub async fn read_artist(catalogue: Arc<cratarr_store::catalogue::Catalogue>, userdata: Arc<cratarr_store::userdata::UserData>, artist: ArtistId, by: cratarr_outside::app::outside::By) -> Result<bool> {
     use cratarr_store::{app::switches::DISCOGS, app::switches::is_on, app::switches::MUSICBRAINZ};
     if !is_on(DISCOGS) {
         return Ok(false);
     }
-    let (cat, subject) = (served.catalogue().clone(), cratarr_library::ids::artist(artist.number()));
+    let (cat, subject) = (catalogue.clone(), cratarr_domain::ids::served::artist(artist.number()));
     let refs = cratarr_core::run::spawn_blocking(move || cat.references_of(&subject)).await??;
     let held = |source: &str| refs.iter().filter(|(r, _)| r.source == source && r.kind == "artist").map(|(r, _)| r.value.clone()).collect::<Vec<_>>();
     let id = match held("discogs").iter().find_map(|v| v.parse::<u64>().ok()) {
@@ -604,34 +614,35 @@ pub async fn read_artist(served: Arc<cratarr_served::serve::Serve>, artist: Arti
     let Some((id, own)) = id else {
         // MusicBrainz answered and links no Discogs artist: asked, none (a week), never a search by the name.
         if !held("musicbrainz").is_empty() && is_on(MUSICBRAINZ) {
-            let s = served.clone();
-            cratarr_core::run::spawn_blocking(move || s.userdata.set_discogs_facts(&artist_subject(artist), None, cratarr_store::app::moment::now_secs())).await??;
+            let userdata = userdata.clone();
+            cratarr_core::run::spawn_blocking(move || userdata.file().write_blocking(|ud_tx| userdata.set_discogs_facts(ud_tx, &artist_subject(artist), None, cratarr_core::app::moment::now_secs()))).await??;
         }
         return Ok(false);
     };
-    let facts = super::discogs::artist_by_id(&super::discogs::Discogs::of(&served), id, by).await?;
+    let facts = super::discogs::artist_by_id(&super::discogs::Discogs::with(userdata.clone()), id, by).await?;
     // Switched off meanwhile: Discogs answered nothing, which is not "none".
     if !is_on(DISCOGS) {
         return Ok(false);
     }
-    let now = cratarr_store::app::moment::now_secs();
+    let now = cratarr_core::app::moment::now_secs();
     let found = facts.as_ref().map(|f| cratarr_domain::relations::from_discogs(&f.relations())).unwrap_or_default();
     let json = facts.as_ref().map(serde_json::to_string).transpose()?;
-    let s = served.clone();
+    let catalogue = catalogue.clone();
+    let userdata = userdata.clone();
     cratarr_core::run::spawn_blocking(move || -> Result<bool> {
-        let before = s.userdata.discogs_facts(&artist_subject(artist))?.and_then(|(_, f)| f);
-        s.userdata.set_discogs_facts(&artist_subject(artist), json.as_deref(), now)?;
-        let cat = s.catalogue();
-        let diff = cat.keep_relations(artist, "discogs", &found, now)?;
+        let before = userdata.discogs_facts(&artist_subject(artist))?.and_then(|(_, f)| f);
+        userdata.file().write_blocking(|ud_tx| userdata.set_discogs_facts(ud_tx, &artist_subject(artist), json.as_deref(), now))?;
+        let cat = &catalogue;
+        let diff = cat.file().write_blocking(|cat_tx| cat.keep_relations(cat_tx, artist, "discogs", &found, now))?;
         for (kind, reference) in &diff.gone {
             tracing::info!(target: "artists", artist = artist.number(), "a relation Discogs no longer gives went: {} {reference}", kind.as_str());
         }
         if !own {
-            cat.set_reference(&cratarr_library::ids::artist(artist.number()), &Ref::new("discogs", "artist", &id.to_string()), "link")?;
+            cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &cratarr_domain::ids::served::artist(artist.number()), &Ref::new("discogs", "artist", &id.to_string()), "link"))?;
         }
         let changed = before != json || !diff.is_empty();
         if changed {
-            cat.owe_artists(&[artist])?;
+            cat.file().write_blocking(|cat_tx| cat.owe_artists(cat_tx, &[artist]))?;
         }
         Ok(changed)
     })
@@ -639,17 +650,17 @@ pub async fn read_artist(served: Arc<cratarr_served::serve::Serve>, artist: Arti
 }
 
 /// A release group's genres and styles (Discover).
-pub async fn release_group(served: &Arc<cratarr_served::serve::Serve>, group: &str, by: cratarr_outside::app::outside::By) -> Result<Option<AlbumFacts>> {
+pub async fn release_group(userdata: &Arc<cratarr_store::userdata::UserData>, group: &str, by: cratarr_outside::app::outside::By) -> Result<Option<AlbumFacts>> {
     let subject = format!("rg:{group}");
-    let (ud, key) = (served.userdata.clone(), subject.clone());
+    let (ud, key) = (userdata.clone(), subject.clone());
     let kept = cratarr_core::run::spawn_blocking(move || ud.discogs_facts(&key)).await??;
-    let now = cratarr_store::app::moment::now_secs();
+    let now = cratarr_core::app::moment::now_secs();
     if !due(kept.as_ref(), now) {
         return Ok(parse(kept));
     }
-    let facts = super::discogs::release_group_facts(&super::discogs::Discogs::of(&served), group, by).await?;
-    let (ud, json) = (served.userdata.clone(), facts.as_ref().map(serde_json::to_string).transpose()?);
-    cratarr_core::run::spawn_blocking(move || ud.set_discogs_facts(&subject, json.as_deref(), now)).await??;
+    let facts = super::discogs::release_group_facts(&super::discogs::Discogs::with(userdata.clone()), group, by).await?;
+    let (ud, json) = (userdata.clone(), facts.as_ref().map(serde_json::to_string).transpose()?);
+    cratarr_core::run::spawn_blocking(move || ud.file().write_blocking(|ud_tx| ud.set_discogs_facts(ud_tx, &subject, json.as_deref(), now))).await??;
     Ok(facts)
 }
 
@@ -657,6 +668,7 @@ pub async fn release_group(served: &Arc<cratarr_served::serve::Serve>, group: &s
 mod tests {
     use super::*;
     use crate::app::discogs::Label;
+    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
 
     #[test]
     fn discogs_labels_are_named_once_and_not_on_label_is_no_label() {
@@ -671,8 +683,8 @@ mod tests {
     /// Discogs has none; `{}` where neither names any. Nothing made by answering.
     #[test]
     fn the_discogs_answer_names_each_label_as_about_shows_it() {
-        let cat = cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap();
-        let held = cat.open_label(&Ref::new("discogs", "label", "23528"), "Low Tide Records", true).unwrap();
+        let cat = cratarr_store::catalogue::Catalogue::open(None).unwrap();
+        let held = cat.file().write_blocking(|cat_tx| cat.open_label(cat_tx, &Ref::new("discogs", "label", "23528"), "Low Tide Records", true)).unwrap();
         let (anthem, nonesuch) = ("00000000-0000-4000-8000-000000000901", "00000000-0000-4000-8000-000000000902");
         let label = |name: &str, catno: Option<&str>, id: u64| Label { name: name.into(), catno: catno.map(str::to_string), id: Some(id), namesake: false };
         let facts = AlbumFacts {
@@ -687,7 +699,7 @@ mod tests {
         assert_eq!(
             v["labels"],
             serde_json::json!([
-                { "name": "Low Tide Records", "catno": "LTR-012", "id": cratarr_library::ids::label(held) },
+                { "name": "Low Tide Records", "catno": "LTR-012", "id": cratarr_domain::ids::served::label(held) },
                 { "name": "International Anthem", "catno": "IARC0041", "ref": { "source": "discogs", "id": "4401" } },
                 { "name": "Not On Label (Kite Theory Self-released)" },
                 { "name": "Nonesuch", "catno": "075597", "ref": { "source": "musicbrainz", "id": nonesuch } },
@@ -699,26 +711,5 @@ mod tests {
         assert_eq!(serde_json::to_value(answer_with(&cat, None, &[]).unwrap()).unwrap(), serde_json::json!({}));
         let made: i64 = cat.db_for_tests().query_row("SELECT count(*) FROM labels", [], |r| r.get(0)).unwrap();
         assert_eq!(made, 1, "nothing made by answering");
-    }
-
-    /// F9: a reference an album's labels were kept with, at Discogs (its facts) or at MusicBrainz (its release's labels, kept beside
-    /// them), names the label one may be made by, by that name; another names none. The crates read Discogs' labels alone, as before.
-    #[test]
-    fn a_label_is_named_by_what_its_album_kept() {
-        let (nonesuch, other) = ("00000000-0000-4000-8000-000000000902", "00000000-0000-4000-8000-000000000903");
-        let served = cratarr_served::serve::Serve::open(None, cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
-        let facts = r#"{"labels":[{"name":"Low Tide Records","catno":"LTR-012","id":23528},{"name":"Kite Records"}]}"#;
-        served.userdata.set_discogs_facts("album:al-1", Some(facts), 1).unwrap();
-        let kept = serde_json::to_string(&[MbLabel { name: "Nonesuch".into(), mbid: nonesuch.into(), catno: None }]).unwrap();
-        served.userdata.set_discogs_facts(&musicbrainz_subject("al-1"), Some(&kept), 1).unwrap();
-        let named = |r: Ref| label_named(&served, &r).unwrap();
-        assert_eq!(named(Ref::new("discogs", "label", "23528")), Some(("Low Tide Records".to_string(), false)));
-        assert_eq!(named(Ref::new("musicbrainz", "label", nonesuch)), Some(("Nonesuch".to_string(), false)));
-        assert_eq!(named(Ref::new("discogs", "label", "4401")), None);
-        assert_eq!(named(Ref::new("musicbrainz", "label", other)), None);
-        assert_eq!(named(Ref::new("discogs", "master", "23528")), None, "a label's reference alone");
-        assert_eq!(musicbrainz_labels(&served, "al-1").unwrap().len(), 1);
-        assert_eq!(kept_labels(&served).unwrap().get("al-1"), Some(&vec!["Low Tide Records".to_string(), "Kite Records".to_string()]), "the crates as before");
-        assert_eq!(kept_labels(&served).unwrap().len(), 1, "MusicBrainz's kept labels are no album's facts");
     }
 }

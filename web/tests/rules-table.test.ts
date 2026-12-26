@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 
 const rules = JSON.parse(readFileSync(new URL('../../shared/rules.json', import.meta.url), 'utf8'));
 const { brakeLengthMs, brakeSpeed, brakeTravel, DECEL_X, JS_BRAKE, MOTION, RAMP_MS, RESTART_AFTER, TAPE, useBrake, WIND_CAP_MS } = await import(
-  '../src/lib/startStop.ts'
+  '../src/lib/playing/startStop.ts'
 );
 const { brakeRulesOf, instantiateRules } = await import('../src/lib/wasm/brakeRules.ts');
 const wasmBytes = readFileSync(new URL('../src/lib/wasm/rules.wasm', import.meta.url));

@@ -2,10 +2,10 @@
 // The queue kept on the device (decision 0101, points 14 and 19), in a real browser: taken up where Cratarr cannot give it back,
 // and what Play On then hears. What the player does with its sound is tests/isolated's: the stand-in has no streams.
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
-import { device, inModule, signIn } from './browser.mjs';
+import { test } from 'node:test';
+import { fileDevice, inModule, signIn } from './browser.mjs';
 
-const PLAYER = '/src/lib/localPlayer.svelte.ts';
+const PLAYER = '/src/lib/playing/localPlayer.svelte.ts';
 const COPY = 'cratarr//incoming';
 const song = (id, from) => ({ entry: `e-${id}`, source: 'cratarr', id, name: id, artist: null, album: null, album_id: null, duration_secs: 200, ...(from ? { from } : {}) });
 const kept = (ahead) => ({
@@ -48,12 +48,7 @@ async function waitForQueue(page) {
   assert.fail('no queue in the player');
 }
 
-let d;
-before(async () => (d = await device()));
-after(async () => {
-  assert.deepEqual(d.errors, [], 'the page threw nothing');
-  await d.browser.close();
-});
+const d = fileDevice();
 
 test('a queue ahead of Cratarr: the page opens on it, paused where it was, and its first report is how Play On takes it up', async () => {
   await signIn(d.page, 'ann');

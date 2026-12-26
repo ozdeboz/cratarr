@@ -1,0 +1,5 @@
+file	line	col	end_line	end_col	unit	how	why
+crates/listening/src/lib.rs	4	7	4	14	crates/store/src/userdata.rs#userdata/impl#[UserData]doubled().	use	the caller is the trait's crate
+crates/app/src/lib.rs	4	7	4	13	crates/store/src/userdata.rs#userdata/impl#[UserData]weight().	use	the caller is above the trait's crate
+crates/listening/src/lib.rs	9	7	9	14	crates/store/src/userdata/app.rs#userdata/app/impl#[UserData]shouted().	use	the caller is the trait's crate
+crates/store/src/userdata/app.rs	6	55	6	61	crates/store/src/userdata.rs#userdata/impl#[UserData]weight().	use	the caller is the trait's crate

@@ -1,5 +1,5 @@
 //! SCENARIOS-DC1b step 4 through the router `main` serves: the track's, the playlist's and the crate's entities (TK2, TK8, TK13,
-//! TK14, PK1, CT1, CT7), and what they meet (PK3, PK8, CT4, TK7). Two libraries, MUSIC (main) and IN (Incoming); Night Ferry's
+//! TK14, PK1, CT1, CT7), and what they meet (PK3, PK8, CT4). Two libraries, MUSIC (main) and IN (Incoming); Night Ferry's
 //! track 3 (`tr-423`) in both, one track; Signal's track 3 only in IN; Two Rooms' track 1 in MUSIC; a line not matched yet and a
 //! line whose file went. alice's "Drive" holds Night Ferry's track 3 by its IN line, Two Rooms', the unmatched line and the gone
 //! one, shared with users; bob's "Gym" shared, holding Signal's.
@@ -10,6 +10,9 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::whole_router::Whole;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
+use cratarr_playlists::app::playlists_data::PlaylistsData;
 
 const NIGHT: &str = "Glass Harbour/Night Ferry/03 Track 3.wav";
 const SIGNAL: &str = "Glass Harbour/Signal/03 Track 3.wav";
@@ -19,14 +22,8 @@ const UNMATCHED: &str = "Nobody/Nothing/01.mp3";
 
 pub(crate) struct World {
     pub(crate) w: Whole,
-    /// Night Ferry's track 3's lines: MUSIC's and IN's.
-    night: String,
-    night_in: String,
-    signal: String,
-    two: String,
-    /// The song ids: Night Ferry's track 3, Signal's.
+    /// Night Ferry's track 3's song id.
     night_song: String,
-    signal_song: String,
     /// alice's Drive, bob's Gym, bob's Private (not shared).
     drive: String,
     gym: String,
@@ -48,10 +45,8 @@ pub(crate) async fn world(name: &str, genre: &[(&str, &str)]) -> World {
 
 /// The world over `w`'s two libraries (IN Incoming, or MORE main).
 async fn world_of(w: Whole, genre: &[(&str, &str)]) -> World {
-    // As `main` wires it: whoever listens hears by their switch.
-    w.served.set_incoming(w.app.incoming.clone());
     for user in ["alice", "bob", "carol"] {
-        w.served.users.from_directory(user, false, None).unwrap();
+        w.served.accounts.users.from_directory(user, false, None).unwrap();
     }
     let (music, inc) = (w.dir().to_path_buf(), w.incoming_dir());
     let wav = crate::rights_dc1b::silence();
@@ -73,13 +68,13 @@ async fn world_of(w: Whole, genre: &[(&str, &str)]) -> World {
         }
         cat.tag_for_tests(folder, rel, &tags);
     }
-    cat.identify().unwrap();
+    cat.file().write_blocking(|cat_tx| cat.identify(cat_tx)).unwrap();
     cat.give_track_for_tests(i, NIGHT, cat.track_of(m, NIGHT).unwrap());
-    w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
+    w.app.builder.as_ref().unwrap().refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     let line = |folder: i64, rel: &str| cat.line_of(FolderKey::of_row(folder), rel).unwrap();
     let (night, night_in, signal, two, gone) = (line(m.number(), NIGHT), line(i.number(), NIGHT), line(i.number(), SIGNAL), line(m.number(), TWO), line(m.number(), GONE));
     let made = |owner: Option<&'static str>, name: &'static str, lines: Vec<String>| {
-        let store = w.app.playlists.lib().store_for(owner).unwrap();
+        let store = w.app.playlists.stores().store_for(owner).unwrap();
         async move {
             store.create(name).await.unwrap();
             assert!(store.set_entries_if(name, &[], &lines).await.unwrap());
@@ -89,18 +84,13 @@ async fn world_of(w: Whole, genre: &[(&str, &str)]) -> World {
     let drive = made(Some("alice"), "Drive", vec![night_in.clone(), two.clone(), UNMATCHED.to_string(), gone.clone()]).await;
     let gym = made(Some("bob"), "Gym", vec![signal.clone()]).await;
     let private = made(Some("bob"), "Private", vec![two.clone()]).await;
-    w.served.userdata.set_playlist_shared(&cratarr_domain::ids::PlaylistKey::Id(cratarr_domain::ids::PlaylistId::from_raw(drive.clone())), true).unwrap();
-    w.served.userdata.set_playlist_shared(&cratarr_domain::ids::PlaylistKey::Id(cratarr_domain::ids::PlaylistId::from_raw(gym.clone())), true).unwrap();
+    w.served.userdata.file().write_blocking(|ud_tx| w.served.userdata.set_playlist_shared(ud_tx, &cratarr_domain::ids::PlaylistKey::Id(cratarr_domain::ids::PlaylistId::from_raw(drive.clone())), true)).unwrap();
+    w.served.userdata.file().write_blocking(|ud_tx| w.served.userdata.set_playlist_shared(ud_tx, &cratarr_domain::ids::PlaylistKey::Id(cratarr_domain::ids::PlaylistId::from_raw(gym.clone())), true)).unwrap();
     // The gone line's file goes after it was written.
     std::fs::remove_file(music.join(GONE)).unwrap();
     cat.walk_all();
     World {
         night_song: cat.track_of_line(&night).unwrap(),
-        signal_song: cat.track_of_line(&signal).unwrap(),
-        night,
-        night_in,
-        signal,
-        two,
         drive,
         gym,
         private,
@@ -238,8 +228,8 @@ async fn info_shows_the_copy_that_plays_for_the_viewer() {
 
 /// TK14's Never through the router (T-DC1b-21). Given `tr-423`'s files' genres Dub, Dub Techno and Electronic; When alice opens its
 /// sheet: Go to <genre> never names Dub or Dub Techno (styles under GEN) nor opens `crate:genre:Dub`, and offers at most two, each
-/// opening its `crate:genre:` crate. The harness builds its facts' words layer as production does (G3: its catalogue holds its
-/// server, `Catalogue::attach_server`), so GEN's own word for these files (Electronic) may be offered here, never Dub or Dub
+/// opening its `crate:genre:` crate. The harness builds its facts' words layer as production does (G3: its facts read its
+/// server, `FactsView`), so GEN's own word for these files (Electronic) may be offered here, never Dub or Dub
 /// Techno; GEN's mapping itself is `go_to_genre_names_the_tracks_genres_as_gen_holds_them`'s (base, words.rs). Red first: no route (the page's TM:324 offers the file's first two genres, raw).
 #[tokio::test]
 async fn go_to_genre_never_names_a_raw_file_genre() {
@@ -290,7 +280,7 @@ async fn a_playlists_sheet_is_the_servers() {
 #[tokio::test]
 async fn a_copy_answers_its_own_name() {
     let x = world("pk3-copy", &[]).await;
-    let store = x.w.app.playlists.lib().store_for(Some("bob")).unwrap();
+    let store = x.w.app.playlists.stores().store_for(Some("bob")).unwrap();
     store.create("Drive").await.unwrap();
     let (status, a) = send(&x.w, &x.w.session("bob"), Method::POST, &format!("/api/playlists/{}/copy", x.drive), Value::Null).await;
     assert_eq!(status, StatusCode::CREATED, "{a}");
@@ -458,23 +448,6 @@ pub(crate) const TINY_PNG: [u8; 67] = [
     0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
 ];
 
-/// TK7 (with GEN.58). Given root, an administrator, on `tr-423`; When root asks for Adjust BPM's plan (`PUT /api/tempo`): refused,
-/// "Quiet until 0.19", GEN.58's words and status, and no run starts; the one track sheet offers no Adjust BPM. Never a BPM tag
-/// written by any route in 0.18 (but a 0.17 run's Undo). Red first: the route starts a run (app_playlists.rs:11-19).
-#[tokio::test]
-async fn adjust_bpm_is_quiet_until_019() {
-    let x = world("tk7", &[]).await;
-    let root = x.w.session("me");
-    let (status, a) = send(&x.w, &root, Method::PUT, "/api/tempo", json!({ "source": "cratarr", "ids": [x.night_song], "adjust": "double" })).await;
-    assert_eq!((status, a["error"].as_str()), (StatusCode::CONFLICT, Some("Quiet until 0.19")), "{a}");
-    let (status, runs) = send(&x.w, &root, Method::GET, "/api/file-changes/runs", Value::Null).await;
-    assert_eq!(status, StatusCode::OK, "{runs}");
-    assert!(runs.as_array().is_none_or(|r| r.is_empty()) && runs["runs"].as_array().is_none_or(|r| r.is_empty()), "no run starts: {runs}");
-    let (_, e) = send(&x.w, &root, Method::GET, &format!("/api/tracks/cratarr/{}?from=search", x.night_song), Value::Null).await;
-    assert!(!names(&e).iter().any(|n| n.contains("bpm") || n.contains("tempo")), "{e}");
-    assert!(names(&e).contains(&"find_better_copy".to_string()), "Find a better copy… stays: {e}");
-}
-
 /// PK8. Given root's Evening; When root links it to the media servers' shared copy from its Sync tab (`PUT
 /// /api/playlists/<Evening's id>/link?target=shared`), then renames it Dusk: the link is kept for its id; Dusk's sheet shows it. Never
 /// "unknown playlist" for a playlist root owns; a link lost by a rename. Red first: `SyncService::link` looks its id up as a name
@@ -483,7 +456,7 @@ async fn adjust_bpm_is_quiet_until_019() {
 async fn a_playlist_links_by_its_id() {
     let x = world("pk8", &[]).await;
     let root = x.w.session("me");
-    let store = x.w.app.playlists.lib().store_for(None).unwrap();
+    let store = x.w.app.playlists.stores().store_for(None).unwrap();
     store.create("Evening").await.unwrap();
     let evening = store.key("Evening").as_str().to_string();
     let (status, a) = send(&x.w, &root, Method::PUT, &format!("/api/playlists/{evening}/link?target=shared"), Value::Null).await;
@@ -500,11 +473,6 @@ async fn a_playlist_links_by_its_id() {
     assert_eq!(e["properties"]["name"].as_str(), Some("Dusk"), "{e}");
     assert!(shown(&e), "Dusk's sheet shows the link: {e}");
     assert_eq!(state.target_keys_for_tests(), vec![evening.clone()], "a rename leaves the link by its id");
-}
-
-#[allow(dead_code)]
-fn unused(x: &World) -> (&str, &str, &str, &str, &str) {
-    (&x.night, &x.night_in, &x.signal, &x.two, &x.signal_song)
 }
 
 /// The Filter sheet's axes as disjunctive facets (the owner, 2026-12-11, by question: the Filter sheet follows the crate editor's

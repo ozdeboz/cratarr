@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const c = (await import('../src/lib/cardLayout.ts')) as typeof import('../src/lib/cardLayout.ts');
+const c = (await import('../src/lib/library/cardLayout.ts')) as typeof import('../src/lib/library/cardLayout.ts');
 const source = (file: string) => readFileSync(new URL(`../src/lib/${file}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 test("the defaults are today's row and tile; the rest is in the tray", () => {
@@ -53,19 +53,23 @@ test('a card as kept is made sound', () => {
 });
 
 test('wired: the View sheet shows the account\'s one Basic and Advanced, the editor at Advanced for rows and the grid', () => {
-  const v = source('ViewSheet.svelte');
+  const v = source('lists/ViewSheet.svelte');
   // The account's mode through its one writer (lib/settings/basic's chooseMode, 0.19's pill), never a switch of the sheet's own.
   // The page's mode where it serves a page, the panel's where it serves the panel's list (0.19.1, 2026-12-08).
   assert.ok(v.includes("const where = $derived<ModeWhere>(page ? 'page' : 'panel');"));
   assert.match(v, /end=\{\{ icon: 'advanced', label: 'Advanced', on: modeChosen\(where\) === 'advanced', onclick: \(\) => chooseMode\(where, modeChosen\(where\) === 'advanced' \? 'basic' : 'advanced'\) \}\}/);
-  assert.match(v, /\{#if modeChosen\(where\) === 'advanced' && \(layoutNow === 'rows' \|\| layoutNow === 'grid'\)\}\n\s*<CardEditor layout=\{layoutNow\} \/>/);
+  assert.match(v, /\{#if modeChosen\(where\) === 'advanced' && \(layoutNow === 'rows' \|\| layoutNow === 'grid'\)\}\n\s*\{@render editor\?\.\(layoutNow\)\}/);
+  // The editor is the library's, handed in by the sheet's two callers that show records (the pill's View and the Library's shelf).
+  for (const f of ['shell/ContentControls.svelte', 'library/AlbumShelf.svelte']) {
+    assert.match(source(f), /\{#snippet editor\(layout: CardLayout\)\}<CardEditor \{layout\} \/>\{\/snippet\}/, f);
+  }
   assert.doesNotMatch(v, /viewAdvanced|viewLevel/, 'no second switch');
-  const e = source('CardEditor.svelte');
+  const e = source('library/CardEditor.svelte');
   assert.match(e, /from 'svelte-dnd-action'/);
   assert.match(e, /Reset to default/);
-  assert.match(e, /delete prefs\.albumCards\[layout\]/);
-  const shelf = source('AlbumShelf.svelte');
-  assert.match(shelf, /const card = \$derived\(cardOf\(prefs\.albumCards\[cardLayout\], cardLayout\)\)/);
+  assert.match(e, /delete libraryPrefs\.albumCards\[layout\]/);
+  const shelf = source('library/AlbumShelf.svelte');
+  assert.match(shelf, /const card = \$derived\(cardOf\(libraryPrefs\.albumCards\[cardLayout\], cardLayout\)\)/);
   assert.match(shelf, /<CardChip /);
-  assert.match(source('prefs.svelte.ts'), /albumCards: Partial<Record<CardLayout, unknown>>;/);
+  assert.match(source('library/libraryPrefs.ts'), /albumCards: \{\} as Partial<Record<CardLayout, unknown>>,/);
 });

@@ -1,0 +1,49 @@
+[package]
+name = "cratarr-discover"
+description = "Cratarr's Discover: its answers, exclusions and finds, and Around, which Playing hosts through an interface"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
+test-utils = ["cratarr-listening/test-utils", "cratarr-domain/ts", "dep:ts-rs", "cratarr-domain/test-utils", "cratarr-outside/test-utils", "cratarr-records/test-utils"]
+
+[dependencies]
+cratarr-rules.workspace = true
+cratarr-catalogue.workspace = true
+cratarr-core.workspace = true
+cratarr-discography.workspace = true
+cratarr-domain.workspace = true
+cratarr-fetchers.workspace = true
+cratarr-index.workspace = true
+cratarr-listening.workspace = true
+cratarr-outside.workspace = true
+cratarr-records.workspace = true
+cratarr-runner.workspace = true
+cratarr-store.workspace = true
+anyhow.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ts-rs = { workspace = true, optional = true }
+rusqlite.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+cratarr-core = { workspace = true, features = ["test-utils"] }
+cratarr-discography = { workspace = true, features = ["test-utils"] }
+cratarr-domain = { workspace = true, features = ["test-utils"] }
+cratarr-outside = { workspace = true, features = ["test-utils"] }
+cratarr-records = { workspace = true, features = ["test-utils"] }
+cratarr-store = { workspace = true, features = ["test-utils"] }
+cratarr-test-utils.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+ts-rs.workspace = true
+cratarr-listening = { workspace = true, features = ["test-utils"] }
+
+[lints]
+workspace = true

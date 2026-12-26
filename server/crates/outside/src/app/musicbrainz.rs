@@ -95,24 +95,31 @@ pub fn report(asked: usize, works: usize, of: usize, schedule: Option<&cratarr_d
     )
 }
 
-/// How MusicBrainz stands now, its counts of `served`'s library; its pass as the runner holds its `schedule`; its pace as its App's
-/// turn of it, `outside`'s, holds it.
-pub async fn status(served: Option<&dyn cratarr_store::serve::view::ServeView>, schedule: Option<cratarr_domain::waits::Schedule>, outside: &super::outside::Outside) -> Result<Status> {
-    let (asked, works, of) = match served {
-        Some(s) => {
-            let (lib, ud) = (s.library().clone(), s.userdata().clone());
-            cratarr_core::run::spawn_blocking(move || -> Result<(usize, usize, usize)> {
-                let releases = lib.album_releases()?;
-                let typed = ud.release_types_asked("mb:", 0)?;
-                let read = ud.mb_releases_asked(0, 0)?;
-                Ok((releases.iter().filter(|r| typed.contains(*r)).count(), releases.iter().filter(|r| read.contains(*r)).count(), releases.len()))
-            })
-            .await??
-        }
-        None => (0, 0, 0),
+/// The library's releases as MusicBrainz's status counts them (OWN-1, code shape's cuts "MusicBrainz's status", "the releases
+/// asked"): in outside's words, the served library answering them above.
+pub trait ReleasesAsked: Send + Sync {
+    /// The library's albums' releases: how many had their type asked of MusicBrainz, how many their works read, and how many
+    /// there are. Blocking.
+    fn releases_asked(&self) -> Result<Asked>;
+}
+
+/// The counts `ReleasesAsked` answers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Asked {
+    pub typed: usize,
+    pub works: usize,
+    pub of: usize,
+}
+
+/// How MusicBrainz stands now, its counts of the library as `counts` answers them; its pass as the runner holds its `schedule`; its
+/// pace as its App's turn of it, `outside`'s, holds it.
+pub async fn status(counts: Option<std::sync::Arc<dyn ReleasesAsked>>, schedule: Option<cratarr_domain::waits::Schedule>, outside: &super::outside::Outside) -> Result<Status> {
+    let Asked { typed: asked, works, of } = match counts {
+        Some(c) => cratarr_core::run::spawn_blocking(move || c.releases_asked()).await??,
+        None => Asked::default(),
     };
     let (pace_secs, passes) = report(asked, works, of, schedule.as_ref(), outside.turn(super::outside::Source::MusicBrainz).background_apart_now());
-    let reach = cratarr_store::app::reach::state("musicbrainz");
+    let reach = cratarr_core::app::reach::state("musicbrainz");
     Ok(Status {
         enabled: cratarr_store::app::switches::is_on(cratarr_store::app::switches::MUSICBRAINZ),
         last_ok: Some(reach.last_ok).filter(|t| *t > 0),
@@ -158,7 +165,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn two_questions_to_musicbrainz_build_no_client_each() {
-        use cratarr_store::app::reach::{built_for_tests, stand_ins};
+        use cratarr_core::app::reach::{built_for_tests, stand_ins};
         let _one = cratarr_store::app::switches::TEST_STATE.write().await;
         let answer = |a: &stand_ins::Asked| (a.source == "musicbrainz").then(|| (200, r#"{"name":"Kite Theory"}"#.to_string()));
         let _stand = stand_ins::StandIns::set(std::sync::Arc::new(answer)).await;
@@ -177,8 +184,9 @@ mod tests {
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn a_running_pass_stops_at_the_pause() {
         use cratarr_store::{
-            app::switches::BACKGROUND, app::switches::PAUSED, app::switches::set_for_tests, app::switches::TEST_STATE,
+            app::switches::BACKGROUND, app::switches::set_for_tests, app::switches::TEST_STATE,
         };
+        use cratarr_core::app::switches::PAUSED;
         let _one = TEST_STATE.write().await;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/ws/2/release", listener.local_addr().unwrap());
@@ -294,17 +302,16 @@ mod tests {
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn a_page_is_told_until_when_not_held() {
         use std::sync::{Arc, Mutex};
-        use super::super::turn::{Pinned, class, fakes};
+        use super::super::turn::{class_at, fakes};
         use cratarr_domain::failures::Failure;
-        let _one = cratarr_store::app::switches::TEST_STATE.write().await;
-        let pinned = Pinned::now();
-        let t0 = pinned.0;
+        let _one = cratarr_store::app::switches::TEST_STATE.read().await;
+        let t0 = 1_800_000_000;
         let asked = Arc::new(Mutex::new(Vec::<(std::time::Instant, String)>::new()));
         let violations = Arc::new(Mutex::new(Vec::<String>::new()));
         let (seen, wrong) = (asked.clone(), violations.clone());
         let answer = move |uri: axum::http::Uri, headers: axum::http::HeaderMap| {
             let path = uri.path().to_string();
-            if !path.starts_with("/ws/2/") || headers.get(axum::http::header::USER_AGENT).is_none_or(|a| a.as_bytes() != cratarr_store::app::reach::USER_AGENT.as_bytes()) {
+            if !path.starts_with("/ws/2/") || headers.get(axum::http::header::USER_AGENT).is_none_or(|a| a.as_bytes() != cratarr_core::app::reach::USER_AGENT.as_bytes()) {
                 wrong.lock().unwrap().push(format!("asked {path} as {headers:?}"));
             }
             seen.lock().unwrap().push((std::time::Instant::now(), path.clone()));
@@ -315,10 +322,13 @@ mod tests {
             })
         };
         let at = fakes::serve(axum::Router::new().fallback(answer)).await;
-        let http = reqwest::Client::builder().user_agent(cratarr_store::app::reach::USER_AGENT).build().unwrap();
+        let http = reqwest::Client::builder().user_agent(cratarr_core::app::reach::USER_AGENT).build().unwrap();
         let release = |id: &str| http.get(format!("{at}/ws/2/release/{id}"));
 
-        let turn = Turn::new(MUSICBRAINZ);
+        // Its turns on a clock of its own at t0 (PRF-1), made as the first question goes: no pin.
+        let clock = cratarr_core::run::clock::Clock::at(t0);
+        let class = |e: &anyhow::Error| class_at(e, clock.now_secs());
+        let turn = Turn::with_clock(MUSICBRAINZ, clock);
         let held = asked_in(&turn, release("held"), By::for_tests()).await.unwrap_err();
         assert_eq!(class(&held), Failure::Paused { until: t0 + 60 });
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -335,9 +345,10 @@ mod tests {
 
         // Shorter than a page's patience: waited out.
         tokio::time::sleep(Duration::from_millis(200)).await;
-        let short = Turn::new(MUSICBRAINZ);
+        let now = clock.now_secs();
+        let short = Turn::with_clock(MUSICBRAINZ, clock);
         let held = asked_in(&short, release("short"), By::for_tests()).await.unwrap_err();
-        assert_eq!(class(&held), Failure::Paused { until: t0 + 4 });
+        assert_eq!(class(&held), Failure::Paused { until: now + 4 });
         tokio::time::sleep(Duration::from_secs(1)).await;
         let before = Instant::now();
         let page = asked_in(&short, release("r1"), By::for_tests()).await.expect("waited out, and answered");

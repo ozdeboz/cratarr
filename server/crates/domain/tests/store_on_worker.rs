@@ -1,12 +1,12 @@
 //! SCENARIOS-ST1.6: a ratchet keeps the stores' locks off the async workers. Every call to a store's blocking method made from an
-//! `async fn` (where the call is not inside `spawn_blocking`, a crate's own `blocking(…)`, or one of `Store`'s two calls, `read`
-//! and `write`) is on `server/tests/store_on_worker.txt`, one line per file, function and store with its count. The count
+//! `async fn` (where the call is not inside `spawn_blocking`, a crate's own `blocking(…)`, a run's plan or one of `Store`'s two calls,
+//! `read` and `write`) is on `server/tests/store_on_worker.txt`, one line per function (`<file>::<function>`) and store with its count. The count
 //! only falls: a new line fails, and so does a line gone until the list loses it. The four stores moved in 0.18 (ST1.5: catalogue,
 //! library, userdata, sessions) are never listed: a call of theirs on a worker fails whatever the list says.
 //!
 //! What it reads, and what it does not (a lexical scan, as `names.rs`):
-//! - A store's blocking methods are read from its own impls: a method that takes its lock (`self.db()`, `self.db.lock`,
-//!   `self.reader(`, `self.store.`), or calls one that does.
+//! - A store's blocking methods are read from every impl of its type, its extension traits' too: a method that takes its lock (`self.db()`, `self.db.lock`,
+//!   `self.reader(`, or its file's field as its struct declares it, `self.journal_file.` and the like), or calls one that does.
 //! - A store is known at a call by its name: the field or accessor (`userdata`, `sessions`, `library`, `catalogue()`,
 //!   `journal`), a `let` bound to one, or a parameter of its type.
 //! - The server's production code (`cratarr_test_utils::code::walk`: no test's, whatever its file or gate), but a `#[test]`'s,
@@ -17,30 +17,31 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// A store the scan knows: its name on the list, its type, the names it is reached by, and where its impls are.
+/// A store the scan knows: its name on the list, its type and the names it is reached by. Its impls are found, never named
+/// ([`blocking_methods`]): a move changes their files, never the type.
 struct Kind {
     store: &'static str,
     ty: &'static str,
     by: &'static str,
-    impls: &'static str,
 }
 
 const KINDS: [Kind; 5] = [
-    Kind { store: "catalogue", ty: "Catalogue", by: "catalogue", impls: "crates/store/src/catalogue" },
-    Kind { store: "library", ty: "Library", by: "library", impls: "crates/store/src/serve/library.rs" },
-    Kind { store: "userdata", ty: "UserData", by: "userdata", impls: "crates/store/src/userdata" },
-    Kind { store: "sessions", ty: "Sessions", by: "sessions", impls: "crates/library/src/sessions.rs" },
-    Kind { store: "journal", ty: "Journal", by: "journal", impls: "crates/store/src/journal.rs" },
+    Kind { store: "catalogue", ty: "Catalogue", by: "catalogue" },
+    Kind { store: "library", ty: "Library", by: "library" },
+    Kind { store: "userdata", ty: "UserData", by: "userdata" },
+    Kind { store: "sessions", ty: "Sessions", by: "sessions" },
+    Kind { store: "journal", ty: "Journal", by: "journal" },
 ];
 
 /// ST1.5: moved in 0.18, so never on a worker and never on the list.
 const MOVED: [&str; 4] = ["catalogue", "library", "userdata", "sessions"];
 
-/// What in a method's body takes its store's lock.
-const LOCKS: [&str; 5] = ["self.db()", "self.db.lock", "self.reader(", "self.store.", "self.db_for_tests("];
+/// What in a method's body takes its store's lock, besides its file's field (`locks`).
+const LOCKS: [&str; 4] = ["self.db()", "self.db.lock", "self.reader(", "self.db_for_tests("];
 
-/// The calls whose closure runs off the workers.
-const OFF: [&str; 4] = ["spawn_blocking(", "blocking(", ".read(", ".write("];
+/// The calls whose closure runs off the workers; `made`'s is a run's plan, which the runs' host plans and writes in
+/// `spawn_blocking` (incoming's `file_runs::made_with`).
+const OFF: [&str; 5] = ["spawn_blocking(", "blocking(", ".read(", ".write(", ".made("];
 
 fn server() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -227,36 +228,128 @@ fn fns(s: &[u8]) -> Vec<Func> {
     out
 }
 
-/// The blocking methods of a store's type, from its impls.
-fn blocking_methods(kind: &Kind) -> BTreeSet<String> {
-    // Its impls' production code: a file's, or every file of a folder's (`code`).
-    let at = server().join(kind.impls);
-    let texts: Vec<String> = if at.is_file() { vec![cratarr_test_utils::code::file(&at).unwrap()] } else { cratarr_test_utils::code::walk(&at).unwrap().into_iter().map(|(_, code)| code).collect() };
-    let mut bodies: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for text in texts {
-        let s = strip(&text);
-        let text = String::from_utf8_lossy(&s).to_string();
-        let mut at = 0;
-        while let Some(k) = text[at..].find("\nimpl") {
-            let a = at + k + 5;
-            at = a;
-            let rest = &text[a..];
-            let generics = if rest.starts_with('<') { close(rest.as_bytes(), 0) } else { 0 };
-            let head = rest[generics..].trim_start();
-            if !(head.starts_with(kind.ty) && head[kind.ty.len()..].trim_start().starts_with('{')) {
-                continue;
+/// A store's type's blocks among its impls' code (`texts`, as [`blocking_methods`] reads them): each impl text stripped (`strip`),
+/// with the spans of its blocks, braces and all, each after `head` (`"\nimpl"`, or `"struct "` as a word), any generics, the
+/// type's name and its `{`.
+fn blocks(kind: &Kind, texts: &[String], head: &str) -> Vec<(Vec<u8>, Vec<(usize, usize)>)> {
+    let word = head.starts_with(|c: char| c.is_ascii_alphabetic());
+    texts
+        .iter()
+        .map(|text| {
+            let s = strip(text);
+            let text = String::from_utf8_lossy(&s).to_string();
+            let (mut at, mut spans) = (0, Vec::new());
+            while let Some(k) = text[at..].find(head) {
+                let a = at + k + head.len();
+                at = a;
+                if word && a > head.len() && ident(s[a - head.len() - 1]) {
+                    continue;
+                }
+                let rest = &text[a..];
+                let generics = if rest.starts_with('<') { close(rest.as_bytes(), 0) } else { 0 };
+                let name = rest[generics..].trim_start();
+                if !(name.starts_with(kind.ty) && name[kind.ty.len()..].trim_start().starts_with('{')) {
+                    continue;
+                }
+                let open = a + generics + (rest[generics..].len() - name.len()) + kind.ty.len() + name[kind.ty.len()..].find('{').unwrap();
+                let end = close(&s, open);
+                spans.push((open, end));
+                at = end;
             }
-            let open = a + generics + (rest[generics..].len() - head.len()) + kind.ty.len() + head[kind.ty.len()..].find('{').unwrap();
-            let end = close(text.as_bytes(), open);
+            (s, spans)
+        })
+        .collect()
+}
+
+/// The traits of a store's type's own that `code` implements for it (`impl <Name> for <Type> {`): B1a's extension traits,
+/// named `<Owner><Type>` or `<Type>Ext`. Another trait (`Default`, `Drop`) is not its own.
+fn own_traits(kind: &Kind, code: &str) -> Vec<String> {
+    let ext = format!("{}Ext", kind.ty);
+    code.match_indices("\nimpl ")
+        .filter_map(|(at, head)| {
+            let rest = &code[at + head.len()..];
+            let name = &rest[..rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(rest.len())];
+            let own = name != kind.ty && (name.ends_with(kind.ty) || name == ext);
+            (own && rest[name.len()..].starts_with(&format!(" for {} {{", kind.ty))).then(|| name.to_string())
+        })
+        .collect()
+}
+
+/// The fields of a store's type that hold its `db::Store` (SE0: every store a `db::Store`, `Arc`'d or not), read from the
+/// struct's own declaration among its impls (`texts`): a method that takes its lock reaches it through one of them.
+fn files(kind: &Kind, texts: &[String]) -> Vec<String> {
+    // The bare store, or the store typed by which file it is (S11's `db::file::CatalogueFile` and its kin).
+    const STORES: [&str; 2] = ["db::Store", "db::file::"];
+    let mut out = Vec::new();
+    for (s, spans) in blocks(kind, texts, "struct ") {
+        let text = String::from_utf8_lossy(&s);
+        for (open, end) in spans {
+            for line in text[open + 1..end - 1].lines() {
+                let field = line.trim().trim_start_matches("pub(crate) ").trim_start_matches("pub(super) ").trim_start_matches("pub ");
+                let Some((name, ty)) = field.split_once(':') else { continue };
+                let name = name.trim();
+                // A path's `::` (a type going on from the line above) names no field.
+                if ty.starts_with(':') || name.is_empty() || !name.bytes().all(ident) {
+                    continue;
+                }
+                let bare = ty.find(STORES[0]).is_some_and(|i| !ty.as_bytes().get(i + STORES[0].len()).copied().is_some_and(ident));
+                if bare || ty.contains(STORES[1]) {
+                    out.push(name.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// What takes a store's lock in its methods: `LOCKS`, and its file's fields as its struct declares them (`files`), so a field
+/// renamed is still read.
+fn locks(files: &[String]) -> Vec<String> {
+    // The field itself, not only a call on it: a method that hands its file out (S11's `file()`, whose caller opens the write)
+    // is its lock as much as one that writes through it.
+    LOCKS.iter().map(|l| l.to_string()).chain(files.iter().map(|f| format!("self.{f}"))).collect()
+}
+
+/// A store's type's file fields, its blocking methods and where it is declared, from its impls' production code: the one read of
+/// them, the fields from its struct and the methods from its impl blocks. Its impls are found wherever they stand: the type's own
+/// in the crate of the one file declaring its struct with a `db::Store` field (`files`; Rust lets them stand in no other crate,
+/// and another crate's type of the same name is another type), and each impl of a trait of its own for it anywhere in the server
+/// (B1a's extension traits, `<Owner><Type>` or `<Type>Ext`), whose methods are its methods still.
+fn blocking_methods(kind: &Kind) -> (Vec<String>, BTreeSet<String>, String) {
+    // The server's production code, by its path from `server/`: read once, for every store.
+    static ALL: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+    let all = ALL.get_or_init(|| {
+        let root = server();
+        let mut read = cratarr_test_utils::code::walk(root.join("crates")).unwrap();
+        read.extend(cratarr_test_utils::code::walk(root.join("src")).unwrap());
+        read.into_iter().map(|(f, code)| (f.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/"), code)).collect()
+    });
+    let declared: Vec<&String> = all.iter().filter(|(_, code)| !files(kind, std::slice::from_ref(code)).is_empty()).map(|(f, _)| f).collect();
+    assert!(declared.len() <= 1, "{} declared with a store field in more than one file: {declared:?}", kind.ty);
+    let Some(&home) = declared.first() else { return (Vec::new(), BTreeSet::new(), format!("no file declaring {} with a store field", kind.ty)) };
+    let place = home.clone();
+    // Its crate's folder, as `crates/store/`; the binary's is `src/`.
+    let home = home.split_inclusive('/').take(if home.starts_with("crates/") { 2 } else { 1 }).collect::<String>();
+    let texts: Vec<String> = all.iter().filter(|(f, _)| f.starts_with(&home)).map(|(_, code)| code.clone()).collect();
+    let files = files(kind, &texts);
+    let locks = locks(&files);
+    let mut bodies: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut impls = blocks(kind, &texts, "\nimpl");
+    for (_, code) in all {
+        for name in own_traits(kind, code) {
+            impls.extend(blocks(kind, std::slice::from_ref(code), &format!("\nimpl {name} for ")));
+        }
+    }
+    for (s, spans) in impls {
+        for (open, end) in spans {
             let block = &s[open..end];
             for f in fns(block) {
                 bodies.entry(f.name).or_default().push(String::from_utf8_lossy(&block[f.body.0..f.body.1]).to_string());
             }
-            at = end;
         }
     }
     let mut blocking: BTreeSet<String> =
-        bodies.iter().filter(|(_, bs)| bs.iter().any(|b| LOCKS.iter().any(|l| b.contains(l)))).map(|(n, _)| n.clone()).collect();
+        bodies.iter().filter(|(_, bs)| bs.iter().any(|b| locks.iter().any(|l| b.contains(l.as_str())))).map(|(n, _)| n.clone()).collect();
     loop {
         let more: Vec<String> = bodies
             .iter()
@@ -264,7 +357,7 @@ fn blocking_methods(kind: &Kind) -> BTreeSet<String> {
             .map(|(n, _)| n.clone())
             .collect();
         if more.is_empty() {
-            return blocking;
+            return (files, blocking, place);
         }
         blocking.extend(more);
     }
@@ -396,10 +489,11 @@ fn scan_source(text: &str, kinds: &[(&Kind, BTreeSet<String>)]) -> BTreeMap<(Str
 /// Every call on a worker in the server's sources: (file, function, store) → count.
 fn sites() -> BTreeMap<(String, String, String), usize> {
     let root = server();
-    let kinds: Vec<(&Kind, BTreeSet<String>)> = KINDS.iter().map(|k| (k, blocking_methods(k))).collect();
-    for (k, b) in &kinds {
-        assert!(!b.is_empty(), "no blocking method read for {} (its impls moved from {}?)", k.store, k.impls);
+    let found: Vec<(&Kind, (Vec<String>, BTreeSet<String>, String))> = KINDS.iter().map(|k| (k, blocking_methods(k))).collect();
+    for (k, (_, b, place)) in &found {
+        assert!(!b.is_empty(), "no blocking method read for {} (its impls at {place})", k.store);
     }
+    let kinds: Vec<(&Kind, BTreeSet<String>)> = found.into_iter().map(|(k, (_, b, _))| (k, b)).collect();
     // The production code of every crate and the binary (`code::walk`: no test's, whatever its file or gate).
     let mut files = cratarr_test_utils::code::walk(root.join("crates")).unwrap();
     files.extend(cratarr_test_utils::code::walk(root.join("src")).unwrap());
@@ -426,12 +520,40 @@ fn listed() -> BTreeMap<(String, String, String), usize> {
             continue;
         }
         let parts: Vec<&str> = line.split(" | ").map(str::trim).collect();
-        assert_eq!(parts.len(), 4, "store_on_worker.txt:{}: FILE | FUNCTION | STORE | COUNT", n + 1);
-        let count: usize = parts[3].parse().unwrap_or_else(|_| panic!("store_on_worker.txt:{}: a count", n + 1));
-        let key = (parts[0].to_string(), parts[1].to_string(), parts[2].to_string());
+        assert_eq!(parts.len(), 3, "store_on_worker.txt:{}: FILE::FUNCTION | STORE | COUNT", n + 1);
+        let (file, func) = parts[0].split_once("::").unwrap_or_else(|| panic!("store_on_worker.txt:{}: FILE::FUNCTION", n + 1));
+        let count: usize = parts[2].parse().unwrap_or_else(|_| panic!("store_on_worker.txt:{}: a count", n + 1));
+        let key = (file.to_string(), func.to_string(), parts[1].to_string());
         assert!(out.insert(key, count).is_none(), "store_on_worker.txt:{}: listed twice", n + 1);
     }
     out
+}
+
+/// A store's lock is taken through the field of its type that holds its `db::Store` (SE0), bare or typed by which file it is
+/// (S11), whatever that field is called: the scan reads the field from the struct, so a rename (the hubs' `store` became
+/// `catalogue_file`, `library_file`, `userdata_file` and `journal_file` in 0.20's seams, 2026-12-16) or a type around it hides
+/// no lock. A kind whose type holds no store fails by name: moved, or no longer a store.
+#[test]
+fn each_store_s_lock_is_read_through_its_file_field() {
+    for k in &KINDS {
+        let (files, _, place) = blocking_methods(k);
+        assert!(!files.is_empty(), "{} holds no db::Store field ({place}: moved, or no longer a store?)", k.ty);
+        let locks = locks(&files);
+        for f in files {
+            assert!(locks.contains(&format!("self.{f}")), "{}'s file `{f}` is not read as its lock: its methods' locks through it go unseen", k.ty);
+        }
+    }
+}
+
+/// A store's methods are read from every impl of its type, wherever in its crate it stands: `impl Journal` is in entries.rs and
+/// intake.rs beside journal.rs (census 13 of 0.20's move, 2026-12-23: read from journal.rs alone, ten calls of entries.rs's in
+/// base's commands.rs went uncounted).
+#[test]
+fn a_store_s_methods_are_read_from_every_impl_of_its_type() {
+    let of = |store: &str| blocking_methods(KINDS.iter().find(|k| k.store == store).unwrap()).1;
+    let journal = of("journal");
+    let unread: Vec<&str> = ["change_entry", "unsettled", "steps_of"].into_iter().filter(|m| !journal.contains(*m)).collect();
+    assert!(unread.is_empty(), "the journal's methods that read its file, not seen: {unread:?}");
 }
 
 /// ST1.6 (red first): no call of a store's lock on an async worker but the 0.19 stores' listed ones, and those only fall.
@@ -442,21 +564,21 @@ fn no_store_lock_on_an_async_worker() {
     for ((file, func, store), n) in &now {
         let key = (file.clone(), func.clone(), store.clone());
         if MOVED.contains(&store.as_str()) {
-            wrong.push(format!("on a worker: {file} | {func} | {store} | {n} (a store moved in 0.18: through spawn_blocking or its Store's calls)"));
+            wrong.push(format!("on a worker: {file}::{func} | {store} | {n} (a store moved in 0.18: through spawn_blocking or its Store's calls)"));
             continue;
         }
         match list.get(&key) {
-            None => wrong.push(format!("new: {file} | {func} | {store} | {n} (off the worker, never onto the list)")),
-            Some(listed) if listed < n => wrong.push(format!("more: {file} | {func} | {store} | {n}, listed {listed}")),
-            Some(listed) if listed > n => wrong.push(format!("fewer: {file} | {func} | {store} | {n}, listed {listed}: lower the list")),
+            None => wrong.push(format!("new: {file}::{func} | {store} | {n} (off the worker, never onto the list)")),
+            Some(listed) if listed < n => wrong.push(format!("more: {file}::{func} | {store} | {n}, listed {listed}")),
+            Some(listed) if listed > n => wrong.push(format!("fewer: {file}::{func} | {store} | {n}, listed {listed}: lower the list")),
             _ => {}
         }
     }
     for ((file, func, store), listed) in &list {
         if MOVED.contains(&store.as_str()) {
-            wrong.push(format!("listed: {file} | {func} | {store}: a store moved in 0.18 is never on the list"));
+            wrong.push(format!("listed: {file}::{func} | {store}: a store moved in 0.18 is never on the list"));
         } else if !now.contains_key(&(file.clone(), func.clone(), store.clone())) {
-            wrong.push(format!("gone: {file} | {func} | {store}, listed {listed}: take it off the list"));
+            wrong.push(format!("gone: {file}::{func} | {store}, listed {listed}: take it off the list"));
         }
     }
     let total: usize = list.values().sum();
@@ -470,7 +592,7 @@ fn the_scan_counts_a_store_call_on_a_worker_and_nothing_else() {
     let blocking = BTreeSet::from(["meta".to_string(), "set_meta".to_string()]);
     let kinds = [(kind, blocking)];
     let one = |src: &str| scan_source(src, &kinds).values().sum::<usize>();
-    let rows: [(&str, &str, usize); 13] = [
+    let rows: [(&str, &str, usize); 14] = [
         ("a direct call", "async fn h(s: Arc<Serve>) { s.userdata.meta(\"k\"); }", 1),
         ("across lines", "async fn h(s: Arc<Serve>) { s\n    .userdata\n    .set_meta(\"k\", \"v\"); }", 1),
         ("a let bound to it", "async fn h(s: Arc<Serve>) { let ud = &s.userdata; ud.meta(\"k\"); }", 1),
@@ -480,6 +602,7 @@ fn the_scan_counts_a_store_call_on_a_worker_and_nothing_else() {
         ("in the store's blocking", "async fn h(s: Arc<Serve>) { s.userdata.blocking(move |ud| ud.meta(\"k\")).await; }", 0),
         ("in a crate's blocking", "async fn h(s: Arc<Serve>) { blocking(move || s.userdata.meta(\"k\")).await; }", 0),
         ("in a Store's read", "async fn h(s: Arc<Serve>) { s.store.read(\"x\", move |c| s.userdata.meta(\"k\")).await; }", 0),
+        ("in a run's plan", "async fn h(app: Arc<dyn Host>) { app.made(kept, Box::new(move |_| s.userdata.meta(\"k\"))).await; }", 0),
         ("a plain fn", "fn h(s: &Serve) { s.userdata.meta(\"k\"); }", 0),
         ("a method not blocking", "async fn h(s: Arc<Serve>) { s.userdata.short_kept(); }", 0),
         ("a test", "#[tokio::test]\nasync fn h(s: Arc<Serve>) { s.userdata.meta(\"k\"); }", 0),

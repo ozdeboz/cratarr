@@ -1,0 +1,8 @@
+HTTP/2 307
+content-type: text/plain; charset=utf-8
+location: https://archive.org/download/mbid-76df3287-6cda-33eb-8e9a-044b5e15ffdd/mbid-76df3287-6cda-33eb-8e9a-044b5e15ffdd-829521842_thumb1200.jpg
+HTTP/1.1 302 Found
+Content-Type: image/jpeg
+Location: https://dn711103.ca.archive.org/0/items/mbid-76df3287-6cda-33eb-8e9a-044b5e15ffdd/mbid-76df3287-6cda-33eb-8e9a-044b5e15ffdd-829521842_thumb1200.jpg
+HTTP/1.1 200 OK
+Content-Type: image/jpeg

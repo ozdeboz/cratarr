@@ -7,6 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
+import { apiSource } from './api-source.ts';
 
 const SRC = new URL('../src/', import.meta.url);
 const read = (f: string) => readFileSync(new URL(f, SRC), 'utf8').replace(/\r\n/g, '\n');
@@ -16,6 +17,8 @@ const files = readdirSync(SRC, { recursive: true })
   .map((x) => String(x).replace(/\\/g, '/'))
   .filter((f) => /\.(ts|svelte)$/.test(f) && !f.startsWith(GEN))
   .sort();
+/** The API client: core's transport and shared calls (core/api.ts), and each owner's calls (its calls.ts, 0.20's split). */
+const isClient = (f: string) => f === 'lib/core/api.ts' || /^lib\/[a-z]+\/calls\.ts$/.test(f);
 const generated = new Set(readdirSync(new URL(GEN, SRC)).filter((f) => f.endsWith('.ts')).map((f) => f.slice(0, -3)));
 
 /** A declaration's body: from `at` to its `;` outside any brackets (an arrow's `=>` is no bracket); an interface's, to its
@@ -116,7 +119,7 @@ for (const d of gen.values()) if (d.shape) genShapes.set(key(d.shape), [...(genS
 /** The types a call takes from the server, by path, or from the rules module (`this.json<T>`), in each page file but api.ts
  *  (a generic's one letter is none). */
 const asked = new Set<string>();
-for (const f of files.filter((f) => f !== 'lib/api.ts')) {
+for (const f of files.filter((f) => !isClient(f))) {
   const s = read(f);
   for (const m of s.matchAll(/\b\w+<([A-Z]\w*)(?:\[\])?>\(\s*[`'"]\//g)) asked.add(m[1]);
   for (const m of s.matchAll(/\.json\(\)\)? as ([A-Z]\w*)/g)) asked.add(m[1]);
@@ -130,8 +133,8 @@ function copies(): Map<string, string> {
     const all = declsOf(f, read(f));
     for (const d of all) {
       const at = `${f} ${d.name}`;
-      if (f === 'lib/api.ts') {
-        if (!(d.name in PAGE_OWN)) out.set(at, 'declared in api.ts');
+      if (isClient(f)) {
+        if (!(d.name in PAGE_OWN)) out.set(at, 'declared in the API client');
         continue;
       }
       const g = gen.get(d.name);
@@ -191,8 +194,8 @@ const SERVER_ENUMS = [
   'SimilaritySignal', 'SpotifyStatus', 'FileProblemKind', 'ScrobbleService', 'ImportedFrom',
 ];
 
-test('T2: api.ts declares no type the generator writes', () => {
-  const twice = declsOf('lib/api.ts', lib('api.ts')).filter((d) => generated.has(d.name)).map((d) => d.name);
+test('T2: the API client declares no type the generator writes', () => {
+  const twice = files.filter(isClient).flatMap((f) => declsOf(f, read(f))).filter((d) => generated.has(d.name)).map((d) => d.name);
   assert.deepEqual(twice, [], 'declared by hand beside lib/generated: re-export the generated one');
 });
 
@@ -215,12 +218,12 @@ test('T2: every server enum the page names is generated, or still on the ratchet
 });
 
 test("T2: one CrateOrder: a crate's track order, the server's; the Crates page's own order is named apart", () => {
-  assert.doesNotMatch(lib('prefs.svelte.ts'), /\b(?:type|interface) CrateOrder\b/, "prefs.svelte.ts' order has a name of its own");
+  assert.doesNotMatch(lib('core/prefs.svelte.ts'), /\b(?:type|interface) CrateOrder\b/, "prefs.svelte.ts' order has a name of its own");
 });
 
 test('T2, Play On and following: the report and the answers are the generated types', () => {
-  assert.match(lib('playOnTarget.svelte.ts'), /const body: PlayerReport = \{/, "the player's report is the server's Report (B-M8)");
-  const api = lib('api.ts');
+  assert.match(lib('playing/playOnTarget.svelte.ts'), /const body: PlayerReport = \{/, "the player's report is the server's Report (B-M8)");
+  const api = apiSource();
   assert.match(api, /export const getPlayers = \(\) => quietly<PlayersAnswer>\(/, '/api/players');
   assert.match(api, /export const followOn = [^\n]*request<Following>\(/, 'following answers what it follows (A8)');
   for (const call of ['askForTrack', 'acceptRequest', 'declineRequest'])
@@ -228,17 +231,17 @@ test('T2, Play On and following: the report and the answers are the generated ty
 });
 
 test("T2, a record's sheet: moving, replacing, deleting and its covers are the server's types", () => {
-  const api = lib('api.ts');
-  assert.match(api, /request<DeleteResult>\(`\$\{albumPath\(source, album\)\}\/delete`/, 'a delete answers its Undo and title');
-  assert.match(api, /request<AlbumCovers>\(`\/api\/albums\//, "an album's covers");
+  const api = apiSource();
+  assert.match(api, /request<DeleteResult>\(route\('\/api\/albums\/\{source\}\/\{album\}\/delete', source, album\)/, 'a delete answers its Undo and title');
+  assert.match(api, /request<AlbumCovers>\(route\('\/api\/albums\/\{source\}\/\{album\}\/covers', source, album\)\)/, "an album's covers");
   // A layout still learnt (PL1) is refused with its words, as any refusal but the year's.
-  assert.doesNotMatch(lib('SeveralAlbums.svelte'), /p\.refused\?\.kind === 'other' \? p\.refused\.detail : ''/, "a learning refusal's words are said");
+  assert.doesNotMatch(lib('files/SeveralAlbums.svelte'), /p\.refused\?\.kind === 'other' \? p\.refused\.detail : ''/, "a learning refusal's words are said");
   // Replace and carry over is refused whole (T-COU-5): the preview has nothing carried to show.
-  assert.doesNotMatch(lib('sheet/Record.svelte'), /swap\.carry/, 'no carried-over list the server never sends');
+  assert.doesNotMatch(lib('records/sheet/Record.svelte'), /swap\.carry/, 'no carried-over list the server never sends');
 });
 
 test("T2, accounts: one's own, the users, sign-ins, keys and Home Assistant answer the server's types", () => {
-  const api = lib('api.ts');
+  const api = apiSource();
   const answers: [string, string][] = [
     ['getMe', 'AccountView'],
     ['getUsers', 'UsersAnswer'],
@@ -261,11 +264,11 @@ test("T2, accounts: one's own, the users, sign-ins, keys and Home Assistant answ
   // The page lists sign-ins from one's account (`/api/me`, the Users panel): no call of its own to the sign-in list.
   assert.doesNotMatch(api, /\b(?:getSignedIn|signOutDevice)\b/, 'no call without a caller');
   // The device's own reading of the weather (Open-Meteo, for the moment rule) is named apart from Home Assistant's.
-  assert.doesNotMatch(lib('moment.ts'), /\btype Weather\b/, "the moment rule's weather has a name of its own");
+  assert.doesNotMatch(lib('home/moment.ts'), /\btype Weather\b/, "the moment rule's weather has a name of its own");
 });
 
 test("T2, the Settings page: the settings, a source's preview, Lidarr, naming and the status are the server's types", () => {
-  const api = lib('api.ts');
+  const api = apiSource();
   const answers: [string, string][] = [
     ['getStatus', 'StatusView'],
     ['getSettings', 'SettingsView'],
@@ -280,7 +283,7 @@ test("T2, the Settings page: the settings, a source's preview, Lidarr, naming an
 });
 
 test("T2, the Settings page: the log, Play On, file facts, folders and the words' catalogue are the server's types", () => {
-  const api = lib('api.ts');
+  const api = apiSource();
   const answers: [string, string][] = [
     ['getLogLevels', 'LogLevels'],
     ['setLogLevels', 'LogLevels'],
@@ -297,14 +300,14 @@ test("T2, the Settings page: the log, Play On, file facts, folders and the words
   ];
   for (const [call, type] of answers)
     assert.match(api, new RegExp(`export const ${call} = [^\\n]*\\n?[^\\n]*(?:quietly|request|post)<${type}>\\(`), `${call} answers ${type}`);
-  assert.match(api, /export const getLog = \(q: LogQuery\)[\s\S]{0,200}?quietly<LogRows>\(`\/api\/diagnostics\?/, "the log's rows and its query are the server's");
+  assert.match(api, /export const getLog = \(q: LogQuery\)[\s\S]{0,200}?quietly<LogRows>\(withQuery\(route\('\/api\/diagnostics'\), `\?/, "the log's rows and its query are the server's");
   assert.match(api, /export const savePlayOnSettings = \(s: PlayOnSettings\)/, "Play On's settings saved are the server's PlayOnSettings");
   for (const call of ['setWordsKind', 'setWordAliases', 'mergeWord'])
     assert.match(api, new RegExp(`export const ${call} = \\(kind: CatalogueKind,`), `${call} takes the server's CatalogueKind`);
 });
 
 test("T2, the Settings page: health, the imports, Last.fm's choice, the libraries and a track's words are the server's types", () => {
-  const api = lib('api.ts');
+  const api = apiSource();
   const answers: [string, string][] = [
     ['getHealthReport', 'HealthReport'],
     ['getRecordHealth', 'RecordHealth'],
@@ -324,64 +327,64 @@ test("T2, the Settings page: health, the imports, Last.fm's choice, the librarie
 });
 
 test("T2, a crate's definition: its conditions, their values, the editor's crate, the ids' names, the axes and a trait are the server's types", () => {
-  const api = lib('api.ts');
+  const api = apiSource();
   for (const type of ['Condition', 'CrateValue', 'Quantifier', 'CrateDef', 'CrateName', 'Axis', 'Trait'])
-    assert.match(api, new RegExp(`^import type \\{ ${type} \\} from '\\./generated/${type}';$`, 'm'), `${type} is generated`);
+    assert.match(api, new RegExp(`^import type \\{ ${type} \\} from '\\.\\./generated/${type}';$`, 'm'), `${type} is generated`);
 });
 
 test("T2, a crate: the list's crate, its favourites, its entity, the artists it leaves out and its fit are the server's types", () => {
-  const api = lib('api.ts');
+  const api = apiSource();
   for (const type of ['CrateView', 'CrateFavourites', 'CrateEntity', 'CrateArtists', 'CrateFit'])
-    assert.match(api, new RegExp(`^import type \\{ ${type} \\} from '\\./generated/${type}';$`, 'm'), `${type} is generated`);
+    assert.match(api, new RegExp(`^import type \\{ ${type} \\} from '\\.\\./generated/${type}';$`, 'm'), `${type} is generated`);
   assert.match(api, /^export type \{ CrateView as Crate \};$/m, "the crates' list keeps its name for its readers");
 });
 
 test("T2, a list's answer: what it is, why it left things out, what keeps each out, its profile and a playlist's facts are the server's types", () => {
-  const api = lib('api.ts');
+  const api = apiSource();
   for (const type of ['FilterList', 'ListReason', 'ListBlocked', 'ListProfileData', 'PlaylistStats'])
-    assert.match(api, new RegExp(`^import type \\{ ${type} \\} from '\\./generated/${type}';$`, 'm'), `${type} is generated`);
+    assert.match(api, new RegExp(`^import type \\{ ${type} \\} from '\\.\\./generated/${type}';$`, 'm'), `${type} is generated`);
 });
 
 test("T2, a list's row: a playlist's (or crate's, album's, artist's) line and the work it performs are the server's types", () => {
-  assert.match(lib('api.ts'), /^import type \{ PlaylistRow \} from '\.\/generated\/PlaylistRow';$/m, 'PlaylistRow is generated');
-  assert.match(lib('works.ts'), /^import type \{ RowWork \} from '\.\/generated\/RowWork';$/m, "a row's work is generated");
-  assert.match(lib('works.ts'), /^export type \{ RowWork as TrackWork \};$/m, "a row's work keeps its name for its readers");
+  assert.match(apiSource(), /^import type \{ PlaylistRow \} from '\.\.\/generated\/PlaylistRow';$/m, 'PlaylistRow is generated');
+  assert.match(lib('library/works.ts'), /^import type \{ RowWork \} from '\.\.\/generated\/RowWork';$/m, "a row's work is generated");
+  assert.match(lib('library/works.ts'), /^export type \{ RowWork as TrackWork \};$/m, "a row's work keeps its name for its readers");
 });
 
 test("T2, what plays: the state answer, the track playing, what comes next and how far it is are the server's types (family 6)", () => {
-  const api = lib('api.ts');
+  const api = apiSource();
   for (const type of ['PlayingState', 'NowPlayingView', 'UpcomingView', 'Progress'])
-    assert.match(api, new RegExp(`^import type \\{ ${type} \\} from '\\./generated/${type}';$`, 'm'), `${type} is generated`);
+    assert.match(api, new RegExp(`^import type \\{ ${type} \\} from '\\.\\./generated/${type}';$`, 'm'), `${type} is generated`);
 });
 
-test("T2, how it plays: a playlist sent to a player, how a play is asked, a player control and a track's gain are the server's types (family 6)", () => {
-  const api = lib('api.ts');
-  for (const type of ['PlayResult', 'PlayHow', 'Transport', 'GainView'])
-    assert.match(api, new RegExp(`^import type \\{ ${type} \\} from '\\./generated/${type}';$`, 'm'), `${type} is generated`);
+test("T2, how it plays: how a play is asked, a player control and a track's gain are the server's types (family 6)", () => {
+  const api = apiSource();
+  for (const type of ['PlayHow', 'Transport', 'GainView'])
+    assert.match(api, new RegExp(`^import type \\{ ${type} \\} from '\\.\\./generated/${type}';$`, 'm'), `${type} is generated`);
   assert.match(api, /^export type PlayMode = Exclude<PlayHow, 'now'>;$/m, "a playlist's Play bar offers the server's ways but now");
 });
 
 test("T2, an album held twice: its copies, their tracks, how they compare and which to keep are the server's types (family 7)", () => {
-  const api = lib('api.ts');
+  const api = apiSource();
   for (const type of ['DuplicateAlbum', 'DuplicateTrack', 'DuplicateComparison', 'DuplicateGroup'])
-    assert.match(api, new RegExp(`^import type \\{ ${type} \\} from '\\./generated/${type}';$`, 'm'), `${type} is generated`);
+    assert.match(api, new RegExp(`^import type \\{ ${type} \\} from '\\.\\./generated/${type}';$`, 'm'), `${type} is generated`);
 });
 
 test("T2, a record's copies and its libraries: a copy, how an Incoming copy stands against another and a library as the list shows it are the server's types (family 7)", () => {
-  const api = lib('api.ts');
+  const api = apiSource();
   for (const type of ['AlbumCopy', 'Against', 'LibraryInfo'])
-    assert.match(api, new RegExp(`^import type \\{ ${type} \\} from '\\./generated/${type}';$`, 'm'), `${type} is generated`);
+    assert.match(api, new RegExp(`^import type \\{ ${type} \\} from '\\.\\./generated/${type}';$`, 'm'), `${type} is generated`);
 });
 
 test("T2, an album's use and a track's other versions are the server's types (family 7)", () => {
-  const api = lib('api.ts');
+  const api = apiSource();
   for (const type of ['AlbumUse', 'TrackVersion', 'TrackVersions'])
-    assert.match(api, new RegExp(`^import type \\{ ${type} \\} from '\\./generated/${type}';$`, 'm'), `${type} is generated`);
+    assert.match(api, new RegExp(`^import type \\{ ${type} \\} from '\\.\\./generated/${type}';$`, 'm'), `${type} is generated`);
 });
 
 test("T2, a playlist: the server's PlaylistView, whose and shared optional for a source that does not say (decision 0051)", () => {
-  const api = lib('api.ts');
-  assert.match(api, /^import type \{ PlaylistView \} from '\.\/generated\/PlaylistView';$/m, 'PlaylistView is generated');
+  const api = apiSource();
+  assert.match(api, /^import type \{ PlaylistView \} from '\.\.\/generated\/PlaylistView';$/m, 'PlaylistView is generated');
   assert.match(api, /^export type Playlist = Omit<PlaylistView, 'owner' \| 'shared' \| 'mine'> & Partial<Pick<PlaylistView, 'owner' \| 'shared' \| 'mine'>>;$/m,
     "a playlist is the server's, with only what another source may not say made optional");
 });

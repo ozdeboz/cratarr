@@ -1,0 +1,3 @@
+# The calls a guard counts in production code, by the function holding them: FILE::FUNCTION | CALL | COUNT | WHY.
+crates/a/src/util.rs::keep | File::open( | 1 | state: the kept file
+crates/b/src/util.rs::go | File::open( | 2 | state: the two going

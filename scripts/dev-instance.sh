@@ -45,32 +45,9 @@ if [ ! -d "$DIR/fixtures/library" ]; then
   docker run --rm $AS -v "$H/fixtures:/fixtures" --entrypoint /cratarr-server "$IMAGE" --make-fixtures /fixtures/library
 fi
 
-if [ ! -f "$DIR/data/settings.json" ]; then
-  cat > "$DIR/data/settings.json" <<'JSON'
-{
-  "version": 3,
-  "music_folder": "/music",
-  "sources": [
-    {
-      "id": "cratarr",
-      "kind": "cratarr",
-      "enabled": true,
-      "libraries": { "music": ["/music"], "incoming": ["/fixtures/library"] },
-      "values": { "folders": ["/music", "/fixtures/library"] }
-    }
-  ]
-}
-JSON
-  # The one account, there before the first start, its password kept only in that file. A new folder starts with
-  # sign-in on, whatever it holds, and off is only ever Authentication's switch, which asks for the password (decision
-  # 0043's amendment): so it has one, and the switch is thrown below, once the instance answers.
-  PASSWORD=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
-  printf '[{ "name": "owner", "password": "%s", "admin": true }]\n' "$PASSWORD" > "$DIR/data/subsonic-users.json"
-  chmod 600 "$DIR/data/subsonic-users.json"
-  FIRST=1
-else
-  FIRST=0
-fi
+# A data folder with nothing in it is a first start: the server writes its own data (scripts/gate/no-hand-data.test.mjs),
+# and the one account and the libraries are made through its routes once it answers, as a person makes them.
+if [ -z "$(ls -A "$DIR/data")" ]; then FIRST=1; else FIRST=0; fi
 
 docker rm -f "$NAME" > /dev/null 2>&1 || true
 docker run -d --name "$NAME" --restart unless-stopped --memory 768m $AS \
@@ -86,10 +63,20 @@ until curl -fsS "http://127.0.0.1:$PORT/api/health" > /dev/null 2>&1; do
   sleep 1
 done
 if [ "$FIRST" = 1 ]; then
-  # Signed in once, as the page's form does: both switches are an administrator's while sign-in is on. The cookie is read
-  # from the answer, not kept in a file: with MSYS_NO_PATHCONV, curl on Windows could not open a Git Bash path.
+  # The one account, the owner's, an administrator: with no account yet, any caller may make the first. Its password is
+  # made here and used only below; sign-in is switched off with it (Authentication's switch asks for it, decision 0043's
+  # amendment), so it is kept nowhere.
   URL=http://127.0.0.1:$PORT
+  PASSWORD=$(od -An -N16 -tx1 /dev/urandom | tr -d ' 
+')
+  curl -fsS -X POST -H 'content-type: application/json' -H "origin: $URL" -d "{\"name\":\"owner\",\"password\":\"$PASSWORD\",\"admin\":true}" "$URL/api/users" > /dev/null
+  echo "the owner's account made"
+  # Signed in once, as the page's form does: the settings and both switches are an administrator's while sign-in is on. The
+  # cookie is read from the answer, not kept in a file: with MSYS_NO_PATHCONV, curl on Windows could not open a Git Bash path.
   COOKIE=$(curl -fsSi -d "username=owner&password=$PASSWORD" "$URL/signin" | sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*\);.*/\1/p')
+  # The libraries, as Settings adds them by their paths: the sample a Music library, the fixtures an Incoming one.
+  curl -fsS -X PUT -H "cookie: $COOKIE" -H 'content-type: application/json' -H "origin: $URL" -d '{"sources":[{"id":"cratarr","kind":"cratarr","enabled":true,"libraries":[{"id":"/music","kind":"main"},{"id":"/fixtures/library","kind":"incoming"}],"values":{"folders":["/music","/fixtures/library"]}}]}'     "$URL/api/settings" > /dev/null
+  echo "the sample and the fixtures added"
   curl -fsS -X PUT -H "cookie: $COOKIE" -H 'content-type: application/json' -d '{"enabled":false}' "$URL/api/settings/musicbrainz" > /dev/null
   echo "MusicBrainz switched off"
   curl -fsS -X PUT -H "cookie: $COOKIE" -H 'content-type: application/json' -d "{\"on\":false,\"password\":\"$PASSWORD\"}" "$URL/api/auth/required" > /dev/null

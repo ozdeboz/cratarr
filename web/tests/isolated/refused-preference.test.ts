@@ -7,34 +7,26 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
 import { effects } from '../harness/pageGlobals.ts';
+import { preferencesAnswer, type Held } from '../harness/preferencesServer.ts';
 
-type Held = { value: unknown; changed: number };
 const T0 = Date.now() - 60_000;
 /** The account's preferences as the server keeps them after the upgrade (hers converted at t0), and each value sent. */
-const held: Record<string, Held> = { hidden_libraries: { value: ['cratarr/1'], changed: T0 } };
+const held: Held = { hidden_libraries: { value: ['cratarr/1'], changed: T0 } };
 const sent: unknown[] = [];
 /** A key of 0.17's: a library by its path (`cratarr//media/Archive`), which no library is now. */
 const pathKey = (k: string) => k.startsWith('cratarr/') && !/^cratarr\/\d+$/.test(k);
-const json = (status: number, v: unknown) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
-globalThis.fetch = (async (input: string, init?: RequestInit) => {
-  const path = String(input);
-  const key = path.match(/\/api\/me\/preferences\/(\w+)$/)?.[1];
-  if (key && init?.method === 'PUT') {
-    const { value, changed } = JSON.parse(String(init.body));
+globalThis.fetch = (async (input: string, init?: RequestInit) =>
+  preferencesAnswer(String(input), init, held, (key, value) => {
     sent.push(value);
     const unknown = (value as string[]).find(pathKey);
-    if (key === 'hidden_libraries' && unknown) return json(400, { error: `No library ${unknown}` });
-    if (!held[key] || changed > held[key].changed) held[key] = { value, changed };
-    return json(200, held[key]);
-  }
-  return json(200, path.endsWith('/api/me/preferences') ? { values: held } : {});
-}) as typeof fetch;
+    if (key === 'hidden_libraries' && unknown) return Response.json({ error: `No library ${unknown}` }, { status: 400 });
+  }) ?? Response.json({})) as typeof fetch;
 
-const { accountLearnt } = await import('../../src/lib/account.ts');
-const { prefs } = await import('../../src/lib/prefs.svelte.ts');
-const { emit } = await import('../../src/lib/events.svelte.ts');
+const { accountLearnt } = await import('../../src/lib/core/account.ts');
+const { prefs } = await import('../../src/lib/core/prefs.svelte.ts');
+const { emit } = await import('../../src/lib/core/events.svelte.ts');
 const mine = effects.length;
-await import('../../src/lib/accountPrefs.svelte.ts');
+await import('../../src/lib/core/accountPrefs.svelte.ts');
 
 /** What the page's reactions would do now: this device's changes noted, and sent once their wait is over. */
 async function settled() {

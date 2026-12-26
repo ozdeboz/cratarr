@@ -1,0 +1,20 @@
+# A fixture of the mover's tests: a crate is listed where a path names it, never where a method reaches its type through
+# another crate; a method of b's reached before the move hides no path to b after it.
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+fix-a = { path = "crates/a" }
+fix-b = { path = "crates/b" }
+fix-c = { path = "crates/c" }
+fix-d = { path = "crates/d" }
+fix-e = { path = "crates/e" }
+fix-r = { path = "crates/r" }
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"

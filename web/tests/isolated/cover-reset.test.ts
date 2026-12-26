@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import '../harness/pageGlobals.ts';
 
-const api = (await import('../../src/lib/api.ts')) as unknown as Record<string, unknown>;
+const api = { ...(await import('../../src/lib/records/calls.ts')) } as unknown as Record<string, unknown>;
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
 test("Reset drops the record's chosen cover: one DELETE, its Answer's undo for Undo", async () => {
@@ -23,7 +23,7 @@ test("Reset drops the record's chosen cover: one DELETE, its Answer's undo for U
 });
 
 test("Change cover offers Reset, and its Undo gives back the cover shown before", () => {
-  const sheet = readFileSync(new URL('../../src/lib/sheet/Record.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const sheet = readFileSync(new URL('../../src/lib/records/sheet/Record.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(sheet.includes("{ icon: 'reset', label: 'Reset', onclick: resetCover },"), 'Reset in the sheet');
   assert.match(sheet, /const r = await resetAlbumCover\(OWN, rid\);\n\s*const after = \(\) => void refreshCover\(OWN, rid, albumCoverUrl\(OWN, rid\)\);\n\s*after\(\);\n\s*withUndo\(/);
 });

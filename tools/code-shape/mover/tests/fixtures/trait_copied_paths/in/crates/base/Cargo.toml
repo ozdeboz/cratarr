@@ -1,0 +1,7 @@
+[package]
+name = "fix-base"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true

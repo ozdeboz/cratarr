@@ -2,11 +2,11 @@
   // A server's own page in This device (decision 0098): where it is and who is signed in, whether it scrobbles itself
   // (decision 0091, amended: "This server scrobbles for me", off at the start; no API says whether a server does, so
   // the person says), and Remove, which forgets its sign-in here (its mode goes; Cratarr's music plays on).
-  import { backFromThing } from '../panel.svelte';
-  import { KIND_NAMES, forgetServer, keepServer, type ServerSignIn } from '../servers.svelte';
-  import ConfirmSheet from './ConfirmSheet.svelte';
-  import Group from './Group.svelte';
-  import Item from './Item.svelte';
+  import { backFromThing } from '../core/panel.svelte';
+  import { KIND_NAMES, forgetServer, keepServer, type ServerSignIn } from '../core/servers.svelte';
+  import ConfirmSheet from '../ui/ConfirmSheet.svelte';
+  import Group from '../ui/Group.svelte';
+  import Item from '../ui/Item.svelte';
 
   let { server }: { server: ServerSignIn } = $props();
   let removing = $state(false);

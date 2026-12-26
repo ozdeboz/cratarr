@@ -1,13 +1,15 @@
 // #6 (0.19.5, 2026-12-14): a crate page showed "Cratarr took too long to answer", and the server's log had no line of it for the
 // hour after. A background request let go at its hard limit (RC01) is told to the server as the page's other shown errors are
-// (SCENARIOS-LOG LOG.2, lib/pageLog): its words, the page and the part, and the address it waited for, its query left out (what
-// was asked for is no part of a line). Red first on lib/api at a2642619d. The real modules, on tests/harness/pageGlobals.
+// (SCENARIOS-LOG LOG.2, lib/core/pageLog): its words, the page and the part, and the address it waited for, its query left out
+// (what was asked for is no part of a line). Red first on lib/api at a2642619d. The real modules, on tests/harness/pageGlobals.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
 
-const { getQueueRequests, similarCrates, tookTooLong, TOO_LONG, watch } = await import('../../src/lib/api.ts');
-const { reached } = await import('../../src/lib/reach.svelte.ts');
+const { tookTooLong, TOO_LONG, watch } = await import('../../src/lib/core/api.ts');
+const { getQueueRequests } = await import('../../src/lib/playing/calls.ts');
+const { similarCrates } = await import('../../src/lib/playlists/calls.ts');
+const { reached } = await import('../../src/lib/core/reach.svelte.ts');
 
 watch.afterMs = 20;
 watch.probeMs = 20;

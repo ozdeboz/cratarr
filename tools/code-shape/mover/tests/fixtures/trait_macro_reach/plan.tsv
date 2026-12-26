@@ -1,0 +1,3 @@
+unit	from	to	lines	why
+crates/store/src/userdata/words.rs#userdata/words/impl#[UserData]shouted().	store	listening	4	owner Listening
+crates/store/src/userdata.rs#userdata/quiet().	store	listening	3	owner Listening

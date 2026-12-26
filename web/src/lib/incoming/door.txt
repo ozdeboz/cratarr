@@ -1,0 +1,4 @@
+# incoming's door: the files owners above it may import (APP-5; scripts/gate/fronts.mjs wrote it from the imports of the day).
+IntakeCard.svelte
+jobs.svelte.ts
+trackIntake.ts

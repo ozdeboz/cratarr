@@ -1,13 +1,13 @@
 // SCENARIOS-RN2 RN2.3: a record's entity carries its pending reads (`entity.pending`, generated PendingRead): its own reads' job's state,
 // or MusicBrainz' round's next time where the store says the round's set holds it. The page draws them on the record's sheet and its
-// References, in the jobs' one table's words (lib/activityRows WORDS, shared/states.json), a time said by the page's `when()`, and
+// References, in the jobs' one table's words (lib/listening/activityRows WORDS, shared/states.json), a time said by the page's `when()`, and
 // never a time the server didn't send.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { PendingRead } from '../src/lib/generated/PendingRead';
 
-const { pendingLines } = await import('../src/lib/pendingReads.ts');
+const { pendingLines } = await import('../src/lib/records/pendingReads.ts');
 const when = () => '14:05';
 const read = (f: string) => readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8');
 const said = (p: PendingRead[]) => pendingLines(p, when).map((l) => [l.name, l.line]);
@@ -40,8 +40,8 @@ test("RN2.3: a record's pending reads, each in the jobs' words", () => {
 });
 
 test("RN2.3: the record's sheet and its References draw the entity's pending reads", () => {
-  assert.match(read('lib/sheet/Record.svelte'), /pendingLines\(e\.pending/, "the record's sheet, under its state line");
-  assert.match(read('lib/RecordReferences.svelte'), /pendingLines\([\w.?]*\.pending/, 'References, beside the sources');
+  assert.match(read('lib/records/sheet/Record.svelte'), /pendingLines\(e\.pending/, "the record's sheet, under its state line");
+  assert.match(read('lib/records/RecordReferences.svelte'), /pendingLines\([\w.?]*\.pending/, 'References, beside the sources');
 });
 
 // The owner's Prism (2026-12-07: "In Incoming, being read"): a record's files placed in Incoming and not yet read are a pending read

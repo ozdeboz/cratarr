@@ -1,9 +1,9 @@
-// The one clock (lib/player/clock): another player's place between its reports, run on from an anchor; a report far
+// The one clock (lib/playing/player/clock): another player's place between its reports, run on from an anchor; a report far
 // off taken as it is, a small one eased in.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { heardAt, placeOf, JUMP } = await import('../src/lib/player/clock.ts');
+const { heardAt, placeOf, JUMP } = await import('../src/lib/playing/player/clock.ts');
 
 test('runs on from the anchor while it plays, stands while paused, no further than the length', () => {
   const a = { id: 't', pos: 10, at: 1000, paused: false };

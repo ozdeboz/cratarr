@@ -1,0 +1,5 @@
+# The privacy check's shape baseline (the owner: 0.20's start): the shape rules (the subject, the blank line, Red-Test, the
+# attribution trailers) read the commits after this one; names, identities and secrets are read over the whole range.
+# Moved to trunk's eb7a20e59 (the owner, 2026-12-11): five commits landed before it break the shape rules, history kept.
+# The range is every check's: the 645 commits before it were last read on 2026-12-11, names and secrets clean.
+eb7a20e5955e8f3fdba7e085a357f13ebab0c643

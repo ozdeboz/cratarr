@@ -5,13 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
 import '../harness/pageGlobals.ts';
-
-const g = globalThis as Record<string, unknown>;
-g.window = globalThis;
-const every = setInterval;
-g.setInterval = (...args: Parameters<typeof setInterval>) => every(...args).unref();
-g.matchMedia = () => ({ matches: false, addEventListener() {} });
-Object.defineProperty(globalThis, 'navigator', { value: { onLine: true, serviceWorker: { addEventListener() {} } }, configurable: true });
+import '../harness/pageWindow.ts';
 
 const asked: string[] = [];
 globalThis.fetch = (async (input: string) => {
@@ -24,11 +18,12 @@ const change = (key: string, account?: string) => ({ key, method: 'POST', path: 
 // As the page before this one left them: a heart made as nobody, in the moments a sign-out takes, and one of hers.
 localStorage.setItem(OUTBOX, JSON.stringify([change('nobodys'), change('hers', 'ann')]));
 
-const { accountLearnt, accountKey } = await import('../../src/lib/account.ts');
-const { keepAndTry, later } = await import('../../src/lib/later.svelte.ts');
+const { accountLearnt, accountKey } = await import('../../src/lib/core/account.ts');
+const { keepAndTry, later } = await import('../../src/lib/core/later.svelte.ts');
 
 const kept = () => (JSON.parse(localStorage.getItem(OUTBOX)!) as { key: string }[]).map((c) => c.key);
-const notReached = () => true;
+/** Every failure judged as one that did not reach Cratarr: the change waits. */
+const notReached = () => 'wait' as const;
 
 test('what a page before this one made with nobody signed in is no one’s: dropped as it is read, for whoever signs in', async () => {
   assert.equal(accountKey(), null);

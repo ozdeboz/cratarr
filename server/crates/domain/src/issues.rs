@@ -95,7 +95,7 @@ pub fn library_held(library: &str, folder: crate::ids::FolderId, hold: &Hold) ->
         key: "library:held",
         level: Level::Critical,
         title: library.to_string(),
-        line: format!("{} not found at once", grouped(hold.missing)),
+        line: format!("{} not found at once", crate::count::thousands(hold.missing)),
         detail: "Nothing was changed.",
         since: Some(hold.since),
         subject: Subject::Folder(folder.number().to_string()),
@@ -401,17 +401,4 @@ pub const CONNECTIONS: [&str; 11] = ["musicbrainz", "discogs", "lastfm", "listen
 /// rows as (the service, its word)), none where Health holds no row. Settings and Health say one state, by construction.
 pub fn connections<'a>(rows: &[(&str, &'a str)]) -> Vec<(&'static str, Option<&'a str>)> {
     CONNECTIONS.iter().map(|name| (*name, rows.iter().find(|(n, _)| n == name).map(|(_, said)| *said))).collect()
-}
-
-/// A count with its thousands apart, as the page shows numbers ("2,475").
-fn grouped(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
 }

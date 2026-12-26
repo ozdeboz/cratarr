@@ -1,4 +1,4 @@
-// A player driven through the server as the page counts it on (lib/drivenCourse; the owner, 2026-10-30: the tablet
+// A player driven through the server as the page counts it on (lib/playing/drivenCourse; the owner, 2026-10-30: the tablet
 // driving the laptop "doesn't show reality", gliding to a wind's first report and standing): its speed as it says
 // it, else 1 playing and 0 paused, and through a wind as measured between its reports; then counted on from when each
 // place was so (`position_at`, read as the app's deckAtMs is), each correction fading in. A host winding at 8× and
@@ -7,11 +7,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { speedBetween, measure, speedOf, MEASURE_MAX_MS, STAND_MS } = await import('../src/lib/drivenCourse.ts');
-const { shownAt, easeInto, readAt } = await import('../src/lib/deckCourse.ts');
-type Course = import('../src/lib/deckCourse.ts').Course;
-type Ease = import('../src/lib/deckCourse.ts').Ease;
-type Measured = import('../src/lib/drivenCourse.ts').Measured;
+const { speedBetween, measure, speedOf, MEASURE_MAX_MS, STAND_MS } = await import('../src/lib/playing/drivenCourse.ts');
+const { shownAt, easeInto, readAt } = await import('../src/lib/playing/deckCourse.ts');
+type Course = import('../src/lib/playing/deckCourse.ts').Course;
+type Ease = import('../src/lib/playing/deckCourse.ts').Ease;
+type Measured = import('../src/lib/playing/drivenCourse.ts').Measured;
 
 test('the speed between two places of a track, and none across a track or too long a gap', () => {
   assert.equal(speedBetween({ index: 0, pos: 10, at: 1000 }, { index: 0, pos: 12, at: 1250 }), 8);

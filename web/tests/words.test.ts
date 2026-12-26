@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const shared = JSON.parse(readFileSync(new URL('../../shared/words.json', import.meta.url), 'utf8'));
-const { listRows, rowLabel, wordRows } = await import('../src/lib/wordRows.ts');
+const { listRows, rowLabel, wordRows } = await import('../src/lib/library/wordRows.ts');
 
 test("the record's rows are the shared fixture's words, a row per kind in the decision's order", () => {
   const rows = wordRows(shared.expect.words);
@@ -47,37 +47,53 @@ test("0.18.5: a row's heading by its count, and lists as rows in the decision's 
 
 // The page's key as the server's (genres::key): both held to tests/fixtures/word-keys.json.
 test("a word's key on the page is the server's", async () => {
-  const { wordKey } = await import('../src/lib/search.ts');
+  const { wordKey } = await import('../src/lib/core/search.ts');
   const rows: { word: string; key: string }[] = JSON.parse(readFileSync(new URL('./fixtures/word-keys.json', import.meta.url), 'utf8'));
   for (const r of rows) assert.equal(wordKey(r.word), r.key, r.word);
 });
 
 // One words block (0.18.5, the owner: "One block everywhere"): every page's header and About draw their words with
-// lib/WordRows, each chip opening its word's crate; the panel's styles only where the header shows none.
+// lib/library/WordRows, each chip opening its word's crate; the panel's styles only where the header shows none.
 test('every page draws its words with one block', () => {
   const src = (f: string) => readFileSync(new URL(`../src/lib/${f}`, import.meta.url), 'utf8');
-  const block = src('WordRows.svelte');
+  const block = src('library/WordRows.svelte');
   assert.match(block, /export const wordSubject = \(row: WordRow, w: string\) => `\$\{CRATE\}\$\{row\.kind\}:\$\{w\}`;/, "a word's crate");
   assert.match(block, /onclick=\{\(\) => openWord\(row, w\)\}/, 'a chip opens its crate');
-  const page = src('PlaylistView.svelte');
+  const page = src('playlists/PlaylistView.svelte');
   assert.match(page, /const headRows = \$derived\(recordWords \?\? listRows\(\{ genre: shownGenres, style: shownStyles \}\)\);/);
   assert.match(page, /<WordRows rows=\{headRows\}/);
   assert.doesNotMatch(page, /<p class="genres">\{#each shownGenres/, 'no genre line of its own');
   assert.match(page, /<ListProfile data=\{shownProfile\} windows=\{profileWindows\} styles=\{!headRows\.some\(\(r\) => r\.kind === 'style'\)\} \/>/);
 });
 
+// A header's rows draw one chip (app.css .row-chip): WordRows' words and the page's own artist rows beside them (Typical artists,
+// Not in this crate) look alike, each opening what is its own; neither component restyles its chips.
+test("a header's rows wear one chip", () => {
+  const src = (f: string) => readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8');
+  const chip = src('app.css').match(/\n\.row-chip \{([^}]*)\}/)?.[1] ?? '';
+  for (const d of ['display: inline-block;', 'border-radius: 999px;', 'background: color-mix(in srgb, var(--text) 10%, transparent);', 'font-size: 12px;', 'cursor: pointer;'])
+    assert.ok(chip.includes(d), `the chip: ${d}`);
+  const block = src('lib/library/WordRows.svelte');
+  assert.match(block, /<button class="row-chip" onclick=\{\(\) => openWord\(row, w\)\}/);
+  const page = src('lib/playlists/PlaylistView.svelte');
+  assert.match(page, /<span class="row-head">Typical artists<\/span>\{#each shownArtists as a \(a\)\}<button class="row-chip" /);
+  assert.match(page, /<span class="row-head">Not in this crate<\/span>\{#each [^}]+\}<button class="row-chip" /);
+  for (const [name, text] of [['WordRows', block], ['PlaylistView', page]] as const)
+    assert.doesNotMatch(text.match(/<style>([\s\S]*)<\/style>/)?.[1] ?? '', /(^|\n)\s*(\.(words|genres) )?button \{/, `${name}: no chip rule of its own`);
+});
+
 // About's words (0.19): each row its own heading, each word About's own chip at Year's and Label's size and class, tapped and
 // held as the header's are, so About reads as one list of facts; headers keep their compact rows.
 test("About's words are its Year and Label chips", () => {
   const src = (f: string) => readFileSync(new URL(`../src/lib/${f}`, import.meta.url), 'utf8');
-  const about = src('AlbumAbout.svelte');
+  const about = src('records/AlbumAbout.svelte');
   assert.doesNotMatch(about, /<WordRows/, "not the header's compact rows");
   assert.match(
     about,
     /\{#each wordsShown as row \(row\.kind\)\}<h3>\{row\.label\}<\/h3><p class="chips">\{#each row\.words as w \(w\)\}<button class="chip" onclick=\{\(\) => openWord\(row, w\)\} use:longpress=\{\(\) => \(menuOf = wordSubject\(row, w\)\)\}>\{w\}<\/button>\{\/each\}<\/p>\{\/each\}/,
   );
-  assert.match(about, /import \{ openWord, wordSubject \} from '\.\/WordRows\.svelte';/, "the header's one tap and hold");
+  assert.match(about, /import \{ openWord, wordSubject \} from '\.\.\/library\/WordRows\.svelte';/, "the header's one tap and hold");
   assert.match(about, /<h3>Year<\/h3>\s*<p class="chips"><span class="chip">/, "Year's chip is the same class");
   assert.match(about, /\.chip \{[^}]*min-height: 32px;[^}]*padding: 0 12px;[^}]*border: 1px solid var\(--border\);/, 'at its size');
-  assert.match(src('PlaylistView.svelte'), /<WordRows rows=\{headRows\}/, 'headers keep the compact rows');
+  assert.match(src('playlists/PlaylistView.svelte'), /<WordRows rows=\{headRows\}/, 'headers keep the compact rows');
 });

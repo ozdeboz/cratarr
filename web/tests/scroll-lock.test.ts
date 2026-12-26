@@ -1,10 +1,10 @@
-// One rule for every layer in front of the page (lib/scrollLock): the document held while any is open, counted for nested ones.
+// One rule for every layer in front of the page (lib/ui/scrollLock): the document held while any is open, counted for nested ones.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 const style: Record<string, string> = { overflow: 'auto', overscrollBehavior: '' };
 (globalThis as { document?: unknown }).document = { documentElement: { style } };
-const { lockScroll, scrollHolds } = await import('../src/lib/scrollLock.ts');
+const { lockScroll, scrollHolds } = await import('../src/lib/ui/scrollLock.ts');
 
 test('the document held while any layer is open, as it was once the last lets go', () => {
   const a = lockScroll();

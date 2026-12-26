@@ -1,0 +1,3 @@
+file	line	col	end_line	end_col	unit	why
+crates/b/src/lib.rs	4	8	4	13	crates/a/src/hub.rs#hub/impl#[Hub]total().	a call of a method lifted to b
+crates/a/src/hub.rs	18	14	18	20	crates/a/src/hub.rs#hub/impl#[Hub]scaled().	a call of a method lifted to b

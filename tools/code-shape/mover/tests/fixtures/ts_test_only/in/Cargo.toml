@@ -1,0 +1,19 @@
+# A fixture of the mover's tests: a type whose writer its crate's tests alone derive goes down to n, read by a page's type
+# of the crate it leaves: derived under the test helpers' feature too, which that crate's tests turn on.
+[workspace]
+members = ["crates/*"]
+exclude = ["vendor"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+fix-a = { path = "crates/a" }
+fix-b = { path = "crates/b" }
+fix-n = { path = "crates/n" }
+ts-rs = { path = "vendor/ts" }
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"

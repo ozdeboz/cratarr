@@ -3,7 +3,7 @@
   The measuring page for the page's part of decision 0102's gate (amended a third time: one engine, measured first).
   Served by Vite's dev server only (never built into the page): on a phone it is opened as http://localhost through
   `adb reverse` over wireless debugging, since the engine's AudioWorklet runs only in a secure context and a cable would
-  charge the phone. Today's page head (lib/tape) plays one track at a steady 1x, round and round, three ways:
+  charge the phone. Today's page head (lib/playing/tape) plays one track at a steady 1x, round and round, three ways:
     - "engine": the head straight to the speaker;
     - "element": the head through an <audio> element (a MediaStreamAudioDestinationNode), for background play and
       the lock screen;
@@ -34,7 +34,7 @@
 <pre id="report"></pre>
 <audio id="el" playsinline></audio>
 <script type="module">
-  import * as tape from '/src/lib/tape/tape.svelte.ts';
+  import * as tape from '/src/lib/playing/tape/tape.svelte.ts';
 
   const $ = (id) => document.getElementById(id);
   const el = $('el');

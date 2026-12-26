@@ -517,26 +517,86 @@ dependencies = [
 ]
 
 [[package]]
+name = "cratarr-accounts"
+version = "0.20.0"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "axum",
+ "cratarr-core",
+ "cratarr-domain",
+ "cratarr-test-utils",
+ "getrandom 0.3.4",
+ "ldap3",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tracing",
+ "ts-rs",
+]
+
+[[package]]
+name = "cratarr-analyses"
+version = "0.20.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "cratarr-base",
+ "cratarr-catalogue",
+ "cratarr-core",
+ "cratarr-discography",
+ "cratarr-domain",
+ "cratarr-media",
+ "cratarr-outside",
+ "cratarr-rules",
+ "cratarr-runner",
+ "cratarr-store",
+ "cratarr-test-utils",
+ "ebur128",
+ "image",
+ "libc",
+ "realfft",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "symphonia",
+ "taktus",
+ "tokio",
+ "tracing",
+ "tract-onnx",
+]
+
+[[package]]
 name = "cratarr-api"
-version = "0.19.10"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "axum",
+ "cratarr-accounts",
+ "cratarr-analyses",
  "cratarr-app",
  "cratarr-base",
  "cratarr-catalogue",
  "cratarr-core",
  "cratarr-crates",
+ "cratarr-discography",
+ "cratarr-discover",
  "cratarr-domain",
  "cratarr-fetchers",
+ "cratarr-file-changes",
  "cratarr-health",
  "cratarr-incoming",
- "cratarr-library",
+ "cratarr-index",
+ "cratarr-libraries",
  "cratarr-listening",
  "cratarr-media",
  "cratarr-outside",
  "cratarr-playing",
  "cratarr-playlists",
+ "cratarr-record-writes",
  "cratarr-records",
  "cratarr-requests",
  "cratarr-rules",
@@ -546,7 +606,6 @@ dependencies = [
  "cratarr-sources",
  "cratarr-store",
  "cratarr-test-utils",
- "getrandom 0.3.4",
  "reqwest",
  "rmcp",
  "serde",
@@ -562,24 +621,31 @@ dependencies = [
 
 [[package]]
 name = "cratarr-app"
-version = "0.19.10"
+version = "0.20.0"
 dependencies = [
  "anyhow",
+ "axum",
+ "cratarr-accounts",
+ "cratarr-analyses",
  "cratarr-base",
  "cratarr-catalogue",
  "cratarr-core",
  "cratarr-crates",
+ "cratarr-discography",
+ "cratarr-discover",
  "cratarr-domain",
  "cratarr-fetchers",
- "cratarr-gate",
+ "cratarr-file-changes",
  "cratarr-health",
  "cratarr-incoming",
- "cratarr-library",
+ "cratarr-index",
+ "cratarr-libraries",
  "cratarr-listening",
  "cratarr-media",
  "cratarr-outside",
  "cratarr-playing",
  "cratarr-playlists",
+ "cratarr-record-writes",
  "cratarr-records",
  "cratarr-requests",
  "cratarr-rules",
@@ -591,13 +657,17 @@ dependencies = [
  "cratarr-test-utils",
  "flate2",
  "image",
- "ipnet",
  "lofty",
+ "reqwest",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
+ "tokio-stream",
+ "tower",
  "tracing",
+ "tracing-subscriber",
  "ts-rs",
  "zip",
 ]
@@ -613,68 +683,66 @@ dependencies = [
 
 [[package]]
 name = "cratarr-base"
-version = "0.19.10"
+version = "0.20.0"
 dependencies = [
  "anyhow",
- "axum",
- "base64 0.22.1",
+ "cratarr-accounts",
  "cratarr-catalogue",
  "cratarr-core",
+ "cratarr-discography",
  "cratarr-domain",
  "cratarr-fetchers",
- "cratarr-gate",
- "cratarr-library",
- "cratarr-media",
+ "cratarr-index",
  "cratarr-outside",
  "cratarr-rules",
  "cratarr-runner",
- "cratarr-served",
  "cratarr-sources",
  "cratarr-store",
- "getrandom 0.3.4",
- "image",
  "ipnet",
  "libc",
- "lofty",
- "mp3lame-encoder",
- "opusic-sys",
- "reqwest",
  "rusqlite",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
  "ts-rs",
- "zip",
 ]
 
 [[package]]
 name = "cratarr-catalogue"
-version = "0.19.10"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "cratarr-core",
+ "cratarr-discography",
  "cratarr-domain",
  "cratarr-media",
+ "cratarr-rules",
+ "cratarr-store",
+ "cratarr-test-utils",
  "lofty",
+ "md-5",
  "rusqlite",
+ "serde",
  "serde_json",
+ "tokio",
  "tracing",
+ "ts-rs",
 ]
 
 [[package]]
 name = "cratarr-core"
-version = "0.19.10"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "async_singleflight",
  "axum",
  "cratarr-domain",
- "cratarr-rules",
  "cratarr-test-utils",
  "getrandom 0.3.4",
  "ipnet",
  "libc",
+ "reqwest",
  "rusqlite",
  "serde",
  "serde_json",
@@ -687,20 +755,22 @@ dependencies = [
 
 [[package]]
 name = "cratarr-crates"
-version = "0.19.10"
+version = "0.20.0"
 dependencies = [
  "anyhow",
+ "cratarr-accounts",
  "cratarr-base",
+ "cratarr-catalogue",
  "cratarr-core",
+ "cratarr-discography",
  "cratarr-domain",
- "cratarr-library",
+ "cratarr-index",
+ "cratarr-listening",
  "cratarr-media",
  "cratarr-outside",
  "cratarr-playlists",
  "cratarr-records",
  "cratarr-rules",
- "cratarr-runner",
- "cratarr-served",
  "cratarr-store",
  "cratarr-test-utils",
  "rusqlite",
@@ -713,38 +783,82 @@ dependencies = [
 
 [[package]]
 name = "cratarr-discography"
-version = "0.19.10"
+version = "0.20.0"
 dependencies = [
  "anyhow",
+ "cratarr-assign",
+ "cratarr-catalogue",
  "cratarr-core",
+ "cratarr-discography",
  "cratarr-domain",
- "cratarr-library",
+ "cratarr-index",
+ "cratarr-media",
+ "cratarr-outside",
+ "cratarr-rules",
+ "cratarr-store",
+ "cratarr-test-utils",
+ "lofty",
+ "md-5",
+ "reqwest",
  "rusqlite",
  "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "ts-rs",
+]
+
+[[package]]
+name = "cratarr-discover"
+version = "0.20.0"
+dependencies = [
+ "anyhow",
+ "cratarr-catalogue",
+ "cratarr-core",
+ "cratarr-discography",
+ "cratarr-domain",
+ "cratarr-fetchers",
+ "cratarr-index",
+ "cratarr-listening",
+ "cratarr-outside",
+ "cratarr-records",
+ "cratarr-rules",
+ "cratarr-runner",
+ "cratarr-store",
+ "cratarr-test-utils",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "ts-rs",
 ]
 
 [[package]]
 name = "cratarr-domain"
-version = "0.19.10"
+version = "0.20.0"
 dependencies = [
  "cratarr-assign",
  "cratarr-rules",
  "cratarr-test-utils",
+ "md-5",
  "serde",
  "serde_json",
+ "thiserror",
  "ts-rs",
 ]
 
 [[package]]
 name = "cratarr-fetchers"
-version = "0.19.10"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "axum",
  "cratarr-assign",
  "cratarr-core",
+ "cratarr-discography",
  "cratarr-domain",
- "cratarr-store",
  "getrandom 0.3.4",
  "reqwest",
  "serde",
@@ -757,19 +871,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "cratarr-gate"
-version = "0.19.10"
+name = "cratarr-file-changes"
+version = "0.20.0"
 dependencies = [
  "anyhow",
+ "cratarr-base",
  "cratarr-catalogue",
  "cratarr-core",
+ "cratarr-discography",
  "cratarr-domain",
- "cratarr-fetchers",
  "cratarr-media",
  "cratarr-store",
  "image",
  "libc",
  "lofty",
+ "serde",
+ "serde_json",
  "sha2",
  "tokio",
  "tracing",
@@ -777,16 +894,20 @@ dependencies = [
 
 [[package]]
 name = "cratarr-health"
-version = "0.19.10"
+version = "0.20.0"
 dependencies = [
  "anyhow",
+ "cratarr-analyses",
  "cratarr-base",
+ "cratarr-catalogue",
  "cratarr-core",
  "cratarr-crates",
+ "cratarr-discography",
  "cratarr-domain",
- "cratarr-incoming",
- "cratarr-library",
+ "cratarr-file-changes",
+ "cratarr-index",
  "cratarr-listening",
+ "cratarr-media",
  "cratarr-outside",
  "cratarr-playing",
  "cratarr-playlists",
@@ -794,7 +915,6 @@ dependencies = [
  "cratarr-requests",
  "cratarr-rules",
  "cratarr-runner",
- "cratarr-served",
  "cratarr-store",
  "libc",
  "serde",
@@ -805,77 +925,104 @@ dependencies = [
 
 [[package]]
 name = "cratarr-incoming"
-version = "0.19.10"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "axum",
+ "cratarr-accounts",
+ "cratarr-analyses",
  "cratarr-base",
  "cratarr-catalogue",
  "cratarr-core",
+ "cratarr-discography",
  "cratarr-domain",
  "cratarr-fetchers",
- "cratarr-gate",
- "cratarr-library",
- "cratarr-listening",
+ "cratarr-file-changes",
+ "cratarr-index",
  "cratarr-media",
  "cratarr-outside",
- "cratarr-playing",
+ "cratarr-playlists",
  "cratarr-records",
  "cratarr-requests",
  "cratarr-rules",
  "cratarr-runner",
- "cratarr-served",
  "cratarr-store",
  "cratarr-test-utils",
- "image",
  "libc",
- "lofty",
- "realfft",
- "reqwest",
  "rusqlite",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
  "tracing-subscriber",
- "tract-onnx",
  "ts-rs",
 ]
 
 [[package]]
-name = "cratarr-library"
-version = "0.19.10"
+name = "cratarr-index"
+version = "0.20.0"
 dependencies = [
  "anyhow",
+ "bytes",
  "cratarr-core",
+ "cratarr-discography",
  "cratarr-domain",
+ "cratarr-media",
  "cratarr-rules",
- "getrandom 0.3.4",
+ "cratarr-store",
+ "cratarr-test-utils",
  "md-5",
  "rusqlite",
  "serde",
- "sha2",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "ts-rs",
+]
+
+[[package]]
+name = "cratarr-libraries"
+version = "0.20.0"
+dependencies = [
+ "anyhow",
+ "cratarr-accounts",
+ "cratarr-base",
+ "cratarr-catalogue",
+ "cratarr-core",
+ "cratarr-discography",
+ "cratarr-domain",
+ "cratarr-index",
+ "cratarr-records",
+ "cratarr-rules",
+ "cratarr-store",
+ "cratarr-test-utils",
+ "serde",
+ "serde_json",
+ "tokio",
  "tracing",
  "ts-rs",
 ]
 
 [[package]]
 name = "cratarr-listening"
-version = "0.19.10"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "cratarr-base",
+ "cratarr-catalogue",
  "cratarr-core",
+ "cratarr-discography",
  "cratarr-domain",
+ "cratarr-index",
  "cratarr-outside",
  "cratarr-rules",
  "cratarr-runner",
  "cratarr-served",
  "cratarr-store",
  "cratarr-test-utils",
- "getrandom 0.3.4",
  "md-5",
  "reqwest",
+ "rusqlite",
  "serde",
  "serde_json",
  "tokio",
@@ -885,41 +1032,44 @@ dependencies = [
 
 [[package]]
 name = "cratarr-media"
-version = "0.19.10"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
  "cratarr-core",
  "cratarr-domain",
  "cratarr-rules",
- "ebur128",
  "flacenc",
  "image",
  "libc",
  "lofty",
  "md-5",
+ "mp3lame-encoder",
+ "opusic-sys",
  "realfft",
  "rubato 5.0.0",
- "serde",
  "serde_json",
  "symphonia",
- "taktus",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
 name = "cratarr-outside"
-version = "0.19.10"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "axum",
  "base64 0.22.1",
  "cratarr-core",
+ "cratarr-discography",
  "cratarr-domain",
  "cratarr-media",
+ "cratarr-rules",
  "cratarr-store",
  "cratarr-test-utils",
  "getrandom 0.3.4",
+ "md-5",
  "reqwest",
  "rusty-chromaprint",
  "serde",
@@ -932,18 +1082,21 @@ dependencies = [
 
 [[package]]
 name = "cratarr-playing"
-version = "0.19.10"
+version = "0.20.0"
 dependencies = [
  "alac-encoder",
  "anyhow",
  "axum",
  "base64 0.22.1",
+ "cratarr-accounts",
  "cratarr-base",
  "cratarr-catalogue",
  "cratarr-core",
  "cratarr-crates",
+ "cratarr-discography",
+ "cratarr-discover",
  "cratarr-domain",
- "cratarr-library",
+ "cratarr-index",
  "cratarr-listening",
  "cratarr-media",
  "cratarr-outside",
@@ -951,12 +1104,10 @@ dependencies = [
  "cratarr-records",
  "cratarr-rules",
  "cratarr-runner",
- "cratarr-served",
  "cratarr-sources",
  "cratarr-store",
  "cratarr-test-utils",
  "flacenc",
- "flate2",
  "getrandom 0.3.4",
  "image",
  "lofty",
@@ -977,38 +1128,77 @@ dependencies = [
 
 [[package]]
 name = "cratarr-playlists"
-version = "0.19.10"
+version = "0.20.0"
 dependencies = [
  "anyhow",
+ "axum",
+ "cratarr-accounts",
  "cratarr-base",
+ "cratarr-catalogue",
  "cratarr-core",
+ "cratarr-discography",
  "cratarr-domain",
- "cratarr-gate",
- "cratarr-library",
+ "cratarr-index",
  "cratarr-media",
+ "cratarr-outside",
  "cratarr-rules",
- "cratarr-served",
  "cratarr-store",
+ "getrandom 0.3.4",
+ "lofty",
+ "rusqlite",
  "serde",
  "serde_json",
  "tokio",
+ "tracing",
+ "ts-rs",
+ "zip",
+]
+
+[[package]]
+name = "cratarr-privacy"
+version = "0.20.0"
+dependencies = [
+ "regex",
+ "serde_json",
+]
+
+[[package]]
+name = "cratarr-record-writes"
+version = "0.20.0"
+dependencies = [
+ "anyhow",
+ "cratarr-base",
+ "cratarr-catalogue",
+ "cratarr-core",
+ "cratarr-discography",
+ "cratarr-domain",
+ "cratarr-file-changes",
+ "cratarr-index",
+ "cratarr-media",
+ "cratarr-outside",
+ "cratarr-records",
+ "cratarr-rules",
+ "cratarr-runner",
+ "cratarr-store",
+ "serde",
+ "serde_json",
  "tracing",
  "ts-rs",
 ]
 
 [[package]]
 name = "cratarr-records"
-version = "0.19.10"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "axum",
  "cratarr-base",
+ "cratarr-catalogue",
  "cratarr-core",
  "cratarr-discography",
  "cratarr-domain",
  "cratarr-fetchers",
- "cratarr-library",
- "cratarr-listening",
+ "cratarr-index",
  "cratarr-media",
  "cratarr-outside",
  "cratarr-rules",
@@ -1029,25 +1219,29 @@ dependencies = [
 
 [[package]]
 name = "cratarr-requests"
-version = "0.19.10"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "axum",
  "base64 0.22.1",
+ "cratarr-accounts",
+ "cratarr-analyses",
  "cratarr-assign",
  "cratarr-base",
  "cratarr-catalogue",
  "cratarr-core",
+ "cratarr-discography",
+ "cratarr-discover",
  "cratarr-domain",
  "cratarr-fetchers",
- "cratarr-gate",
- "cratarr-library",
+ "cratarr-file-changes",
+ "cratarr-index",
+ "cratarr-listening",
  "cratarr-media",
  "cratarr-outside",
  "cratarr-records",
  "cratarr-rules",
  "cratarr-runner",
- "cratarr-served",
  "cratarr-store",
  "cratarr-test-utils",
  "getrandom 0.3.4",
@@ -1061,7 +1255,6 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
- "tracing-subscriber",
  "ts-rs",
 ]
 
@@ -1080,10 +1273,11 @@ dependencies = [
 
 [[package]]
 name = "cratarr-runner"
-version = "0.19.10"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "cratarr-core",
+ "cratarr-discography",
  "cratarr-domain",
  "cratarr-store",
  "cratarr-test-utils",
@@ -1096,81 +1290,81 @@ dependencies = [
 
 [[package]]
 name = "cratarr-search"
-version = "0.19.10"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "cratarr-base",
+ "cratarr-catalogue",
  "cratarr-core",
- "cratarr-crates",
+ "cratarr-discography",
+ "cratarr-discover",
  "cratarr-domain",
- "cratarr-library",
+ "cratarr-index",
+ "cratarr-listening",
+ "cratarr-outside",
  "cratarr-playlists",
  "cratarr-records",
- "cratarr-requests",
  "cratarr-rules",
- "cratarr-served",
+ "cratarr-runner",
  "cratarr-store",
  "cratarr-test-utils",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "cratarr-served"
-version = "0.19.10"
-dependencies = [
- "anyhow",
- "argon2",
- "axum",
- "cratarr-core",
- "cratarr-domain",
- "cratarr-library",
- "cratarr-media",
- "cratarr-outside",
- "cratarr-rules",
- "cratarr-store",
- "cratarr-test-utils",
- "getrandom 0.3.4",
- "ldap3",
- "md-5",
  "reqwest",
  "rusqlite",
  "serde",
  "serde_json",
- "serde_urlencoded",
- "sha2",
  "tokio",
- "tokio-stream",
- "tower",
  "tracing",
- "tracing-subscriber",
+ "ts-rs",
+]
+
+[[package]]
+name = "cratarr-served"
+version = "0.20.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "cratarr-accounts",
+ "cratarr-catalogue",
+ "cratarr-core",
+ "cratarr-discography",
+ "cratarr-domain",
+ "cratarr-index",
+ "cratarr-outside",
+ "cratarr-rules",
+ "cratarr-store",
+ "cratarr-test-utils",
+ "serde",
+ "serde_json",
  "ts-rs",
 ]
 
 [[package]]
 name = "cratarr-server"
-version = "0.19.10"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "axum",
+ "cratarr-accounts",
+ "cratarr-analyses",
  "cratarr-api",
  "cratarr-app",
  "cratarr-base",
+ "cratarr-catalogue",
  "cratarr-core",
  "cratarr-crates",
+ "cratarr-discography",
+ "cratarr-discover",
  "cratarr-domain",
  "cratarr-fetchers",
- "cratarr-gate",
+ "cratarr-file-changes",
  "cratarr-health",
  "cratarr-incoming",
- "cratarr-library",
+ "cratarr-index",
  "cratarr-listening",
- "cratarr-media",
  "cratarr-outside",
  "cratarr-playing",
  "cratarr-playlists",
+ "cratarr-record-writes",
  "cratarr-records",
  "cratarr-requests",
  "cratarr-rules",
@@ -1182,6 +1376,7 @@ dependencies = [
  "cratarr-test-utils",
  "flate2",
  "image",
+ "ldap3_proto",
  "libc",
  "lofty",
  "mimalloc",
@@ -1191,6 +1386,7 @@ dependencies = [
  "sha2",
  "tokio",
  "tokio-stream",
+ "tokio-util",
  "tower",
  "tower-http",
  "tracing",
@@ -1200,14 +1396,14 @@ dependencies = [
 
 [[package]]
 name = "cratarr-sources"
-version = "0.19.10"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "cratarr-core",
+ "cratarr-discography",
  "cratarr-domain",
  "cratarr-media",
  "cratarr-store",
- "md-5",
  "reqwest",
  "serde",
  "serde_json",
@@ -1217,28 +1413,17 @@ dependencies = [
 
 [[package]]
 name = "cratarr-store"
-version = "0.19.10"
+version = "0.20.0"
 dependencies = [
  "anyhow",
- "axum",
- "base64 0.22.1",
- "cratarr-assign",
- "cratarr-catalogue",
  "cratarr-core",
- "cratarr-discography",
  "cratarr-domain",
- "cratarr-library",
- "cratarr-media",
  "cratarr-rules",
  "cratarr-test-utils",
- "getrandom 0.3.4",
- "lofty",
  "md-5",
- "reqwest",
  "rusqlite",
  "serde",
  "serde_json",
- "thiserror",
  "tokio",
  "tracing",
  "ts-rs",
@@ -1246,7 +1431,10 @@ dependencies = [
 
 [[package]]
 name = "cratarr-test-utils"
-version = "0.19.10"
+version = "0.20.0"
+dependencies = [
+ "ts-rs",
+]
 
 [[package]]
 name = "crc"
@@ -2098,15 +2286,6 @@ checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 
 [[package]]
 name = "itertools"
-version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "413ee7dfc52ee1a4949ceeb7dbc8a33f2d6c088194d9f922fb8318faf1f01186"
-dependencies = [
- "either",
-]
-
-[[package]]
-name = "itertools"
 version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8b4baf93f58d4425749ca49a51c50ebab072c5df6994d08fed93541c331481dc"
@@ -2205,6 +2384,33 @@ dependencies = [
  "tokio-util",
  "url",
  "x509-parser",
+]
+
+[[package]]
+name = "ldap3_lber"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "604412430e6b31b59308bf535abda1cab41cbff8047f8c6054527ea8aa8a515c"
+dependencies = [
+ "bytes",
+ "nom 7.1.3",
+]
+
+[[package]]
+name = "ldap3_proto"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0c6ad762d9cf62b815ed8022a088c78733f7b25059ee76fe8cd0de8df609ebd6"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "ldap3_lber",
+ "nom 7.1.3",
+ "peg",
+ "thiserror",
+ "tokio-util",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -2674,6 +2880,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "peg"
+version = "0.8.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0aad070be5b63aa72103f2fcdd70a83adbd5e90112ce5b574171ff1c65501773"
+dependencies = [
+ "peg-macros",
+ "peg-runtime",
+]
+
+[[package]]
+name = "peg-macros"
+version = "0.8.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ddd8ef6825cae95355031ae26a99b616a2a21f22ba2de0197c43dfb05acbe7ee"
+dependencies = [
+ "peg-runtime",
+ "proc-macro2",
+ "quote",
+]
+
+[[package]]
+name = "peg-runtime"
+version = "0.8.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7011d97b484a5ebdc4b1fdb3b12d5e4bbbea56e9d22b688f2e79e04b65a7d8a6"
+
+[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2798,7 +3031,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ad9c5423459fa2f729b8d9235fab810aa29628b171467744fc86d21460ad70d"
 dependencies = [
  "anyhow",
- "itertools 0.13.0",
+ "itertools",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -3006,6 +3239,18 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "regex"
+version = "1.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
+dependencies = [
+ "aho-corasick",
+ "memchr",
+ "regex-automata",
+ "regex-syntax",
 ]
 
 [[package]]
@@ -4143,7 +4388,7 @@ dependencies = [
  "dyn-hash",
  "half",
  "inventory",
- "itertools 0.15.0",
+ "itertools",
  "lazy_static",
  "libm",
  "maplit",

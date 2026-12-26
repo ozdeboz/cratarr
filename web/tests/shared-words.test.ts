@@ -2,9 +2,7 @@
 // main library as the music everyone here shares. This reads the source where a page needs a whole app to run.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-
-const source = (file: string) => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+import { srcText as source } from './harness/pageSource.ts';
 
 test('Libraries names the main library as the music everyone here shares', () => {
   const page = source('lib/settings/LibrariesPart.svelte');

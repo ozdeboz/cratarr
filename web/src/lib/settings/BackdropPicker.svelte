@@ -4,9 +4,9 @@
   // (lib/backdrop), and one's own picture once there is one (chosen under it, Your picture). With Shuffle on (the owner,
   // 2026-10-27) the round ticks are boxes: the ticked ones take turns; at least one stays ticked; the one there now has
   // the accent's frame.
-  import { BACKDROPS, backdropPhoto, shuffleNow } from '../backdrop.svelte';
-  import { HOME_HEADER, localCovers } from '../localCovers.svelte';
-  import { prefs, type FlowBackdrop } from '../prefs.svelte';
+  import { BACKDROPS, backdropPhoto, shuffleNow } from '../home/backdrop.svelte';
+  import { HOME_HEADER, localCovers } from '../core/localCovers.svelte';
+  import { prefs, type FlowBackdrop } from '../core/prefs.svelte';
 
   const choices = $derived([
     ...BACKDROPS.map((b) => ({ value: b.value, label: b.label, src: backdropPhoto(b.value) as string | null })),

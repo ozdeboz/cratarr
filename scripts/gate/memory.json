@@ -1,0 +1,26 @@
+{
+  "loads": [
+    { "name": "start", "runs": 5, "trigger": true, "along": true },
+    { "name": "quiet", "runs": 5, "trigger": true },
+    { "name": "busy", "runs": 9, "trigger": true },
+    { "name": "upgrade", "runs": 3, "trigger": true, "alone": true }
+  ],
+  "figures": [
+    { "name": "most", "unit": "MB", "least": 10 },
+    { "name": "burst", "unit": "MB", "least": 10 },
+    { "name": "rest", "unit": "MB", "least": 10 },
+    { "name": "took", "unit": "s", "least": 1 }
+  ],
+  "anchor": { "version": "0.19.10", "commit": "378007599a13a903ece4af1d2476732bebcc656d", "since": "2026-12-25" },
+  "last": { "version": "0.19.10", "commit": "378007599a13a903ece4af1d2476732bebcc656d", "since": "2026-12-25" },
+  "warnings": [
+    "connections: a source could not be reached: its questions wait source=\"musicbrainz\"",
+    "connections: a source could not be reached: its questions wait source=\"theaudiodb\"",
+    "cratarr_analyses::app::analysis_pass: <file>: unexpected end of file",
+    "cratarr_playlists::app::playlists: favourites for the crates: no one is signed in, or there is no account yet: make one in Settings",
+    "memory: memory jumped",
+    "server: job ended in error kind=\"matching\" reason=\"MusicBrainz asked Cratarr to wait\"",
+    "server: job ended in error kind=\"record:reads\" reason=\"It stopped before it was done.\"",
+    "server: slow response"
+  ]
+}

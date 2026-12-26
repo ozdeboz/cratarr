@@ -12,21 +12,21 @@ mod signin {
     use axum::response::Response;
     use tower::ServiceExt;
 
-    use cratarr_domain::list_values::Rules;
     use cratarr_served::serve::Serve;
-    use cratarr_library::sessions::LIFETIME;
-    use cratarr_served::serve::signin::testing::FIREFOX;
-    use cratarr_served::{serve::signin::COOKIE, serve::signin::WINDOW};
+    use cratarr_accounts::sessions::LIFETIME;
+    use crate::serve::signin::testing::FIREFOX;
+    use cratarr_accounts::throttle::WINDOW;
+    use cratarr_accounts::serve::signin::COOKIE;
 
     fn served() -> Arc<Serve> {
-        let s = Serve::open(None, Rules::default(), &|_| None).unwrap();
-        s.users.set("me", "pw").unwrap();
-        s.sessions.set_required(false).unwrap();
+        let s = Serve::open(None, &|_| None).unwrap();
+        s.accounts.users.set("me", "pw").unwrap();
+        s.accounts.sessions.set_required(false).unwrap();
         s
     }
 
     async fn send(s: &Arc<Serve>, req: HttpRequest<Body>) -> Response {
-        crate::serve::routes::router(s.clone()).oneshot(req).await.unwrap()
+        crate::serve::routes::router(crate::serve::parts::Parts::without_app(s.clone())).oneshot(req).await.unwrap()
     }
 
     async fn body(r: Response) -> String {
@@ -147,7 +147,7 @@ mod signin {
         assert!((1..=WINDOW).contains(&wait), "{wait}");
         assert!(body(held).await.contains("Too many tries."));
         // Ten failures from one client: it waits, whichever account it tries.
-        s.users.set("you", "pw2").unwrap();
+        s.accounts.users.set("you", "pw2").unwrap();
         for _ in 0..10 {
             send(&s, sign_in_form("someone", "x", "203.0.113.99")).await;
         }
@@ -222,8 +222,8 @@ mod signin {
 mod ldap {
     use std::collections::BTreeMap;
 
-    use cratarr_served::serve::ldap::Config;
-    use cratarr_served::serve::ldap::testing::config;
+    use cratarr_accounts::serve::ldap::Config;
+    use cratarr_accounts::serve::ldap::testing::config;
 
     #[tokio::test]
     async fn a_password_is_asked_again_by_the_name_the_directory_knows_and_holds_for_that_account_alone() {
@@ -234,28 +234,28 @@ mod ldap {
         std::fs::create_dir_all(&d).unwrap();
         let pw = d.join("bind");
         std::fs::write(&pw, "x").unwrap();
-        let s = cratarr_served::serve::Serve::open(None, cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
-        s.users.set("me", "pw").unwrap();
-        s.users.from_directory("rob", false, None).unwrap();
-        s.users.set("robin", "own").unwrap();
+        let s = cratarr_served::serve::Serve::open(None, &|_| None).unwrap();
+        s.accounts.users.set("me", "pw").unwrap();
+        s.accounts.users.from_directory("rob", false, None).unwrap();
+        s.accounts.users.set("robin", "own").unwrap();
         // Nothing listens on port 1, so a sign-in the directory took stands in for it: robin's, who is the account rob.
         let accounts = BTreeMap::from([("robin".to_string(), "rob".to_string())]);
-        s.directory.set_config(Config { url: "ldap://127.0.0.1:1".into(), bind_password_file: pw.display().to_string(), accounts, ..config() }).unwrap();
-        let now = cratarr_served::serve::now();
-        s.directory.remember("robin", "secret", now).await;
-        assert_eq!(s.sign_in("robin", "secret").await.as_deref(), Some("rob"), "the case");
+        s.accounts.directory.set_config(Config { url: "ldap://127.0.0.1:1".into(), bind_password_file: pw.display().to_string(), accounts, ..config() }).unwrap();
+        let now = cratarr_core::serve::now();
+        s.accounts.directory.remember("robin", "secret", now).await;
+        assert_eq!(s.accounts.sign_in("robin", "secret").await.as_deref(), Some("rob"), "the case");
 
         // Account → App password, signed in as the account, which the directory knows by the other name.
-        let cookie = |user: &str| format!("{}={}", cratarr_served::serve::signin::COOKIE, s.sessions.create(user, "d", now).unwrap().0);
+        let cookie = |user: &str| format!("{}={}", cratarr_accounts::serve::signin::COOKIE, s.accounts.sessions.create(user, "d", now).unwrap().0);
         let rob = cookie("rob");
         let set = |current: &str| {
             let body = serde_json::json!({ "current": current, "password": "for-apps" }).to_string();
             Request::put("/api/me/subsonic-password").header("content-type", "application/json").header("cookie", rob.as_str()).body(Body::from(body)).unwrap()
         };
-        let routes = crate::serve::routes::router(s.clone()).layer(axum::middleware::from_fn_with_state(s.clone(), cratarr_served::serve::access::require));
+        let routes = crate::serve::routes::router(crate::serve::parts::Parts::without_app(s.clone())).layer(axum::middleware::from_fn_with_state(s.accounts.clone(), crate::serve::access::require));
         assert_eq!(routes.clone().oneshot(set("wrong")).await.unwrap().status(), StatusCode::FORBIDDEN);
         assert_eq!(routes.oneshot(set("secret")).await.unwrap().status(), StatusCode::NO_CONTENT);
-        assert!(s.users.check(Some("rob"), None, None, Some("for-apps")).is_ok(), "his apps sign in with it");
+        assert!(s.accounts.users.check(Some("rob"), None, None, Some("for-apps")).is_ok(), "his apps sign in with it");
 
         // The account named as the directory's name is another account: what signs in as rob is no password of its own.
         let robin = {
@@ -263,8 +263,8 @@ mod ldap {
             h.insert(header::COOKIE, HeaderValue::from_str(&cookie("robin")).unwrap());
             h
         };
-        assert_eq!(cratarr_served::serve::access::reauthenticate(&s, &robin, "own").await.ok().as_deref(), Some("robin"));
-        assert!(cratarr_served::serve::access::reauthenticate(&s, &robin, "secret").await.is_err());
+        assert_eq!(crate::serve::access::reauthenticate(&s.accounts, &robin, "own").await.ok().as_deref(), Some("robin"));
+        assert!(crate::serve::access::reauthenticate(&s.accounts, &robin, "secret").await.is_err());
         std::fs::remove_dir_all(&d).ok();
     }
 }
@@ -276,8 +276,12 @@ mod serve {
     use axum::http::HeaderMap;
 
     use cratarr_served::serve::testing::*;
+    use cratarr_app::app::app_serve::testing::*;
     use crate::serve::routes;
     use cratarr_store::userdata::Kind as Item;
+    use cratarr_app::app::app_serve::AppServe;
+    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_listening::app::listening_data::ListeningData;
 
     /// An app's saved list can hold an old id too: a heart or a rating left on it sits on an id no list shows, and once followed
     /// nothing moves it.
@@ -290,10 +294,10 @@ mod serve {
         serve.refresh(cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests())).unwrap();
         let stays = cratarr_rules::ids::song(cat.track_of(cratarr_domain::ids::FolderKey::of_row(0), "A/01 One.flac").unwrap());
         let old = cratarr_rules::ids::song(*cat.moved_tracks().unwrap().keys().next().expect("the second copy's id was taken"));
-        serve.users.set("me", "a password").unwrap();
-        let me = serve.users.get("me").unwrap();
+        serve.accounts.users.set("me", "a password").unwrap();
+        let me = serve.accounts.users.get("me").unwrap();
         for (method, query) in [("star", format!("id={old}")), ("setRating", format!("id={old}&rating=4"))] {
-            let said = routes::handle(&serve, &me, method, &routes::Params::parse(Some(&query), &[]), &HeaderMap::new(), &cratarr_core::serve::who::Acting::Cratarr).await;
+            let said = routes::handle(&crate::serve::parts::Parts::without_app(serve.clone()), &me, method, &routes::Params::parse(Some(&query), &[]), &HeaderMap::new(), &cratarr_domain::serve::who::Acting::Cratarr).await;
             assert!(said.is_ok(), "{method}");
         }
         let a = serve.userdata.get(&AccountId::from_raw("me"), Item::Song, &[stays.clone()]).unwrap().remove(&stays).unwrap_or_default();
@@ -306,12 +310,12 @@ mod serve {
     #[tokio::test]
     async fn only_an_administrator_starts_a_scan() {
         let (roots, _cat, serve) = on_two_folders("scan-admin");
-        serve.users.set("me", "a password").unwrap();
-        serve.users.set("bob", "another password").unwrap();
+        serve.accounts.users.set("me", "a password").unwrap();
+        serve.accounts.users.set("bob", "another password").unwrap();
         for (name, admin) in [("me", true), ("bob", false)] {
-            let user = serve.users.get(name).unwrap();
+            let user = serve.accounts.users.get(name).unwrap();
             assert_eq!(user.admin, admin, "{name}");
-            let said = routes::handle(&serve, &user, "startScan", &routes::Params::parse(None, &[]), &HeaderMap::new(), &cratarr_core::serve::who::Acting::Cratarr).await;
+            let said = routes::handle(&crate::serve::parts::Parts::without_app(serve.clone()), &user, "startScan", &routes::Params::parse(None, &[]), &HeaderMap::new(), &cratarr_domain::serve::who::Acting::Cratarr).await;
             match said {
                 Ok(_) => assert!(admin, "{name}: a scan started"),
                 Err(routes::Failed(code, _)) => assert!(!admin && code == 50, "{name}: refused with {code}"),
@@ -334,19 +338,21 @@ mod access {
     use serde_json::json;
     use tower::ServiceExt;
 
-    use cratarr_domain::list_values::Rules;
-    use cratarr_served::serve::access::testing::served;
-    use cratarr_served::{serve::access::HOME_ASSISTANT, serve::access::require, serve::access::sign_with};
-    use cratarr_served::serve::signin::COOKIE;
-    use cratarr_served::{serve::now, serve::Serve};
+    use cratarr_app::serve::access::testing::served;
+    use cratarr_accounts::serve::access::HOME_ASSISTANT;
+    use crate::serve::access::require;
+    use cratarr_accounts::serve::access::sign_with;
+    use cratarr_accounts::serve::signin::COOKIE;
+    use cratarr_served::serve::Serve;
+    use cratarr_core::serve::now;
 
     /// The whole server's routes behind the requirement, as `main` has them.
     fn app(s: &Arc<Serve>) -> Router {
-        cratarr_served::serve::access::signed_links(
-            crate::serve::routes::router(s.clone())
+        crate::serve::access::signed_links(
+            crate::serve::routes::router(crate::serve::parts::Parts::without_app(s.clone()))
                 .route("/api/library", get(|| async { "the library" }))
                 .route("/", get(|| async { "the page" }))
-                .layer(axum::middleware::from_fn_with_state(s.clone(), require)),
+                .layer(axum::middleware::from_fn_with_state(s.accounts.clone(), require)),
         )
     }
 
@@ -376,7 +382,7 @@ mod access {
     async fn a_change_from_another_sites_page_is_refused() {
         for required in [true, false] {
             let s = served(required);
-            let (token, _) = s.sessions.create("me", "d", now()).unwrap();
+            let (token, _) = s.accounts.sessions.create("me", "d", now()).unwrap();
             let post = |name: &str, origin: Option<&str>, cookie: bool| {
                 let mut b = HttpRequest::post("/api/users").header("host", "cratarr.home:8686").header("content-type", "application/json");
                 if let Some(o) = origin {
@@ -393,7 +399,7 @@ mod access {
             if !required {
                 assert_eq!(status(&s, post("eve", Some("https://elsewhere.example"), false)).await.0, StatusCode::FORBIDDEN, "no cookie, signing in off");
             }
-            assert!(s.users.get("eve").is_none(), "nothing made");
+            assert!(s.accounts.users.get("eve").is_none(), "nothing made");
             assert_eq!(status(&s, post("ann", Some("http://cratarr.home:8686"), true)).await.0, StatusCode::OK, "Cratarr's own page");
             assert_eq!(status(&s, post("bob", None, true)).await.0, StatusCode::OK, "no Origin: no browser's page");
         }
@@ -402,8 +408,8 @@ mod access {
     #[tokio::test]
     async fn with_signing_in_off_one_still_signed_in_is_told_who_they_are() {
         let s = served(false);
-        s.users.from_directory("ann", false, Some(" Ann Example ")).unwrap();
-        let (token, _) = s.sessions.create("ann", "d", now()).unwrap();
+        s.accounts.users.from_directory("ann", false, Some(" Ann Example ")).unwrap();
+        let (token, _) = s.accounts.sessions.create("ann", "d", now()).unwrap();
         let as_ann = |uri: &str| HttpRequest::get(uri).header("cookie", format!("{COOKIE}={token}")).body(Body::empty()).unwrap();
         let me = app(&s).oneshot(as_ann("/api/me")).await.unwrap();
         assert_eq!(me.status(), StatusCode::OK);
@@ -428,13 +434,13 @@ mod access {
         assert_eq!((status, own["error"].as_str()), (StatusCode::CONFLICT, Some("You cannot change your own role.")));
         assert_eq!(send_json(&s, "PUT", "/api/users/ann/password", json!({ "password": "new" })).await.0, StatusCode::NO_CONTENT);
         assert_eq!(send_json(&s, "PUT", "/api/users/ann/active", json!({ "active": false })).await.0, StatusCode::NO_CONTENT);
-        assert!(s.users.sign_in("ann", "new").is_none(), "removed");
+        assert!(s.accounts.users.sign_in("ann", "new").is_none(), "removed");
         assert_eq!(send_json(&s, "PUT", "/api/users/nobody/active", json!({ "active": true })).await.0, StatusCode::NOT_FOUND);
         // One's own password: the current one asked.
         let (status, wrong) = send_json(&s, "PUT", "/api/me/password", json!({ "current": "nope", "password": "x" })).await;
         assert_eq!((status, wrong["error"].as_str()), (StatusCode::FORBIDDEN, Some("The current password is wrong.")));
         assert_eq!(send_json(&s, "PUT", "/api/me/password", json!({ "current": "pw", "password": "x" })).await.0, StatusCode::NO_CONTENT);
-        assert!(s.users.sign_in("me", "x").is_some());
+        assert!(s.accounts.users.sign_in("me", "x").is_some());
         // A Cratarr account's app password is its password.
         assert_eq!(send_json(&s, "PUT", "/api/me/subsonic-password", json!({ "current": "x", "password": "y" })).await.0, StatusCode::CONFLICT);
     }
@@ -444,10 +450,10 @@ mod access {
         let s = served(true);
         // A directory's administrator, with a key that controls for her, as Home Assistant's does. No directory here, so
         // what she signs in with is this.
-        s.users.from_directory("ann", true, None).unwrap();
-        s.users.set_app_password("ann", "old").unwrap();
-        let (token, _) = s.sessions.create("ann", "d", now()).unwrap();
-        let (hers, _) = s.sessions.new_key("Home Assistant", Some("ann"), "control", None, now()).unwrap();
+        s.accounts.users.from_directory("ann", true, None).unwrap();
+        s.accounts.users.set_app_password("ann", "old").unwrap();
+        let (token, _) = s.accounts.sessions.create("ann", "d", now()).unwrap();
+        let (hers, _) = s.accounts.sessions.new_key("Home Assistant", Some("ann"), "control", None, now()).unwrap();
         let by_session = ("cookie", format!("{COOKIE}={token}"));
         let by_key = ("authorization", format!("Bearer {hers}"));
         let send = |by: &(&str, String), method: &str, uri: &str, body: serde_json::Value| {
@@ -456,23 +462,23 @@ mod access {
         let set = |by: &(&str, String), current: &str, password: &str| send(by, "PUT", "/api/me/subsonic-password", json!({ "current": current, "password": password }));
         assert_eq!(status(&s, set(&by_key, "old", "new")).await.0, StatusCode::FORBIDDEN, "a key, even with the password");
         assert_eq!(status(&s, set(&by_session, "wrong", "new")).await.0, StatusCode::FORBIDDEN, "a page left open");
-        assert!(s.users.sign_in("ann", "old").is_some(), "neither changed it");
+        assert!(s.accounts.users.sign_in("ann", "old").is_some(), "neither changed it");
         assert_eq!(status(&s, set(&by_session, "old", "new")).await.0, StatusCode::NO_CONTENT);
-        assert!(s.users.sign_in("ann", "new").is_some());
+        assert!(s.accounts.users.sign_in("ann", "new").is_some());
 
         // Cratarr's own account, by the key of its owner, who knows the password.
-        let (mine, _) = s.sessions.new_key("A script", Some("me"), "control", None, now()).unwrap();
+        let (mine, _) = s.accounts.sessions.new_key("A script", Some("me"), "control", None, now()).unwrap();
         let by_mine = ("authorization", format!("Bearer {mine}"));
         assert_eq!(status(&s, send(&by_mine, "PUT", "/api/me/password", json!({ "current": "pw", "password": "x" }))).await.0, StatusCode::FORBIDDEN);
         assert_eq!(status(&s, send(&by_mine, "POST", "/api/subsonic/password", json!({ "username": "me", "current": "pw", "password": "x" }))).await.0, StatusCode::FORBIDDEN);
-        assert!(s.users.sign_in("me", "pw").is_some(), "the other road to the same password");
+        assert!(s.accounts.users.sign_in("me", "pw").is_some(), "the other road to the same password");
 
         // An account with no password yet gives none as its current one: the fence above stands on this road too.
-        s.users.from_directory("bo", false, None).unwrap();
-        let (token, _) = s.sessions.create("bo", "d", now()).unwrap();
+        s.accounts.users.from_directory("bo", false, None).unwrap();
+        let (token, _) = s.accounts.sessions.create("bo", "d", now()).unwrap();
         let by_bo = ("cookie", format!("{COOKIE}={token}"));
         assert_eq!(status(&s, send(&by_bo, "POST", "/api/subsonic/password", json!({ "username": "bo", "current": "", "password": "x" }))).await.0, StatusCode::BAD_REQUEST);
-        assert!(s.users.get("bo").unwrap().password.is_empty());
+        assert!(s.accounts.users.get("bo").unwrap().password.is_empty());
     }
 
     #[tokio::test]
@@ -481,7 +487,7 @@ mod access {
         let s = served(true);
         let (layer, pending) = cratarr_core::diagnostics::layer();
         let log = cratarr_core::diagnostics::Diagnostics::start(None, pending).unwrap();
-        let _logging = cratarr_core::diagnostics::log_here(tracing_subscriber::registry().with(layer));
+        let _logging = cratarr_core::diagnostics::testing::log_here(tracing_subscriber::registry().with(layer));
         // A link's signature is its path's head: the log has the path it signs, never the signature.
         let linked = HttpRequest::get(format!("/s/1/{}/api/library", "0".repeat(64))).header("x-forwarded-for", "84.1.2.3").body(Body::empty()).unwrap();
         assert_eq!(status(&s, linked).await.0, StatusCode::UNAUTHORIZED);
@@ -498,9 +504,9 @@ mod access {
     #[tokio::test]
     async fn an_account_goes_as_far_as_it_may_and_a_key_no_further_than_its_scope() {
         let s = served(true);
-        s.users.from_directory("ann", false, None).unwrap();
+        s.accounts.users.from_directory("ann", false, None).unwrap();
         let signed_in = |user: &str, uri: &str| {
-            let (token, _) = s.sessions.create(user, "d", now()).unwrap();
+            let (token, _) = s.accounts.sessions.create(user, "d", now()).unwrap();
             HttpRequest::get(uri).header("cookie", format!("{COOKIE}={token}")).body(Body::empty()).unwrap()
         };
         for admins in ["/api/auth/keys", "/api/subsonic/import/sources", "/api/subsonic/accounts", "/api/users"] {
@@ -513,16 +519,16 @@ mod access {
         assert!(body["display_name"].is_null(), "none given: null");
 
         let keyed = |key: &str, method: &str, uri: &str| HttpRequest::builder().method(method).uri(uri).header("authorization", format!("Bearer {key}")).body(Body::empty()).unwrap();
-        let (reads, _) = s.sessions.new_key("Dashboard", Some("me"), "read", None, now()).unwrap();
+        let (reads, _) = s.accounts.sessions.new_key("Dashboard", Some("me"), "read", None, now()).unwrap();
         assert_eq!(status(&s, keyed(&reads, "GET", "/api/library")).await.0, StatusCode::OK);
         assert_eq!(status(&s, keyed(&reads, "POST", "/api/library")).await.0, StatusCode::FORBIDDEN, "it only reads");
         // The MCP server (0.13) is asked by POST and only reads: past the check (no route here, so 404).
         assert_eq!(status(&s, keyed(&reads, "POST", "/mcp")).await.0, StatusCode::NOT_FOUND, "a reading key may ask the MCP server");
         assert_eq!(status(&s, keyed(&reads, "POST", "/mcpx")).await.0, StatusCode::FORBIDDEN, "nothing else");
-        let (controls, _) = s.sessions.new_key("Home Assistant", Some("me"), "control", Some(HOME_ASSISTANT), now()).unwrap();
+        let (controls, _) = s.accounts.sessions.new_key("Home Assistant", Some("me"), "control", Some(HOME_ASSISTANT), now()).unwrap();
         assert_eq!(status(&s, keyed(&controls, "GET", "/api/auth/keys")).await.0, StatusCode::FORBIDDEN, "an administrator's key is no administrator");
         // One who left the directory's group is no one.
-        s.users.deactivate("ann").unwrap();
+        s.accounts.users.deactivate("ann").unwrap();
         assert_eq!(status(&s, signed_in("ann", "/api/library")).await.0, StatusCode::UNAUTHORIZED);
     }
 
@@ -531,18 +537,18 @@ mod access {
         let s = served(false);
         assert_eq!(status(&s, get_("/api/library")).await.0, StatusCode::OK);
         // A key sent while it is off still shows as used: the check before switching on.
-        let (key, made) = s.sessions.new_key("Home Assistant", None, "control", Some(HOME_ASSISTANT), now()).unwrap();
+        let (key, made) = s.accounts.sessions.new_key("Home Assistant", None, "control", Some(HOME_ASSISTANT), now()).unwrap();
         let keyed = HttpRequest::get("/api/library").header("authorization", format!("Bearer {key}")).body(Body::empty()).unwrap();
         assert_eq!(status(&s, keyed).await.0, StatusCode::OK);
-        assert!(s.sessions.keys().unwrap().iter().find(|k| k.id == made.id).unwrap().last_used.is_some());
+        assert!(s.accounts.sessions.keys().unwrap().iter().find(|k| k.id == made.id).unwrap().last_used.is_some());
         // Not required, still heard: one signed in is themselves, not the owner (decision 0051).
         assert_eq!(status(&s, get_("/api/auth/keys")).await.0, StatusCode::OK, "anyone else: the owner");
-        s.users.from_directory("ann", false, None).unwrap();
-        let (token, _) = s.sessions.create("ann", "d", now()).unwrap();
+        s.accounts.users.from_directory("ann", false, None).unwrap();
+        let (token, _) = s.accounts.sessions.create("ann", "d", now()).unwrap();
         let ann = HttpRequest::get("/api/auth/keys").header("cookie", format!("{COOKIE}={token}")).body(Body::empty()).unwrap();
         assert_eq!(status(&s, ann).await.0, StatusCode::FORBIDDEN);
-        let fresh = Serve::open(None, Rules::default(), &|_| None).unwrap();
-        fresh.sessions.set_required(true).unwrap();
+        let fresh = Serve::open(None, &|_| None).unwrap();
+        fresh.accounts.sessions.set_required(true).unwrap();
         assert_eq!(status(&fresh, get_("/api/library")).await.0, StatusCode::OK, "no account to sign in with yet");
     }
 
@@ -556,20 +562,20 @@ mod access {
             assert_ne!(status(&s, get_(open)).await.0, StatusCode::UNAUTHORIZED, "{open}");
         }
 
-        let (token, _) = s.sessions.create("me", "d", now()).unwrap();
+        let (token, _) = s.accounts.sessions.create("me", "d", now()).unwrap();
         let with_session = HttpRequest::get("/api/library").header("cookie", format!("{COOKIE}={token}")).body(Body::empty()).unwrap();
         assert_eq!(status(&s, with_session).await.0, StatusCode::OK);
 
-        let (key, made) = s.sessions.new_key("Home Assistant", None, "control", Some(HOME_ASSISTANT), now()).unwrap();
+        let (key, made) = s.accounts.sessions.new_key("Home Assistant", None, "control", Some(HOME_ASSISTANT), now()).unwrap();
         let with_key = |k: &str| HttpRequest::get("/api/library").header("authorization", format!("Bearer {k}")).body(Body::empty()).unwrap();
         assert_eq!(status(&s, with_key(&key)).await.0, StatusCode::OK);
         assert_eq!(status(&s, with_key("cratarr_0000")).await.0, StatusCode::UNAUTHORIZED);
-        s.sessions.revoke_key(&made.id).unwrap();
+        s.accounts.sessions.revoke_key(&made.id).unwrap();
         assert_eq!(status(&s, with_key(&key)).await.0, StatusCode::UNAUTHORIZED, "revoked");
 
         // A signed link, its signature ahead of its path (2026-12-03: Kodi's file checks drop a query): a GET and a HEAD of
         // what it signs pass until it expires, with the query they carry; nothing else does, nor its parts in a query.
-        let secret = s.sessions.link_secret().unwrap();
+        let secret = s.accounts.sessions.link_secret().unwrap();
         let link = sign_with(&secret, "http://h/api/library", now() + 60);
         let u = reqwest::Url::parse(&link).unwrap();
         assert_eq!(u.query(), None, "{link}");
@@ -594,11 +600,11 @@ mod access {
                 .unwrap()
         };
         assert_eq!(status(&s, put("wrong")).await.0, StatusCode::FORBIDDEN);
-        assert_eq!(s.sessions.required(), Some(false));
+        assert_eq!(s.accounts.sessions.required(), Some(false));
         assert_eq!(status(&s, put("pw")).await.0, StatusCode::OK);
-        assert_eq!(s.sessions.required(), Some(true));
+        assert_eq!(s.accounts.sessions.required(), Some(true));
 
-        let (token, _) = s.sessions.create("me", "d", now()).unwrap();
+        let (token, _) = s.accounts.sessions.create("me", "d", now()).unwrap();
         let mint = |pw: &str| {
             HttpRequest::post("/api/auth/keys")
                 .header("content-type", "application/json")
@@ -611,7 +617,7 @@ mod access {
         assert_eq!(r.status(), StatusCode::OK);
         let body: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap()).unwrap();
         let key = body["key"].as_str().unwrap();
-        assert!(s.sessions.check_key(key, now()).is_some());
+        assert!(s.accounts.sessions.check_key(key, now()).is_some());
         let listed = app(&s).oneshot(HttpRequest::get("/api/auth/keys").header("cookie", format!("{COOKIE}={token}")).body(Body::empty()).unwrap()).await.unwrap();
         let text = String::from_utf8(axum::body::to_bytes(listed.into_body(), 1 << 16).await.unwrap().to_vec()).unwrap();
         assert!(text.contains("Home Assistant") && !text.contains(key), "listed without the key");
@@ -628,7 +634,7 @@ mod access {
             .body(Body::from(r#"{"name":"Claude Code","password":"pw","purpose":"mcp","scope":"control"}"#))
             .unwrap();
         assert_eq!(status(&s, mcp).await.0, StatusCode::OK);
-        let made = s.sessions.keys().unwrap().into_iter().find(|k| k.name == "Claude Code").unwrap();
+        let made = s.accounts.sessions.keys().unwrap().into_iter().find(|k| k.name == "Claude Code").unwrap();
         assert_eq!((made.purpose.as_deref(), made.scope.as_str()), (Some("mcp"), "read"));
     }
 
@@ -637,16 +643,16 @@ mod access {
         let dir = std::env::temp_dir().join(format!("cratarr-lost-sessions-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let s = Serve::open(Some(&dir), Rules::default(), &|_| None).unwrap();
-        s.users.set("me", "pw").unwrap();
-        let (key, _) = s.sessions.new_key("Home Assistant", None, "control", Some(HOME_ASSISTANT), now()).unwrap();
+        let s = Serve::open(Some(&dir), &|_| None).unwrap();
+        s.accounts.users.set("me", "pw").unwrap();
+        let (key, _) = s.accounts.sessions.new_key("Home Assistant", None, "control", Some(HOME_ASSISTANT), now()).unwrap();
         drop(s);
         // The accounts stay: left out of a restore, or deleted because it was corrupt.
         for file in ["sessions.sqlite", "sessions.sqlite-wal", "sessions.sqlite-shm"] {
             let _ = std::fs::remove_file(dir.join(file));
         }
-        let s = Serve::open(Some(&dir), Rules::default(), &|_| None).unwrap();
-        assert!(s.sign_in_required());
+        let s = Serve::open(Some(&dir), &|_| None).unwrap();
+        assert!(s.accounts.sign_in_required());
         assert_eq!(status(&s, get_("/api/library")).await.0, StatusCode::UNAUTHORIZED, "not the owner, as anyone");
         let keyed = HttpRequest::get("/api/library").header("authorization", format!("Bearer {key}")).body(Body::empty()).unwrap();
         assert_eq!(status(&s, keyed).await.0, StatusCode::UNAUTHORIZED, "a key it no longer knows");

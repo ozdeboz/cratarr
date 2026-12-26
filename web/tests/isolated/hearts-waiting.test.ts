@@ -1,15 +1,12 @@
-// A heart set away (lib/favourites, lib/api, lib/later, the real ones; the owner, 2026-11-08: "offline, what shows must be what will
+// A heart set away (lib/favourites, lib/core/api, lib/later, the real ones; the owner, 2026-11-08: "offline, what shows must be what will
 // happen"): the change waits in the outbox, and what a read says meanwhile, Cratarr's last copy above all, gives way to it. It showed
 // off again within a second, the favourite albums' last copy read over it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
+import '../harness/pageWindow.ts';
 
-const g = globalThis as Record<string, unknown>;
-g.window = globalThis;
-const every = setInterval;
-g.setInterval = (...args: Parameters<typeof setInterval>) => every(...args).unref();
-g.matchMedia = () => ({ matches: false, addEventListener() {} });
+// The device offline.
 Object.defineProperty(globalThis, 'navigator', { value: { onLine: false, serviceWorker: { addEventListener() {} } }, configurable: true });
 
 /** Cratarr out of reach: a change is not sent, and a read is the worker's last copy, from before the heart. */
@@ -23,10 +20,13 @@ globalThis.fetch = (async (input: string, init?: RequestInit) => {
   throw new TypeError('no network');
 }) as typeof fetch;
 
-const { accountLearnt } = await import('../../src/lib/account.ts');
-const { setAlbumFavorite, setArtistFavorite, setTrackFavorite, trackState, getFavoriteArtists } = await import('../../src/lib/api.ts');
-const { isFavorite, loadAlbumFavorites, setFavorite } = await import('../../src/lib/favourites.svelte.ts');
-const { later } = await import('../../src/lib/later.svelte.ts');
+const { accountLearnt } = await import('../../src/lib/core/account.ts');
+const { setAlbumFavorite } = await import('../../src/lib/library/calls.ts');
+const { setTrackFavorite, trackState } = await import('../../src/lib/playing/calls.ts');
+const { setArtistFavorite, getFavoriteArtists } = await import('../../src/lib/records/calls.ts');
+const { isFavorite, setFavorite } = await import('../../src/lib/core/hearts.svelte.ts');
+const { loadAlbumFavorites } = await import('../../src/lib/library/albumHearts.svelte.ts');
+const { later } = await import('../../src/lib/core/later.svelte.ts');
 
 accountLearnt('ann');
 

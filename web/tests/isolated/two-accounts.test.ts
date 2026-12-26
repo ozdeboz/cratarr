@@ -6,34 +6,25 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
 import { effects } from '../harness/pageGlobals.ts';
+import { preferencesAnswer, type Held } from '../harness/preferencesServer.ts';
 
-type Held = { value: unknown; changed: number };
 /** Each account's preferences as the server keeps them, the session the requests carry, and each one sent. */
-const server: Record<string, Record<string, Held>> = {};
+const server: Record<string, Held> = {};
 let session = '';
 let down = false;
 const sent: { account: string; key: string; value: unknown }[] = [];
-const json = (v: unknown) => new Response(JSON.stringify(v), { headers: { 'content-type': 'application/json' } });
 globalThis.fetch = (async (input: string, init?: RequestInit) => {
   if (down) throw new TypeError('no network');
-  const path = String(input);
-  const held = (server[session] ??= {});
-  const key = path.match(/\/api\/me\/preferences\/(\w+)$/)?.[1];
-  if (key && init?.method === 'PUT') {
-    const { value, changed } = JSON.parse(String(init.body));
-    sent.push({ account: session, key, value });
-    if (!held[key] || changed > held[key].changed) held[key] = { value, changed };
-    return json(held[key]);
-  }
-  return json(path.endsWith('/api/me/preferences') ? { values: held } : {});
+  const told = (key: string, value: unknown) => void sent.push({ account: session, key, value });
+  return preferencesAnswer(String(input), init, (server[session] ??= {}), told) ?? Response.json({});
 }) as typeof fetch;
 
-const { accountForgotten, accountLearnt } = await import('../../src/lib/account.ts');
-const { HOME_HEADER, homePicture, localCovers, takeHomePicture } = await import('../../src/lib/localCovers.svelte.ts');
-const { prefs } = await import('../../src/lib/prefs.svelte.ts');
-const { keepDraft, keptDraft } = await import('../../src/lib/crates.svelte.ts');
+const { accountForgotten, accountLearnt } = await import('../../src/lib/core/account.ts');
+const { HOME_HEADER, homePicture, localCovers, takeHomePicture } = await import('../../src/lib/core/localCovers.svelte.ts');
+const { prefs } = await import('../../src/lib/core/prefs.svelte.ts');
+const { keepDraft, keptDraft } = await import('../../src/lib/crates/crates.svelte.ts');
 const mine = effects.length;
-await import('../../src/lib/accountPrefs.svelte.ts');
+await import('../../src/lib/core/accountPrefs.svelte.ts');
 
 /** What the page's reactions would do now: this device's changes noted, and sent once their wait is over. */
 async function settled() {

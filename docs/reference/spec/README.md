@@ -1,7 +1,8 @@
 # Specification
 
 What Cratarr does now, one file an area: the one place to look up a rule. Each rule cites the decision it comes from. A rule not
-built yet is written here too, marked with its target version ("Planned: 0.20"), and the mark goes when it ships: there are no
+built yet is written here too, marked with its target version ("Planned: 0.20"), or its theme while that is not yet
+numbered ("Planned: later (Interface text)"), and the mark goes when it ships: there are no
 separate scenario files. Older scenarios and amendments are history, linked from each area, never the place to look a rule up.
 
 - [Library](library.md): the music folders, their files, the files' tags and words, genres, names, classical works, search.
@@ -38,6 +39,9 @@ tells them apart.
 | DRV | Derived data | [The server](server.md#derived-data) |
 | ACT | Who acts | [The server](server.md#who-acts) |
 | SRV | The server as a whole | [The server](server.md#the-server-as-a-whole) |
+| OWN | Owners | [The server](server.md#owners) |
+| PRF | Proof | [The server](server.md#proof) |
+| ACC | Accounts | [Accounts and access](accounts.md#rules) |
 | NM | Names | [Library](library.md#names) |
 | WRK | Works | [Library](library.md#works) |
 | FIND | Search | [Library](library.md#search) |
@@ -64,4 +68,5 @@ tells them apart.
 | LFM | Last.fm and ListenBrainz | [Outside sources](outside-sources.md#lastfm-and-listenbrainz) |
 | WD | Wikidata | [Outside sources](outside-sources.md#wikidata) |
 | APP | The page and the apps | [Apps and devices](apps.md#rules) |
-| TX | Interface text | [Interface text](interface-text.md) |
+| TX | Interface text | [Interface text](interface-text.md#rules) |
+| HLT | Health | [Health](health.md#rules) |

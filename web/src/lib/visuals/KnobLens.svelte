@@ -1,11 +1,11 @@
 <script lang="ts">
-  // A knob's fine adjust (the owner, after the player's waveform lens, lib/WaveLens): lifted clear of the finger, its
+  // A knob's fine adjust (the owner, after the player's waveform lens, lib/playing/WaveLens): lifted clear of the finger, its
   // name, its value as a clear number, a magnified slider with the knob's place on it, the speed it moves at ("×¼":
   // the further up from it, the finer) and its one line of help. Drawn over the graph at true size, wherever the graph
   // is zoomed; it takes no pointer while the knob is held (the knob keeps the gesture). Let go, it stays settled with the
   // knob's pin (`onpin`, 0057: knob pins live in its long-press slider) until a tap elsewhere. Its look is the waveform
   // lens's: a card on the surface, an accent edge, a stem down to the finger.
-  import Icon from '../Icon.svelte';
+  import Icon from '../ui/Icon.svelte';
   import { fineText, speedLabel, type Fine } from './patchgraph';
 
   let { fine, help = null, pinned = false, onpin }: { fine: Fine; help?: string | null; pinned?: boolean; onpin?: () => void } = $props();

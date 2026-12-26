@@ -1,47 +1,14 @@
 // A panel's filter is temporary (0.19.2, the owner 2026-12-07 and 12-10): every open of a panel's list starts with none, and it
 // is kept only in the panel's history, Back to that list bringing it back; no filter remembered per kind of panel. A page's
-// stays remembered. The real lib/panel and lib/listFilter on tests/harness/pageGlobals, with panel-back.test.ts' history.
+// stays remembered. The real lib/panel and lib/listFilter on tests/harness/pageGlobals, with tests/harness/pageHistory.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
+import { history } from '../harness/pageHistory.ts';
 
-const g = globalThis as Record<string, unknown>;
-type Entry = { state: unknown; url: string };
-const entries: Entry[] = [{ state: null, url: 'http://cratarr.test/#/home' }];
-let at = 0;
-const heard: Record<string, (() => void)[]> = {};
-const fire = (type: string) => (heard[type] ?? []).forEach((f) => f());
-const go = (url?: string) => {
-  const href = url ? new URL(url, entries[at].url).href : entries[at].url;
-  g.location = new URL(href);
-  return href;
-};
-go();
-g.history = {
-  get state() {
-    return entries[at].state;
-  },
-  replaceState(state: unknown, _title: string, url?: string) {
-    entries[at] = { state: structuredClone(state), url: go(url) };
-  },
-  pushState(state: unknown, _title: string, url?: string) {
-    entries.splice(at + 1);
-    entries.push({ state: structuredClone(state), url: go(url) });
-    at += 1;
-  },
-  back() {
-    at -= 1;
-    go();
-    fire('popstate');
-  },
-};
-g.addEventListener = (type: string, f: () => void) => void (heard[type] ??= []).push(f);
-
-
-const { closePlaylist, viewOver, viewPlaylist } = await import('../../src/lib/panel.svelte.ts');
-const { filtersOn, setConditions, setSwitch } = await import('../../src/lib/listFilter.svelte.ts');
-const { prefs } = await import('../../src/lib/prefs.svelte.ts');
-const history = g.history as { back(): void };
+const { closePlaylist, viewOver, viewPlaylist } = await import('../../src/lib/core/panel.svelte.ts');
+const { filtersOn, setConditions, setSwitch } = await import('../../src/lib/lists/listFilter.svelte.ts');
+const { prefs } = await import('../../src/lib/core/prefs.svelte.ts');
 
 const jazz = { axis: 'genre', not: false, value: { kind: 'any_of' as const, values: ['Jazz'] } };
 

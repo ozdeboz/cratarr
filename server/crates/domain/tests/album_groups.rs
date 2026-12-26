@@ -28,13 +28,14 @@ fn no_crate_names_an_album_group_as_text() {
     }
 }
 
+/// Its makers, found by their signatures wherever they stand (a move changes their file, never them): each one of its name.
 #[test]
 fn an_album_groups_makers_give_the_type() {
-    let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../library/src");
-    let files = cratarr_test_utils::code::walk(&library).unwrap();
-    let (_, ids) = files.iter().find(|(f, _)| f.ends_with("ids.rs")).expect("library's ids.rs");
-    for maker in ["pub fn album<", "pub fn album_at("] {
-        let line = ids.lines().find(|l| l.starts_with(maker)).unwrap_or_else(|| panic!("{maker}"));
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    for maker in ["fn album<'r>(first: impl Fn(&str)", "fn album_at(pid: &str,"] {
+        let found = cratarr_test_utils::code::functions(&crates, maker).unwrap();
+        assert_eq!(found.len(), 1, "{maker}: {:?}", found.iter().map(|(f, _)| f).collect::<Vec<_>>());
+        let line = found[0].1.lines().next().unwrap_or("");
         assert!(line.ends_with("-> AlbumGroup {"), "{maker} gives an AlbumGroup: {line}");
     }
 }

@@ -680,7 +680,7 @@ pub fn density(vals: impl IntoIterator<Item = f64>, lo: f64, hi: f64) -> Vec<u32
 }
 
 /// The tempo spread (decision 0041): 5-BPM bands from 60 to 180 BPM, always the same scale; a tempo under 60 counts in
-/// the first band, one from 180 up in the last. The page's lib/Spread keeps the same scale.
+/// the first band, one from 180 up in the last. The page's lib/lists/Spread keeps the same scale.
 pub const TEMPO_LO: f64 = 60.0;
 pub const TEMPO_BAND: f64 = 5.0;
 pub const TEMPO_BANDS: usize = 24;
@@ -928,7 +928,7 @@ pub fn nearest<'a>(among: &[&'a Facts], scales: &Scales, t: &Target) -> Vec<(&'a
     all
 }
 
-/// Where a Sounds like crate's handle can stop (as lib/LikeCurve tidies it): every 5 up to 100, every 10 up to 400,
+/// Where a Sounds like crate's handle can stop (as lib/lists/LikeCurve tidies it): every 5 up to 100, every 10 up to 400,
 /// every 50 after, from `LIKE_FEWEST` to `most`.
 pub fn like_steps(most: usize) -> Vec<usize> {
     (LIKE_FEWEST..=most.min(LIKE_MOST)).filter(|n| if *n < 100 { n % 5 == 0 } else if *n < 400 { n % 10 == 0 } else { n % 50 == 0 }).collect()
@@ -1419,8 +1419,8 @@ pub fn axes<'a>(files: impl IntoIterator<Item = &'a Facts>, playlists: &[String]
 /// A Sounds like or a moment picks among the files rather than judging each (`Value::ranks`): no count leaves it out.
 pub fn disjunctive(whole: Vec<AxisView>, files: &[&Facts], conditions: &[Condition], w: &World, count: impl Fn(&[&Facts]) -> Vec<AxisView>) -> Vec<AxisView> {
     let judging: Vec<&Condition> = conditions.iter().filter(|c| c.enabled && c.complete() && !c.value.ranks()).take(64).collect();
-    // Each file's failing conditions, a bit each.
-    let sets: Vec<u64> = files.iter().map(|f| judging.iter().enumerate().filter(|(_, c)| !item_holds(c, &[*f], w)).fold(0, |set, (k, _)| set | (1 << k))).collect();
+    // Each file's failing conditions, a bit each, each bit set once.
+    let sets: Vec<u64> = files.iter().map(|f| judging.iter().enumerate().filter(|(_, c)| !item_holds(c, &[*f], w)).map(|(k, _)| 1u64 << k).fold(0, std::ops::BitOr::bitor)).collect();
     let bits: Vec<(&str, u64)> = judging.iter().enumerate().map(|(k, c)| (c.axis.as_str(), 1 << k)).collect();
     recount(whole, &sets, &bits, |at| count(&at.iter().map(|&i| files[i]).collect::<Vec<_>>()))
 }
@@ -3170,6 +3170,15 @@ pub fn bpm_of(raw: &str) -> Option<f64> {
 mod tests {
     use super::*;
 
+    /// The panel's counts of `all` under `conditions` (`disjunctive`): each axis counted over what its others hold, in a world
+    /// with no memberships, favourites or uses.
+    fn counted_under(all: &[&Facts], conditions: &[Condition]) -> Vec<AxisView> {
+        let membership = HashMap::new();
+        let w = World { membership: &membership, favourites: None, favourite_albums: None, uses: None, now: 0, fits: None };
+        let count = |some: &[&Facts]| axes(some.iter().copied(), &[]);
+        disjunctive(count(all), all, conditions, &w, count)
+    }
+
     /// Issue #5 (the owner): a title matched by text, one rule for both title axes: starts with, contains, ends with, is exactly;
     /// case and accents ignored, nothing else (punctuation and spacing as written, no article skipped). Red first.
     #[test]
@@ -3249,9 +3258,6 @@ mod tests {
             file("g", "Electronic", "Boom Bap"),
         ];
         let all: Vec<&Facts> = files.iter().collect();
-        let membership = HashMap::new();
-        let w = World { membership: &membership, favourites: None, favourite_albums: None, uses: None, now: 0, fits: None };
-        let count = |some: &[&Facts]| axes(some.iter().copied(), &[]);
         let of = |axes: &[AxisView], key: &str| {
             let a = axes.iter().find(|a| a.key == key).unwrap();
             a.values.iter().cloned().zip(a.counts.iter().copied()).collect::<Vec<_>>()
@@ -3260,24 +3266,43 @@ mod tests {
         let any = |axis: &str, v: &str| Condition::new(axis, false, Value::AnyOf { values: vec![v.into()] });
 
         let hip_hop = [any("genre", "Hip Hop")];
-        let got = disjunctive(count(&all), &all, &hip_hop, &w, count);
+        let got = counted_under(&all, &hip_hop);
         assert_eq!(of(&got, "style"), vec![pair("Boom Bap", 2), pair("Downtempo", 1)], "over the hip-hop tracks only");
         assert_eq!(of(&got, "genre"), vec![pair("Electronic", 4), pair("Hip Hop", 3)], "its own condition left out");
 
         let both = [any("genre", "Hip Hop"), any("style", "Downtempo")];
-        let got = disjunctive(count(&all), &all, &both, &w, count);
+        let got = counted_under(&all, &both);
         assert_eq!(of(&got, "genre"), vec![pair("Electronic", 3), pair("Hip Hop", 1)], "Style's condition taken");
         assert_eq!(of(&got, "style"), vec![pair("Boom Bap", 2), pair("Downtempo", 1)]);
 
+        // Two conditions on Genre: its own counts leave out both, an item failing only Genre's counted on it.
+        let two = [any("genre", "Hip Hop"), Condition::new("genre", true, Value::AnyOf { values: vec!["Electronic".into()] })];
+        assert_eq!(of(&counted_under(&all, &two), "genre"), vec![pair("Electronic", 4), pair("Hip Hop", 3)], "both its own left out");
+
         let jazz = [any("genre", "Jazz")];
-        let got = disjunctive(count(&all), &all, &jazz, &w, count);
+        let got = counted_under(&all, &jazz);
         assert_eq!(of(&got, "style"), vec![pair("Downtempo", 0), pair("Boom Bap", 0)], "nothing held: every value at 0, still there");
 
         let mut muted = any("genre", "Hip Hop");
         muted.enabled = false;
-        assert_eq!(of(&disjunctive(count(&all), &all, &[muted], &w, count), "style"), vec![pair("Downtempo", 4), pair("Boom Bap", 3)], "a muted one counts for nothing");
+        assert_eq!(of(&counted_under(&all, &[muted]), "style"), vec![pair("Downtempo", 4), pair("Boom Bap", 3)], "a muted one counts for nothing");
         let not = [Condition::new("genre", true, Value::AnyOf { values: vec!["Hip Hop".into()] })];
-        assert_eq!(of(&disjunctive(count(&all), &all, &not, &w, count), "style"), vec![pair("Downtempo", 3), pair("Boom Bap", 1)], "Not Hip Hop");
+        assert_eq!(of(&counted_under(&all, &not), "style"), vec![pair("Downtempo", 3), pair("Boom Bap", 1)], "Not Hip Hop");
+    }
+
+    /// A Type row's values sorted again by their disjunctive counts keep each its layer (what joins with "or", what with "and").
+    #[test]
+    fn a_type_rows_layers_follow_its_values_counted_again() {
+        let file = |rel: &str, genre: &str, kind: &str| Facts { rel: rel.into(), genres: word_list([genre]), release_types: word_list([kind]), ..Facts::default() };
+        let files = [file("a", "Electronic", "Album"), file("b", "Electronic", "Album"), file("c", "Hip Hop", "Album"), file("d", "Hip Hop", "Compilation"), file("e", "Hip Hop", "Compilation")];
+        let all: Vec<&Facts> = files.iter().collect();
+        let row = |axes: &[AxisView]| {
+            let a = axes.iter().find(|a| a.key == "type").unwrap();
+            (a.values.iter().map(String::as_str).collect::<Vec<_>>().join(", "), a.layers.clone())
+        };
+        assert_eq!(row(&axes(all.iter().copied(), &[])), ("Album, Compilation".to_string(), vec![1, 2]), "the library's: Album first");
+        let hip_hop = [Condition::new("genre", false, Value::AnyOf { values: vec!["Hip Hop".into()] })];
+        assert_eq!(row(&counted_under(&all, &hip_hop)), ("Compilation, Album".to_string(), vec![2, 1]), "Hip Hop's: each its layer");
     }
 
     /// 0.19 memory (stage C): the same words copied per file, ~60 MB of 277 live. Measured: the copies of words the facts hold
@@ -4526,7 +4551,7 @@ mod tests {
 
     #[test]
     fn a_row_asks_something_as_the_page_reads_it() {
-        // The one fixture both suites read (the page's lib/filterRow `complete`).
+        // The one fixture both suites read (the page's lib/lists/filterRow `complete`).
         let f: serde_json::Value = serde_json::from_str(include_str!("../../../web/tests/fixtures/conditions.json")).unwrap();
         let cases = f["complete"].as_array().unwrap();
         assert!(cases.len() >= 16);

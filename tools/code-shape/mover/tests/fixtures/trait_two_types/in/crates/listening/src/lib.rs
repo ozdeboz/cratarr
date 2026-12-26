@@ -1,0 +1,11 @@
+//! Crate listening.
+
+/// The user data's doubled weight.
+pub fn run(ud: &fix_store::userdata::UserData) -> u32 {
+    ud.doubled()
+}
+
+/// The user data's name, shouted.
+pub fn shout(ud: &fix_store::userdata::words::Shout) -> String {
+    ud.shouted()
+}

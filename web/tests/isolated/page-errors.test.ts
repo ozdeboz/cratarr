@@ -8,9 +8,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import '../harness/pageGlobals.ts';
 
-const { ApiError, UNREACHED, getAlbumCovers } = await import('../../src/lib/api.ts');
-const { toast } = await import('../../src/lib/toast.svelte.ts');
-const { reached, unreached } = await import('../../src/lib/reach.svelte.ts');
+const { ApiError, UNREACHED } = await import('../../src/lib/core/api.ts');
+const { getAlbumCovers } = await import('../../src/lib/records/calls.ts');
+const { toast } = await import('../../src/lib/core/toast.svelte.ts');
+const { reached, unreached } = await import('../../src/lib/core/reach.svelte.ts');
 const source = (f: string) => readFileSync(new URL(`../../src/${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -90,13 +91,13 @@ test("the route itself failing is never reported, and nothing loops", async () =
 
 test("the one function: every error a page shows passes through it (the toast's, a Notice's), and Diagnostics names the page's area", async () => {
   // Every error toast but one a player logged already (`logged`, RD1.4's no_rules: never logged twice).
-  assert.match(source('lib/toast.svelte.ts'), /if \(t\.tone === 'error' && !t\.logged\) shown\(t\.text, 'Toast'\);/);
-  assert.match(source('lib/Notice.svelte'), /\$effect\(\(\) => \{\n    if \(shows === 'notice' && tone === 'error'\) shown\(text, 'Notice'\);\n  \}\);/);
+  assert.match(source('lib/core/toast.svelte.ts'), /if \(t\.tone === 'error' && !t\.logged\) shown\(t\.text, 'Toast'\);/);
+  assert.match(source('lib/ui/Notice.svelte'), /\$effect\(\(\) => \{\n    if \(shows === 'notice' && tone === 'error'\) shown\(text, 'Notice'\);\n  \}\);/);
   assert.match(source('lib/settings/DiagnosticsPart.svelte'), /\n    page: 'Page',\n/);
 });
 
 test("where: a page name and a component, no more; the server's words, once heard, are not the page's (the rule's table)", async () => {
-  const { partOf, queued, heard } = await import('../../src/lib/pageErrors.ts');
+  const { partOf, queued, heard } = await import('../../src/lib/core/pageErrors.ts');
   const rows: [string, string][] = [
     ['home · Toast', 'home · Toast'],
     ['library · Notice', 'library · Notice'],

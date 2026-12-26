@@ -9,7 +9,7 @@ const read = (f: string) => readFileSync(new URL(`../src/${f}`, import.meta.url)
 
 test("the tags' source is Shared tags", () => {
   // lib/words' sources' names (sourceNames), the stored id kept.
-  assert.match(read('lib/words.svelte.ts'), /\n  household: 'Shared tags',\n/);
+  assert.match(read('lib/library/words.svelte.ts'), /\n  household: 'Shared tags',\n/);
 });
 
 test("Settings' Libraries: a main library is the music everyone here shares", () => {
@@ -18,7 +18,7 @@ test("Settings' Libraries: a main library is the music everyone here shares", ()
 });
 
 test('no page word says household', () => {
-  for (const f of ['lib/words.svelte.ts', 'lib/settings/LibrariesPart.svelte']) {
+  for (const f of ['lib/library/words.svelte.ts', 'lib/settings/LibrariesPart.svelte']) {
     const shown = read(f).split('\n').filter((l) => !/^\s*(\/\/|\/?\*)/.test(l) && /household/i.test(l) && !/^\s*household:/.test(l));
     assert.deepEqual(shown, [], f);
   }

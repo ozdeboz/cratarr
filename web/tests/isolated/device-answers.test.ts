@@ -1,4 +1,4 @@
-// What a device answers for itself, through the door (lib/api, the real one, on the real index.wasm and the rules crate's own files): a
+// What a device answers for itself, through the door (lib/core/api, the real one, on the real index.wasm and the rules crate's own files): a
 // crate, a Sounds like and a pick with Cratarr away, and what happens to each when nothing is kept to answer from.
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,12 +6,14 @@ import { readFileSync } from 'node:fs';
 import '../harness/pageGlobals.ts';
 import '../harness/fakeIdb.ts';
 
-const { accountLearnt, whoOf } = await import('../../src/lib/account.ts');
-const { crateRows, crateTempo, getCrate, getCrates, radioNext } = await import('../../src/lib/api.ts');
-const { closeReads } = await import('../../src/lib/deviceIndex.svelte.ts');
-const { heldHere } = await import('../../src/lib/deviceAnswers.svelte.ts');
-const { writePart } = await import('../../src/lib/indexStore.ts');
-const { networkSaid, reached } = await import('../../src/lib/reach.svelte.ts');
+const { accountLearnt, whoOf } = await import('../../src/lib/core/account.ts');
+const { crateRows, crateTempo } = await import('../../src/lib/core/api.ts');
+const { getCrate, getCrates } = await import('../../src/lib/crates/calls.ts');
+const { radioNext } = await import('../../src/lib/playing/calls.ts');
+const { closeReads } = await import('../../src/lib/core/deviceIndex.svelte.ts');
+const { heldHere } = await import('../../src/lib/core/deviceAnswers.svelte.ts');
+const { writePart } = await import('../../src/lib/core/indexStore.ts');
+const { networkSaid, reached } = await import('../../src/lib/core/reach.svelte.ts');
 
 const vector = (name: string) => new Uint8Array(readFileSync(new URL(`../../../server/rules/tests/vectors/index/${name}`, import.meta.url)));
 const wasm = readFileSync(new URL('../../src/lib/wasm/index.wasm', import.meta.url));

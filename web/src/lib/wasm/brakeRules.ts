@@ -1,7 +1,14 @@
 // The brake's rules from the Rust rules crate, as WebAssembly (the 0075 spike, the owner, 2026-10-30: "A as the joint
 // spike, go"): the module's four exports made into startStop's BrakeRules. Pure, so the tests take the same module
-// the page does (lib/wasm/brake.ts loads it there).
-import type { BrakeRules } from '../startStop';
+// the page does (lib/playing/brake.ts loads it there).
+
+/** The brake's three rules as one set (the 0075 spike, 2026-10-30: the same rules from the Rust rules crate, as
+ *  WebAssembly, lib/playing/brake.ts): its length, its speed `t` ms in, and its way (track s) after `s` seconds. */
+export type BrakeRules = {
+  lengthMs: (v0: number, to: number, brakeMs: number) => number;
+  speed: (v0: number, to: number, ms: number, t: number) => number;
+  travel: (v: number, ms: number, s: number, to: number) => number;
+};
 
 /** The module's exports, all f64 in and out: times in ms, speeds in ×, the way in ms of track. */
 export type RulesExports = {

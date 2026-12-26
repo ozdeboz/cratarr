@@ -6,35 +6,13 @@
 // The places read from the sources' rules as the cascade applies them (no layout here). Red first.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { libText as source } from '../harness/lib.ts';
+import { style, pageStyle, drawn, part } from '../harness/componentSource.ts';
 
-const c = (await import('../../src/lib/cardLayout.ts')) as typeof import('../../src/lib/cardLayout.ts') & Record<string, unknown>;
-const source = (file: string) => readFileSync(new URL(`../../src/lib/${file}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-/** A component's styles. */
-const style = (file: string) => source(file).match(/<style>([\s\S]*)<\/style>/)?.[1] ?? '';
-/** `text` from `from` to the next `to`. */
-const part = (text: string, from: string, to: string) => {
-  const i = text.indexOf(from);
-  assert.ok(i >= 0, `no ${from}`);
-  const j = text.indexOf(to, i + from.length);
-  return text.slice(i, j < 0 ? undefined : j);
-};
+const c = (await import('../../src/lib/library/cardLayout.ts')) as typeof import('../../src/lib/library/cardLayout.ts') & Record<string, unknown>;
 
-/** What an element of `classes`, its `data-at` `at`, gets from `css`'s rules of one compound selector of classes and that attribute
- *  (none for the others): by the cascade, specificity first, then the source's order. A side not set is `auto`. */
-function placed(css: string, classes: string[], at: string) {
-  const rules = [...css.matchAll(/(?:^|\n)\s*([^{}\n]+?)\s*\{([^}]*)\}/g)].flatMap((m, i) => {
-    const sel = m[1].match(/^((?:\.[\w-]+)+)(?:\[data-at='(\w+)'\])?$/);
-    if (!sel) return [];
-    const own = sel[1].split('.').filter(Boolean);
-    if (!own.every((x) => classes.includes(x)) || (sel[2] !== undefined && sel[2] !== at)) return [];
-    return [{ weight: own.length + (sel[2] === undefined ? 0 : 1), i, decls: m[2] }];
-  });
-  const got: Record<string, string> = { top: 'auto', right: 'auto', bottom: 'auto', left: 'auto', transform: 'none' };
-  for (const r of rules.sort((x, y) => x.weight - y.weight || x.i - y.i))
-    for (const d of r.decls.matchAll(/([\w-]+):\s*([^;]+);/g)) got[d[1]] = d[2].trim();
-  return got;
-}
+/** What an element of `classes`, its `data-at` `at`, gets from a component's rules and the page's (app.css: the cover's chip). */
+const placed = (css: string, classes: string[], at: string) => drawn([{ css: pageStyle(), scoped: false }, { css, scoped: true }], classes, at);
 const SIDES = ['top', 'right', 'bottom', 'left', 'transform', 'width', 'height'];
 const where = (got: Record<string, string>) => Object.fromEntries(SIDES.map((s) => [s, got[s]]));
 
@@ -91,7 +69,7 @@ test('a card kept as the old ordered row lands in today\'s places, whatever its 
 });
 
 test('the shelf draws each chip in its zone: Play and the heart in the same place at the same size, the middle larger', () => {
-  const [play, shelf] = [style('CoverPlay.svelte'), style('AlbumShelf.svelte')];
+  const [play, shelf] = [style('crates/CoverPlay.svelte'), style('library/AlbumShelf.svelte')];
   const corners: Record<string, Partial<Record<string, string>>> = {
     upperLeft: { top: '6px', left: '6px', right: 'auto', bottom: 'auto' },
     upperRight: { top: '6px', right: '6px', left: 'auto', bottom: 'auto' },
@@ -101,12 +79,12 @@ test('the shelf draws each chip in its zone: Play and the heart in the same plac
   for (const small of [false, true]) {
     const edge = small ? '3px' : '6px';
     for (const at of c.SPOTS as readonly string[]) {
-      const button = placed(play, ['cover-play', ...(small ? ['small'] : [])], at);
-      const mark = placed(shelf, ['cover-heart', ...(small ? ['small'] : [])], at);
+      const button = placed(play, ['cover-play', 'cover-chip', ...(small ? ['small'] : [])], at);
+      const mark = placed(shelf, ['cover-heart', 'cover-chip', ...(small ? ['small'] : [])], at);
       assert.deepEqual(where(mark), where(button), `the heart where Play would be: ${at}${small ? ', small' : ''}`);
       if (at === 'middle') {
         assert.deepEqual([button.top, button.left, button.transform], ['50%', '50%', 'translate(-50%, -50%)'], 'centred');
-        const corner = placed(play, ['cover-play', ...(small ? ['small'] : [])], 'upperRight');
+        const corner = placed(play, ['cover-play', 'cover-chip', ...(small ? ['small'] : [])], 'upperRight');
         assert.ok(parseFloat(button.width) > parseFloat(corner.width) && button.width === button.height, `larger: ${button.width}`);
       } else {
         const want = Object.fromEntries(Object.entries(corners[at]).map(([k, v]) => [k, v === '6px' ? edge : v]));
@@ -118,22 +96,23 @@ test('the shelf draws each chip in its zone: Play and the heart in the same plac
 });
 
 test("the shelf draws what the card's zones hold, each told its zone; the editor shows the five, the corners inactive under a middle", () => {
-  const shelf = source('AlbumShelf.svelte');
+  const shelf = source('library/AlbumShelf.svelte');
   const chips = part(shelf, '{#snippet coverChips(', '{/snippet}');
   assert.match(chips, /\{#each drawn\(chips\) as \[at, id\] \(at\)\}/, 'the drawn zones alone');
   assert.match(chips, /\{@render play\(s, a, small, at\)\}/);
-  assert.match(chips, /<span class="cover-heart" class:small data-at=\{at\} /);
+  assert.match(chips, /<span class="cover-heart cover-chip" class:small data-at=\{at\} /);
   assert.match(part(shelf, '{#snippet play(', '{/snippet}'), /<CoverPlay [^>]*\{at\}/);
   assert.match(shelf, /\{#snippet playCover\(s: ShelfSource, a: ListedAlbum, chips: CoverZones = \{ upperRight: 'play' \}\)\}/, "a list's cover: Play, upper right");
-  const button = source('CoverPlay.svelte');
+  const button = source('crates/CoverPlay.svelte');
   assert.match(button, /at = 'upperRight',/, 'the upper right unless told');
   assert.match(button, /data-at=\{at\}/);
+  assert.match(button, /class="cover-play cover-chip"/, "the cover's chip, as the heart");
 
-  const editor = source('CardEditor.svelte');
+  const editor = source('library/CardEditor.svelte');
   assert.match(editor, /\{#each SPOTS as spot \(spot\)\}/);
   assert.match(editor, /zone\(\{ cover: spot \}\)/, 'each zone a drop target of its own');
   assert.match(editor, /class:inactive=\{spot !== 'middle' && !!card\.cover\.middle\}/);
-  const css = style('CardEditor.svelte');
+  const css = style('library/CardEditor.svelte');
   const areas = Object.fromEntries((c.SPOTS as readonly string[]).map((s) => [s, placed(css, ['spot'], s)['grid-area']]));
   assert.deepEqual(areas, { upperLeft: '1 / 1', upperRight: '1 / 3', lowerLeft: '3 / 1', lowerRight: '3 / 3', middle: '2 / 2' });
   const dim = Number(placed(css, ['spot', 'inactive'], 'upperLeft').opacity);

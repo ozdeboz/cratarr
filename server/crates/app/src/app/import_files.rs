@@ -12,15 +12,15 @@
 
 use cratarr_domain::ids::AccountId;
 use std::io::Read as _;
-use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 
-use cratarr_store::{app::import::Counter, app::import::Matcher, app::import::Tally, app::import::Track};
+use cratarr_listening::{app::import::Counter, app::import::Matcher, app::import::Tally, app::import::Track};
 use cratarr_listening::{app::import::into_history, app::import::Listened};
 use cratarr_rules::names::key;
+use cratarr_index::index_data::IndexData;
 
 /// A listen read from a file.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -109,13 +109,12 @@ pub fn context(from: ImportedFrom) -> String {
 
 /// Imports a file into `account` (decision 0067, step 4), or previews it: its listens into the history, or its
 /// playlist made of the tracks found (named as the file names it, made free among the account's own).
-pub async fn import(app: &Arc<super::App>, serve: &Arc<cratarr_served::serve::Serve>, account: &AccountId, name: &str, bytes: &[u8], preview: bool, progress: &cratarr_listening::app::lastfm::Progress, acting: &cratarr_core::serve::who::Acting) -> Result<Brought> {
-    let dir = serve.data_dir.clone().context("an import needs Cratarr's data folder")?;
+pub async fn import(app: &Arc<super::App>, serve: &Arc<cratarr_served::serve::Serve>, account: &AccountId, name: &str, bytes: &[u8], preview: bool, progress: &cratarr_listening::app::lastfm::Progress, acting: &cratarr_domain::serve::who::Acting) -> Result<Brought> {
     progress("Reading the file", 0, None);
     let read = read(name, bytes)?;
     progress("Matching", 0, None);
-    let (s, account2) = (serve.clone(), account.to_string());
-    let songs = cratarr_core::run::spawn_blocking(move || Matcher::read(&Path::new(&dir).join("library.sqlite"))).await??;
+    let (s, account2, library) = (serve.clone(), account.to_string(), serve.library.clone());
+    let songs = cratarr_core::run::spawn_blocking(move || Matcher::read(&*library.reader_apart()?)).await??;
     // Its play history on (0.9.5), read off the async workers (ST1.5).
     let tracking = {
         let (userdata, of) = (serve.userdata.clone(), AccountId::from_raw(account.as_str()) /* I2: app next */);
@@ -127,7 +126,7 @@ pub async fn import(app: &Arc<super::App>, serve: &Arc<cratarr_served::serve::Se
             let history = if listens.is_empty() || (!preview && !tracking) {
                 None
             } else {
-                Some(cratarr_core::run::spawn_blocking(move || into_history(&s, &songs, &account2, &context(ImportedFrom::Spotify), ImportedFrom::Spotify.name(), &listened(ImportedFrom::Spotify, &listens), preview)).await??)
+                Some(cratarr_core::run::spawn_blocking(move || into_history(&s.library, &s.userdata, &songs, &account2, &context(ImportedFrom::Spotify), ImportedFrom::Spotify.name(), &listened(ImportedFrom::Spotify, &listens), preview)).await??)
             };
             let library = match library {
                 Some(lists) => {
@@ -144,7 +143,7 @@ pub async fn import(app: &Arc<super::App>, serve: &Arc<cratarr_served::serve::Se
             anyhow::bail!("Play history is off for this account (Settings › Tracking).")
         }
         Read::History { from, listens } => {
-            let tally = cratarr_core::run::spawn_blocking(move || into_history(&s, &songs, &account2, &context(from), from.name(), &listened(from, &listens), preview)).await??;
+            let tally = cratarr_core::run::spawn_blocking(move || into_history(&s.library, &s.userdata, &songs, &account2, &context(from), from.name(), &listened(from, &listens), preview)).await??;
             Ok(Brought::History { from, tally })
         }
         Read::Playlist { name, entries } => {
@@ -167,7 +166,7 @@ pub async fn import(app: &Arc<super::App>, serve: &Arc<cratarr_served::serve::Se
             let free = app.playlists.free_own_name(&name, acting).await.map_err(|e| anyhow::anyhow!("{e}"))?;
             let made = app
                 .playing
-                .playlist_from_queue(Some(cratarr_base::source::cratarr::KIND.id), &free, Some(ids), true, acting)
+                .playlist_from_queue(Some(cratarr_core::source::cratarr::KIND.id), &free, Some(ids), true, acting)
                 .await
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
             Ok(Brought::Playlist { name: made.playlist, tally, undo: made.undo })

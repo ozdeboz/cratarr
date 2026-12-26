@@ -17,8 +17,8 @@ use std::path::Path;
 use anyhow::{Result, bail};
 
 use cratarr_media::convert;
-use cratarr_base::opus_copy_base::BITRATE;
-use cratarr_base::{
+use cratarr_media::opus_copy_base::BITRATE;
+use cratarr_media::{
     opus_copy_base::drain_encoder, opus_copy_base::Encoder, opus_copy_base::FRAME, opus_copy_base::PAGE_PACKETS,
     opus_copy_base::RATE,
 };
@@ -121,15 +121,21 @@ fn opus_entry(channels: u16) -> Vec<u8> {
     opus
 }
 
+/// Test support, for the tests here and the crates' above (SPLIT-PLAN 5.4).
 #[cfg(any(test, feature = "test-utils"))]
-pub(crate) mod tests {
+pub(crate) mod testing {
     // Shared with the tests of the crates above (test-utils): the helpers only its own tests call are idle there.
     #![cfg_attr(not(test), allow(dead_code, unused_imports))]
+    pub(crate) use cratarr_base::opus_copy_base::testing::wav;
+}
+
+#[cfg(test)]
+mod tests {
     use super::*;
-    pub(crate) use cratarr_base::opus_copy_base::tests::wav;
-    use cratarr_base::{opus_copy_base::BOS, opus_copy_base::CONTINUED, opus_copy_base::EOS, opus_copy_base::Ogg};
-        use cratarr_base::opus_copy_base::copy;
-        use cratarr_served::serve::opus_copy_crc::crc32;
+    use cratarr_media::{opus_copy_base::BOS, opus_copy_base::CONTINUED, opus_copy_base::EOS, opus_copy_base::Ogg};
+    use cratarr_media::opus_copy_base::copy;
+    use cratarr_media::serve::opus_copy_crc::crc32;
+    use super::testing::*;
 
     /// The pages of an Ogg stream: (flags, granule, sequence, packets), each page's CRC checked.
     fn pages(mut b: &[u8]) -> Vec<(u8, u64, u32, Vec<Vec<u8>>)> {
@@ -188,7 +194,7 @@ pub(crate) mod tests {
     /// Not a check: which files the converter takes as lossless and which it streams (`CRATARR_FORMATS="a.m4a,b.ogg"`),
     /// each stream written beside it (`<file>.mp4`, its head in `<file>.mp4.json`). Run with `--ignored`.
     #[test]
-    #[ignore]
+    #[ignore = "not a test: a lab tool on real files (CRATARR_FORMATS)"]
     fn formats_for_the_lab() {
         for input in std::env::var("CRATARR_FORMATS").unwrap_or_default().split(',').filter(|p| !p.is_empty()) {
             let lossless = convert::Source::open(Path::new(input)).unwrap().is_some();
@@ -206,7 +212,7 @@ pub(crate) mod tests {
     /// Not a check: a phone's stream of real files for a browser to try (`CRATARR_OPUS="in.flac:out.mp4:from_ms,..."`),
     /// each with its head beside it (`out.mp4.json`). Run with `--ignored`.
     #[test]
-    #[ignore]
+    #[ignore = "a lab tool on real files (CRATARR_OPUS), not a test"]
     fn phone_streams_for_the_lab() {
         let pairs = std::env::var("CRATARR_OPUS").unwrap_or_default();
         for spec in pairs.split(',').filter(|p| !p.is_empty()) {
@@ -375,7 +381,7 @@ pub(crate) mod tests {
 
     /// A copy of a real file, to listen to or check with another decoder: CRATARR_OPUS_IN to CRATARR_OPUS_OUT.
     #[test]
-    #[ignore]
+    #[ignore = "a tool copying a real file (CRATARR_OPUS_IN to _OUT), not a test"]
     fn copy_a_file() {
         let (Some(input), Some(output)) = (std::env::var_os("CRATARR_OPUS_IN"), std::env::var_os("CRATARR_OPUS_OUT")) else { return };
         let out = std::io::BufWriter::new(std::fs::File::create(output).unwrap());

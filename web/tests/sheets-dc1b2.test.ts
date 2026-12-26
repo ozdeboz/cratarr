@@ -1,15 +1,16 @@
 // DC1b.2's page halves (P/DC1b-2-REPORT.md "The [Page] halves"; SCENARIOS-DC1b TK1, TK2, TK7, TK8, TK12, TK14, PK1, CT1, CT7): the
 // track's, a line's, the playlist's and the crate's sheets draw what the server's entity offers (`GET /api/tracks/{source}/{id}`,
 // `/api/playlists/{id}/lines/{at}`, `/api/playlists/{id}`, `/api/crates/{id}`), each entry only where it is sent. Pure parts as tables
-// (lib/subjectSheet), the rest read from the page's sources.
+// (lib/ui/subjectSheet), the rest read from the page's sources.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { apiSource } from './api-source.ts';
 
 const SRC = new URL('../src/', import.meta.url);
 const read = (f: string) => readFileSync(new URL(f, SRC), 'utf8').replace(/\r\n/g, '\n');
-const sheet = await import('../src/lib/subjectSheet.ts').catch(() => null);
-const table = await import('../src/lib/menuTable.ts');
+const sheet = await import('../src/lib/ui/subjectSheet.ts').catch(() => null);
+const table = await import('../src/lib/ui/menuTable.ts');
 
 const action = (name: string, title: string, away = false, extra: Record<string, unknown> = {}) => ({ name, title, icon: 'x', group: 'feel', section: 'feel', method: 'POST', href: `/api/${name}`, away, ...extra });
 const link = (name: string, title: string, href: string, away = true) => ({ name, title, icon: 'x', group: 'go', section: 'go', href, away });
@@ -36,7 +37,7 @@ const tr423 = {
 };
 
 test('TK2: each entry of the one track sheet is drawn only where the entity sends it (SCENARIOS-DC1b TK2)', () => {
-  assert.ok(sheet, "lib/subjectSheet.ts: a sheet's entries from its entity, pure");
+  assert.ok(sheet, "lib/ui/subjectSheet.ts: a sheet's entries from its entity, pure");
   const { offered } = sheet!;
   const titles = (e: string) => offered(tr423 as never, e as never).map((x: { title: string }) => x.title);
   const rows: [string, string[]][] = [
@@ -60,14 +61,14 @@ test('TK2: each entry of the one track sheet is drawn only where the entity send
   ];
   for (const [e, want] of rows) assert.deepEqual(titles(e), want, e);
   // TK2's Never: the page decides no right of its own for Edit or Find a better copy.
-  const tm = read('lib/TrackMenu.svelte');
+  const tm = read('lib/records/TrackMenu.svelte');
   assert.doesNotMatch(tm, /me\.admin/, 'TrackMenu decides no administrator entry');
   assert.match(tm, /trackEntity\(/, 'it reads the track route');
-  const api = read('lib/api.ts');
+  const api = apiSource();
   assert.match(api, /export const trackEntity = \(source: string, id: string, place: TrackPlace\)/);
-  assert.match(api, /`\/api\/tracks\/\$\{encodeURIComponent\(source\)\}\/\$\{encodeURIComponent\(id\)\}\?\$\{q\}`/);
+  assert.match(api, /withQuery\(route\('\/api\/tracks\/\{source\}\/\{id\}', source, id\), `\?\$\{q\}`\)/);
   // A crate's sheet reads its entity whole (CrateEntity, its head's fields flattened in): the generated type, as the others.
-  for (const t of ['SubjectEntity', 'TrackProperties', 'TrackShown', 'PlaylistProperties', 'CrateEntity']) assert.match(api, new RegExp(`import type \\{ ${t} \\} from './generated/${t}'`), `${t}: the generated type`);
+  for (const t of ['SubjectEntity', 'TrackProperties', 'TrackShown', 'PlaylistProperties', 'CrateEntity']) assert.match(api, new RegExp(`import type \\{ ${t} \\} from '../generated/${t}'`), `${t}: the generated type`);
 });
 
 test("TK2: a track sheet's place, as its opener says it (SCENARIOS-DC1b TK2)", () => {
@@ -82,7 +83,7 @@ test("TK2: a track sheet's place, as its opener says it (SCENARIOS-DC1b TK2)", (
 
 test('TK7: Adjust BPM goes from every sheet (SCENARIOS-DC1b TK7)', () => {
   assert.ok(!existsSync(new URL('lib/TempoStep.svelte', SRC)), 'TempoStep.svelte goes');
-  for (const f of ['lib/TrackMenu.svelte', 'lib/SelectionMenu.svelte', 'lib/menuTable.ts']) {
+  for (const f of ['lib/records/TrackMenu.svelte', 'lib/shell/SelectionMenu.svelte', 'lib/ui/menuTable.ts']) {
     const text = read(f);
     assert.doesNotMatch(text, /Adjust BPM|adjustBpm|TempoStep/, f);
   }
@@ -91,16 +92,17 @@ test('TK7: Adjust BPM goes from every sheet (SCENARIOS-DC1b TK7)', () => {
 });
 
 test('TK8: every playlist row opens a sheet, a line with no track its line route (SCENARIOS-DC1b TK8)', () => {
-  const api = read('lib/api.ts');
+  const api = apiSource();
   // By the line's own id (DC1b.5's server: the place form answers "That line is gone."), never its place among the rows shown.
   assert.match(api, /export const lineEntity = \(id: string, entry: string\) =>/);
-  assert.match(api, /`\/api\/playlists\/\$\{encodeURIComponent\(id\)\}\/lines\/\$\{encodeURIComponent\(entry\)\}`/);
-  const pv = read('lib/PlaylistView.svelte');
+  assert.match(api, /route\('\/api\/playlists\/\{id\}\/lines\/\{line\}', id, entry\)/);
+  const pv = read('lib/playlists/PlaylistView.svelte');
   assert.doesNotMatch(pv, /if \(!ok \|\| \(onDevice && !isServerSource\(src\)\)\) return;/, "a row without a track no longer returns before its sheet");
   assert.match(pv, /line: \{ playlist: listId, entry: r\.entry_id \}/, "a line with no playable file opens by its line's own id");
   assert.doesNotMatch(pv, /lineAt/, 'no line is named by its place');
-  const menu = read('lib/TrackMenu.svelte');
-  assert.match(menu, /line\?: \{ playlist: string; entry: string \} \| null;/);
+  const menu = read('lib/records/TrackMenu.svelte');
+  // The sheet's props are said with its slot (lib/ui/slots).
+  assert.match(read('lib/ui/slots.ts'), /line\?: \{ playlist: string; entry: string \} \| null;/);
   assert.match(menu, /lineEntity\(a, b\)/);
 });
 
@@ -121,32 +123,32 @@ test('TK12: away, a sheet draws the server-sent entries marked away, the page no
     ['edit', false],
   ];
   for (const [e, away] of rows) assert.equal(awayOffered(tr423 as never, e as never), away, e);
-  const mt = read('lib/menuTable.ts');
+  const mt = read('lib/ui/menuTable.ts');
   assert.doesNotMatch(mt, /export const WORKS_AWAY\b/, "the page's own away set goes for the server's sheets");
-  assert.match(read('lib/MenuTable.svelte'), /marks\?: \(e: EntryId\) => boolean/, 'a sheet drawn from its entity hands its away marks');
-  assert.match(read('lib/TrackMenu.svelte'), /<MenuTable kind="track" \{entry\} marks=/);
+  assert.match(read('lib/ui/MenuTable.svelte'), /marks\?: \(e: EntryId\) => boolean/, 'a sheet drawn from its entity hands its away marks');
+  assert.match(read('lib/records/TrackMenu.svelte'), /<MenuTable kind="track" \{entry\} marks=/);
 });
 
 test('PK1: no playlist sheet from a stand-in (SCENARIOS-DC1b PK1)', () => {
-  const map = read('lib/InsightsMap.svelte');
+  const map = read('lib/listening/InsightsMap.svelte');
   assert.doesNotMatch(map, /\?\? \{ id: name, name, count: point\?\.tracks \?\? 0, dead: 0 \}/, 'no stand-in item from a map point');
-  const pm = read('lib/PlaylistMenu.svelte');
+  const pm = read('lib/playlists/PlaylistMenu.svelte');
   assert.match(pm, /playlistEntity\(/, 'one playlist: the playlist route');
-  assert.match(read('lib/api.ts'), /export const playlistEntity = \(id: string\) =>/);
+  assert.match(apiSource(), /export const playlistEntity = \(id: string\) =>/);
   // Rename, Spoken as…, Repair…, Delete and Shared with other users only where the entity offers them.
   for (const name of ['rename', 'spoken_as', 'repair', 'delete', 'shared_with_users']) assert.match(pm, new RegExp(`sends\\('${name}'\\)`), name);
 });
 
 test("CT1: a genre crate's sheet is a crate's; its facts from the crate route (SCENARIOS-DC1b CT1)", () => {
-  const cm = read('lib/CrateMenu.svelte');
+  const cm = read('lib/crates/CrateMenu.svelte');
   assert.match(cm, /crateEntity\(/, 'the crate route');
   assert.doesNotMatch(cm, /crateRows\(/, 'no rows?limit=1 ask for its facts');
   assert.ok(!('genre' in table.MENUS), "no menu kind of a genre's own");
-  assert.match(read('lib/api.ts'), /export const crateEntity = \(id: string, record\?: string \| null\) =>/);
+  assert.match(apiSource(), /export const crateEntity = \(id: string, record\?: string \| null\) =>/);
 });
 
 test('CT7: Remove from this record is offered by the entity, opened from a record (SCENARIOS-DC1b CT7)', () => {
-  const cm = read('lib/CrateMenu.svelte');
+  const cm = read('lib/crates/CrateMenu.svelte');
   assert.match(cm, /crateEntity\(c, from\?\.album \?\? null\)/, "asked with the record whose chip opened it (?record=al-n)");
   assert.match(cm, /sends\('remove_from_record'\)/);
   assert.doesNotMatch(cm, /wordAdmin && from\?\.words\.includes/, "the page's own right goes");
@@ -154,13 +156,13 @@ test('CT7: Remove from this record is offered by the entity, opened from a recor
 
 test('TK1: a heart opens the one track sheet at its Feel step; HeartSheet goes (SCENARIOS-DC1b TK1)', () => {
   assert.ok(!existsSync(new URL('lib/HeartSheet.svelte', SRC)), 'HeartSheet.svelte goes');
-  for (const f of ['lib/RowHeart.svelte', 'lib/MiniPlayer.svelte', 'lib/NowPlaying.svelte', 'lib/QueueSheet.svelte']) {
+  for (const f of ['lib/records/RowHeart.svelte', 'lib/playing/MiniPlayer.svelte', 'lib/playing/NowPlaying.svelte', 'lib/playing/QueueSheet.svelte']) {
     const text = read(f);
     assert.doesNotMatch(text, /HeartSheet/, f);
     assert.match(text, /<TrackMenu\b[^>]*start="feel"/, `${f}: the heart's long-press opens the track sheet at Feel`);
   }
-  const tm = read('lib/TrackMenu.svelte');
-  assert.match(tm, /start\?: 'menu' \| 'lists' \| 'versions' \| 'feel'/);
+  const tm = read('lib/records/TrackMenu.svelte');
+  assert.match(read('lib/ui/slots.ts'), /start\?: 'menu' \| 'lists' \| 'versions' \| 'feel'/);
   // "Exclude this track everywhere" is a switch in the one sheet, never a danger action.
   assert.doesNotMatch(tm, /label="Exclude this track everywhere" danger/);
   // The crate's Excludes in the Feel step only, never the menu step.

@@ -36,12 +36,14 @@ use serde::Serialize;
 use cratarr_domain::record::ClassicalMark;
 use cratarr_rules::names::loose;
 use super::works::{Person, Stored};
-use cratarr_store::{serve::read::WorkAlbum, serve::read::WorkSong};
-use cratarr_store::source::ComposerRef;
+use cratarr_index::{serve::read::WorkAlbum, serve::read::WorkSong};
+use cratarr_domain::source::ComposerRef;
 
 use cratarr_rules::crates::CLASSICAL;
-use cratarr_served::{serve::classical_works::RowWork, serve::classical_works::WorkRef};
-use cratarr_store::source::Why;
+use cratarr_domain::{serve::classical_works::RowWork, serve::classical_works::WorkRef};
+use cratarr_core::source::Why;
+use cratarr_discography::discography_data::DiscographyData;
+use crate::app::records_data::RecordsData;
 
 /// What the passes found counts at most this late (a mark, and a build, at once).
 const FACTS_EVERY: Duration = Duration::from_secs(60);
@@ -65,7 +67,7 @@ const GATE: [&str; 12] = [
 
 /// Whether a genre is one of the gate's.
 pub fn classical_genre(genre: &str) -> bool {
-    let key = cratarr_core::search::words(genre).join(" ");
+    let key = cratarr_domain::search::words(genre).join(" ");
     GATE.contains(&key.as_str())
 }
 
@@ -77,8 +79,8 @@ pub fn gate<'a>(genres: impl IntoIterator<Item = &'a str>) -> bool {
 
 /// A record's types as the filter's Type axis names them: its release type's ("Album", "Live"), and Classical where it
 /// is one (the layers, `crates::type_layer`).
-pub fn kinds_of(release: &cratarr_store::source::ReleaseType) -> Vec<String> {
-    let mut out: Vec<String> = release.kind.iter().chain(&release.secondary).map(|w| cratarr_store::serve::library::type_label(w)).collect();
+pub fn kinds_of(release: &cratarr_core::source::ReleaseType) -> Vec<String> {
+    let mut out: Vec<String> = release.kind.iter().chain(&release.secondary).map(|w| cratarr_index::serve::library::type_label(w)).collect();
     if release.classical == Some(true) {
         out.push(CLASSICAL.to_string());
     }
@@ -109,13 +111,12 @@ pub struct Inputs {
 
 impl Inputs {
     /// From the library and the user data. Blocking.
-    pub fn read(serve: &cratarr_served::serve::Serve) -> Result<Self> {
-        let ud = &serve.userdata;
+    pub fn read(library: &cratarr_index::serve::library::Library, ud: &cratarr_store::userdata::UserData) -> Result<Self> {
         let releases = ud.mb_releases()?.into_iter().filter_map(|(r, j)| Some((r, serde_json::from_str::<Stored>(&j).ok()?))).collect();
         let works = ud.mb_works()?.into_iter().map(|(w, (title, c))| (w, (title, serde_json::from_str::<Vec<Person>>(&c).unwrap_or_default()))).collect();
         Ok(Self {
-            albums: serve.library.work_albums()?,
-            songs: serve.library.work_songs()?,
+            albums: library.work_albums()?,
+            songs: library.work_songs()?,
             releases,
             works,
             parents: ud.mb_work_parents()?,
@@ -412,13 +413,13 @@ impl Index {
 
     /// The composers whose name holds the words (search: "Brahms" finds the records he composed, whoever plays).
     pub fn composers_named(&self, words: &[String]) -> Vec<&Composer> {
-        self.composers.iter().filter(|c| cratarr_core::search::matches(&c.name, words) || c.sort_name.as_deref().is_some_and(|s| cratarr_core::search::matches(s, words))).collect()
+        self.composers.iter().filter(|c| cratarr_domain::search::matches(&c.name, words) || c.sort_name.as_deref().is_some_and(|s| cratarr_domain::search::matches(s, words))).collect()
     }
 
     /// The classical records' performers whose name holds the words, each with their records in the library's order (SCENARIOS-PF
     /// PF.1: "Kempff" finds the records he plays, whoever the album artist is).
     pub fn performers_named(&self, words: &[String]) -> Vec<(&str, &[String])> {
-        self.performer_records.iter().filter(|(name, _)| cratarr_core::search::matches(name, words)).map(|(name, albums)| (name.as_str(), albums.as_slice())).collect()
+        self.performer_records.iter().filter(|(name, _)| cratarr_domain::search::matches(name, words)).map(|(name, albums)| (name.as_str(), albums.as_slice())).collect()
     }
 
     /// Whether the library holds another track of the song's work (no copy of its own recording: FA21).
@@ -442,7 +443,7 @@ impl Index {
     }
 
     /// A song's work and the library's other tracks of it (`source`: the library's); none where it has no work.
-    pub fn versions(&self, served: Option<&cratarr_served::serve::Serve>, song: &str, source: &str) -> Option<Versions> {
+    pub fn versions(&self, library: Option<&Arc<cratarr_index::serve::library::Library>>, catalogue: Option<&Arc<cratarr_store::catalogue::Catalogue>>, song: &str, source: &str) -> Option<Versions> {
         let w = self.song_work.get(song)?;
         let (title, composers) = self.works.get(w)?;
         let versions = self
@@ -472,7 +473,7 @@ impl Index {
         // GOTO.S1, S6: each its record's type, as the Library list serves it, one read for them all.
         let mut versions = versions;
         let albums: Vec<String> = versions.iter().filter_map(|v| v.album_id.clone()).collect();
-        let types = served.map(|s| s.record_types(&albums)).unwrap_or_default();
+        let types = library.zip(catalogue).map(|(library, catalogue)| cratarr_discography::facts::record_types(library, catalogue, &albums)).unwrap_or_default();
         for v in &mut versions {
             if let Some((kind, secondary)) = v.album_id.as_ref().and_then(|a| types.get(a)) {
                 (v.album_type, v.album_secondary) = (kind.clone(), secondary.clone());
@@ -1057,8 +1058,10 @@ pub fn build(i: &Inputs) -> Index {
     index
 }
 
-/// The index as last made, and what it was made from.
+/// The index as last made, and what it was made from: whose (its user data's own number, `UserData::id`: another world's stamps
+/// may stand where this one's do), the library's build, the marks and the works facts.
 struct Kept {
+    world: u64,
     built: i64,
     marks: i64,
     facts: i64,
@@ -1068,11 +1071,16 @@ struct Kept {
 
 static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
 
+/// Tests elsewhere: the index kept let go, so the next read makes it afresh from what is there now (the works facts' minute aside).
+#[cfg(any(test, feature = "test-utils"))]
+pub fn forget_kept_for_tests() {
+    *KEPT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
 
 /// The index (kept until the library is built again or a mark changes; what the passes find counts within a minute).
 /// Blocking.
-pub fn index(serve: &cratarr_served::serve::Serve) -> Result<Arc<Index>> {
-    Ok(index_from(serve)?.0)
+pub fn index(library: &cratarr_index::serve::library::Library, userdata: &cratarr_store::userdata::UserData) -> Result<Arc<Index>> {
+    Ok(index_from(library, userdata)?.0)
 }
 
 /// What an index is built from (the library's build, the marks, the works facts), as one key.
@@ -1082,21 +1090,22 @@ fn from_key(built: i64, marks: i64, facts: i64) -> String {
 
 /// The index with what it was built from: the work-titles job notes it, so facts the index doesn't hold yet leave the job due.
 /// Blocking.
-pub fn index_from(serve: &cratarr_served::serve::Serve) -> Result<(Arc<Index>, String)> {
-    let (built, marks, facts) = (serve.built_at(), serve.userdata.marks_stamp()?, serve.userdata.works_stamp()?);
+pub fn index_from(library: &cratarr_index::serve::library::Library, userdata: &cratarr_store::userdata::UserData) -> Result<(Arc<Index>, String)> {
+    let (world, built, marks, facts) = (userdata.id(), library.built_at(), userdata.marks_stamp()?, userdata.works_stamp()?);
     if let Some(k) = KEPT.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        && k.world == world
         && k.built == built
         && k.marks == marks
         && (k.facts == facts || k.at.elapsed() < FACTS_EVERY)
     {
         return Ok((k.index.clone(), from_key(k.built, k.marks, k.facts)));
     }
-    let index = Arc::new(build(&Inputs::read(serve)?));
+    let index = Arc::new(build(&Inputs::read(library, userdata)?));
     let (seen, aliases) = &index.noted;
     if !seen.is_empty() || !aliases.is_empty() {
-        serve.userdata.note_composer_keys(seen, aliases, cratarr_store::app::moment::now_secs())?;
+        userdata.file().write_blocking(|ud_tx| userdata.note_composer_keys(ud_tx, seen, aliases, cratarr_core::app::moment::now_secs()))?;
     }
-    *KEPT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Kept { built, marks, facts, at: Instant::now(), index: index.clone() });
+    *KEPT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Kept { world, built, marks, facts, at: Instant::now(), index: index.clone() });
     Ok((index, from_key(built, marks, facts)))
 }
 
@@ -1108,35 +1117,42 @@ const WORK_TITLES_FROM: &str = "work_titles_from";
 
 /// Whether the work titles are due: the library was built, a mark changed or works facts came since they were last worked out.
 /// Blocking.
-fn work_titles_due(serve: &cratarr_served::serve::Serve) -> Result<bool> {
-    let now = from_key(serve.built_at(), serve.userdata.marks_stamp()?, serve.userdata.works_stamp()?);
-    Ok(serve.userdata.meta(WORK_TITLES_FROM)?.as_deref() != Some(now.as_str()))
+fn work_titles_due(library: &cratarr_index::serve::library::Library, userdata: &cratarr_store::userdata::UserData) -> Result<bool> {
+    let now = from_key(library.built_at(), userdata.marks_stamp()?, userdata.works_stamp()?);
+    Ok(userdata.meta(WORK_TITLES_FROM)?.as_deref() != Some(now.as_str()))
 }
 
 /// The work titles worked out again and written where a row differs; where any did, the library checked, so its read model takes
 /// them as it takes every kept fact. How many rows changed. Blocking.
-pub fn write_work_titles(serve: &cratarr_served::serve::Serve, job: cratarr_core::run::job::Job) -> Result<usize> {
-    let (index, from) = index_from(serve)?;
-    let n = serve.userdata.set_work_titles(&index.work_titles())?;
-    serve.userdata.set_meta(WORK_TITLES_FROM, &from)?;
+pub fn write_work_titles(library: &cratarr_index::serve::library::Library, userdata: &cratarr_store::userdata::UserData, records: &cratarr_discography::app::discography_db::DiscographyDb, job: cratarr_core::run::job::Job) -> Result<usize> {
+    let (index, from) = index_from(library, userdata)?;
+    let n = userdata.file().write_blocking(|ud_tx| userdata.set_work_titles(ud_tx, &index.work_titles()))?;
+    userdata.file().write_blocking(|ud_tx| userdata.set_meta(ud_tx, WORK_TITLES_FROM, &from))?;
     if n > 0 {
-        serve.refresh(cratarr_core::run::job::Builder::Job(job))?;
+        records.notices().library_changed(cratarr_core::run::job::Builder::Job(job))?;
     }
     Ok(n)
 }
 
+/// What a round of the work-titles job reads and writes, and Records' handle, told where a row differs.
+struct WorkTitles {
+    library: Arc<cratarr_index::serve::library::Library>,
+    userdata: Arc<cratarr_store::userdata::UserData>,
+    records: Arc<cratarr_discography::app::discography_db::DiscographyDb>,
+}
+
 /// The work-titles job, a schedule on the runner: each minute, a job only where they are due (at start: the first minute).
-pub fn start_work_titles(served: Arc<cratarr_served::serve::Serve>) {
+pub fn start_work_titles(library: Arc<cratarr_index::serve::library::Library>, userdata: Arc<cratarr_store::userdata::UserData>, records: Arc<cratarr_discography::app::discography_db::DiscographyDb>) {
     let due = move || {
-        let s = served.clone();
+        let titles = WorkTitles { library: library.clone(), userdata: userdata.clone(), records: records.clone() };
         async move {
-            let t = s.clone();
-            cratarr_core::run::spawn_blocking(move || work_titles_due(&t)).await.ok()?.ok()?.then(|| (WORK_TITLES_KIND.to_string(), s))
+            let (library, userdata) = (titles.library.clone(), titles.userdata.clone());
+            cratarr_core::run::spawn_blocking(move || work_titles_due(&library, &userdata)).await.ok()?.ok()?.then(|| (WORK_TITLES_KIND.to_string(), titles))
         }
     };
-    let work = |s: Arc<cratarr_served::serve::Serve>, running: Arc<cratarr_runner::Running>| async move {
+    let work = |titles: WorkTitles, running: Arc<cratarr_runner::Running>| async move {
         let job = *running.job();
-        match cratarr_core::run::spawn_blocking(move || write_work_titles(&s, job)).await {
+        match cratarr_core::run::spawn_blocking(move || write_work_titles(&titles.library, &titles.userdata, &titles.records, job)).await {
             Ok(Ok(n)) => tracing::debug!(target: "library", rows = n, "work titles worked out"),
             Ok(Err(e)) => tracing::warn!(target: "library", "the work titles: {e:#}"),
             Err(e) => tracing::warn!(target: "library", "the work titles: {e}"),
@@ -1151,7 +1167,7 @@ pub fn start_work_titles(served: Arc<cratarr_served::serve::Serve>) {
 
 /// An album as listed with what Classical says of it: whether it is (always said, for Cratarr's own library), its mark,
 /// a classical one's composers and performers.
-pub fn decorate(index: &Index, album: &mut cratarr_store::source::Album) {
+pub fn decorate(index: &Index, album: &mut cratarr_core::source::Album) {
     let r = index.records.get(&album.id);
     album.release.classical = Some(r.is_some_and(|r| r.classical));
     album.release.classical_mark = r.and_then(|r| r.mark);
@@ -1163,13 +1179,14 @@ pub fn decorate(index: &Index, album: &mut cratarr_store::source::Album) {
 }
 
 /// Cratarr's own albums of a list said classical or not, with a classical one's composers and performers
-/// (`decorate`): the Library's, Home's, an artist's; another server's say nothing. Read in Cratarr's own server as the caller holds it.
-pub async fn tell(served: Option<std::sync::Arc<cratarr_served::serve::Serve>>, source: &str, albums: &mut [cratarr_store::source::Album]) {
-    if source != cratarr_base::source::cratarr::KIND.id || albums.is_empty() {
+/// (`decorate`): the Library's, Home's, an artist's; another server's say nothing. Read from
+/// `library` and `userdata`; without them nothing is said.
+pub async fn tell(library: Option<Arc<cratarr_index::serve::library::Library>>, userdata: Option<Arc<cratarr_store::userdata::UserData>>, source: &str, albums: &mut [cratarr_core::source::Album]) {
+    if source != cratarr_core::source::cratarr::KIND.id || albums.is_empty() {
         return;
     }
-    let Some(served) = served else { return };
-    match cratarr_core::run::spawn_blocking(move || index(&served)).await {
+    let Some((library, userdata)) = library.zip(userdata) else { return };
+    match cratarr_core::run::spawn_blocking(move || index(&library, &userdata)).await {
         Ok(Ok(ix)) => albums.iter_mut().for_each(|a| decorate(&ix, a)),
         Ok(Err(e)) => tracing::warn!("classical: not read: {e:#}"),
         Err(e) => tracing::warn!("classical: not read: {e}"),
@@ -1179,15 +1196,15 @@ pub async fn tell(served: Option<std::sync::Arc<cratarr_served::serve::Serve>>, 
 /// Classical as a Type value of the crates' facts (0.10, the owner: everywhere a record type is filtered): each file of
 /// a classical record has it among its album's release types. Every list's filter, every crate and what draws on them
 /// (the radio's and Autoplay's crates) read these. Blocking.
-pub fn add_kind(serve: &cratarr_served::serve::Serve, facts: &mut [cratarr_rules::crates::Facts]) -> Result<()> {
-    let ix = index(serve)?;
-    with_kind(&ix, &serve.library.song_album_map()?, facts);
+pub fn add_kind(library: &cratarr_index::serve::library::Library, userdata: &cratarr_store::userdata::UserData, facts: &mut [cratarr_rules::crates::Facts]) -> Result<()> {
+    let ix = index(library, userdata)?;
+    with_kind(&ix, &library.song_album_map()?, facts);
     Ok(())
 }
 
 /// Whether each file has Classical among its album's release types, or not, as `add_kind` would give it now. Blocking.
-pub fn kind_stands(serve: &cratarr_served::serve::Serve, facts: &[cratarr_rules::crates::Facts]) -> Result<bool> {
-    let ix = index(serve)?;
+pub fn kind_stands(library: &cratarr_index::serve::library::Library, userdata: &cratarr_store::userdata::UserData, facts: &[cratarr_rules::crates::Facts]) -> Result<bool> {
+    let ix = index(library, userdata)?;
     Ok(facts.iter().all(|f| f.album.as_deref().is_some_and(|a| ix.is_classical(a)) == f.release_types.iter().any(|t| &**t == CLASSICAL)))
 }
 
@@ -1205,7 +1222,7 @@ fn with_kind(ix: &Index, album_of: &HashMap<String, String>, facts: &mut [cratar
 mod work_titles_tests {
     use super::*;
     use crate::app::works::{Person, Stored, TrackWorks};
-    use cratarr_store::{serve::read::WorkAlbum, serve::read::WorkArtist, serve::read::WorkSong};
+    use cratarr_index::{serve::read::WorkAlbum, serve::read::WorkArtist, serve::read::WorkSong};
 
     /// SCENARIOS-MN MN.1 (decision 0110): the index names the tracks a work names: a classical record's track linked to exactly one
     /// work whose title is read; not a medley, not a work not read yet, not a record that isn't classical.
@@ -1248,13 +1265,33 @@ mod work_titles_tests {
 }
 
 #[cfg(test)]
+mod kept_tests {
+    use super::*;
+    use cratarr_discography::discography_data::DiscographyData;
+
+    /// The index kept is its own world's: two worlds whose library, marks and works facts stand at the same stamps (here none
+    /// built, none marked, none read) never share one, as the store's process-wide keys never share their entries (`UserData::id`).
+    #[test]
+    fn a_worlds_kept_index_is_never_anothers() {
+        let open = || cratarr_served::serve::Serve::open(None, &|_| None).unwrap();
+        let (first, second) = (open(), open());
+        // Each world's build stands at its opening's second: the two put at one, as opened inside one.
+        second.library.build().ended_for_tests(first.library.built_at());
+        let stamps = |s: &cratarr_served::serve::Serve| (s.library.built_at(), s.userdata.marks_stamp().unwrap(), s.userdata.works_stamp().unwrap());
+        assert_eq!(stamps(&first), stamps(&second), "the two worlds stand at the same stamps");
+        let (firsts, seconds) = (index(&first.library, &first.userdata).unwrap(), index(&second.library, &second.userdata).unwrap());
+        assert!(!Arc::ptr_eq(&firsts, &seconds), "the second world was handed the first's index");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use cratarr_store::serve::read::WorkArtist;
-    use cratarr_store::source::ReleaseType;
+    use cratarr_index::serve::read::WorkArtist;
+    use cratarr_core::source::ReleaseType;
     use super::super::works::{Performer, Role, TrackWorks};
-            use cratarr_served::serve::classical_works::WorkRef;
-            use cratarr_store::source::Why;
+            use cratarr_domain::serve::classical_works::WorkRef;
+            use cratarr_core::source::Why;
 
     fn album(id: &str, artist: &str, mbid: Option<&str>, genres: &[&str], release: Option<&str>) -> WorkAlbum {
         WorkAlbum {
@@ -1534,7 +1571,7 @@ mod tests {
         };
         i.songs = vec![song("so-arrau-1", "al-arrau", Some("rec-w-sonata-0"), 1), song("so-zim-1", "al-zimerman", None, 1), song("so-arrau-9", "al-arrau", Some("rec-other"), 9)];
         let ix = build(&i);
-        let v = ix.versions(None, "so-arrau-1", "cratarr").unwrap();
+        let v = ix.versions(None, None, "so-arrau-1", "cratarr").unwrap();
         assert_eq!((v.work.mbid.as_str(), v.work.title.as_str()), ("w-sonata", "Piano Sonata no. 3"));
         assert_eq!(v.composers, [ComposerRef { key: "a-brahms".into(), name: "Johannes Brahms".into() }]);
         assert_eq!(v.versions.len(), 1);
@@ -1542,7 +1579,7 @@ mod tests {
         assert_eq!(v.versions[0].performers, ["Krystian Zimerman"]);
         assert!(ix.has_versions("so-arrau-1") && ix.has_versions("so-zim-1"));
         // A track of no work: nothing, and no action.
-        assert!(ix.versions(None, "so-arrau-9", "cratarr").is_none());
+        assert!(ix.versions(None, None, "so-arrau-9", "cratarr").is_none());
         assert!(!ix.has_versions("so-arrau-9"));
         assert_eq!(ix.song_composers("so-arrau-1")[0].key, "a-brahms");
     }
@@ -1572,7 +1609,7 @@ mod tests {
         // The copy's song names no recording of its own: its place on the one release says it (`rec-w-sonata-0`).
         i.songs = vec![song("so-arrau-1", "al-arrau", Some("rec-w-sonata-0")), song("so-own-1", "al-arrau-own", None), song("so-zim-1", "al-zimerman", None)];
         let ix = build(&i);
-        let rows = |id: &str| ix.versions(None, id, "cratarr").unwrap().versions.into_iter().map(|v| (v.id, v.album_id, v.year)).collect::<Vec<_>>();
+        let rows = |id: &str| ix.versions(None, None, id, "cratarr").unwrap().versions.into_iter().map(|v| (v.id, v.album_id, v.year)).collect::<Vec<_>>();
         assert_eq!(rows("so-arrau-1"), [("so-zim-1".to_string(), Some("al-zimerman".to_string()), Some(1990))], "never the same recording's other copy");
         assert_eq!(rows("so-own-1"), [("so-zim-1".to_string(), Some("al-zimerman".to_string()), Some(1990))]);
         assert_eq!(rows("so-zim-1").len(), 2, "Zimerman's: Arrau's recording on each of its copies' records, its record named on each row");
@@ -1741,7 +1778,7 @@ mod tests {
     #[test]
     fn a_composer_is_found_by_their_name() {
         let ix = build(&library());
-        let found: Vec<&str> = ix.composers_named(&cratarr_core::search::words("brahms")).iter().map(|c| c.key.as_str()).collect();
+        let found: Vec<&str> = ix.composers_named(&cratarr_domain::search::words("brahms")).iter().map(|c| c.key.as_str()).collect();
         assert_eq!(found, ["a-brahms"]);
         assert!(ix.composer("a-brahms").unwrap().albums.contains(&"al-arrau".to_string()), "Arrau's record, Brahms not its album artist");
     }
@@ -1749,7 +1786,7 @@ mod tests {
     #[test]
     fn a_listed_album_says_what_classical_says_of_it() {
         let ix = build(&library());
-        let mut a = cratarr_store::source::Album {
+        let mut a = cratarr_core::source::Album {
             id: "al-arrau".into(),
             title: "x".into(),
             artist: None,

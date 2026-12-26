@@ -1,0 +1,3 @@
+test	file	how	crate	methods	why
+crates/store/src/tally.rs#tally/tests/doubles().	crates/store/src/tally.rs	move	listening	crates/store/src/userdata.rs#userdata/impl#[UserData]doubled().	its moved methods all go to listening
+crates/store/src/tally.rs#tally/tests/tallies().	crates/store/src/tally.rs	move	app		its tally goes to app, which store does not see

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import '../harness/pageGlobals.ts';
 
-const { DEFAULTS, fromSaved } = await import('../../src/lib/prefs.svelte.ts');
+const { DEFAULTS, fromSaved } = await import('../../src/lib/core/prefs.svelte.ts');
 const source = (file: string) => readFileSync(new URL(`../../src/lib/${file}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const keys = DEFAULTS as unknown as Record<string, unknown>;
 const saved = fromSaved as (key: string, value: unknown) => unknown;
@@ -19,7 +19,7 @@ test('each is kept on the device, off until turned on', () => {
   assert.equal(saved('miniPrevious', true), true, 'kept on');
   assert.equal(saved('miniNext', true), true, 'kept on');
   assert.equal(saved('miniNext', 'on'), false, 'what is not a yes or no: off');
-  const personal = source('prefs.svelte.ts').match(/const PERSONAL = \[([^\]]*)\]/)?.[1] ?? '';
+  const personal = source('core/prefs.svelte.ts').match(/const PERSONAL = \[([^\]]*)\]/)?.[1] ?? '';
   assert.ok(personal.length > 0, "the account's own are listed");
   assert.doesNotMatch(personal, /mini(Previous|Next)/, "the device's, never the account's");
 });
@@ -37,7 +37,7 @@ test('Settings › Layout has a row for each, and its Reset puts both back', () 
 });
 
 test('on the bar they sit at its right end, Previous before Next, each when switched on, sending what the swipe sends', () => {
-  const mini = source('MiniPlayer.svelte');
+  const mini = source('playing/MiniPlayer.svelte');
   const idle = mini.indexOf('<!-- Nothing playing');
   assert.ok(idle > 0, "the bar's idle state");
   const previous = mini.match(/\{#if prefs\.miniPrevious\}\s*<button class="own skip"[^>]*aria-label="Previous"[^>]*onclick=\{\(\) => send\('previous'\)\}[^>]*>\s*<Icon name="previous"/);
@@ -49,5 +49,5 @@ test('on the bar they sit at its right end, Previous before Next, each when swit
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'the queue, the device, the heart, then Previous and Next');
   assert.ok(next.index! < idle, 'on the bar of what plays');
   assert.match(mini, /send\(mx < 0 \? 'next' : 'previous'\)/, 'the swipe stays');
-  assert.match(source('MiniPlayer.svelte').match(/<style>([\s\S]*)<\/style>/)?.[1] ?? '', /\.skip\b/, 'drawn as the bar\'s other buttons');
+  assert.match(source('playing/MiniPlayer.svelte').match(/<style>([\s\S]*)<\/style>/)?.[1] ?? '', /\.skip\b/, 'drawn as the bar\'s other buttons');
 });

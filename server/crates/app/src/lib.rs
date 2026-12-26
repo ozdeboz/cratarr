@@ -4,10 +4,15 @@
 
 
 pub mod app;
+pub mod catalogue;
 pub mod fixtures;
+pub mod insights;
 
 #[cfg(test)]
 mod moved_tests;
+pub mod playlists;
+pub mod serve;
+pub mod source;
 
 /// Its tests count what they hold (`cratarr_test_utils::held`).
 #[cfg(test)]

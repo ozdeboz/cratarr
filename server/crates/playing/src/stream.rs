@@ -12,7 +12,7 @@
 
 use cratarr_domain::ids::FolderKey;
 use anyhow::{bail, Context, Result};
-use cratarr_store::serve::listener::Listener;
+use cratarr_index::serve::listener::Listener;
 use std::fs::File;
 use std::path::Path;
 use symphonia::core::formats::probe::Hint;
@@ -244,44 +244,16 @@ pub(crate) fn fragment(sequence: u32, base: u64, samples: &[(u32, u32)], data: &
     out.extend_from_slice(data);
     out
 }
-
-use cratarr_catalogue::tags::mp3_info;
-use cratarr_catalogue::tags::mp3_frame;
+use cratarr_media::tags::mp3_frame;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
+use crate::app::playing_catalogue::PlayingCatalogue;
 
 /// Where the first whole MP3 frame starts in bytes taken from the middle of a file (a range of a Bandcamp preview's
 /// stream): a header whose next frame has one too, as a stray 0xFF is no frame. `None` where none is found in them.
 pub fn first_frame(b: &[u8]) -> Option<usize> {
     let at = |i: usize| b.get(i..i + 4).and_then(|h| mp3_frame([h[0], h[1], h[2], h[3]]));
     (0..b.len()).find(|&i| at(i).is_some_and(|(len, _, _)| at(i + len as usize).is_some()))
-}
-
-/// An MP3's sound as its frames run (0.9.14, Health's fixes): where its first sound frame is (after the info frame
-/// where there is one), how many whole frames follow one another to where they stop (its end, or where the file is
-/// cut), and where that is. Reads the whole file's headers once.
-pub fn mp3_walk(path: &Path) -> Option<(u64, u64, u64)> {
-    use std::io::{BufReader, Read, Seek, SeekFrom};
-    let info = mp3_info(path)?;
-    let size = std::fs::metadata(path).ok()?.len();
-    let first = if info.has_info { info.start + info.first_len } else { info.start };
-    let mut f = BufReader::with_capacity(64 * 1024, File::open(path).ok()?);
-    f.seek(SeekFrom::Start(first)).ok()?;
-    let (mut at, mut frames) = (first, 0u64);
-    loop {
-        let mut h = [0u8; 4];
-        if f.read_exact(&mut h).is_err() {
-            break;
-        }
-        let Some((len, ..)) = mp3_frame(h) else { break };
-        if at + len > size {
-            break;
-        }
-        frames += 1;
-        at += len;
-        if f.seek_relative(i64::try_from(len).ok()? - 4).is_err() {
-            break;
-        }
-    }
-    Some((first, frames, at))
 }
 
 /// Where an MP3's stream starts to hold `from_ms` (0.9.14): the byte its frame begins at, a frame earlier for the bit
@@ -338,7 +310,7 @@ pub enum Kind {
 /// Where a server's track is on disk, its kind (None: not one that plays here), and its length as the catalogue read
 /// it (milliseconds). Not the analysis's: its decoder stopped early on a few files (7 s for a 7:48 FLAC).
 pub fn locate(cat: &cratarr_store::catalogue::Catalogue, who: &Listener, source: &str, item: &str) -> Option<(std::path::PathBuf, Option<Kind>, Option<u64>)> {
-    let (folder, rel) = who.place(cat, source, item)?;
+    let (folder, rel) = cratarr_discography::serve::listener::place(who, cat, source, item)?;
     let duration_ms = cat.duration_of(FolderKey::of_row(folder), &rel);
     let path = cat.folders().get(FolderKey::of_row(folder))?.join(rel);
     let kind = match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
@@ -354,7 +326,7 @@ pub fn locate(cat: &cratarr_store::catalogue::Catalogue, who: &Listener, source:
 /// catalogue asked once for all of them (0.10.2: the slow answers of 2026-10-30), the library only for a track with more
 /// than one file. Blocking.
 pub fn locate_through(cat: &cratarr_store::catalogue::Catalogue, who: &Listener, items: &[(String, String)]) -> Vec<(std::path::PathBuf, Option<u64>)> {
-    let asked: Vec<(&str, &str)> = items.iter().take_while(|(s, _)| s != cratarr_store::bandcamp_ids::SOURCE).map(|(s, i)| (s.as_str(), i.as_str())).collect();
+    let asked: Vec<(&str, &str)> = items.iter().take_while(|(s, _)| s != cratarr_outside::bandcamp_ids::SOURCE).map(|(s, i)| (s.as_str(), i.as_str())).collect();
     let folders = cat.folders();
     cat.files_of_sources(&asked)
         .into_iter()
@@ -524,7 +496,7 @@ mod tests {
     /// Not a check: repackages real files for the gapless lab (tools/gapless-lab), so the lab measures this
     /// converter's own output. `CRATARR_REMUX="in.flac:out.mp4,..."`, run with `--ignored`.
     #[test]
-    #[ignore]
+    #[ignore = "not a test: a lab tool for tools/gapless-lab (CRATARR_REMUX)"]
     fn remux_files_for_the_lab() {
         let pairs = std::env::var("CRATARR_REMUX").unwrap_or_default();
         for pair in pairs.split(',').filter(|p| !p.is_empty()) {

@@ -16,7 +16,9 @@ use axum::routing::{delete, get, post};
 use serde_json::json;
 
 use cratarr_served::serve::Serve;
-use cratarr_store::serve::copies::Kind;
+use cratarr_incoming::app::incoming::IncomingService;
+use super::parts::Parts;
+use cratarr_domain::settings::LibraryKind as Kind;
 use cratarr_store::userdata::Review;
 
 pub const PROMOTED: &str = "promoted";
@@ -24,8 +26,9 @@ pub const REJECTED: &str = "rejected";
 pub const UNREVIEWED: &str = "unreviewed";
 
 use cratarr_store::userdata::albums::JOB;
+use cratarr_incoming::app::incoming_data::IncomingData;
 
-pub fn router(serve: Arc<Serve>) -> Router {
+pub fn router(parts: Parts) -> Router {
     Router::new()
         // Reviewing what comes in is the administrators' (decision 0051), as under `/api/incoming/`. On these routes alone:
         // `layer` holds a router's fallback too, and `merge` hands that on, so whatever no route took would be fenced.
@@ -34,14 +37,14 @@ pub fn router(serve: Arc<Serve>) -> Router {
                 .route("/api/library/albums/{album}/promote", post(promote))
                 .route("/api/library/albums/{album}/reject", post(reject))
                 .route("/api/library/albums/{album}/review", delete(unreview))
-                .route_layer(axum::middleware::from_fn_with_state(Some(serve.clone()), cratarr_served::serve::access::admin_or_key)),
+                .route_layer(axum::middleware::from_fn_with_state(Some(parts.serve.accounts.clone()), crate::serve::access::admin_or_key)),
         )
         .route("/api/library/incoming", get(incoming))
-        .with_state(serve)
+        .with_state(parts)
 }
 
 fn fail(status: StatusCode, message: impl Into<String>) -> Response {
-    cratarr_served::serve::error_body::refused(status, cratarr_store::app::error::plain(message.into()))
+    cratarr_served::serve::error_body::refused(status, cratarr_core::app::error::plain(message.into()))
 }
 
 fn failed(e: impl std::fmt::Display) -> Response {
@@ -78,11 +81,10 @@ async fn find(serve: &Arc<Serve>, id: &str) -> Result<Option<(String, String, Fo
 
 /// The Incoming album at this place, as Incoming knows it: (server, the server's album id, its library). Cratarr's own says
 /// where it lies; another server's is known by its path's end.
-async fn in_incoming(serve: &Serve, folder: FolderKey, dir: &str) -> Option<(String, String, Option<String>)> {
-    let incoming = cratarr_incoming::app::incoming::IncomingService::held_by(serve)?;
+async fn in_incoming(incoming: &IncomingService, folder: FolderKey, dir: &str) -> Option<(String, String, Option<String>)> {
     let view = incoming.list(None).await;
     let tail = format!("/{}", dir.trim_matches('/'));
-    let here = |a: &&cratarr_store::source::Album| match a.copies.first() {
+    let here = |a: &&cratarr_core::source::Album| match a.copies.first() {
         Some(c) => c.folder == folder && c.dir == dir,
         None => a.path.as_deref().is_some_and(|p| p.trim_end_matches('/').ends_with(&tail)),
     };
@@ -98,7 +100,8 @@ fn in_main(serve: &Serve, folder: FolderKey) -> bool {
     serve.library.kind_of(folder).0 != Kind::Incoming
 }
 
-async fn act(serve: Arc<Serve>, id: String, wanted: &'static str, to: Option<String>, acting: &cratarr_core::serve::who::Acting) -> Response {
+async fn act(parts: Parts, id: String, wanted: &'static str, to: Option<String>, acting: &cratarr_domain::serve::who::Acting) -> Response {
+    let serve = parts.serve;
     let found = match find(&serve, &id).await {
         Ok(found) => found,
         Err(r) => return r,
@@ -115,8 +118,8 @@ async fn act(serve: Arc<Serve>, id: String, wanted: &'static str, to: Option<Str
     if in_main(&serve, folder) {
         return fail(StatusCode::CONFLICT, format!("{name} is in the library, not in Incoming"));
     }
-    let Some(incoming) = cratarr_incoming::app::incoming::IncomingService::held_by(&serve) else { return fail(StatusCode::SERVICE_UNAVAILABLE, "Incoming is not ready yet") };
-    let Some((source, server_album, library)) = in_incoming(&serve, folder, &dir).await else {
+    let Some(incoming) = parts.incoming else { return fail(StatusCode::SERVICE_UNAVAILABLE, "Incoming is not ready yet") };
+    let Some((source, server_album, library)) = in_incoming(&incoming, folder, &dir).await else {
         return fail(StatusCode::CONFLICT, format!("{name} is not in Incoming"));
     };
     let undo = if wanted == PROMOTED {
@@ -132,7 +135,7 @@ async fn act(serve: Arc<Serve>, id: String, wanted: &'static str, to: Option<Str
         }
     };
     let review = Review { album: id, folder, state: wanted.into(), at: now(), undo, name: name.clone(), album_artist: artist.clone() };
-    if let Err(e) = serve.userdata.blocking({ let review = review.to_owned(); move |ud| ud.set_review(&review) }).await {
+    if let Err(e) = serve.userdata.blocking({ let review = review.to_owned(); move |ud| ud.file().write_blocking(|ud_tx| ud.set_review(ud_tx, &review)) }).await {
         // Done, but not remembered: say so, so "take that back" is not promised.
         return failed(format!("{name} was {wanted}, but Cratarr could not remember it: {e:#}"));
     }
@@ -146,22 +149,23 @@ struct PromoteTo {
     to: Option<String>,
 }
 
-async fn promote(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(id): Path<String>, Query(q): Query<PromoteTo>) -> Response {
+async fn promote(State(parts): State<Parts>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(id): Path<String>, Query(q): Query<PromoteTo>) -> Response {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
-    act(serve, id, PROMOTED, q.to, acting).await
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
+    act(parts, id, PROMOTED, q.to, acting).await
 }
 
-async fn reject(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(id): Path<String>) -> Response {
+async fn reject(State(parts): State<Parts>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(id): Path<String>) -> Response {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
-    act(serve, id, REJECTED, None, acting).await
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
+    act(parts, id, REJECTED, None, acting).await
 }
 
 /// Takes a promote or reject back: Incoming undoes the Keep or the Delete, and the album is unreviewed again.
-async fn unreview(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(id): Path<String>) -> Response {
+async fn unreview(State(parts): State<Parts>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(id): Path<String>) -> Response {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
+    let serve = parts.serve;
     let done = match serve.userdata.blocking({ let id = id.to_owned(); move |ud| ud.review(&id, None) }).await {
         Ok(Some(r)) => r,
         Ok(None) => {
@@ -174,7 +178,7 @@ async fn unreview(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<c
         }
         Err(e) => return failed(e),
     };
-    let Some(incoming) = cratarr_incoming::app::incoming::IncomingService::held_by(&serve) else { return fail(StatusCode::SERVICE_UNAVAILABLE, "Incoming is not ready yet") };
+    let Some(incoming) = parts.incoming else { return fail(StatusCode::SERVICE_UNAVAILABLE, "Incoming is not ready yet") };
     let still = || fail(StatusCode::CONFLICT, format!("{} is still being converted; take it back once it is done", done.name));
     let key = match done.undo.as_deref() {
         // A queued Keep: its job has the undo key once done.
@@ -192,7 +196,7 @@ async fn unreview(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<c
     if let Err(e) = incoming.undo(key, acting).await {
         return fail(StatusCode::CONFLICT, e.to_string());
     }
-    if let Err(e) = serve.userdata.blocking({ let album = done.album.to_owned(); let folder = done.folder.to_owned(); move |ud| ud.clear_review(&album, folder) }).await {
+    if let Err(e) = serve.userdata.blocking({ let album = done.album.to_owned(); let folder = done.folder.to_owned(); move |ud| ud.file().write_blocking(|ud_tx| ud.clear_review(ud_tx, &album, folder)) }).await {
         return failed(e);
     }
     answer(&done.name, &done.album_artist, UNREVIEWED, true)

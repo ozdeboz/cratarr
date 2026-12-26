@@ -1,0 +1,3 @@
+unit	from	to	lines	why
+crates/a/src/util.rs#util/go().	a	b	4	to its owner
+crates/a/src/util.rs#util/old().	a	-	4	nothing opens it: deleted

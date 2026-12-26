@@ -10,12 +10,12 @@ import { flushSync, runes } from '../harness/runes.ts';
 
 type Playlist = { id: string; name: string; member: boolean; count: number; dead: number; links: []; spoken: [] };
 type Views = { live: { playlists: Playlist[] }; asks: { rows: number; profile: number; suggestions: number }; show: (id: string) => () => void };
-type Asks = typeof import('../../src/lib/viewAsks.svelte.ts');
+type Asks = typeof import('../../src/lib/playlists/viewAsks.svelte.ts');
 
 const views = await runes<Views>(new URL('../harness/views-fixture.svelte.ts', import.meta.url));
-const { OneAsk, wasAborted, keepSaid } = await runes<Asks>(new URL('../../src/lib/viewAsks.svelte.ts', import.meta.url));
-const api = (await import('../../src/lib/api.ts')) as Record<string, any>;
-const { reach } = (await import('../../src/lib/reach.svelte.ts')) as { reach: { away: boolean } };
+const { OneAsk, wasAborted, keepSaid } = await runes<Asks>(new URL('../../src/lib/playlists/viewAsks.svelte.ts', import.meta.url));
+const api = { ...(await import('../../src/lib/core/api.ts')), ...(await import('../../src/lib/lists/calls.ts')) } as Record<string, any>;
+const { reach } = (await import('../../src/lib/core/reach.svelte.ts')) as { reach: { away: boolean } };
 const src = (path: string) => readFileSync(new URL(`../../src/${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 const att = (count: number, dead = 0): Playlist => ({ id: 'pl-3f3eca818efb', name: 'ATT', member: false, count, dead, links: [], spoken: [] });
@@ -34,7 +34,7 @@ test('suggested_tracks_cancel_their_earlier_ask', () => {
   assert.ok(second.aborted, 'the panel gone: its ask too');
   assert.ok(wasAborted(new DOMException('gone', 'AbortError')), 'an aborted ask is told apart');
   assert.ok(!wasAborted(new Error('Cratarr does not answer')), 'a failure is not');
-  const panel = src('lib/SuggestedTracks.svelte');
+  const panel = src('lib/playlists/SuggestedTracks.svelte');
   assert.match(panel, /new OneAsk\(\)/);
   assert.match(panel, /crateRows\([^;]*asks\.next\(\)\)/, 'its ask carries the signal');
   assert.match(panel, /if \(wasAborted\(e\)\) return;/, 'an aborted ask shows nothing');
@@ -57,7 +57,7 @@ test('a_pushed_state_with_the_same_playlist_asks_nothing', () => {
   flushSync();
   assert.deepEqual(views.asks, { rows: 2, profile: 1, suggestions: 2 }, 'a track added: its rows and its suggestions, not its profile');
   stop();
-  const page = src('lib/PlaylistView.svelte');
+  const page = src('lib/playlists/PlaylistView.svelte');
   assert.match(page, /const shownList = shownValues\(\(\) => p\);/);
   const rows = after(page, '// The rows: asked for when the playlist is viewed');
   assert.match(rows, /void shownList\.count;\n\s+void shownList\.dead;/, 'the rows follow its values');
@@ -92,12 +92,12 @@ test('reads_switching_to_the_device_and_back_ask_nothing', () => {
   }
   assert.deepEqual(views.asks, shown, 'four switches each way: no ask');
   stop();
-  const live = src('lib/live.svelte.ts');
+  const live = src('lib/core/live.svelte.ts');
   const reads = after(live, 'export async function refresh()', 900);
   assert.match(reads, /keepSaid\(playlists, /, "the device's playlists keep what Cratarr said");
 });
 
-/** 0181.10 (red first): a view's new ask aborts its old one before it is made, through lib/api: the aborted fetch is no failure (no
+/** 0181.10 (red first): a view's new ask aborts its old one before it is made, through lib/core/api: the aborted fetch is no failure (no
  *  word, no "out of reach"), and the rows, the profile and the suggestions each ask so. */
 test('a_views_new_ask_cancels_its_old_one', async () => {
   const signals: AbortSignal[] = [];
@@ -128,7 +128,7 @@ test('a_views_new_ask_cancels_its_old_one', async () => {
   rows.stop();
   for (const last of [second, p2, r2]) assert.ok(wasAborted(await settled(last)), 'the view gone: its last ask aborted too');
   assert.equal(reach.away, false, 'and still no sign Cratarr is out of reach');
-  const page = src('lib/PlaylistView.svelte');
+  const page = src('lib/playlists/PlaylistView.svelte');
   assert.match(after(page, '// The rows: asked for when the playlist is viewed', 5000), /rowsAsk\.next\(\)/, 'the rows ask through their one ask');
   assert.match(after(page, 'let profileOf = ', 2500), /filterList\([^;]*profileAsk\.next\(\)\)/, 'the profile too');
 });

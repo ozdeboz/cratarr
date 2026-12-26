@@ -1,0 +1,2 @@
+file	line	col	end_line	end_col	unit	why
+crates/b/src/lib.rs	7	9	7	15	crates/a/src/hub.rs#hub/impl#[Lack]copies().	a call of a method lifted to b

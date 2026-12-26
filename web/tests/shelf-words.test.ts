@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { shelfWords } = await import('../src/lib/search.ts');
+const { shelfWords } = await import('../src/lib/core/search.ts');
 
 test('a classical record on an artist shelf is kept by its performer', () => {
   const record = {
@@ -18,6 +18,6 @@ test('a classical record on an artist shelf is kept by its performer', () => {
 });
 
 test("the shelf's filter matches those words", () => {
-  const shelf = readFileSync(new URL('../src/lib/AlbumShelf.svelte', import.meta.url), 'utf8');
+  const shelf = readFileSync(new URL('../src/lib/library/AlbumShelf.svelte', import.meta.url), 'utf8');
   assert.match(shelf, /matchesSearch\(\.\.\.shelfWords\(a\)\)/);
 });

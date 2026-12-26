@@ -65,6 +65,54 @@ pub extern "C" fn level_album_wise(has_album: u32, prev_of: u32, next_of: u32, s
     u32::from(crate::level::album_wise(a, n(prev_of), n(next_of), shuffled != 0))
 }
 
+// A counted play (decision 0022, amended): plain numbers in and out, a length not known NaN (`counts` takes a length that is
+// not finite as not known), a boolean 0 or 1; in tests too.
+#[cfg(any(test, feature = "wasm-brake"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn play_heard_ms(from_ms: f64, to_ms: f64, wall_ms: f64) -> f64 {
+    crate::plays::heard_ms(from_ms, to_ms, wall_ms)
+}
+
+#[cfg(any(test, feature = "wasm-brake"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn play_counts(listened_ms: f64, length_ms: f64) -> u32 {
+    u32::from(crate::plays::counts(listened_ms, Some(length_ms)))
+}
+
+/// The counted play as the page asks it, through its exports: the players' one table (shared/rules.json's `plays`) answered as
+/// the rule answers it, a length not known handed over as NaN.
+#[cfg(test)]
+mod play_exports {
+    fn table(part: &str) -> Vec<serde_json::Value> {
+        let rules: serde_json::Value = serde_json::from_str(include_str!("../../../shared/rules.json")).unwrap();
+        rules["plays"][part].as_array().unwrap().clone()
+    }
+
+    /// H1–H6: what a stretch of playing adds, through `play_heard_ms`.
+    #[test]
+    fn the_page_hears_what_the_table_hears() {
+        for c in table("heard") {
+            let ms = |k: &str| c[k].as_f64().unwrap();
+            assert_eq!(super::play_heard_ms(ms("from_ms"), ms("to_ms"), ms("wall_ms")), ms("heard_ms"), "{}", c["row"]);
+        }
+    }
+
+    /// C1–C8: half the track or four minutes, through `play_counts`: 1 counts, 0 not.
+    #[test]
+    fn the_page_counts_what_the_table_counts() {
+        for c in table("counts") {
+            let length = c["length_ms"].as_f64().unwrap_or(f64::NAN);
+            assert_eq!(super::play_counts(c["listened_ms"].as_f64().unwrap(), length), u32::from(c["counts"].as_bool().unwrap()), "{}", c["row"]);
+        }
+    }
+
+    /// The one case the table cannot hold, JSON having no NaN: a position not known hears nothing.
+    #[test]
+    fn a_position_not_known_hears_nothing() {
+        assert_eq!(super::play_heard_ms(f64::NAN, 1_000.0, 2_000.0), 0.0);
+    }
+}
+
 #[cfg(feature = "wasm-brake")]
 #[unsafe(no_mangle)]
 pub extern "C" fn level_switch_ms() -> u32 {
@@ -116,6 +164,30 @@ pub extern "C" fn queue_most() -> u32 {
 pub extern "C" fn scrobbles(heard_ms: i64, length_ms: i64) -> u32 {
     let secs = |ms: i64| (ms >= 0).then(|| ms as f64 / 1000.0);
     u32::from(crate::scrobble::scrobbles(secs(heard_ms), secs(length_ms)))
+}
+
+/// The scrobble floor as the page asks it (decision 0091), through `scrobbles` itself: every row of the one table
+/// (tests/vectors/scrobbles.json, the server's and the page's) answered in milliseconds, below 0 where not known, 1 or 0. Pins
+/// the export's own part, never the rule's: a not-known heard plays as the rule's None, 0 ms heard is heard (the row at the
+/// edge of `>= 0`), and milliseconds become seconds by dividing (a row heard in part, a row of 30 s).
+#[cfg(all(test, feature = "wasm-brake"))]
+mod scrobble_export {
+    #[derive(serde::Deserialize)]
+    struct Case {
+        name: String,
+        heard_ms: i64,
+        length_ms: i64,
+        expected: bool,
+    }
+
+    #[test]
+    fn the_page_scrobbles_what_the_table_scrobbles() {
+        let cases: Vec<Case> = serde_json::from_str(include_str!("../tests/vectors/scrobbles.json")).unwrap();
+        assert!(cases.iter().any(|c| c.heard_ms == 0), "the table holds a row at 0 ms heard");
+        for c in cases {
+            assert_eq!(super::scrobbles(c.heard_ms, c.length_ms), u32::from(c.expected), "{}", c.name);
+        }
+    }
 }
 
 /// Where a track tapped in the queue plays ([`crate::jump_place`]): `current` the playing track's place, below 0 when none.

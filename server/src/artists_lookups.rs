@@ -12,12 +12,21 @@ use axum::body::Body;
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use cratarr_store::app::reach::stand_ins::Asked;
+use cratarr_core::app::reach::stand_ins::Asked;
 use crate::artists_dc3a2::{artist_rows, by_id, holder, more, rev};
 use crate::artists_dc3a3::covered;
 use crate::artists_pic::{Pic, SIGUR, stand_in};
-use crate::catalogue::records::Ref;
+use cratarr_catalogue::catalogue::identity::Ref;
 use crate::whole_router::Whole;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_app::app::app_serve::AppServe;
+use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_discover::discover_data::DiscoverData;
+
+/// What a read of an artist's list is begun for, as the app begins one.
+fn begun_for(w: &Whole) -> cratarr_discover::app::discover::BegunFor {
+    cratarr_discover::app::discover::BegunFor { userdata: w.served.userdata.clone(), records: w.app.records.clone().expect("Records' handle") }
+}
 
 /// `path` asked by `by` with `body` (none: no body) in route scope `n`: its answer. Every ask its work makes, a job's it begins
 /// included, is that scope's (`Asked::scope`), a job's marked so (`Asked::job`).
@@ -68,10 +77,10 @@ async fn an_artists_facts_are_read_by_its_open_the_builder_or_the_look() {
     // The PIC tests' world, an ask it has no answer for refused with a 404 (no turn counts it as a source out of reach).
     let world: crate::artists_pic::Shared = Default::default();
     let at = world.clone();
-    let asks = cratarr_store::app::reach::stand_ins::StandIns::set(std::sync::Arc::new(move |q: &Asked| crate::artists_pic::answer(&at, q).or_else(|| Some((404, String::new()))))).await;
+    let asks = cratarr_core::app::reach::stand_ins::StandIns::set(std::sync::Arc::new(move |q: &Asked| crate::artists_pic::answer(&at, q).or_else(|| Some((404, String::new()))))).await;
     let pic = Pic { world, asks };
     for name in ["alice", "carol"] {
-        w.served.users.from_directory(name, false, None).unwrap();
+        w.served.accounts.users.from_directory(name, false, None).unwrap();
     }
     let (root, alice, carol) = (w.session("me"), w.session("alice"), w.session("carol"));
     let (root, alice, carol) = (("cookie", root.as_str()), ("cookie", alice.as_str()), ("cookie", carol.as_str()));
@@ -89,9 +98,9 @@ async fn an_artists_facts_are_read_by_its_open_the_builder_or_the_look() {
     );
     let cat = w.app.library.catalogue();
     let sigur = holder(&w, SIGUR);
-    cat.set_reference(&format!("ar-{sigur}"), &Ref::new("discogs", "artist", "361"), "link").unwrap();
+    cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &format!("ar-{sigur}"), &Ref::new("discogs", "artist", "361"), "link")).unwrap();
     let kelpe = cat.artist_of("Kelpe").unwrap().expect("Kelpe");
-    let kelpe2 = cat.artist_by_reference(&Ref::new("discogs", "artist", "371"), "Kelpe", "search", false).unwrap();
+    let kelpe2 = cat.file().write_blocking(|cat_tx| cat.artist_by_reference(cat_tx, &Ref::new("discogs", "artist", "371"), "Kelpe", "search", false)).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     {
         let mut world = pic.world();
@@ -191,7 +200,7 @@ async fn an_artists_facts_are_read_by_its_open_the_builder_or_the_look() {
     }
     assert!(pic.searched().iter().all(|q| !q.contains("Kelpe")), "(c) {:?}", pic.searched());
     // (d) The look's read of a new artist's facts; the GET then answers them, asking nothing.
-    cratarr_records::app::artists::get_or_read_named(&store, &w.served, "Low Tide Choir", crate::run::job::Job::for_tests(), cratarr_outside::app::outside::By::for_tests()).await;
+    cratarr_records::app::artists::get_or_read_named(&store, &w.served.library, &w.served.catalogue, w.app.records.as_ref().expect("Records' handle"), "Low Tide Choir", crate::run::job::Job::for_tests(), cratarr_outside::app::outside::By::for_tests()).await;
     let s = next();
     let (status, v) = scoped(&w, carol, Method::GET, "/api/discover/artist?name=Low%20Tide%20Choir", Value::Null, s).await;
     assert_eq!((status, v["bio"].as_str()), (StatusCode::OK, Some("Low Tide Choir, of Hull.")), "(d) {v}");
@@ -214,7 +223,7 @@ const LTC: &str = "1aa00000-0000-4000-8000-000000000399";
 
 /// The artist open's job (`artist:open`) of a MusicBrainz id, as the runner keeps it.
 fn open_job(mbid: &str) -> Option<crate::runner::jobs::Task> {
-    crate::runner::runner().follow(cratarr_records::app::beyond::OPEN_KIND, mbid, "")
+    crate::runner::runner().follow(cratarr_search::app::beyond::OPEN_KIND, mbid, "")
 }
 
 async fn open_ended(mbid: &str) -> crate::runner::jobs::Task {
@@ -248,7 +257,7 @@ fn mbids_of(w: &Whole, artist: i64) -> Vec<String> {
 async fn an_artist_open_asks_musicbrainz_in_a_job_not_its_handler() {
     use std::sync::Arc;
     let w = Whole::open_own_with_data("lk-p1").await;
-    let asks = cratarr_store::app::reach::stand_ins::StandIns::set(Arc::new(|q: &Asked| match (q.source, q.path.as_str()) {
+    let asks = cratarr_core::app::reach::stand_ins::StandIns::set(Arc::new(|q: &Asked| match (q.source, q.path.as_str()) {
         ("musicbrainz", "/ws/2/artist") => {
             let asked = q.query.replace('+', " ");
             let first = [(LH1, "Low Harbour"), (PH_FIRST, "Pale Harbour"), (GP, "Glass Pier")].into_iter().find(|(_, name)| asked.contains(name));
@@ -259,7 +268,7 @@ async fn an_artist_open_asks_musicbrainz_in_a_job_not_its_handler() {
     }))
     .await.with_musicbrainz_ws();
     for name in ["alice", "bob"] {
-        w.served.users.from_directory(name, false, None).unwrap();
+        w.served.accounts.users.from_directory(name, false, None).unwrap();
     }
     let (root, alice, bob) = (w.session("me"), w.session("alice"), w.session("bob"));
     let (root, alice, bob) = (("cookie", root.as_str()), ("cookie", alice.as_str()), ("cookie", bob.as_str()));
@@ -276,9 +285,9 @@ async fn an_artist_open_asks_musicbrainz_in_a_job_not_its_handler() {
     let cat = w.app.library.catalogue();
     let of = |name: &str| cat.artist_of(name).unwrap().unwrap_or_else(|| panic!("{name}"));
     let (low, pale, pier, sigur) = (of("Low Harbour"), of("Pale Harbour"), of("Glass Pier"), holder(&w, SIGUR));
-    let now = cratarr_store::app::moment::now_secs();
+    let now = cratarr_core::app::moment::now_secs();
     let listed = |mbid: &str, name: &str| cratarr_records::app::discover::FoundArtist { mbid: mbid.into(), name: name.into(), disambiguation: None, have: false };
-    cratarr_records::app::beyond::keep_listed(&[listed(LH1, "Low Harbour"), listed(PH2, "Pale Harbour"), listed(GP, "Glass Pier"), listed(SIGUR, "Sigur Rós"), listed(LTC, "Low Tide Choir")], now);
+    cratarr_search::app::beyond::keep_listed(&[listed(LH1, "Low Harbour"), listed(PH2, "Pale Harbour"), listed(GP, "Glass Pier"), listed(SIGUR, "Sigur Rós"), listed(LTC, "Low Tide Choir")], now);
     let artists = || cat.count_for_tests("SELECT count(*) FROM artists");
     let before = artists();
     let open = |mbid: &str, name: &str| json!({ "mbid": mbid, "name": name });
@@ -306,7 +315,7 @@ async fn an_artist_open_asks_musicbrainz_in_a_job_not_its_handler() {
     assert_eq!((status, v["artist"].clone()), (StatusCode::OK, json!(format!("ar-{pale}"))), "(b) {v}");
     assert!(v["task"]["id"].is_u64(), "(b) the job's task: {v}");
     let ended = open_ended(PH2).await;
-    let theirs = ended.result.as_ref().and_then(|r| r["artist"].as_str()).and_then(cratarr_library::ids::artist_number).unwrap_or_else(|| panic!("(b) its result names an artist: {ended:?}"));
+    let theirs = ended.result.as_ref().and_then(|r| r["artist"].as_str()).and_then(cratarr_domain::ids::served::artist_number).unwrap_or_else(|| panic!("(b) its result names an artist: {ended:?}"));
     assert_ne!(theirs, pale, "(b) not the name's first match: an artist of their own");
     assert_eq!(mbids_of(&w, theirs), vec![PH2.to_string()], "(b) holding mb:ph2");
     assert!(mbids_of(&w, pale).is_empty(), "(b) ar-{pale} gains no id");
@@ -316,7 +325,7 @@ async fn an_artist_open_asks_musicbrainz_in_a_job_not_its_handler() {
     assert_eq!((status, v["artist"].clone(), v["task"].clone()), (StatusCode::OK, json!(format!("ar-{sigur}")), Value::Null), "(c) the holder, at once, no task: {v}");
     assert_eq!(v.get("task"), Some(&Value::Null), "(c) `task` written, null, as every open answers it (SCENARIOS-S3 T1): {v}");
     let (status, v) = scoped(&w, alice, Method::POST, "/api/artists/open", open(LTC, "Low Tide Choir"), 5).await;
-    let made = v["artist"].as_str().and_then(cratarr_library::ids::artist_number).unwrap_or_else(|| panic!("(c) a new artist: {v}"));
+    let made = v["artist"].as_str().and_then(cratarr_domain::ids::served::artist_number).unwrap_or_else(|| panic!("(c) a new artist: {v}"));
     assert_eq!((status, v["task"].clone()), (StatusCode::OK, Value::Null), "(c) {v}");
     assert_eq!(mbids_of(&w, made), vec![LTC.to_string()], "(c) holding mb:ltc");
     assert_eq!(asks.asked().len(), asked, "(c) nothing asked for a held or a new opening");
@@ -342,7 +351,7 @@ async fn an_artist_open_asks_musicbrainz_in_a_job_not_its_handler() {
 async fn an_id_an_open_gives_reaches_the_served_artist() {
     use std::sync::Arc;
     let w = Whole::open_own_with_data("lk-edge").await;
-    let _asks = cratarr_store::app::reach::stand_ins::StandIns::set(Arc::new(|q: &Asked| {
+    let _asks = cratarr_core::app::reach::stand_ins::StandIns::set(Arc::new(|q: &Asked| {
         Some(if q.source == "musicbrainz" && q.path == "/ws/2/artist" { (200, json!({ "artists": [{ "id": LH1, "name": "Low Harbour", "score": 100 }] }).to_string()) } else { (404, String::new()) })
     }))
     .await.with_musicbrainz_ws();
@@ -383,7 +392,7 @@ async fn ended_for(account: &str, id: u64) -> crate::runner::jobs::Task {
 async fn a_typed_search_is_a_post_and_a_job() {
     use std::sync::Arc;
     let w = Whole::open_own_with_data("lk-d8").await;
-    let asks = cratarr_store::app::reach::stand_ins::StandIns::set(Arc::new(|q: &Asked| {
+    let asks = cratarr_core::app::reach::stand_ins::StandIns::set(Arc::new(|q: &Asked| {
         let words = q.query.replace('+', " ").replace("%20", " ").to_lowercase();
         let title = if words.contains("films") { "Warp Films Reel" } else { "Warp Tunes" };
         match (q.source, q.path.as_str()) {
@@ -397,10 +406,10 @@ async fn a_typed_search_is_a_post_and_a_job() {
         }
     }))
     .await.with_musicbrainz_ws();
-    w.served.userdata.set_import_choice(cratarr_records::app::discogs::KEY, "a-key").unwrap();
-    w.served.userdata.set_import_choice(cratarr_records::app::discogs::SECRET, "a-secret").unwrap();
+    w.served.userdata.file().write_blocking(|ud_tx| w.served.userdata.set_import_choice(ud_tx, cratarr_records::app::discogs::KEY, "a-key")).unwrap();
+    w.served.userdata.file().write_blocking(|ud_tx| w.served.userdata.set_import_choice(ud_tx, cratarr_records::app::discogs::SECRET, "a-secret")).unwrap();
     for name in ["alice", "carol"] {
-        w.served.users.from_directory(name, false, None).unwrap();
+        w.served.accounts.users.from_directory(name, false, None).unwrap();
     }
     let (alice, carol, key) = (w.session("alice"), w.session("carol"), w.key("me", "read"));
     let (alice, carol, key) = (("cookie", alice.as_str()), ("cookie", carol.as_str()), ("authorization", key.as_str()));
@@ -469,16 +478,16 @@ async fn a_typed_search_is_a_post_and_a_job() {
 async fn an_artist_list_get_keeps_facts_not_records_or_references() {
     use std::sync::Arc;
     let w = Whole::open_own_with_data("ent-14").await;
-    let asks = cratarr_store::app::reach::stand_ins::StandIns::set(Arc::new(|q: &Asked| match (q.source, q.path.as_str()) {
+    let asks = cratarr_core::app::reach::stand_ins::StandIns::set(Arc::new(|q: &Asked| match (q.source, q.path.as_str()) {
         ("musicbrainz", "/ws/2/release-group") if q.query.contains(SIGUR) => {
             let g = json!({ "id": "1dd00000-0000-4000-8000-000000000001", "title": "Valtari", "primary-type": "Album", "secondary-types": [], "first-release-date": "2012-05-28" });
             Some((200, json!({ "release-groups": [g], "release-group-count": 1, "release-group-offset": 0 }).to_string()))
         }
-        ("musicbrainz", p) if p.starts_with("/ws/2/artist/") => Some((200, json!({ "id": SIGUR, "name": "Sigur Rós", "relations": [] }).to_string())),
+        ("musicbrainz", p) if p.starts_with("/ws/2/artist/") => Some((200, json!({ "id": SIGUR, "name": "Sigur Rós" }).to_string())),
         _ => Some((404, String::new())),
     }))
     .await.with_musicbrainz_ws();
-    w.served.users.from_directory("alice", false, None).unwrap();
+    w.served.accounts.users.from_directory("alice", false, None).unwrap();
     let (root, alice) = (w.session("me"), w.session("alice"));
     let (root, alice) = (("cookie", root.as_str()), ("cookie", alice.as_str()));
     more(&w, &[by_id("Sigur Ros/Agaetis", "Ágætis byrjun", "Sigur Rós", Some(SIGUR), 2), by_id("Sigur Ros/Takk", "Takk...", "Sigur Rós", Some(SIGUR), 2)].concat());
@@ -563,7 +572,7 @@ const NF2: &str = "1ee00000-0000-4000-8000-000000000262";
 async fn every_id_a_joined_artist_holds_is_read() {
     use std::sync::Arc;
     let w = Whole::open_own_with_data("match-8f").await;
-    let asks = cratarr_store::app::reach::stand_ins::StandIns::set(Arc::new(|q: &Asked| {
+    let asks = cratarr_core::app::reach::stand_ins::StandIns::set(Arc::new(|q: &Asked| {
         let group = |id: &str, title: &str| json!({ "id": id, "title": title, "primary-type": "Album", "secondary-types": [], "first-release-date": "2015-01-01" });
         match (q.source, q.path.as_str()) {
             ("theaudiodb", p) if p.ends_with("/artist-mb.php") => {
@@ -590,18 +599,18 @@ async fn every_id_a_joined_artist_holds_is_read() {
         }
     }))
     .await.with_musicbrainz_ws();
-    w.served.users.from_directory("alice", false, None).unwrap();
+    w.served.accounts.users.from_directory("alice", false, None).unwrap();
     let (root, alice) = (w.session("me"), w.session("alice"));
     let (root, alice) = (("cookie", root.as_str()), ("cookie", alice.as_str()));
     more(&w, &[by_id("Night Ferry Band/Wake", "Wake Live", "Night Ferry Band", Some(NF1), 2), by_id("The Night Ferry Band/Shore", "Shore Live", "The Night Ferry Band", Some(NF2), 2)].concat());
     let (a, b) = (holder(&w, NF1), holder(&w, NF2));
     let cat = w.app.library.catalogue();
-    cat.set_reference(&format!("ar-{b}"), &Ref::new("discogs", "artist", "262"), "link").unwrap();
+    cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &format!("ar-{b}"), &Ref::new("discogs", "artist", "262"), "link")).unwrap();
     let (status, v) = crate::artists_dc3a2::ask(&w, root, Method::POST, &format!("/api/artists/ar-{b}/join"), json!({ "into": format!("ar-{a}") })).await;
     assert_eq!(status, StatusCode::OK, "the join: {v}");
     // Its picture's read and its lists' read, as its open's job, the builder and the monthly re-read all read it.
     let store = w.app.artists.clone().expect("the artist store");
-    cratarr_records::app::artists::read_artist(&store, &w.served, ArtistId::from_raw(a), cratarr_store::app::moment::now_secs(), crate::run::job::Job::for_tests()).await.unwrap();
+    cratarr_records::app::artists::read_artist(&store, &w.served.library, &w.served.catalogue, w.app.records.as_ref().expect("Records' handle"), ArtistId::from_raw(a), cratarr_core::app::moment::now_secs(), crate::run::job::Job::for_tests()).await.unwrap();
     let asked = |source: &str, path: &str, id: &str| asks.asked().iter().filter(|q| q.source == source && q.path.starts_with(path) && q.query.contains(id)).count();
     for id in [NF1, NF2] {
         assert_eq!(asked("theaudiodb", "/api/v1/json/123/artist-mb.php", id), 1, "photo candidates from both: TheAudioDB by {id}: {:?}", asks.asked());
@@ -613,8 +622,8 @@ async fn every_id_a_joined_artist_holds_is_read() {
     assert_eq!(bytes, "bytes:nf1", "the first to answer stays shown (PIC.4): {shown}");
     // Its MusicBrainz list, by both ids (the open's job and the monthly re-read, RT01c, read it so).
     let (name, refs) = cat.artist_known(ArtistId::from_raw(a)).unwrap().expect("ar-261 known");
-    let source = cratarr_records::app::discover::reread_sources(&cratarr_records::app::discogs::Discogs::of(&w.served)).into_iter().find(|s| s.source() == "musicbrainz").expect("MusicBrainz's list");
-    cratarr_records::app::discover::reread_one(&cat, Some(&w.served), &cratarr_records::app::discover::ArtistAsked::of(a, name, refs), source.as_ref(), cratarr_outside::app::outside::By::for_tests()).await.unwrap();
+    let source = cratarr_discover::app::discover::reread_sources(&cratarr_records::app::discogs::Discogs::with(w.served.userdata.clone())).into_iter().find(|s| s.source() == "musicbrainz").expect("MusicBrainz's list");
+    cratarr_discover::app::discover::reread_one(&cat, Some(&begun_for(&w)), &cratarr_discover::app::discover::ArtistAsked::of(a, name, refs), source.as_ref(), cratarr_outside::app::outside::By::for_tests()).await.unwrap();
     for id in [NF1, NF2] {
         assert_eq!(asked("musicbrainz", "/ws/2/release-group", id), 1, "both discographies: MusicBrainz's list of {id}: {:?}", asks.asked());
     }
@@ -648,16 +657,18 @@ fn last_of(account: &str, kind: &str) -> Option<u64> {
 async fn discover_begins_its_jobs_at_its_open_not_its_get() {
     use std::sync::Arc;
     let w = Whole::open_own_with_data("lk-d5").await;
-    let asks = cratarr_store::app::reach::stand_ins::StandIns::set(Arc::new(|q: &Asked| match (q.source, q.path.as_str()) {
+    let asks = cratarr_core::app::reach::stand_ins::StandIns::set(Arc::new(|q: &Asked| match (q.source, q.path.as_str()) {
         ("musicbrainz", "/ws/2/release-group") if q.query.contains(LTC) => {
             let groups = json!([{ "id": "1bb00000-0000-4000-8000-000000000001", "title": "Undertow", "primary-type": "Album", "secondary-types": [], "first-release-date": "2019-03-01" }]);
             Some((200, json!({ "release-groups": groups, "release-group-count": 1, "release-group-offset": 0 }).to_string()))
         }
+        // MusicBrainz's own nothing, as recorded (the stand-in had sent an empty 404).
+        ("musicbrainz", _) => Some(cratarr_core::app::recorded::nothing(q)),
         _ => Some((404, String::new())),
     }))
     .await.with_musicbrainz_ws();
     for name in ["alice", "bob"] {
-        w.served.users.from_directory(name, false, None).unwrap();
+        w.served.accounts.users.from_directory(name, false, None).unwrap();
     }
     let (alice, bob) = (w.session("alice"), w.session("bob"));
     let (alice, bob) = (("cookie", alice.as_str()), ("cookie", bob.as_str()));
@@ -665,13 +676,13 @@ async fn discover_begins_its_jobs_at_its_open_not_its_get() {
     const GH: &str = "1ff00000-0000-4000-8000-000000000001";
     more(&w, &[by_id("Glass Harbour/Night Ferry", "Night Ferry", "Glass Harbour", Some(GH), 2), by_id("Glass Harbour/Signal", "Signal", "Glass Harbour", Some(GH), 2)].concat());
     let harbour = holder(&w, GH);
-    let now = cratarr_store::app::moment::now_secs();
+    let now = cratarr_core::app::moment::now_secs();
     let played = cratarr_store::userdata::Annotation { play_count: 5, play_date: Some(now), own_count: 5, own_date: Some(now), ..Default::default() };
-    w.served.userdata.set_annotation(&AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Artist, &format!("ar-{harbour}"), None, &played).unwrap();
+    w.served.userdata.file().write_blocking(|ud_tx| w.served.userdata.set_annotation(ud_tx, &AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Artist, &format!("ar-{harbour}"), None, &played)).unwrap();
     let card = json!({ "key": "rg:undertow", "album": "Undertow", "artist": "Low Tide Choir", "artist_key": "low tide choir", "artist_mbid": LTC, "links": [], "why": [], "new_artist": true });
     for (who, ago) in [("alice", 25 * 3600), ("bob", 2 * 3600)] {
         let found = json!({ "at": now - ago, "albums": [card], "notes": [] });
-        w.served.userdata.set_discover_found(&AccountId::from_raw(who) /* I2: server next */, now - ago, &found.to_string()).unwrap();
+        w.served.userdata.file().write_blocking(|ud_tx| w.served.userdata.set_discover_found(ud_tx, &AccountId::from_raw(who) /* I2: server next */, now - ago, &found.to_string())).unwrap();
     }
     // (a)
     let albums_of = format!("/api/discover/artist/albums?name=Low%20Tide%20Choir&mbid={LTC}");
@@ -688,18 +699,18 @@ async fn discover_begins_its_jobs_at_its_open_not_its_get() {
             _ => assert!(v["albums"].is_null(), "(a) no albums read yet: {v}"),
         }
     }
-    assert_eq!((jobs_of("alice", cratarr_records::app::discover::KIND), jobs_of("alice", cratarr_playing::app::around::KIND)), (0, 0), "(a) no job begun by a GET");
+    assert_eq!((jobs_of("alice", cratarr_discover::app::discover::KIND), jobs_of("alice", cratarr_discover::app::around::KIND)), (0, 0), "(a) no job begun by a GET");
     // (b)
     let (status, v) = tokio::time::timeout(Duration::from_secs(5), scoped(&w, alice, Method::POST, "/api/discover/open", json!({}), 20)).await.expect("(b) the open answers at once");
     assert_eq!(status, StatusCode::OK, "(b) {v}");
     let (inline, _) = asks_of(&asks.asked(), 20);
     assert!(inline.is_empty(), "(b) nothing asked in the open's handler: {inline:?}");
-    assert_eq!(jobs_of("alice", cratarr_records::app::discover::KIND), 1, "(b) one look of hers begun");
-    assert_eq!(jobs_of("alice", cratarr_playing::app::around::KIND), 1, "(b) and one Around job");
+    assert_eq!(jobs_of("alice", cratarr_discover::app::discover::KIND), 1, "(b) one look of hers begun");
+    assert_eq!(jobs_of("alice", cratarr_discover::app::around::KIND), 1, "(b) and one Around job");
     // (c)
     let (status, v) = scoped(&w, bob, Method::POST, "/api/discover/open", json!({}), 21).await;
     assert_eq!(status, StatusCode::OK, "(c) {v}");
-    assert_eq!(jobs_of("bob", cratarr_records::app::discover::KIND), 0, "(c) bob's look is 2 hours old: none begun");
+    assert_eq!(jobs_of("bob", cratarr_discover::app::discover::KIND), 0, "(c) bob's look is 2 hours old: none begun");
     // (d)
     asks.hold("musicbrainz");
     let tap = json!({ "mbid": LTC, "name": "Low Tide Choir" });
@@ -710,7 +721,7 @@ async fn discover_begins_its_jobs_at_its_open_not_its_get() {
     let (status, followed) = scoped(&w, bob, Method::POST, "/api/discover/artist/albums", tap, 23).await;
     assert_eq!((status, followed["task"]["id"].as_u64()), (StatusCode::OK, Some(task)), "(d) bob follows the one job: {followed}");
     asks.let_go();
-    crate::artists_dc3a2::until("the albums job's end", || crate::runner::runner().follow(cratarr_records::app::discover::ALBUMS_KIND, LTC, "").is_some_and(|t| t.finished.is_some())).await;
+    crate::artists_dc3a2::until("the albums job's end", || crate::runner::runner().follow(cratarr_discover::app::discover::ALBUMS_KIND, LTC, "").is_some_and(|t| t.finished.is_some())).await;
     let by_ltc: Vec<Asked> = asks.asked().into_iter().filter(|a| a.source == "musicbrainz" && a.scope.is_some_and(|s| s == 22 || s == 23)).collect();
     assert_eq!(by_ltc.len(), 1, "(d) MusicBrainz asked once: {by_ltc:?}");
     assert!(by_ltc[0].query.contains(LTC) && !by_ltc[0].query.contains("Low"), "(d) by its id, never its name: {by_ltc:?}");
@@ -720,13 +731,13 @@ async fn discover_begins_its_jobs_at_its_open_not_its_get() {
         assert_eq!((status, v["albums"].as_u64()), (StatusCode::OK, Some(1)), "(d) the count kept: {v}");
     }
     // (e)
-    crate::artists_dc3a2::until("Around's first make", || crate::runner::runner().of("alice").iter().all(|t| t.kind != cratarr_playing::app::around::KIND || t.finished.is_some())).await;
-    let before = last_of("alice", cratarr_playing::app::around::KIND);
+    crate::artists_dc3a2::until("Around's first make", || crate::runner::runner().of("alice").iter().all(|t| t.kind != cratarr_discover::app::around::KIND || t.finished.is_some())).await;
+    let before = last_of("alice", cratarr_discover::app::around::KIND);
     let (status, v) = scoped(&w, alice, Method::POST, "/api/discover/around/next", json!({}), 24).await;
     assert_eq!(status, StatusCode::OK, "(e) {v}");
     let (inline, _) = asks_of(&asks.asked(), 24);
     assert!(inline.is_empty(), "(e) Around's make asks nothing outside a job: {inline:?}");
-    assert!(last_of("alice", cratarr_playing::app::around::KIND) > before, "(e) its make a runner job");
+    assert!(last_of("alice", cratarr_discover::app::around::KIND) > before, "(e) its make a runner job");
 }
 
 /// Sigur Rós' account page as Bandcamp serves it: its grid's albums, a track, the data the grid carries beyond its first items.
@@ -747,25 +758,27 @@ const SIGUR_ACCOUNT: &str = r#"<html><body><ol id="music-grid" class="music-grid
 async fn an_artists_bandcamp_page_is_reached_only_by_a_link() {
     use std::sync::Arc;
     let w = Whole::open_own_with_data("ent-15").await;
-    let asks = cratarr_store::app::reach::stand_ins::StandIns::set(Arc::new(|q: &Asked| match (q.source, q.host.as_str(), q.path.as_str()) {
+    let asks = cratarr_core::app::reach::stand_ins::StandIns::set(Arc::new(|q: &Asked| match (q.source, q.host.as_str(), q.path.as_str()) {
         ("bandcamp", "sigurros.bandcamp.com", "/") => Some((200, SIGUR_ACCOUNT.to_string())),
+        // MusicBrainz's search finding nothing: a 200 and an empty list, as recorded (the stand-in had sent an empty 404).
+        ("musicbrainz", _, _) => Some(cratarr_core::app::recorded::nothing(q)),
         _ => Some((404, String::new())),
     }))
     .await
     .with_musicbrainz_ws();
-    w.served.users.from_directory("alice", false, None).unwrap();
+    w.served.accounts.users.from_directory("alice", false, None).unwrap();
     let alice = w.session("alice");
     let alice = ("cookie", alice.as_str());
     more(&w, &[by_id("Sigur Ros/Takk", "Ágætis byrjun", "Sigur Rós", Some(SIGUR), 2)].concat());
     let sigur = holder(&w, SIGUR);
     let cat = w.app.library.catalogue();
-    cat.set_reference(&format!("ar-{sigur}"), &Ref::new("bandcamp", "artist", "https://sigurros.bandcamp.com"), "link").unwrap();
-    let kelpe2 = cat.artist_by_reference(&Ref::new("discogs", "artist", "371"), "Kelpe", "search", false).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &format!("ar-{sigur}"), &Ref::new("bandcamp", "artist", "https://sigurros.bandcamp.com"), "link")).unwrap();
+    let kelpe2 = cat.file().write_blocking(|cat_tx| cat.artist_by_reference(cat_tx, &Ref::new("discogs", "artist", "371"), "Kelpe", "search", false)).unwrap();
     let search_box = |a: &Asked| a.source == "bandcamp" && a.host == "bandcamp.com" && a.path.starts_with("/api/bcsearch_public_api/");
     // (a) Its Bandcamp list read, as its open's job reads it.
     let (name, refs) = cat.artist_known(ArtistId::from_raw(sigur)).unwrap().expect("Sigur Rós known");
-    let bandcamp = cratarr_records::app::discover::artist_sources(&cratarr_records::app::discogs::Discogs::of(&w.served)).into_iter().find(|s| s.source() == "bandcamp").expect("Bandcamp's list");
-    let read = cratarr_records::app::discover::reread_one(&cat, Some(&w.served), &cratarr_records::app::discover::ArtistAsked::of(sigur, name, refs), bandcamp.as_ref(), cratarr_outside::app::outside::By::for_tests()).await;
+    let bandcamp = cratarr_discover::app::discover::artist_sources(&cratarr_records::app::discogs::Discogs::with(w.served.userdata.clone())).into_iter().find(|s| s.source() == "bandcamp").expect("Bandcamp's list");
+    let read = cratarr_discover::app::discover::reread_one(&cat, Some(&begun_for(&w)), &cratarr_discover::app::discover::ArtistAsked::of(sigur, name, refs), bandcamp.as_ref(), cratarr_outside::app::outside::By::for_tests()).await;
     assert!(!asks.asked().iter().any(search_box), "(a) never the search box by its name: {:?}", asks.asked());
     assert!(asks.asked().iter().any(|a| a.host == "sigurros.bandcamp.com" && a.path == "/"), "(a) its account's own page read through its link: {:?}", asks.asked());
     assert!(read.as_ref().is_ok_and(|known| *known), "(a) its list read: {read:?}");

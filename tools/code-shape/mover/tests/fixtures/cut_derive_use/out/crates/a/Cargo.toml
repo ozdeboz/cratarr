@@ -1,0 +1,10 @@
+[package]
+name = "fix-a"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+oddity.workspace = true
+
+[lints]
+workspace = true

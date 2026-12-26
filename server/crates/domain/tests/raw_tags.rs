@@ -1,4 +1,4 @@
-//! The 0.19 foundation's "List values split", its guard: a tag's value read raw outside the catalogue is on
+//! The 0.19 foundation's "List values split", its guard: a tag's value read raw is on
 //! `server/tests/raw_tags.txt`, one line per file and call with its count and why it may be: it plans what to write into the files
 //! and must see the frames as they are (`writer:`), it names, compares or shows the text as written, or reads a field that lists
 //! nothing (`as written:`), it hands what it read to the one rule (`splits:`: `list_values`, a library's `FolderRules`, an
@@ -7,8 +7,8 @@
 //! catalogue comes in named, or splits by the one rule.
 //!
 //! What is scanned: the production code of the server's packages (`cratarr_test_utils::code::walk`), its comments out and its
-//! literals blanked (`code::blank`), outside the catalogue (`crates/store/src/catalogue/`: raw is the catalogue's own) and the
-//! test-utils crate.
+//! literals blanked (`code::blank`), but the test-utils crate. Raw is the catalogue's own: its reads are listed as `catalogue:`,
+//! by file as every other, so they follow the 0.20 move as the list's lines do, where a folder exempted would not.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -18,7 +18,7 @@ const PATTERNS: [&str; 8] =
     ["tag_values(", "named_values(", "folder_tags(", "track_rows(", "album_facts(", "artist_tags_set_aside(", ".tag(", "tags::read("];
 
 /// A site's kind, as the list names it.
-const KINDS: [&str; 5] = ["writer:", "as written:", "splits:", "namesake:", "fixtures:"];
+const KINDS: [&str; 6] = ["writer:", "as written:", "splits:", "namesake:", "fixtures:", "catalogue:"];
 
 fn server() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -31,12 +31,12 @@ fn sites() -> BTreeMap<(String, String), usize> {
     for dir in ["crates", "rules/src", "src"] {
         for (path, code) in cratarr_test_utils::code::walk(root.join(dir)).unwrap() {
             let rel = path.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
-            if rel.starts_with("crates/test-utils/") || rel.starts_with("crates/store/src/catalogue/") {
+            if rel.starts_with("crates/test-utils/") {
                 continue;
             }
             let code = cratarr_test_utils::code::blank(&code);
             for pattern in PATTERNS {
-                let n = code.matches(pattern).count();
+                let n = count(&code, pattern);
                 if n > 0 {
                     out.insert((rel.clone(), pattern.to_string()), n);
                 }
@@ -44,6 +44,14 @@ fn sites() -> BTreeMap<(String, String), usize> {
         }
     }
     out
+}
+
+/// `pattern`'s sites in `code` (blanked): each match, but a function's declaration without a body (a trait's, ending at its
+/// `;`, which `code::functions_in` passes over): its impl's body, or the call through the trait, is the site.
+fn count(code: &str, pattern: &str) -> usize {
+    let head = format!("fn {pattern}");
+    let declared = code.matches(head.as_str()).count().saturating_sub(cratarr_test_utils::code::functions_in(code, &head).len());
+    code.matches(pattern).count().saturating_sub(declared)
 }
 
 /// The list: (file, call) → (count, kind).
@@ -65,10 +73,9 @@ fn listed() -> BTreeMap<(String, String), (usize, String)> {
     out
 }
 
-/// Every raw read of a tag's value outside the catalogue is listed with why it may be; a new one fails; one gone fails until the
-/// list loses it. Not red first (as `file_access.txt`): pinned at the census, with the readers it found fixed in the same change.
+/// Every raw read of a tag's value is listed with why it may be; a new one fails; one gone fails until the list loses it. Not red first (as `file_access.txt`): pinned at the census, with the readers it found fixed in the same change.
 #[test]
-fn every_raw_tag_read_outside_the_catalogue_is_listed_with_why() {
+fn every_raw_tag_read_is_listed_with_why() {
     let (now, list) = (sites(), listed());
     let mut wrong: Vec<String> = Vec::new();
     for ((file, pattern), n) in &now {
@@ -101,4 +108,12 @@ fn a_site_that_splits_calls_the_one_rule() {
         let calls = ["rules.values(", ".values(rules,", ".artists(rules,", "words_of(", "parts(", "credit_line(", "values_in(", "folder_rules("];
         assert!(calls.iter().any(|c| code.contains(c)), "{file} | {pattern}: listed as splitting, and calls none of {calls:?}");
     }
+}
+
+/// A trait's method declared without a body (`fn tag_values(…) -> …;`, a trait the 0.20 move makes) reads no tag: its impl's
+/// body, or the call through the trait, is the site. A definition and a call still count, as the name compares count them.
+#[test]
+fn a_body_less_declaration_is_no_site() {
+    let code = "pub trait CatalogueExt {\n    fn tag_values(&self, names: &[&str]) -> Result<Vec<String>>;\n}\n\nimpl CatalogueExt for Catalogue {\n    fn tag_values(&self, names: &[&str]) -> Result<Vec<String>> {\n        self.rows.tag_values(names)\n    }\n}\n";
+    assert_eq!(count(code, "tag_values("), 2, "the definition and the call; not the declaration");
 }

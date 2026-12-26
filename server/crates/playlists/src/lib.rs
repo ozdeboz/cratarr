@@ -4,4 +4,12 @@
 //! requests nor anything above it (decision 0106's amendment: one crate per domain; SP3-SCAN.md).
 
 
+pub mod albums;
 pub mod app;
+pub mod export;
+pub mod playlist_ops;
+pub mod playlists;
+pub mod row;
+pub mod serve;
+pub mod sync_state;
+pub mod voice;

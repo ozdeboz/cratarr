@@ -1,0 +1,4 @@
+# The calls a guard counts in production code, by file: FILE | CALL | COUNT | WHY.
+crates/a/src/util.rs | File::open( | 3 | state: the kept file and the two going
+crates/a/src/util.rs | fs::read( | 2 | state: a count the pieces do not hold, kept as written
+crates/c/src/c.rs | File::open( | 1 | state: another crate's

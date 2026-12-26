@@ -4,23 +4,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
+import '../harness/pageWindow.ts';
 
 const g = globalThis as Record<string, unknown>;
 const toTheApp: Record<string, unknown>[] = [];
 const bridge: { postMessage(m: string): void; onmessage: ((e: { data: string }) => void) | null } = { postMessage: (m) => void toTheApp.push(JSON.parse(m)), onmessage: null };
 g.CratarrApp = bridge;
-g.window = globalThis;
-const every = setInterval;
-g.setInterval = (...args: Parameters<typeof setInterval>) => every(...args).unref();
-g.matchMedia = () => ({ matches: false, addEventListener() {} });
-g.screen = { width: 1000, height: 800 };
-Object.defineProperty(globalThis, 'navigator', { value: { onLine: true, serviceWorker: { addEventListener() {} } }, configurable: true });
 let goneTo: string | null = null;
 Object.assign(g.location as object, { assign: (to: string) => void (goneTo = to) });
 globalThis.fetch = (async () => new Response('{}')) as typeof fetch;
 
-await import('../../src/lib/app.svelte.ts');
-const { toSignIn } = await import('../../src/lib/reach.svelte.ts');
+await import('../../src/lib/core/app.svelte.ts');
+const { toSignIn } = await import('../../src/lib/core/reach.svelte.ts');
 
 test('in Cratarr’s mode the sign-in page says it, and the page goes there', () => {
   bridge.onmessage!({ data: JSON.stringify({ type: 'app', version: '1', mode: 'cratarr' }) });

@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { nextHeld, drawn, handing, KEYS, NONE } = await import('../src/lib/handover.ts');
+const { nextHeld, drawn, handing, KEYS, NONE } = await import('../src/lib/ui/handover.ts');
 type P = { beside: boolean; over: boolean; overlay: boolean };
 
 const all: P[] = [];

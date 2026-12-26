@@ -819,61 +819,10 @@ pub fn set_levels(added: &str, holds: Duration) -> Result<LevelsNow> {
     l.set(added, holds.min(LONGEST))
 }
 
-/// A test's own logging: `subscriber` as this thread's default until it is dropped, with a second dispatcher registered
-/// beside it. With only one dispatcher registered, tracing-core (0.1.36, `has_just_one`) takes a callsite's interest
-/// from the default of whichever thread reaches the callsite first, and keeps it for every thread: a test running at
-/// the same moment without a subscriber switched "request refused" off for the test that logged it (lost in 2 of 4
-/// full runs, never alone). With two, the interest comes from every registered dispatcher.
-#[cfg(any(test, feature = "test-utils"))]
-pub fn log_here<S: Subscriber + Send + Sync + 'static>(subscriber: S) -> TestLogging {
-    let beside = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-    TestLogging { _default: tracing::subscriber::set_default(subscriber), _beside: beside }
-}
-
 #[cfg(any(test, feature = "test-utils"))]
 pub struct TestLogging {
     _default: tracing::subscriber::DefaultGuard,
     _beside: tracing::Dispatch,
-}
-
-/// The events `f` logs on this thread at info and above, in order, each a line "<target>: <message>" and its fields as
-/// " <name>=<value>": what a test reads of the log (through `log_here`).
-#[cfg(any(test, feature = "test-utils"))]
-pub fn logged_lines(f: impl FnOnce()) -> Vec<String> {
-    use tracing_subscriber::layer::SubscriberExt;
-    struct Line(String, String);
-    impl Visit for Line {
-        fn record_str(&mut self, f: &Field, v: &str) {
-            match f.name() {
-                "message" => self.0 = v.to_string(),
-                name => self.1.push_str(&format!(" {name}={v}")),
-            }
-        }
-        fn record_debug(&mut self, f: &Field, v: &dyn std::fmt::Debug) {
-            match f.name() {
-                "message" => self.0 = format!("{v:?}"),
-                name => self.1.push_str(&format!(" {name}={v:?}")),
-            }
-        }
-    }
-    struct Lines(Arc<Mutex<Vec<String>>>);
-    impl<S: Subscriber> Layer<S> for Lines {
-        fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
-            if *event.metadata().level() > Level::INFO {
-                return;
-            }
-            let mut line = Line(String::new(), String::new());
-            event.record(&mut line);
-            self.0.lock().unwrap().push(format!("{}: {}{}", event.metadata().target(), line.0, line.1));
-        }
-    }
-    let lines = Arc::new(Mutex::new(Vec::new()));
-    {
-        let _logging = log_here(tracing_subscriber::registry().with(Lines(lines.clone())));
-        f();
-    }
-    let said = lines.lock().unwrap().clone();
-    said
 }
 
 /// The log on this thread while it is held, both ways it is read (SCENARIOS-LOG): as the server prints it (`fmt`, no colours, every
@@ -918,7 +867,7 @@ pub fn printed() -> Printed {
     let (layer, pending) = self::layer();
     let kept = Diagnostics::start(None, pending).expect("a log in memory");
     let fmt = tracing_subscriber::fmt::layer().with_writer(PrintedTo(text.clone())).with_ansi(false);
-    let on = log_here(tracing_subscriber::registry().with(fmt).with(layer));
+    let on = testing::log_here(tracing_subscriber::registry().with(fmt).with(layer));
     Printed { text, kept, _on: on }
 }
 
@@ -950,10 +899,66 @@ pub fn level_of(line: &str) -> &str {
     line.split_whitespace().nth(1).unwrap_or_default()
 }
 
+/// Test support, for the tests here and the crates' above (SPLIT-PLAN 5.4).
+#[cfg(any(test, feature = "test-utils"))]
+pub mod testing {
+    use super::*;
+
+    /// A test's own logging: `subscriber` as this thread's default until it is dropped, with a second dispatcher registered
+    /// beside it. With only one dispatcher registered, tracing-core (0.1.36, `has_just_one`) takes a callsite's interest
+    /// from the default of whichever thread reaches the callsite first, and keeps it for every thread: a test running at
+    /// the same moment without a subscriber switched "request refused" off for the test that logged it (lost in 2 of 4
+    /// full runs, never alone). With two, the interest comes from every registered dispatcher.
+    pub fn log_here<S: Subscriber + Send + Sync + 'static>(subscriber: S) -> TestLogging {
+        let beside = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        TestLogging { _default: tracing::subscriber::set_default(subscriber), _beside: beside }
+    }
+
+    /// The events `f` logs on this thread at info and above, in order, each a line "<target>: <message>" and its fields as
+    /// " <name>=<value>": what a test reads of the log (through `log_here`).
+    pub fn logged_lines(f: impl FnOnce()) -> Vec<String> {
+        use tracing_subscriber::layer::SubscriberExt;
+        struct Line(String, String);
+        impl Visit for Line {
+            fn record_str(&mut self, f: &Field, v: &str) {
+                match f.name() {
+                    "message" => self.0 = v.to_string(),
+                    name => self.1.push_str(&format!(" {name}={v}")),
+                }
+            }
+            fn record_debug(&mut self, f: &Field, v: &dyn std::fmt::Debug) {
+                match f.name() {
+                    "message" => self.0 = format!("{v:?}"),
+                    name => self.1.push_str(&format!(" {name}={v:?}")),
+                }
+            }
+        }
+        struct Lines(Arc<Mutex<Vec<String>>>);
+        impl<S: Subscriber> Layer<S> for Lines {
+            fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+                if *event.metadata().level() > Level::INFO {
+                    return;
+                }
+                let mut line = Line(String::new(), String::new());
+                event.record(&mut line);
+                self.0.lock().unwrap().push(format!("{}: {}{}", event.metadata().target(), line.0, line.1));
+            }
+        }
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        {
+            let _logging = log_here(tracing_subscriber::registry().with(Lines(lines.clone())));
+            f();
+        }
+        let said = lines.lock().unwrap().clone();
+        said
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use tracing_subscriber::layer::SubscriberExt;
+    use super::testing::log_here;
 
     /// SE0 (SCENARIOS-S3: every store a `db::Store`, its reads on its WAL reader): a read answers while a job holds the
     /// diagnostics log's writer. RED before SE0: its one connection is its writer (and its writer thread's), so `count_since` waits the job out.
@@ -964,18 +969,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let (_layer, pending) = layer();
         let store = Diagnostics::start(Some(&dir.join("diagnostics.sqlite")), pending).unwrap();
-        let holding = std::sync::Barrier::new(2);
-        std::thread::scope(|s| {
-            s.spawn(|| {
-                let _job = store.conn();
-                holding.wait();
-                std::thread::sleep(std::time::Duration::from_millis(1_500));
-            });
-            holding.wait();
-            let t = std::time::Instant::now();
-            assert_eq!(store.count_since("server", "nothing logged", 0).unwrap(), 0);
-            assert!(t.elapsed() < std::time::Duration::from_millis(500), "the read waited {:?} for the writer", t.elapsed());
-        });
+        crate::db::testing::read_while_written(|| store.conn(), || assert_eq!(store.count_since("server", "nothing logged", 0).unwrap(), 0));
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -2,25 +2,25 @@
 
 /// From `crate::catalogue`'s tests.
 #[cfg(test)]
-mod catalogue {
-    use cratarr_store::catalogue::*;
-        use cratarr_domain::list_values::Rules;
+mod app_moved_tests_catalogue {
+    use cratarr_discography::discography_data::DiscographyData;
 
     #[test]
     fn a_label_from_discogs_reads_the_crate_facts_again_as_a_word_does() {
-        let s = cratarr_served::serve::Serve::open(None, Rules::default(), &|_| None).unwrap();
-        let before = said_stamp(&s);
-        assert_eq!(said_stamp(&s), before, "nothing said: nothing to read");
-        s.userdata.set_discogs_facts("album:a", Some(r#"{"labels":[{"name":"Warp"}]}"#), 1).unwrap();
-        assert_ne!(said_stamp(&s), before);
+        let s = cratarr_served::serve::Serve::open(None, &|_| None).unwrap();
+        let view = crate::app::app_served::FactsView::of(&s);
+        let before = crate::app::app_catalogue::record_glue::said_stamp(&view);
+        assert_eq!(crate::app::app_catalogue::record_glue::said_stamp(&view), before, "nothing said: nothing to read");
+        s.userdata.file().write_blocking(|ud_tx| s.userdata.set_discogs_facts(ud_tx, "album:a", Some(r#"{"labels":[{"name":"Warp"}]}"#), 1)).unwrap();
+        assert_ne!(crate::app::app_catalogue::record_glue::said_stamp(&view), before);
     }
 }
 
 /// From `crate::placement`'s tests.
 #[cfg(test)]
-mod placement {
-    use cratarr_store::placement::*;
-    use cratarr_store::source::Library;
+mod app_moved_tests_placement {
+    use cratarr_base::placement::*;
+    use cratarr_core::source::Library;
     use cratarr_store::placement::testing::*;
 
     #[tokio::test]
@@ -31,8 +31,8 @@ mod placement {
         let gone = format!("{path}-gone");
         // Each folder's id for life, as a start hands them (CU17).
         let ids: serde_json::Map<String, serde_json::Value> = [(path.clone(), 0.into()), (gone.clone(), 1.into())].into_iter().collect();
-        let values: cratarr_store::source::Values = [("folders".to_string(), serde_json::json!([path, gone])), (cratarr_base::source::cratarr::IDS.to_string(), serde_json::Value::Object(ids))].into();
-        let own = (cratarr_base::source::cratarr::KIND.connect)(&values, false).unwrap();
+        let values: cratarr_core::source::Values = [("folders".to_string(), serde_json::json!([path, gone])), (cratarr_core::source::cratarr::IDS.to_string(), serde_json::Value::Object(ids))].into();
+        let own = crate::source::cratarr::connect_served(&values, &crate::app::app_serve::testing::with_empty_catalogue()).unwrap();
         let p = place(&*own, std::slice::from_ref(&path), &Default::default()).await.unwrap();
         assert_eq!(p.libraries[0].folders, std::slice::from_ref(&path), "nothing in it yet: music can be added to it");
         assert_eq!(p.root(&path), Some(format!("{path}/").as_str()));
@@ -46,7 +46,7 @@ mod placement {
 
 /// From `crate::bandcamp`'s tests.
 #[cfg(test)]
-mod bandcamp {
+mod app_moved_tests_bandcamp {
     use cratarr_outside::bandcamp::*;
     use cratarr_playing::app::playon::QueueTracks as _;
 
@@ -60,7 +60,7 @@ mod bandcamp {
         let shared = cratarr_outside::app::outside::Outside::for_tests();
         let turn = shared.turn(cratarr_outside::app::outside::Source::Bandcamp);
         let was = turn.as_held();
-        let now = cratarr_store::app::moment::now_secs();
+        let now = cratarr_core::app::moment::now_secs();
         hold(&shared);
         let until = held_until(&shared, now);
         let bc = Bandcamp::new().unwrap();
@@ -70,7 +70,7 @@ mod bandcamp {
         bc.keep(Album { url: page.into(), title: "Two Rooms".into(), artist: "Glass Harbour".into(), cover: None, tracks: vec![track(1, true), track(2, false)], released: None, label: None, account: None, about: None, credits: None, tags: Vec::new() });
         let listed = bc.album(page, cratarr_outside::app::outside::By::for_tests()).await.unwrap().queue_tracks().len();
         let played = bc.stream(page, 2, None, cratarr_outside::app::outside::By::for_tests()).await;
-        let found: Vec<cratarr_base::app::health_findings::Finding> = cratarr_health::app::health::check_connections(&cratarr_outside::app::outside::Outside::for_tests(), now).into_iter().filter(|f| f.key == "connections:bandcamp-check").collect();
+        let found: Vec<cratarr_domain::app::health_findings::Finding> = cratarr_health::app::health::check_connections(&cratarr_outside::app::outside::Outside::for_tests(), &cratarr_requests::app::requests::fetchers_down(now), now).into_iter().filter(|f| f.key == "connections:bandcamp-check").collect();
         let said: Vec<String> = found.iter().map(|f| f.title.clone()).collect();
         turn.put_back(was);
         let opens = found.iter().map(|f| f.open.as_ref().map(|o| (o.page, o.thing))).collect::<Vec<_>>();
@@ -78,7 +78,7 @@ mod bandcamp {
         assert!(said.len() == 1 && said[0].starts_with("Bandcamp asked for a browser check; Cratarr stopped asking until "), "{said:?}");
         assert!(until.is_some_and(|u| u >= now + CHECK_HOLD_SECS), "{until:?}");
         assert!(searched.is_err_and(|e| not_read(&e)), "not read, not nothing found");
-        assert!(cratarr_store::app::reach::state("bandcamp").failures > 0, "a failure for Health's connections");
+        assert!(cratarr_core::app::reach::state("bandcamp").failures > 0, "a failure for Health's connections");
         assert_eq!(listed, 2, "the track with its own page plays too");
         assert!(played.is_err_and(|e| not_read(&e)), "its own page asked for only now, as it is played");
     }
@@ -86,15 +86,22 @@ mod bandcamp {
 
 /// From `crate::serve::library`'s tests.
 #[cfg(test)]
-mod library {
+mod app_moved_tests_library {
     use cratarr_domain::ids::AccountId;
     use std::collections::BTreeSet;
 
-    use cratarr_store::{catalogue::FolderRules, catalogue::ServedRow};
-    use cratarr_store::serve::copies::Kind;
-    use cratarr_library::ids;
-    use cratarr_store::serve::library::*;
+    use cratarr_store::catalogue::FolderRules;
+    use cratarr_catalogue::catalogue_ext::served::ServedRow;
+    use cratarr_domain::settings::LibraryKind as Kind;
+    use cratarr_domain::ids::served as ids;
+    use cratarr_discography::serve::served_library::*;
+    use cratarr_index::serve::library::*;
     use cratarr_store::serve::library::testing::*;
+    use crate::app::app_library::testing::*;
+    use cratarr_catalogue::serve::library::testing::*;
+    use cratarr_index::serve::library::testing::*;
+    use cratarr_discography::serve::served_library::testing::*;
+    use cratarr_catalogue::catalogue_ext::CatalogueExt;
 
     /// What plays stays what it was until the copy is all there: Music's, in another kept library as in Incoming, whatever its quality.
     /// Named by `from`, the copy is heard for what it holds, and a track it lacks is passed over, not asked of it.
@@ -106,7 +113,7 @@ mod library {
             let song = |rel: &str| cratarr_rules::ids::song(cat.track_of(cratarr_domain::ids::FolderKey::of_row(0), rel).unwrap());
             let (three, one) = (song("A/03 Three.flac"), song("A/01 One.flac"));
             let hears = |id: &str, from: Option<i64>| {
-                let who = cratarr_store::serve::listener::Listener { account: Some(AccountId::from_raw("ann")), from, ..Default::default() };
+                let who = cratarr_index::serve::listener::Listener { account: Some(AccountId::from_raw("ann")), from, ..Default::default() };
                 lib.file_for(id, &[], &who).unwrap()
             };
             assert_eq!(hears(&three, None), Some(music.clone()), "{kind:?}: Music's, as before it came");
@@ -130,7 +137,7 @@ mod library {
         build_now(&lib, &cat);
         assert_eq!(lib.album(&album).unwrap().expect("one album").song_count, 2, "every track");
         assert_eq!(lib.file_of(&cratarr_rules::ids::song(track)).unwrap(), Some((other, rel.to_string())), "from the copy that has it");
-        let who = cratarr_store::serve::listener::Listener::default();
+        let who = cratarr_index::serve::listener::Listener::default();
         assert_eq!(lib.file_for(&cratarr_rules::ids::song(track), &cat.files_of(cratarr_domain::ids::TrackId::from_raw(track)), &who).unwrap(), Some((other, rel.to_string())));
         assert_eq!(one_number(&lib, "SELECT count(*) FROM albums"), 1, "for now: it splits nothing");
         assert_eq!(cat.track_of(row, "A/01 One.flac"), cat.track_of(cratarr_domain::ids::FolderKey::of_row(other), "A/01 One.flac"), "and gives the copy no tracks of its own");
@@ -138,7 +145,7 @@ mod library {
         std::fs::write(row_root.join(rel), rel).unwrap();
         cat.walk_all();
         cat.pretend_read_for_tests();
-        cat.identify().unwrap();
+        cat.file().write_blocking(|cat_tx| cat.identify(cat_tx)).unwrap();
         build_now(&lib, &cat);
         assert_eq!(cat.track_of(row, rel), Some(track));
         assert_eq!(lib.file_of(&cratarr_rules::ids::song(track)).unwrap(), Some((row.number(), rel.to_string())), "the row copy's again");
@@ -163,7 +170,7 @@ mod library {
         assert_eq!(one_number(&lib, "SELECT count(*) FROM albums"), 2, "two records, or this proves nothing");
         assert_eq!(lib.album("al-2").unwrap().unwrap().song_count, 2, "not a third song in the other");
         assert_eq!(one_number(&lib, "SELECT count(*) FROM copy_files WHERE song = 'tr-1'"), 2, "both files are built");
-        let who = cratarr_store::serve::listener::Listener::default();
+        let who = cratarr_index::serve::listener::Listener::default();
         let files = [(0, "B/Second/09 One.flac".to_string()), (0, "Z/First/01 One.flac".to_string())];
         assert_eq!(lib.file_for("tr-1", &files, &who).unwrap(), Some(files[1].clone()), "its own record's copy, though the other file sorts first");
 
@@ -191,7 +198,7 @@ mod library {
     #[test]
     fn a_song_is_listed_by_any_folder_it_has_a_file_in() {
         let lib = Library::open(None).unwrap();
-        lib.refresh(&sample(), &FolderRules::default()).unwrap();
+        cratarr_discography::serve::served_library::refresh(&lib, &sample(), &FolderRules::default()).unwrap();
         lib.writer_for_tests()
             .execute_batch(
                 "INSERT INTO copy_files SELECT 1, 'Elsewhere/' || rel, 'Elsewhere', song, album, src, size, suffix, kbps, duration_ms, bpm,
@@ -199,14 +206,14 @@ mod library {
                  INSERT INTO copies SELECT album, 1, 'Elsewhere', format, min_kbps, size, added, tracks, bits, rate, short FROM copies WHERE dir = 'Björk/Homogenic (1997)';",
             )
             .unwrap();
-        let titles = |songs: &[cratarr_store::serve::api::Song]| {
+        let titles = |songs: &[cratarr_index::serve::api::Song]| {
             let mut t: Vec<String> = songs.iter().map(|s| s.title.clone()).collect();
             t.sort();
             t
         };
         let both = ["Hunter", "Jóga"];
         for folder in [Some(cratarr_domain::ids::FolderKey::of_row(0)), Some(cratarr_domain::ids::FolderKey::of_row(1))] {
-            let albums = lib.album_list(&cratarr_store::serve::read::AlbumOrder::ByName, 10, 0, folder).unwrap();
+            let albums = lib.album_list(&cratarr_index::serve::read::AlbumOrder::ByName, 10, 0, folder).unwrap();
             assert!(albums.iter().any(|a| a.name == "Homogenic"), "{folder:?}");
             assert_eq!(titles(&lib.random_songs(10, Some("Art Pop"), (None, None), folder).unwrap()), both, "{folder:?}");
             assert_eq!(titles(&lib.songs_by_genre("Art Pop", 10, 0, folder).unwrap()), both, "{folder:?}");
@@ -216,8 +223,8 @@ mod library {
                 assert!(both.iter().all(|t| songs.iter().any(|s| s.title == *t)), "{query:?} in {folder:?}");
             }
         }
-        assert_eq!(lib.album_list(&cratarr_store::serve::read::AlbumOrder::ByName, 10, 0, Some(cratarr_domain::ids::FolderKey::of_row(1))).unwrap().len(), 1, "the other album has no copy there");
-        assert!(lib.album_list(&cratarr_store::serve::read::AlbumOrder::ByName, 10, 0, Some(cratarr_domain::ids::FolderKey::of_row(2))).unwrap().is_empty());
+        assert_eq!(lib.album_list(&cratarr_index::serve::read::AlbumOrder::ByName, 10, 0, Some(cratarr_domain::ids::FolderKey::of_row(1))).unwrap().len(), 1, "the other album has no copy there");
+        assert!(lib.album_list(&cratarr_index::serve::read::AlbumOrder::ByName, 10, 0, Some(cratarr_domain::ids::FolderKey::of_row(2))).unwrap().is_empty());
         assert!(lib.random_songs(10, None, (None, None), Some(cratarr_domain::ids::FolderKey::of_row(2))).unwrap().is_empty());
         assert!(lib.songs_by_genre("Art Pop", 10, 0, Some(cratarr_domain::ids::FolderKey::of_row(2))).unwrap().is_empty());
         let (_, albums, songs) = lib.search("Homogenic", (0, 0), (10, 0), (10, 0), Some(cratarr_domain::ids::FolderKey::of_row(2))).unwrap();
@@ -254,9 +261,9 @@ mod library {
                 t(5, "B/Mix (2005)/02 t.flac", "A", "B", "Mix", "2005"),
             ],
         }];
-        lib.refresh(&folders, &FolderRules::default()).unwrap();
+        cratarr_discography::serve::served_library::refresh(&lib, &folders, &FolderRules::default()).unwrap();
         let (own, on, songs) = lib.artist_works(&ids::artist(artist_number_in_tests("a"))).unwrap();
-        let names = |l: &[cratarr_store::serve::api::Album]| l.iter().map(|a| a.name.clone()).collect::<Vec<_>>();
+        let names = |l: &[cratarr_index::serve::api::Album]| l.iter().map(|a| a.name.clone()).collect::<Vec<_>>();
         assert_eq!(names(&own), ["New", "Old"]);
         assert_eq!(names(&on), ["Mix"], "credited on a track only");
         let titles: Vec<&str> = songs.iter().map(|s| s.title.as_str()).collect();
@@ -266,9 +273,10 @@ mod library {
 
 /// From `crate::serve::listener`'s tests.
 #[cfg(test)]
-mod listener {
-    use cratarr_store::serve::listener::tests::*;
-    use cratarr_store::source::CRATARR;
+mod app_moved_tests_listener {
+    use cratarr_store::serve::listener::testing::*;
+    use crate::serve::listener::testing::*;
+    use cratarr_core::source::CRATARR;
 
     #[test]
     fn a_stream_plays_the_copy_copy_for_chose() {
@@ -284,5 +292,41 @@ mod listener {
         let through = [(CRATARR.to_string(), t.song.clone()), (CRATARR.to_string(), t.song.clone())];
         let joins = cratarr_playing::stream::locate_through(&t.cat, &t.who(Some("ann"), &[0]), &through);
         assert_eq!(joins, [(t.roots[1].join(MP3), Some(200_000)), (t.roots[1].join(MP3), Some(200_000))], "a wind goes through the same file");
+    }
+}
+
+/// From `crate::catalogue`'s tests.
+#[cfg(test)]
+mod incoming_moved_tests_catalogue {
+    use cratarr_store::catalogue::testing::*;
+    use cratarr_incoming::app::incoming_catalogue::IncomingCatalogue;
+    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_playing::app::playing_catalogue::PlayingCatalogue;
+
+    #[test]
+    fn trashed_files_keep_their_ids_until_the_trash_is_emptied() {
+        let d = music();
+        let cat = cratarr_catalogue::catalogue::testing::walked_and_read(vec![d.clone()]);
+        cat.file().write_blocking(|cat_tx| cat.identify(cat_tx)).unwrap();
+        let one = cat.track_of(cratarr_domain::ids::FolderKey::of_row(0), "A - B (2020)/01 One.mp3").unwrap();
+        let token = cratarr_file_changes::trash::trash(&cratarr_base::turn::Turn::for_tests(), &d, "A - B (2020)", 1_000).unwrap();
+        assert_eq!(cat.mark_trashed(cratarr_domain::ids::FolderKey::of_row(0), "A - B (2020)", &token).unwrap(), 2);
+        cat.walk_all();
+        cat.file().write_blocking(|cat_tx| cat.identify(cat_tx)).unwrap();
+        assert_eq!(cat.status().unwrap().files, 0, "trashed files are not counted");
+        assert_eq!(cat.file_of(cratarr_domain::ids::TrackId::from_raw(one)), None);
+        assert!(!retired(&cat, one), "still in the trash: not retired");
+        // Undo: back, same ids.
+        cratarr_file_changes::trash::restore(&cratarr_base::turn::Turn::for_tests(), &d, &token).unwrap();
+        assert_eq!(cat.unmark_trashed(cratarr_domain::ids::FolderKey::of_row(0), "A - B (2020)", &token).unwrap(), 2);
+        cat.walk_all();
+        assert_eq!(cat.file_of(cratarr_domain::ids::TrackId::from_raw(one)), Some((0, "A - B (2020)/01 One.mp3".to_string())));
+        // Trashed again and the trash emptied: retired.
+        let token = cratarr_file_changes::trash::trash(&cratarr_base::turn::Turn::for_tests(), &d, "A - B (2020)", 2_000).unwrap();
+        cat.mark_trashed(cratarr_domain::ids::FolderKey::of_row(0), "A - B (2020)", &token).unwrap();
+        cratarr_file_changes::trash::purge(&cratarr_base::turn::Turn::for_tests(), &d, 2_000 + 30 * 86_400, 1).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.identify(cat_tx)).unwrap();
+        assert!(retired(&cat, one));
+        std::fs::remove_dir_all(&d).ok();
     }
 }

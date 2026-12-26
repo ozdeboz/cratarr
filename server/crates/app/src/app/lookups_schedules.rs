@@ -6,19 +6,21 @@ use std::sync::Arc;
 
 use crate::app::App;
 use cratarr_served::serve::Serve;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
+use crate::app::app_serve::AppServe;
 
 /// A server on `data` as `main` opens one, its settings file read; the process's server and journal set, as the boot sets them.
 async fn open(data: &Path) -> (Arc<App>, Arc<Serve>) {
     let dir = data.to_string_lossy().into_owned();
     let env = |k: &str| (k == "CRATARR_DATA_DIR").then(|| dir.clone());
     let cfg = cratarr_core::config::Config::from_lookup(env).unwrap();
-    let mut saved = cratarr_store::settings::load(&data.join("settings.json"), &env).unwrap().expect("its settings");
-    let served = Serve::open(Some(data), saved.tag_rules.clone(), &env).unwrap();
-    // 0.18's step, as a start runs it (main): every library of Cratarr's own named by its folder's id before anything places one.
-    cratarr_store::catalogue::library_ids::convert(data, &mut saved, &served.userdata, 0, &|_| Ok(())).unwrap();
+    let saved = cratarr_store::settings::load(&data.join("settings.json")).unwrap().expect("its settings");
+    let catalogue = cratarr_discography::discography_catalogue::open_steps::testing::open_as_top(Some(&data.join("catalogue.sqlite")));
+    let made = cratarr_served::serve::Made { gains: Arc::new(cratarr_analyses::analyses_catalogue::analyses::Gains), ..cratarr_served::serve::testing::made(Some(data), catalogue.clone()) };
+    let served = Serve::open_made(Some(data), &env, made).unwrap();
     cratarr_store::app::switches::read_from(served.userdata.clone());
-    let app = App::new(cfg, saved, cratarr_store::settings::Origin::File, Some(served.clone())).await.unwrap();
-    served.attach_catalogue(app.library.catalogue());
+    let app = App::new(cfg, saved, cratarr_store::settings::Origin::File, Some(served.clone()), catalogue, cratarr_store::userdata::open_steps::testing::for_tests()).await.unwrap();
     served.library.set_kinds(app.library.folder_kinds());
     (app, served)
 }
@@ -44,7 +46,7 @@ fn loops_text() -> &'static str {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "LK.S1: begins every loop the server's start begins, in a process of its own (run by name)"]
 async fn every_schedule_a_moved_lookup_hangs_on_is_started() {
-    use cratarr_store::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
+    use cratarr_core::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
     let _state = cratarr_records::app::references::TestState::set().await;
     // Every outside ask answered here, none sent: nothing found.
     let stand_ins = StandIns::set(Arc::new(|_: &Asked| Some((404, String::new())))).await;
@@ -55,12 +57,13 @@ async fn every_schedule_a_moved_lookup_hangs_on_is_started() {
         std::fs::create_dir_all(d).unwrap();
     }
     let (m, i) = (music.to_string_lossy().into_owned(), incoming.to_string_lossy().into_owned());
-    let kind = cratarr_base::source::cratarr::KIND.id;
+    let kind = cratarr_core::source::cratarr::KIND.id;
     let settings = serde_json::json!({
-        "version": 4,
+        "version": cratarr_store::settings::VERSION,
         "music_folder": m,
         "sources": [{ "id": kind, "kind": kind, "enabled": true,
-            "libraries": [{ "id": m, "kind": "main" }, { "id": i, "kind": "incoming" }], "values": { "folders": [m, i] } }],
+            "libraries": crate::catalogue::library_ids::chosen_for_tests(&data, &[(m.as_str(), "main"), (i.as_str(), "incoming")]),
+            "values": { "folders": [m, i] } }],
     });
     std::fs::write(data.join("settings.json"), serde_json::to_vec_pretty(&settings).unwrap()).unwrap();
     let (app, served) = open(&data).await;
@@ -68,11 +71,14 @@ async fn every_schedule_a_moved_lookup_hangs_on_is_started() {
     let before: Vec<String> = cratarr_runner::runner().schedules().into_iter().map(|s| s.kind).collect();
     crate::app::start::loops(&app);
     let schedules = cratarr_runner::runner().schedules();
-    use cratarr_incoming::{app::analysis_pass, app::harvest, app::track_intake};
+    use cratarr_analyses::app::analysis_pass;
+    use cratarr_records::app::harvest;
+    use cratarr_requests::app::track_intake;
     use cratarr_records::{app::artists, app::discogs, app::discogs_facts, app::originals, app::references};
     use cratarr_base::app::collection;
     use cratarr_playing::app::playon;
-    use cratarr_requests::{app::requests, app::retention, app::soulseek, app::spotify};
+    use cratarr_requests::{app::requests, app::soulseek, app::spotify};
+    use crate::app::retention;
     let live = [
         (references::READ_KIND, references::DUE_EVERY),
         (soulseek::ROUND, soulseek::ROUND_EVERY),
@@ -130,13 +136,13 @@ async fn every_schedule_a_moved_lookup_hangs_on_is_started() {
         let (title, number) = (format!("Shore {n}"), n.to_string());
         cat.tag_for_tests(folder, &format!("Kite Theory/Untitled Shore/{n:02} Shore {n}.flac"), &[("album", "Untitled Shore"), ("albumartist", "Kite Theory"), ("artist", "Kite Theory"), ("title", title.as_str()), ("tracknumber", number.as_str())]);
     }
-    cat.identify().unwrap();
+    cat.file().write_blocking(|cat_tx| cat.identify(cat_tx)).unwrap();
     let s = served.clone();
     cratarr_core::run::spawn_blocking(move || s.refresh(cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests()))).await.unwrap().unwrap();
     let record = served.library.album_in(folder, "Kite Theory/Untitled Shore").unwrap().expect("the arrival built");
     let mut begun = false;
     for _ in 0..1000 {
-        if cratarr_runner::runner().follow(cratarr_requests::app::arrival_job::KIND, &record, "").is_some() {
+        if cratarr_runner::runner().follow(cratarr_incoming::app::arrival_job::KIND, &record, "").is_some() {
             begun = true;
             break;
         }

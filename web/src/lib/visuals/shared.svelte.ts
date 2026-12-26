@@ -13,9 +13,10 @@
 // another track each device has that track's own, as every other device does.
 // The saved looks (snapshots, on the server for every device) hold the same settings.
 
-import { ApiError, getGroupVisuals, putGroupVisuals } from '../api';
-import { on } from '../events.svelte';
-import { head, playOn } from '../playOn.svelte';
+import { ApiError } from '../core/api';
+import { getGroupVisuals, putGroupVisuals } from './calls';
+import { on } from '../core/events.svelte';
+import { head, playOn } from '../playing/playOn.svelte';
 import { PRESET_KEYS, type Preset } from './flame';
 import { SCALE_KEYS } from './routes';
 import { keptFrom, saveVisualSettings, visualSettings, type VisualSettings } from './settings.svelte';

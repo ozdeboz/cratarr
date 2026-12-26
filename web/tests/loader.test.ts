@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { LOADER_AFTER_MS, LOADER_LINE, LOADER_LARGE, LOADER_SMALL, loaderFit, waitShows } = await import('../src/lib/loader.ts');
+const { LOADER_AFTER_MS, LOADER_LINE, LOADER_LARGE, LOADER_SMALL, loaderFit, waitShows } = await import('../src/lib/core/loader.ts');
 
 test('one threshold: 300 ms', () => {
   assert.equal(LOADER_AFTER_MS, 300);

@@ -1,9 +1,9 @@
-// The list filter's window lit on its profile's bars (lib/profileWindow; the owner, 2026-11-02): through the library's
+// The list filter's window lit on its profile's bars (lib/lists/profileWindow; the owner, 2026-11-02): through the library's
 // percentiles for energy and danceability, in BPM and years for tempo and year.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { insideOf, percentIn, windowsOf } = await import('../src/lib/profileWindow.ts');
+const { insideOf, percentIn, windowsOf } = await import('../src/lib/lists/profileWindow.ts');
 
 const range = (axis: string, min: number | null, max: number | null, not = false) => ({ axis, not, value: { kind: 'range' as const, min, max } });
 const row = (key: 'tempo' | 'energy', lo: number, hi: number, percentiles?: number[]) => ({ key, lo, hi, bins: [], q1: 0, mid: 0, q3: 0, percentiles });

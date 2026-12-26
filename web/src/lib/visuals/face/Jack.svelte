@@ -3,7 +3,7 @@
   // after it) or an output down its right (its name before it, a Light beside it where its face has one). Its socket a
   // Svelte Flow handle drawn as a jack (the node's `.jack` styles: a ring in its wire's colour, a trigger's a diamond).
   import { Handle, Position } from '@xyflow/svelte';
-  import { longpress } from '../../longpress';
+  import { longpress } from '../../ui/longpress';
   import Light from './Light.svelte';
   import type { PortType } from '../ports';
 

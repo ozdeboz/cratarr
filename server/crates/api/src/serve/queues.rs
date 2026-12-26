@@ -25,9 +25,9 @@ use std::time::Instant;
 use serde_json::{Value, json};
 
 use cratarr_served::serve::Serve;
-use cratarr_store::{serve::api, serve::api::Song};
+use cratarr_index::serve::api::Song;
 use super::routes::{Answer, Failed, Params, annotate_songs, blocking, missing, not_found};
-use cratarr_served::serve::users::User;
+use cratarr_accounts::serve::users::User;
 use cratarr_store::userdata::AppQueue;
 
 /// A queue given to an app is cut to this many songs around the one that plays (Psysonic sends at most 1000; long
@@ -39,7 +39,10 @@ const BEFORE: usize = 100;
 const COUNTS_AFTER_MS: u64 = 240_000;
 
 use cratarr_listening::app::queues_listening::record;
-use cratarr_served::serve::queues_sessions::Session;
+use cratarr_playing::app::apps_playing::Session;
+use super::parts::Parts;
+use cratarr_playing::app::playing_data::PlayingData;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
 
 fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
@@ -62,7 +65,8 @@ fn player_id(kind: &str, name: &str) -> i64 {
 
 /// `reportPlayback`: where an app is in a song (OpenSubsonic `playbackReport`). A stop past half the song or four
 /// minutes counts a play, unless `ignoreScrobble`.
-pub async fn report_playback(serve: &Arc<Serve>, user: &User, p: &Params) -> Result<Answer, Failed> {
+pub async fn report_playback(parts: &Parts, user: &User, p: &Params) -> Result<Answer, Failed> {
+    let serve = &parts.serve;
     let song = p.get("mediaId").ok_or_else(|| missing("mediaId"))?.to_string();
     let kind = p.get("mediaType").ok_or_else(|| missing("mediaType"))?;
     if kind != "song" {
@@ -85,19 +89,19 @@ pub async fn report_playback(serve: &Arc<Serve>, user: &User, p: &Params) -> Res
             count_play(serve, &user.name, &song, now()).await?;
         }
         // A late stop of the song before does not end the one that plays now.
-        let mut all = serve.now_playing.lock();
+        let mut all = parts.apps_playing.lock();
         if all.get(&key).is_none_or(|s| s.song == song) {
             all.remove(&key);
         }
         return Ok(Answer::Json(json!({})));
     }
-    let mut all = serve.now_playing.lock();
+    let mut all = parts.apps_playing.lock();
     // Reports can come out of order: a late `starting` does not stop the clock of the same song playing.
     if state == "starting" && all.get(&key).is_some_and(|s| s.song == song && s.moving()) {
         return Ok(Answer::Json(json!({})));
     }
     if state == "playing" || state == "starting" {
-        cratarr_listening::app::listening::started(Some(&**serve), &key.0, &key.1, &song);
+        cratarr_listening::app::listening::started(Some(&serve.userdata), &key.0, &key.1, &song);
     }
     all.insert(key, Session { song, state, position_ms, rate, duration_ms, at: Instant::now(), at_epoch: now() });
     Ok(Answer::Json(json!({})))
@@ -105,13 +109,14 @@ pub async fn report_playback(serve: &Arc<Serve>, user: &User, p: &Params) -> Res
 
 /// `scrobble` with `submission=false`, Subsonic's "now playing": the app starts the song, unless it already reports
 /// that song (a `reportPlayback` session knows better where it is).
-pub async fn now_playing_from_scrobble(serve: &Arc<Serve>, user: &User, p: &Params) -> Result<(), Failed> {
+pub async fn now_playing_from_scrobble(parts: &Parts, user: &User, p: &Params) -> Result<(), Failed> {
+    let serve = &parts.serve;
     let Some(song) = p.all("id").into_iter().next() else { return Ok(()) };
     let Some(duration_ms) = song_duration_ms(serve, &song).await? else { return Ok(()) };
     let key = (user.name.clone(), client(p));
-    let mut all = serve.now_playing.lock();
+    let mut all = parts.apps_playing.lock();
     if all.get(&key).is_none_or(|s| s.song != song) {
-        cratarr_listening::app::listening::started(Some(&**serve), &key.0, &key.1, &song);
+        cratarr_listening::app::listening::started(Some(&serve.userdata), &key.0, &key.1, &song);
         all.insert(key, Session { song, state: "playing", position_ms: 0, rate: 1.0, duration_ms, at: Instant::now(), at_epoch: now() });
     }
     Ok(())
@@ -125,7 +130,7 @@ async fn song_duration_ms(serve: &Arc<Serve>, song: &str) -> Result<Option<u64>,
 
 /// A play of a song, counted as `scrobble` counts it.
 pub async fn count_play(serve: &Arc<Serve>, user: &str, song: &str, at: i64) -> Result<(), Failed> {
-    Ok(record(serve, user, song, &cratarr_store::userdata::Heard::counted(at)).await?)
+    Ok(record(&serve.library, &serve.catalogue, &serve.userdata, user, song, &cratarr_store::userdata::Heard::counted(at)).await?)
 }
 
 
@@ -140,8 +145,8 @@ struct Player {
 }
 
 /// The asking account's players (decision 0051).
-fn players(serve: &Serve, acting: &cratarr_core::serve::who::Acting) -> Vec<Player> {
-    let Some(on) = cratarr_playing::app::playon::PlayOn::held_by(serve) else { return Vec::new() };
+fn players(play_on: Option<&cratarr_playing::app::playon::PlayOn>, acting: &cratarr_domain::serve::who::Acting) -> Vec<Player> {
+    let Some(on) = play_on else { return Vec::new() };
     on.list(acting)
         .into_iter()
         .map(|v| Player {
@@ -158,7 +163,8 @@ fn players(serve: &Serve, acting: &cratarr_core::serve::who::Acting) -> Vec<Play
 /// `getNowPlaying`: each of the account's own players that plays or is paused in a song, and each of its apps that
 /// reports one (`reportPlayback`, `scrobble` with `submission=false`), the latest first. One's listening is one's own
 /// (decision 0051).
-pub async fn now_playing(serve: &Arc<Serve>, user: &User, acting: &cratarr_core::serve::who::Acting) -> Result<Answer, Failed> {
+pub async fn now_playing(parts: &Parts, user: &User, acting: &cratarr_domain::serve::who::Acting) -> Result<Answer, Failed> {
+    let serve = &parts.serve;
     struct Row {
         song: String,
         username: String,
@@ -170,7 +176,7 @@ pub async fn now_playing(serve: &Arc<Serve>, user: &User, acting: &cratarr_core:
         at: i64,
     }
     let at = now();
-    let mut rows: Vec<Row> = players(serve, acting)
+    let mut rows: Vec<Row> = players(parts.play_on.as_deref(), acting)
         .into_iter()
         .filter(|p| p.state != "stopped")
         .filter_map(|p| {
@@ -186,7 +192,7 @@ pub async fn now_playing(serve: &Arc<Serve>, user: &User, acting: &cratarr_core:
             })
         })
         .collect();
-    rows.extend(serve.now_playing.live().into_iter().filter(|((username, _), _)| *username == user.name).map(|((username, app), s)| Row {
+    rows.extend(parts.apps_playing.live().into_iter().filter(|((username, _), _)| *username == user.name).map(|((username, app), s)| Row {
         player_id: player_id("app", &format!("{username}\n{app}")),
         position_ms: s.position_now(),
         song: s.song,
@@ -243,7 +249,7 @@ pub fn save(serve: &Serve, user: &User, p: &Params, by_index: bool) -> Result<An
     };
     // Milliseconds; some apps send a fraction.
     let position_ms = p.get("position").and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite()).map_or(0, |v| v.max(0.0) as u64);
-    serve.userdata.save_app_queue(&AccountId::from_raw(user.name.clone()) /* I2: api next */, &AppQueue { client: client(p), songs, current, position_ms, changed: now() })?;
+    serve.userdata.file().write_blocking(|ud_tx| serve.userdata.save_app_queue(ud_tx, &AccountId::from_raw(user.name.clone()) /* I2: api next */, &AppQueue { client: client(p), songs, current, position_ms, changed: now() }))?;
     Ok(Answer::Json(json!({})))
 }
 
@@ -257,7 +263,7 @@ struct Given {
 }
 
 /// The queue something new was last started in on one of `whose` players (`PlayOn::whose`), with where it is now.
-fn latest_player_queue(on: Option<Arc<cratarr_playing::app::playon::PlayOn>>, catalogue: &cratarr_store::catalogue::Catalogue, whose: Option<&str>, acting: &cratarr_core::serve::who::Acting) -> Option<Given> {
+fn latest_player_queue(on: Option<Arc<cratarr_playing::app::playon::PlayOn>>, catalogue: &cratarr_store::catalogue::Catalogue, whose: Option<&str>, acting: &cratarr_domain::serve::who::Acting) -> Option<Given> {
     let on = on?;
     let newest = on.list_for(whose, acting).into_iter().filter(|v| v.queue_started > 0 && v.queue_length > 0).max_by_key(|v| v.queue_started)?;
     let v = on.get(&newest.name, acting)?;
@@ -307,7 +313,8 @@ fn window(len: usize, current: usize) -> (usize, usize) {
 }
 
 /// `getPlayQueue` and `getPlayQueueByIndex`.
-pub async fn get(serve: &Arc<Serve>, user: &User, by_index: bool, acting: &cratarr_core::serve::who::Acting) -> Result<Answer, Failed> {
+pub async fn get(parts: &Parts, user: &User, by_index: bool, acting: &cratarr_domain::serve::who::Acting) -> Result<Answer, Failed> {
+    let serve = &parts.serve;
     let saved = serve.userdata.blocking({ let name = user.name.to_owned(); move |ud| ud.app_queues(&AccountId::from_raw(name.clone()) /* I2: api next */) }).await?.into_iter().map(|q| Given {
         songs: q.songs,
         current: q.current,
@@ -315,7 +322,7 @@ pub async fn get(serve: &Arc<Serve>, user: &User, by_index: bool, acting: &crata
         changed: q.changed,
         by: q.client,
     });
-    let (catalogue, on) = (serve.catalogue().clone(), cratarr_playing::app::playon::PlayOn::held_by(serve));
+    let (catalogue, on) = (serve.catalogue().clone(), parts.play_on.clone());
     // Whose players this request reaches, as its server's Play On has it (none held: no player's queue is read).
     let whose = on.as_ref().and_then(|on| on.whose(acting));
     let player = {
@@ -349,7 +356,7 @@ pub async fn get(serve: &Arc<Serve>, user: &User, by_index: bool, acting: &crata
         Some(c) => (c, q.position_ms),
         None => (0, 0),
     };
-    let mut body = json!({ "username": user.name, "changed": api::iso(q.changed), "changedBy": q.by, "position": position });
+    let mut body = json!({ "username": user.name, "changed": cratarr_domain::timestamp::iso(q.changed), "changedBy": q.by, "position": position });
     if by_index {
         body["currentIndex"] = current.into();
         body["entry"] = serde_json::to_value(&entries)?;

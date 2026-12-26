@@ -13,10 +13,10 @@
 //! (`artist_photos`), and the one picture shown is `cratarr_domain::artist::picture_of`'s: the first to answer that still answers,
 //! never replaced by a re-read (`landed`, PIC.4); a source is asked by what the artist holds, never by a name another artist here
 //! holds (`photo_asks`, X8, PIC.3); a picture's file is named by its bytes, so another picture is another file and no file a
-//! candidate names is ever written over or deleted. 0.17's store, keyed `mbid:` or `name:` by two builders, is moved once by 0.18's
-//! step (`step_018`, UPG.9).
+//! candidate names is ever written over or deleted.
 
 use cratarr_domain::ids::ArtistId;
+use cratarr_domain::percent::encoded;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -24,12 +24,12 @@ use std::time::Duration;
 
 use anyhow::Result;
 use cratarr_domain::artist::{By, Candidate, Credit, Picture, PhotoAsks, PhotoOf, landed_from, photo_asks_all, picture_of};
-use cratarr_domain::upgrade::Place;
 use rusqlite::{OptionalExtension, params};
-use serde_json::{Value as Json, json};
 
-use cratarr_base::app::library::epoch_now;
+use cratarr_core::app::library::epoch_now;
 use cratarr_outside::app::outside::{Source, ask};
+use crate::app::records_library::RecordsLibrary;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
 
 /// TheAudioDB's public key (its documented free one; Jellyfin's plugin carries a key of its own).
 const KEY: &str = "123";
@@ -56,9 +56,6 @@ CREATE TABLE IF NOT EXISTS artist_photos (
 CREATE TABLE IF NOT EXISTS artist_marks (part TEXT PRIMARY KEY, report TEXT NOT NULL) WITHOUT ROWID;";
 /// Wikimedia Commons' photo, a 600 px copy (MusicBrainz, asked on the way, keeps its own turn: `musicbrainz::get`).
 const COMMONS_WIDTH: u32 = 600;
-
-/// 0.18's step's part over this store (UPG.9): its mark.
-pub const PHOTOS: &str = "018:photos";
 
 /// What is known of an artist: its description, and its one picture (PIC.1).
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -97,6 +94,16 @@ fn file_of(stem: &str, bytes: &[u8]) -> String {
 
 /// A source's answer as a read has it: the picture's bytes, its file's stem and its credit; none: asked, none.
 type Answer = Option<(Vec<u8>, String, Option<Credit>)>;
+
+/// An artist whose facts are due (`ArtistInfo::build_slowly`), with what the read of them takes along.
+struct DueArtist {
+    store: Arc<ArtistInfo>,
+    library: Arc<cratarr_index::serve::library::Library>,
+    catalogue: Arc<cratarr_store::catalogue::Catalogue>,
+    records: Arc<cratarr_discography::app::discography_db::DiscographyDb>,
+    artist: ArtistId,
+    name: String,
+}
 
 impl ArtistInfo {
     /// Opens (or makes) the store in `data_dir`; none without a data folder.
@@ -141,7 +148,7 @@ impl ArtistInfo {
     /// What is known of `key`, if it was read: its description and its picture.
     pub fn info(&self, key: &str) -> Option<Info> {
         // SE2: the records' tables read here, made as the records.
-        let _discography = cratarr_core::db::owned::acting::<cratarr_discography::Mark>();
+        let _discography = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
         // SE0: on its reader; a reader it can't have reads as today's failed read did (none).
         let bio: Option<String> = self.reader().ok()?.query_row("SELECT bio FROM artist_facts WHERE key = ?1", [key], |r| r.get(0)).optional().ok().flatten()?;
         Some(Info { bio, picture: self.picture(key) })
@@ -150,7 +157,7 @@ impl ArtistInfo {
     /// The picture candidates kept for `key`, in the order they first answered.
     pub fn candidates(&self, key: &str) -> Vec<Candidate> {
         // SE2: the records' tables read here, made as the records.
-        let _discography = cratarr_core::db::owned::acting::<cratarr_discography::Mark>();
+        let _discography = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
         let read = || -> Result<Vec<Candidate>> {
             // SE0: on its reader; a reader it can't have is said as a failed read is (below).
             let db = self.reader()?;
@@ -201,7 +208,7 @@ impl ArtistInfo {
     /// When `key`'s facts were last read (epoch s), and whether anything was found (a description or a picture): none, never read.
     pub fn facts_asked(&self, key: &str) -> Option<(i64, bool)> {
         // SE2: the records' tables read here, made as the records.
-        let _discography = cratarr_core::db::owned::acting::<cratarr_discography::Mark>();
+        let _discography = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
         // SE0: on its reader; a reader it can't have reads as today's failed read did (none).
         let read: Option<(i64, bool)> = self
             .reader()
@@ -213,7 +220,7 @@ impl ArtistInfo {
     /// Whether `key` wants reading: never read, or read too long ago (sooner when nothing was found).
     pub fn due(&self, key: &str, now: i64) -> bool {
         // SE2: the records' tables read here, made as the records.
-        let _discography = cratarr_core::db::owned::acting::<cratarr_discography::Mark>();
+        let _discography = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
         // SE0: on its reader; a reader it can't have reads as today's failed read did (none: due).
         let read: Option<(i64, bool)> = self
             .reader()
@@ -229,7 +236,7 @@ impl ArtistInfo {
     /// owner, 2026-12-08: an artist whose id changes has its facts read again; Bach kept Fischer-Dieskau's).
     pub fn due_by(&self, key: &str, mbid: Option<&str>, now: i64) -> bool {
         // SE2: the records' tables read here, made as the records.
-        let _discography = cratarr_core::db::owned::acting::<cratarr_discography::Mark>();
+        let _discography = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
         // SE0: on its reader; a reader it can't have reads as `due` does.
         let read_by: Option<Option<String>> =
             self.reader().ok().and_then(|db| db.query_row("SELECT mbid FROM artist_facts WHERE key = ?1", [key], |r| r.get(0)).optional().ok().flatten());
@@ -323,7 +330,7 @@ impl ArtistInfo {
     /// changed.
     fn land(&self, key: &str, of: &PhotoOf, facts: Option<(Option<String>, Option<String>)>, answers: Vec<(&'static str, Vec<(Vec<u8>, String, Option<Credit>)>)>, now: i64) -> Result<bool> {
         // SE2: the records' tables written here, made as the records.
-        let _discography = cratarr_core::db::owned::acting::<cratarr_discography::Mark>();
+        let _discography = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
         let before = (self.info(key).and_then(|i| i.bio), self.picture(key));
         let mut candidates = self.candidates(key);
         // Each picture its own time, a millisecond apart, in the order answered (the artist's own ids' first).
@@ -380,8 +387,8 @@ impl ArtistInfo {
     /// one, else the original).
     async fn audiodb(&self, of: &By, by: cratarr_outside::app::outside::By) -> Result<(Option<String>, Option<String>, Option<Vec<u8>>)> {
         let url = match of {
-            By::Mbid(m) => format!("{BASE}/{KEY}/artist-mb.php?i={}", urlencode(m)),
-            By::Name(n) => format!("{BASE}/{KEY}/search.php?s={}", urlencode(n)),
+            By::Mbid(m) => format!("{BASE}/{KEY}/artist-mb.php?i={}", encoded(m)),
+            By::Name(n) => format!("{BASE}/{KEY}/search.php?s={}", encoded(n)),
             By::Discogs(_) => return Ok((None, None, None)),
         };
         let answer: serde_json::Value = ask(Source::TheAudioDb, by.clone(), |c| c.get(&url)).await?.error_for_status()?.json().await?;
@@ -404,7 +411,7 @@ impl ArtistInfo {
 
     /// The artist MusicBrainz is sure a name is (its search's score 100, the same name): their id.
     async fn mbid_by_name(&self, name: &str, by: cratarr_outside::app::outside::By) -> Result<Option<String>> {
-        let url = format!("https://musicbrainz.org/ws/2/artist?query=artist:%22{}%22&fmt=json&limit=3", urlencode(name));
+        let url = format!("https://musicbrainz.org/ws/2/artist?query=artist:%22{}%22&fmt=json&limit=3", encoded(name));
         let answer: serde_json::Value = cratarr_outside::app::musicbrainz::get(&url, by).await?.error_for_status()?.json().await?;
         Ok(answer["artists"]
             .as_array()
@@ -417,7 +424,7 @@ impl ArtistInfo {
     /// An artist's links at MusicBrainz, by its id (its Wikidata item, its Discogs page).
     async fn links(&self, mbid: &str, by: cratarr_outside::app::outside::By) -> Result<Vec<String>> {
         let rels: serde_json::Value =
-            cratarr_outside::app::musicbrainz::get(format!("https://musicbrainz.org/ws/2/artist/{}?inc=url-rels&fmt=json", urlencode(mbid)), by).await?.error_for_status()?.json().await?;
+            cratarr_outside::app::musicbrainz::get(format!("https://musicbrainz.org/ws/2/artist/{}?inc=url-rels&fmt=json", encoded(mbid)), by).await?.error_for_status()?.json().await?;
         Ok(rels["relations"]
             .as_array()
             .into_iter()
@@ -434,7 +441,7 @@ impl ArtistInfo {
     async fn commons_photo(&self, links: &[String], by: cratarr_outside::app::outside::By) -> Result<Answer> {
         let Some(item) = links.iter().find_map(|l| l.strip_prefix("wikidata:")).map(str::to_string) else { return Ok(None) };
         let entity: serde_json::Value =
-            ask(Source::Wikimedia, by.clone(), |c| c.get(format!("https://www.wikidata.org/wiki/Special:EntityData/{}.json", urlencode(&item)))).await?.error_for_status()?.json().await?;
+            ask(Source::Wikimedia, by.clone(), |c| c.get(format!("https://www.wikidata.org/wiki/Special:EntityData/{}.json", encoded(&item)))).await?.error_for_status()?.json().await?;
         let Some(image) = entity["entities"][&item]["claims"]["P18"][0]["mainsnak"]["datavalue"]["value"].as_str().map(str::to_string) else {
             return Ok(None);
         };
@@ -460,13 +467,13 @@ impl ArtistInfo {
     /// A photo's bytes (O1): from the photo hosts only (TheAudioDB's, Wikimedia's, Discogs'), an image, at most `PHOTO_MOST`; none
     /// otherwise. Their plain http made https first (Y11).
     async fn photo(&self, url: &str, by: cratarr_outside::app::outside::By) -> Result<Option<Vec<u8>>> {
-        let photos = cratarr_store::app::reach::Purpose::ArtistPhotos;
+        let photos = cratarr_core::app::reach::Purpose::ArtistPhotos;
         let Some(u) = reqwest::Url::parse(url).ok().map(|u| photos.upgraded(u)).filter(|u| photos.allows(u)) else { return Ok(None) };
         let r = cratarr_outside::app::outside::picture(cratarr_outside::app::outside::Image::Photo, by, |c| c.get(u)).await?.error_for_status()?;
         if !r.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|t| t.starts_with("image/")) {
             return Ok(None);
         }
-        let bytes = cratarr_store::app::reach::read_capped(r, PHOTO_MOST).await?;
+        let bytes = cratarr_core::app::reach::read_capped(r, PHOTO_MOST).await?;
         Ok((!bytes.is_empty()).then_some(bytes))
     }
 
@@ -490,44 +497,46 @@ impl ArtistInfo {
     /// The builder: a schedule on the runner (SCENARIOS-RN2 RN2.1; LK.S1: one job per artist it reads), one artist due every
     /// `EVERY`, the library's in turn, held while background reading is paused (O5). All read: none due for an hour, then looked at
     /// again (new artists).
-    pub fn build_slowly(self: &Arc<Self>, served: &Arc<cratarr_served::serve::Serve>) {
+    pub fn build_slowly(self: &Arc<Self>, library: &Arc<cratarr_index::serve::library::Library>, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, records: &Arc<cratarr_discography::app::discography_db::DiscographyDb>) {
         use std::sync::atomic::Ordering::SeqCst;
         /// When all were found read (epoch s): no look for an hour after it.
         static ALL_READ: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
-        // Its server held, not looked up (G2.2); `Weak`, as the runner is the process's: a server gone is due nothing.
-        let (me, held) = (self.clone(), Arc::downgrade(served));
+        // Its library, its catalogue and Records' handle held, not looked up (G2.2); `Weak`, as the runner is the process's: where one
+        // is gone, nothing is due.
+        let (me, library, catalogue, records) = (self.clone(), Arc::downgrade(library), Arc::downgrade(catalogue), Arc::downgrade(records));
         // PIC: an artist is read by its id (`ar-<n>`), its facts and pictures kept on it.
         let due = move || {
-            let (me, held) = (me.clone(), held.clone());
+            let (me, library, catalogue, records) = (me.clone(), library.clone(), catalogue.clone(), records.clone());
             async move {
                 let now = epoch_now();
                 if now - ALL_READ.load(SeqCst) < 3600 {
                     return None;
                 }
-                let served = held.upgrade()?;
-                let lib = served.library.clone();
+                let (library, catalogue, records) = (library.upgrade()?, catalogue.upgrade()?, records.upgrade()?);
+                let lib = library.clone();
                 let artists = cratarr_core::run::spawn_blocking(move || lib.artist_ids()).await.ok()?.ok()?;
                 let next = artists
                     .into_iter()
                     .find(|(id, name)| !cratarr_rules::crates::various(name) && me.due(id, now))
-                    .and_then(|(id, name)| cratarr_library::ids::artist_number(&id).map(|artist| (id, artist, name)));
+                    .and_then(|(id, name)| cratarr_domain::ids::served::artist_number(&id).map(|artist| (id, artist, name)));
                 if next.is_none() {
                     ALL_READ.store(now, SeqCst);
                 }
-                next.map(|(id, artist, name)| (id, (me, served, artist, name)))
+                next.map(|(id, artist, name)| (id, DueArtist { store: me, library, catalogue, records, artist: ArtistId::from_raw(artist), name }))
             }
         };
-        let work = |(me, served, artist, name): (Arc<Self>, Arc<cratarr_served::serve::Serve>, i64, String), job: Arc<cratarr_runner::Running>| async move {
+        let work = |due: DueArtist, job: Arc<cratarr_runner::Running>| async move {
+            let DueArtist { store: me, library, catalogue, records, artist, name } = due;
             job.detail(Some(name), None);
-            if let Err(e) = read_artist(&me, &served, ArtistId::from_raw(artist), epoch_now(), *job.job()).await {
-                tracing::debug!(target: "artists", artist, reason = %format!("{e:#}"), "an artist's facts were not read");
+            if let Err(e) = read_artist(&me, &library, &catalogue, &records, artist, epoch_now(), *job.job()).await {
+                tracing::debug!(target: "artists", artist = artist.number(), reason = %format!("{e:#}"), "an artist's facts were not read");
                 // Noted as read, found nothing: tried again in a month, not in a loop.
                 let _ = me.db.write_blocking(|tx| {
                     // SE2: the records' artist facts written here, made as the records (on the job's thread, as it runs).
-                    let _records = cratarr_core::db::owned::acting::<cratarr_discography::Mark>();
+                    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
                     tx.execute(
                         "INSERT INTO artist_facts (key, name, read_at) VALUES (?1, '', ?2) ON CONFLICT (key) DO UPDATE SET read_at = excluded.read_at",
-                        params![cratarr_library::ids::artist(artist), epoch_now()],
+                        params![cratarr_domain::ids::served::artist(artist.number()), epoch_now()],
                     )?;
                     Ok(())
                 });
@@ -541,84 +550,15 @@ impl ArtistInfo {
         }
     }
 
-    /// Whether 0.18's step's part `photos` was done here (its mark).
-    pub fn step_done(&self) -> Result<bool> {
-        // SE2: the records' tables read here, made as the records.
-        let _discography = cratarr_core::db::owned::acting::<cratarr_discography::Mark>();
-        Ok(self.reader()?.prepare_cached("SELECT 1 FROM artist_marks WHERE part = ?1")?.exists([PHOTOS])?)
-    }
-
-    /// 0.18's step's part `photos` (UPG.9): 0.17's rows (`artist_info`, keyed `mbid:<id>` or `name:<name>`), each placed by `place`
-    /// (given every row's key and when it was read, in that order: `cratarr_domain::upgrade::photo_places`), kept in one transaction
-    /// with its mark: a row shown on an artist its facts and its photo as a candidate (first answering when `place` says), one kept
-    /// unshown its photo on each artist as an unshown candidate, one left by a name kept by that name (a Listed artist's, as Discover
-    /// read it), one left by an id no artist holds left in 0.17's table alone. 0.17's table is left as it was; no file is moved or
-    /// deleted, and the files no row names are listed. `after`: heard after the writes, before the mark. Its report; none where done
-    /// before.
-    pub fn step_018(&self, place: &dyn Fn(&[(String, i64)]) -> Vec<(Place, i64)>, after: &dyn Fn() -> Result<()>) -> Result<Option<Json>> {
-        // SE2: the records' tables written here, made as the records.
-        let _discography = cratarr_core::db::owned::acting::<cratarr_discography::Mark>();
-        // SE1: 0.18's step and its mark, in one transaction (by type: `write_blocking`).
-        self.db.write_blocking(|tx| {
-            if tx.prepare("SELECT 1 FROM artist_marks WHERE part = ?1")?.exists([PHOTOS])? {
-                return Ok(None);
-            }
-            type Row017 = (String, String, Option<String>, Option<String>, Option<String>, Option<String>, i64, Option<String>);
-            let old = tx.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'artist_info'")?.exists([])?;
-            let rows: Vec<Row017> = if old {
-                let mut st = tx.prepare("SELECT key, name, mbid, adb, bio, photo, read_at, credit FROM artist_info ORDER BY key")?;
-                st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))?.collect::<rusqlite::Result<_>>()?
-            } else {
-                Vec::new()
-            };
-            let placed = place(&rows.iter().map(|r| (r.0.clone(), r.6)).collect::<Vec<_>>());
-            anyhow::ensure!(placed.len() == rows.len(), "0.18's step placed {} of {} photo rows", placed.len(), rows.len());
-            let (mut shown, mut unshown, mut listed, mut left) = (0u64, 0u64, 0u64, Vec::new());
-            // Each artist's facts from its first row to answer (its page's first, as placed).
-            let mut order: Vec<usize> = (0..rows.len()).collect();
-            order.sort_by_key(|i| placed[*i].1);
-            for i in order {
-                let (key, name, mbid, adb, bio, photo, read_at, credit) = &rows[i];
-                let (to, at) = &placed[i];
-                let source = cratarr_domain::upgrade::photo_source_017(credit.as_deref().and_then(|c| serde_json::from_str::<Credit>(c).ok()).map(|c| c.url).as_deref());
-                let facts = |k: &str| tx.execute("INSERT OR IGNORE INTO artist_facts (key, name, mbid, adb, bio, read_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)", params![k, name, mbid, adb, bio, read_at]);
-                let candidate = |k: &str, hide: bool| -> rusqlite::Result<usize> {
-                    let Some(file) = photo else { return Ok(0) };
-                    tx.execute(
-                        "INSERT INTO artist_photos (key, source, file, at, answering, unshown, credit) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6)
-                         ON CONFLICT (key, source, file) DO UPDATE SET at = min(at, excluded.at), unshown = min(unshown, excluded.unshown)",
-                        params![k, source, file, at * 1000, hide, credit],
-                    )
-                };
-                match to {
-                    Place::Shown(a) => {
-                        let k = cratarr_library::ids::artist(*a);
-                        facts(&k)?;
-                        candidate(&k, false)?;
-                        shown += 1;
-                    }
-                    Place::Unshown(on) => {
-                        for a in on {
-                            candidate(&cratarr_library::ids::artist(*a), true)?;
-                            unshown += 1;
-                        }
-                    }
-                    Place::Left if key.starts_with("name:") => {
-                        facts(key)?;
-                        candidate(key, false)?;
-                        listed += 1;
-                    }
-                    Place::Left => left.push(key.clone()),
-                }
-            }
-            let named: std::collections::BTreeSet<&str> = rows.iter().filter_map(|r| r.5.as_deref()).collect();
-            let mut unnamed: Vec<String> = std::fs::read_dir(&self.photos)?.flatten().filter_map(|e| e.file_name().to_str().map(str::to_string)).filter(|f| !named.contains(f.as_str())).collect();
-            unnamed.sort();
-            let report = json!({ "rows": rows.len(), "shown": shown, "unshown": unshown, "by name": listed, "left": left, "files": named.len(), "unnamed": unnamed });
-            after()?;
-            tx.execute("INSERT INTO artist_marks (part, report) VALUES (?1, ?2)", params![PHOTOS, report.to_string()])?;
-            Ok(Some(report))
-        })
+    /// Tests: a photo kept for `key` as a read keeps one from `source`, answering since `at`: its file written, its candidate put,
+    /// as the records (SE2).
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn keep_photo_for_tests(&self, key: &str, source: &str, file: &str, bytes: &[u8], at: i64) {
+        std::fs::create_dir_all(&self.photos).unwrap();
+        std::fs::write(self.photos.join(file), bytes).unwrap();
+        let _discography = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
+        let candidate = Candidate { source: source.into(), file: file.into(), at, answering: true, unshown: false, credit: None };
+        self.db.write_blocking(|tx| put(tx, key, std::slice::from_ref(&candidate))).unwrap();
     }
 
     /// Tests: SQL run on the store as it is (0.17's rows planted).
@@ -629,10 +569,21 @@ impl ArtistInfo {
     }
 }
 
+/// As a device's index reads them (PIC.2 in device mode): from what is kept, nothing is asked.
+impl cratarr_index::serve::device::ArtistPictures for ArtistInfo {
+    fn addresses(&self, artists: &[String]) -> HashMap<String, String> {
+        self.pictures(artists).into_iter().filter_map(|(id, p)| Some((id, p.url?))).collect()
+    }
+
+    fn stamp(&self) -> u64 {
+        ArtistInfo::stamp(self)
+    }
+}
+
 /// `key`'s candidates written as `landed` left them: every one kept (none deleted), each with its first time.
 fn put(tx: &rusqlite::Transaction<'_>, key: &str, candidates: &[Candidate]) -> Result<()> {
     // SE2: the records' tables written here, made as the records.
-    let _discography = cratarr_core::db::owned::acting::<cratarr_discography::Mark>();
+    let _discography = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     let mut st = tx.prepare_cached(
         "INSERT INTO artist_photos (key, source, file, at, answering, unshown, credit) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
          ON CONFLICT (key, source, file) DO UPDATE SET at = excluded.at, answering = excluded.answering, unshown = excluded.unshown,
@@ -647,16 +598,16 @@ fn put(tx: &rusqlite::Transaction<'_>, key: &str, candidates: &[Candidate]) -> R
 
 /// What an artist here holds that its picture may be asked by (PIC.3): its name, its MusicBrainz id (its own references' first,
 /// else the library's row of it: `related::asked`), its Discogs id, and whether a namesake is here. None: no such artist. Blocking.
-pub fn photo_of(serve: &cratarr_served::serve::Serve, artist: ArtistId) -> Result<Option<PhotoOf>> {
-    let Some(asked) = super::related::asked(serve, Some(&cratarr_library::ids::artist(artist.number())), "")? else { return Ok(None) };
-    let discogs = serve.catalogue().artist_known(artist)?.and_then(|(_, refs)| refs.into_iter().find(|(r, _)| r.source == "discogs" && r.kind == "artist").map(|(r, _)| r.value));
+pub fn photo_of(library: &cratarr_index::serve::library::Library, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, artist: ArtistId) -> Result<Option<PhotoOf>> {
+    let Some(asked) = super::related::asked(library, catalogue, Some(&cratarr_domain::ids::served::artist(artist.number())), "")? else { return Ok(None) };
+    let discogs = catalogue.artist_known(artist)?.and_then(|(_, refs)| refs.into_iter().find(|(r, _)| r.source == "discogs" && r.kind == "artist").map(|(r, _)| r.value));
     Ok(Some(PhotoOf { name: asked.name, mbid: asked.mbid, discogs, namesake: asked.namesakes }))
 }
 
 /// Every MusicBrainz and Discogs id an artist here holds (MATCH.8 (f): after a join, both artists' ids), in the order held: what a
 /// read of its picture asks by beside `photo_of`'s own (`photo_asks_all`). Blocking.
-pub fn photo_more(serve: &cratarr_served::serve::Serve, artist: ArtistId) -> Result<Vec<By>> {
-    let refs = serve.catalogue().artist_known(artist)?.map(|(_, refs)| refs).unwrap_or_default();
+pub fn photo_more(catalogue: &cratarr_store::catalogue::Catalogue, artist: ArtistId) -> Result<Vec<By>> {
+    let refs = catalogue.artist_known(artist)?.map(|(_, refs)| refs).unwrap_or_default();
     Ok(refs
         .into_iter()
         .filter(|(r, _)| r.kind == "artist")
@@ -670,19 +621,20 @@ pub fn photo_more(serve: &cratarr_served::serve::Serve, artist: ArtistId) -> Res
 
 /// An artist here read now (`now`, epoch s), by its id: every id it holds asked, what is kept by its id; a change of what it shows
 /// owed to the change log (LVA.1: its `artist` row, for the page to draw the new field, PIC.5). What is known of it now.
-pub async fn read_artist(store: &ArtistInfo, serve: &Arc<cratarr_served::serve::Serve>, artist: ArtistId, now: i64, job: cratarr_core::run::job::Job) -> Result<Option<Info>> {
+pub async fn read_artist(store: &ArtistInfo, library: &Arc<cratarr_index::serve::library::Library>, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, records: &Arc<cratarr_discography::app::discography_db::DiscographyDb>, artist: ArtistId, now: i64, job: cratarr_core::run::job::Job) -> Result<Option<Info>> {
     // Its questions are its job's (OS2), asked as they were before the gate: for someone, so the pause never stops one midway.
-    let by = cratarr_outside::app::outside::By::job(&serve.outside(), &job);
-    let s = serve.clone();
-    let Some((of, more)) = cratarr_core::run::spawn_blocking(move || -> Result<Option<(PhotoOf, Vec<By>)>> { Ok(photo_of(&s, artist)?.map(|of| (of, photo_more(&s, artist).unwrap_or_default()))) }).await?? else {
+    let by = cratarr_outside::app::outside::By::job(records.outside(), &job);
+    let library2 = library.clone();
+    let catalogue2 = catalogue.clone();
+    let Some((of, more)) = cratarr_core::run::spawn_blocking(move || -> Result<Option<(PhotoOf, Vec<By>)>> { Ok(photo_of(&library2, &catalogue2, artist)?.map(|of| (of, photo_more(&catalogue2, artist).unwrap_or_default()))) }).await?? else {
         return Ok(None);
     };
-    let key = cratarr_library::ids::artist(artist.number());
+    let key = cratarr_domain::ids::served::artist(artist.number());
     if store.read(&key, &of, &more, now, by).await? {
-        let s = serve.clone();
+        let (catalogue, r) = (catalogue.clone(), records.clone());
         cratarr_core::run::spawn_blocking(move || -> Result<()> {
-            s.catalogue().owe_artists(&[artist])?;
-            s.refresh(cratarr_core::run::job::Builder::Job(job))?;
+            { let cat = &catalogue; cat.file().write_blocking(|cat_tx| cat.owe_artists(cat_tx, &[artist])) }?;
+            r.notices().library_changed(cratarr_core::run::job::Builder::Job(job))?;
             Ok(())
         })
         .await??;
@@ -691,13 +643,14 @@ pub async fn read_artist(store: &ArtistInfo, serve: &Arc<cratarr_served::serve::
 }
 
 /// What is known of an artist here, read now when it is due (`read_artist`); what was known on a failure.
-pub async fn get_or_read_artist(store: &ArtistInfo, serve: &Arc<cratarr_served::serve::Serve>, artist: ArtistId, job: cratarr_core::run::job::Job) -> Option<Info> {
-    let key = cratarr_library::ids::artist(artist.number());
+pub async fn get_or_read_artist(store: &ArtistInfo, library: &Arc<cratarr_index::serve::library::Library>, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, records: &Arc<cratarr_discography::app::discography_db::DiscographyDb>, artist: ArtistId, job: cratarr_core::run::job::Job) -> Option<Info> {
+    let key = cratarr_domain::ids::served::artist(artist.number());
     // Asked by the id it holds now: read again where its facts were read by another (`due_by`).
-    let s = serve.clone();
-    let mbid = cratarr_core::run::spawn_blocking(move || photo_of(&s, artist)).await.ok().and_then(Result::ok).flatten().and_then(|of| of.mbid);
+    let library2 = library.clone();
+    let catalogue2 = catalogue.clone();
+    let mbid = cratarr_core::run::spawn_blocking(move || photo_of(&library2, &catalogue2, artist)).await.ok().and_then(Result::ok).flatten().and_then(|of| of.mbid);
     if store.due_by(&key, mbid.as_deref(), epoch_now()) {
-        if let Err(e) = read_artist(store, serve, artist, epoch_now(), job).await {
+        if let Err(e) = read_artist(store, library, catalogue, records, artist, epoch_now(), job).await {
             tracing::debug!(target: "artists", artist = artist.number(), reason = %format!("{e:#}"), "an artist's facts were not read");
         }
     }
@@ -706,46 +659,27 @@ pub async fn get_or_read_artist(store: &ArtistInfo, serve: &Arc<cratarr_served::
 
 /// The key a name is kept by: the artist here whose shown name it is (T-NAMES-6, among namesakes C55's first), else a Listed
 /// artist's by the name. Blocking.
-pub fn key_of_name(serve: &cratarr_served::serve::Serve, name: &str) -> Result<(String, Option<i64>)> {
-    Ok(match serve.catalogue().artist_of(name.trim())? {
-        Some(a) => (cratarr_library::ids::artist(a), Some(a)),
+pub fn key_of_name(catalogue: &cratarr_store::catalogue::Catalogue, name: &str) -> Result<(String, Option<i64>)> {
+    Ok(match catalogue.artist_of(name.trim())? {
+        Some(a) => (cratarr_domain::ids::served::artist(a), Some(a)),
         None => (listed_key(name), None),
     })
 }
 
 /// What is known of an artist by a name (Discover's): the artist here it is (`get_or_read_artist`), else a Listed artist's, read by
 /// the name when due (no artist here holds it).
-pub async fn get_or_read_named(store: &ArtistInfo, serve: &Arc<cratarr_served::serve::Serve>, name: &str, job: cratarr_core::run::job::Job, by: cratarr_outside::app::outside::By) -> Option<Info> {
-    let (s, n) = (serve.clone(), name.to_string());
-    let (key, artist) = cratarr_core::run::spawn_blocking(move || key_of_name(&s, &n)).await.ok()?.ok()?;
+pub async fn get_or_read_named(store: &ArtistInfo, library: &Arc<cratarr_index::serve::library::Library>, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, records: &Arc<cratarr_discography::app::discography_db::DiscographyDb>, name: &str, job: cratarr_core::run::job::Job, by: cratarr_outside::app::outside::By) -> Option<Info> {
+    let (catalogue2, n) = (catalogue.clone(), name.to_string());
+    let (key, artist) = cratarr_core::run::spawn_blocking(move || key_of_name(&catalogue2, &n)).await.ok()?.ok()?;
     match artist {
-        Some(a) => get_or_read_artist(store, serve, ArtistId::from_raw(a), job).await,
+        Some(a) => get_or_read_artist(store, library, catalogue, records, ArtistId::from_raw(a), job).await,
         None => store.get_or_read(&key, &PhotoOf { name: name.trim().to_string(), ..Default::default() }, by).await,
     }
 }
 
-/// Commons' metadata as plain text: its HTML's tags left out, its spaces made single.
+/// Commons' metadata as plain text: its HTML's text, with the entities it uses read.
 fn plain(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut inside = false;
-    for c in html.chars() {
-        match c {
-            '<' => inside = true,
-            '>' => inside = false,
-            _ if !inside => out.push(c),
-            _ => {}
-        }
-    }
-    out.replace("&amp;", "&").replace("&quot;", "\"").replace("&#039;", "'").split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn urlencode(s: &str) -> String {
-    s.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
+    cratarr_outside::html::plain_text(html).replace("&amp;", "&").replace("&quot;", "\"").replace("&#039;", "'")
 }
 
 #[cfg(test)]
@@ -758,7 +692,7 @@ mod tests {
     /// twice.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn h5_artists_read_side_by_side_and_an_artist_once() {
-        use cratarr_store::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
+        use cratarr_core::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
         let dir = std::env::temp_dir().join(format!("cratarr-h5-artists-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -790,36 +724,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// O9: the builder looks an artist up by the MusicBrainz id its files carry (their reference, `how` "files"), and searches
-    /// MusicBrainz by name (`artist?query=`, its most loaded servers) only for an artist without one.
-    #[tokio::test]
-    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
-    async fn an_artist_whose_files_carry_an_mbid_asks_no_search() {
-        use cratarr_store::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
-        let _switches = cratarr_store::app::switches::TEST_STATE.read().await;
-        let dir = std::env::temp_dir().join(format!("cratarr-o9-artists-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let store = ArtistInfo::open(dir.to_str(), crate::app::discogs::Discogs::anonymous()).unwrap();
-        let serve = Arc::new(cratarr_served::serve::Serve::open(None, cratarr_domain::list_values::Rules::default(), &|_| None).unwrap());
-        serve.attach_catalogue(Arc::new(cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap()));
-        let cat = serve.catalogue();
-        let (tagged, bare) = (cat.artist_apart("Glass Harbour").unwrap(), cat.artist_apart("Tide Tables").unwrap());
-        let mbid = "00000000-0000-4000-8000-000000000901";
-        assert!(cat.set_reference(&cratarr_library::ids::artist(tagged), &cratarr_store::catalogue::records::Ref::new("musicbrainz", "artist", mbid), "files").unwrap());
-        let stand_ins = StandIns::set(Arc::new(|_: &Asked| Some((200, "{}".to_string())))).await;
-        let searched = |s: &StandIns| s.asked().iter().filter(|a| a.source == "musicbrainz" && a.path.ends_with("/ws/2/artist") && a.query.contains("query=")).count();
-        let job = cratarr_core::run::job::Job::for_tests();
-        read_artist(&store, &serve, ArtistId::from_raw(tagged), 1, job).await.unwrap();
-        let by_id = searched(&stand_ins);
-        read_artist(&store, &serve, ArtistId::from_raw(bare), 1, job).await.unwrap();
-        let by_name = searched(&stand_ins) - by_id;
-        drop(stand_ins);
-        let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(by_id, 0, "an artist whose files carry an MBID: looked up by it, no search");
-        assert_eq!(by_name, 1, "an artist without one: searched by name, once");
-    }
-
     /// SE0 (SCENARIOS-S3: every store a `db::Store`, its reads on its WAL reader): a read answers while a job holds the
     /// artist store's writer. RED before SE0: its one connection is its writer, so `info` waits the job out.
     #[test]
@@ -828,18 +732,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let store = ArtistInfo::open(dir.to_str(), crate::app::discogs::Discogs::anonymous()).expect("the artist store opens");
-        let holding = std::sync::Barrier::new(2);
-        std::thread::scope(|s| {
-            s.spawn(|| {
-                let _job = store.db();
-                holding.wait();
-                std::thread::sleep(std::time::Duration::from_millis(1_500));
-            });
-            holding.wait();
-            let t = std::time::Instant::now();
-            assert!(store.info("mbid:nobody").is_none());
-            assert!(t.elapsed() < std::time::Duration::from_millis(500), "the read waited {:?} for the writer", t.elapsed());
-        });
+        cratarr_core::db::testing::read_while_written(|| store.db(), || assert!(store.info("mbid:nobody").is_none()));
         // M1: its file in WAL, so its reader reads beside the writer (RED before M1: a rollback journal).
         let mode: String = store.db().query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
         assert_eq!(mode, "wal", "the file is in WAL");
@@ -878,7 +771,6 @@ mod tests {
     #[test]
     fn a_listed_artist_is_known_by_its_name_and_a_file_by_its_bytes() {
         assert_eq!(listed_key(" Amon Tobin "), "name:amon tobin");
-        assert_eq!(urlencode("Bjørn Torske"), "Bj%C3%B8rn%20Torske");
         assert_eq!(file_of("adb-1", b"one"), file_of("adb-1", b"one"), "the same bytes, the same file");
         assert_ne!(file_of("adb-1", b"one"), file_of("adb-1", b"two"), "another picture, another file");
         assert!(file_of("wm-Q1/../x", b"one").starts_with("wm-Q1____x-"), "{}", file_of("wm-Q1/../x", b"one"));

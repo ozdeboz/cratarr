@@ -1,9 +1,9 @@
 //! Health's checks of the requests (decision 0063), beside them (moved from `app::health`, which keeps their names): the
 //! fetchers out of reach, Soulseek's records held, its queue set aside, the requests waiting for an answer, and the disk floor.
 
-use cratarr_base::{
+use cratarr_domain::{
     app::health_findings::Finding, app::health_findings::finding, app::health_findings::Item, app::health_findings::ITEMS,
-    app::health_findings::n, app::health_findings::Open,
+    app::health_findings::n, app::health_findings::Open, app::health_findings::queue_set_aside,
 };
 use cratarr_domain::issues::Level;
 use cratarr_domain::request::Handed;
@@ -63,7 +63,7 @@ pub fn nothing_fetches(open: &[cratarr_store::userdata::Request], on: cratarr_do
 /// Of these requests, the approved ones handed to the fetchers, each with its hand-over as its line reads (`handover::line_of`): never
 /// one waiting on purpose, stopped, nor one whose line is not a hand-over's.
 fn handed(open: &[cratarr_store::userdata::Request]) -> impl Iterator<Item = (&cratarr_store::userdata::Request, Handed)> {
-    open.iter().filter(|r| r.status == super::requests::APPROVED).filter_map(|r| match super::handover::line_of(r.fetched.as_deref()) {
+    open.iter().filter(|r| r.status == cratarr_domain::app::requests::APPROVED).filter_map(|r| match super::handover::line_of(r.fetched.as_deref()) {
         super::handover::Line::Handed(h) if super::handover::handing(&h) => Some((r, h)),
         _ => None,
     })
@@ -157,7 +157,7 @@ fn soulseek_held(key: &str, state: &str, held: &[(String, String)]) -> Option<Fi
 }
 
 /// Soulseek's queue as the starts left it (P7, W7; said in the log alone before): one that could not be read and was set aside,
-/// read from the data folder (`soulseek::queues_set_aside`), so it is said after a restart too, until the file set aside is put back or
+/// read from the data folder (`soulseek_list::queues_set_aside`), so it is said after a restart too, until the file set aside is put back or
 /// removed: a warning, its detail how to put it back. And one that could be neither read nor set aside at this start (`frozen`),
 /// to which nothing is written: critical. Blocking.
 pub fn soulseek_queue(data: &std::path::Path, frozen: bool) -> Vec<Finding> {
@@ -172,26 +172,22 @@ pub fn soulseek_queue(data: &std::path::Path, frozen: bool) -> Vec<Finding> {
         );
         out.push(f);
     }
-    let aside = super::soulseek::queues_set_aside(data);
-    if let Some((latest, _)) = aside.first() {
-        let count = aside.len() as u64;
-        let mut f = finding("requests", "requests:soulseek-set-aside", Level::Warning, count, "Soulseek's queue was set aside");
-        f.detail = Some(format!(
+    let aside = super::soulseek_list::queues_set_aside(data);
+    out.extend(queue_set_aside("requests", "requests:soulseek-set-aside", "Soulseek's queue was set aside", &aside, |latest| {
+        format!(
             "It could not be read at a start, so Cratarr set it aside as {latest} and began an empty queue. To put it back: stop \
              Cratarr, rename {latest} in the data folder to soulseek.json, and start Cratarr. Or remove {latest}."
-        ));
-        f.items = aside.iter().map(|(name, at)| Item { title: name.clone(), line: Some("set aside".into()), since: *at, ..Item::default() }).collect();
-        out.push(f);
-    }
+        )
+    }));
     out
 }
 
 /// Requests waiting for an answer (decision 0070), each named, opening the Requests page; the fetchers out of reach (X1);
 /// Soulseek's records held for its own disk's trouble (Y9), or for their placing failing (Y12); and Soulseek's queue set aside or
 /// not kept (P7).
-pub fn check_requests(sk: &super::soulseek::Soulseek, served: Option<&cratarr_served::serve::Serve>) -> anyhow::Result<Vec<Finding>> {
-    let now = cratarr_store::app::moment::now_secs();
-    let queue = served.and_then(|s| s.data_dir.as_deref()).map(|d| soulseek_queue(d, super::soulseek::frozen(sk))).unwrap_or_default();
+pub fn check_requests(sk: &super::soulseek::Soulseek, library: Option<&std::sync::Arc<cratarr_index::serve::library::Library>>, catalogue: Option<&std::sync::Arc<cratarr_store::catalogue::Catalogue>>, userdata: Option<&std::sync::Arc<cratarr_store::userdata::UserData>>, data_dir: Option<&Option<std::path::PathBuf>>) -> anyhow::Result<Vec<Finding>> {
+    let now = cratarr_core::app::moment::now_secs();
+    let queue = data_dir.and_then(|data_dir| data_dir.as_deref()).map(|d| soulseek_queue(d, sk.list.frozen())).unwrap_or_default();
     let down: Vec<Finding> = fetchers_down(&super::requests::fetchers_down(now), now)
         .into_iter()
         .chain(soulseek_cant_store(&super::soulseek::cant_store(sk, now)))
@@ -199,10 +195,10 @@ pub fn check_requests(sk: &super::soulseek::Soulseek, served: Option<&cratarr_se
         .chain(soulseek_choose_a_list(&super::soulseek::choosing_a_list(sk)))
         .chain(queue)
         .collect();
-    let Some(serve) = served else { return Ok(down.into_iter().collect()) };
+    let Some(((library, catalogue), userdata)) = library.zip(catalogue).zip(userdata) else { return Ok(down.into_iter().collect()) };
     // Those whose state says they wait for an answer (W5): one whose album the library has meanwhile waits for no one. Each by its
     // record's names (C49b): a label's "Artist - Title" is the artist's title.
-    let mut waiting = super::requests::waiting(serve)?;
+    let mut waiting = super::requests::waiting(library, catalogue, userdata)?;
     if waiting.is_empty() {
         return Ok(down.into_iter().collect());
     }
@@ -217,9 +213,9 @@ pub fn check_requests(sk: &super::soulseek::Soulseek, served: Option<&cratarr_se
 /// The disk floor (AL03; Q6, OQ-F5): the server short of space, one warning for the whole server, never one per user: its detail the
 /// free space where users' music lands, the floor, and what the trash there holds, as emptying it frees that; opening Settings. None
 /// while it is not short. What cratarr-ha reads is `/api/health`'s flag; Cratarr calls no one. Blocking.
-pub fn short_of_space(served: &cratarr_served::serve::Serve, disks: &dyn super::room::Disks) -> Option<Finding> {
+pub fn short_of_space(library: &cratarr_index::serve::library::Library, catalogue: &std::sync::Arc<cratarr_store::catalogue::Catalogue>, userdata: &std::sync::Arc<cratarr_store::userdata::UserData>, floor: &super::room::Floor<'_>) -> Option<Finding> {
     use super::room::{MARGIN, size_text};
-    let space = super::room::space_on(served, disks);
+    let space = floor.space(library, catalogue, userdata);
     if !space.short {
         return None;
     }
@@ -231,7 +227,7 @@ pub fn short_of_space(served: &cratarr_served::serve::Serve, disks: &dyn super::
         size_text(space.floor),
         size_text(space.floor.saturating_add(MARGIN))
     );
-    let trash = super::room::in_the_trash(served).unwrap_or_else(|e| {
+    let trash = super::room::in_the_trash(library, catalogue).unwrap_or_else(|e| {
         tracing::warn!(target: "room", reason = %format!("{e:#}"), "what the trash holds was not read");
         0
     });

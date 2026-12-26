@@ -1,0 +1,13 @@
+# Known false positives in the history, by gitleaks' fingerprint (commit:file:rule:line): each an invented test value, its
+# line since written so gitleaks no longer takes it for a secret. A real secret is never listed here: it is rotated.
+# 0123456789abcdef twice, a route test's invented Last.fm key (the owner, 2026-12-13).
+# Its commit as it landed (bba5cc95f); the entry first written named the commit before its replay, which no line holds.
+bba5cc95f14cb9f8e7e88c29f0e91dcf8d4a4cb9:server/src/settings_whole.rs:generic-api-key:82
+# The Discogs key and secret the whole-server tests save (three helpers, one invented 16-character value), their lines
+# rewritten when the user data's writes took their caller's transaction (abab0bbc6); now made of two halves.
+abab0bbc62497c0cdc72f15af7c0a3c81f16a1d0:server/src/artists_rel.rs:generic-api-key:126
+abab0bbc62497c0cdc72f15af7c0a3c81f16a1d0:server/src/artists_rel.rs:generic-api-key:127
+abab0bbc62497c0cdc72f15af7c0a3c81f16a1d0:server/src/credits_dc3c.rs:generic-api-key:223
+abab0bbc62497c0cdc72f15af7c0a3c81f16a1d0:server/src/credits_dc3c.rs:generic-api-key:224
+abab0bbc62497c0cdc72f15af7c0a3c81f16a1d0:server/src/labels_dc3b.rs:generic-api-key:93
+abab0bbc62497c0cdc72f15af7c0a3c81f16a1d0:server/src/labels_dc3b.rs:generic-api-key:94

@@ -12,47 +12,37 @@
   // Their own music is here too: the one place an administrator deletes in it (the owner, 2026-11-04: "not anywhere else
   // than in a control panel"); once removed, it moves into a main library or goes altogether (decision 0101 point 7).
   // Acts at once; the server says why it refuses, in a line.
-  import { library, readLibrary } from '../albums.svelte';
-  import { librariesOf } from '../copiesRule';
+  import { library, readLibrary } from '../library/albums.svelte';
+  import { librariesOf } from '../library/copiesRule';
   import {
-    createUser,
-    deleteOwnAlbum,
-    endSession,
-    getUsers,
-    moveAlbum,
-    removable,
-    removeDevice,
-    setPermissions,
-    setUserActive,
-    setUserPassword,
-    setUserRole,
-    setUserRoom,
     type LibraryInfo,
     type ListedAlbum,
     type AccountDevice,
     type Permissions,
     type AccountView,
     type AccountSession,
-  } from '../api';
-  import { plural } from '../insights.svelte';
-  import { fewAtATime } from '../many.svelte';
-  import { me } from '../me.svelte';
-  import Notice from '../Notice.svelte';
-  import { gbOfRoom, lineOfRoom } from '../room';
-  import { backFromThing, openThing } from '../panel.svelte';
-  import PageLoading from '../PageLoading.svelte';
-  import Switch from '../Switch.svelte';
-  import { nameThing } from '../settingsSections.svelte';
-  import { OWN } from '../sources.svelte';
-  import { toast } from '../toast.svelte';
-  import { withUndo } from '../undo.svelte';
-  import ConfirmSheet from './ConfirmSheet.svelte';
-  import FormSheet from './FormSheet.svelte';
-  import Group from './Group.svelte';
-  import Item from './Item.svelte';
-  import ValueSheet from './ValueSheet.svelte';
-  import { when } from './when';
-  import { errorWords } from '../said';
+  } from '../core/api';
+import { createUser, deleteOwnAlbum, endSession, getUsers, removable, removeDevice, setPermissions, setUserActive, setUserPassword, setUserRole, setUserRoom } from './calls';
+import { moveAlbum } from '../records/calls';
+  import { plural } from '../listening/insights.svelte';
+  import { fewAtATime } from '../ui/many.svelte';
+  import { me } from '../core/me.svelte';
+  import Notice from '../ui/Notice.svelte';
+  import { gbOfRoom, lineOfRoom } from '../requests/room';
+  import { backFromThing, openThing } from '../core/panel.svelte';
+  import PageLoading from '../ui/PageLoading.svelte';
+  import Switch from '../ui/Switch.svelte';
+  import { nameThing } from './settingsSections.svelte';
+  import { OWN } from '../core/sources.svelte';
+  import { toast } from '../core/toast.svelte';
+  import { withUndo } from '../ui/undo.svelte';
+  import ConfirmSheet from '../ui/ConfirmSheet.svelte';
+  import FormSheet from '../ui/FormSheet.svelte';
+  import Group from '../ui/Group.svelte';
+  import Item from '../ui/Item.svelte';
+  import ValueSheet from '../ui/ValueSheet.svelte';
+  import { when } from '../ui/when';
+  import { errorWords } from '../core/said';
 
   let { thing = null }: { thing?: string | null } = $props();
 

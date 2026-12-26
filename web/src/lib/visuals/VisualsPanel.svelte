@@ -8,12 +8,12 @@
   // Step 9 (the owner, the standard module page): where it is (crumbs, each a tap, the graph at its level); its picture
   // while the graph is hidden; its knobs; its inputs (← what comes in); its outputs (→ where it goes: a tap follows the
   // cable to its module, "+ Add" cables it somewhere new); Randomize, Remove.
-  import { panSafe } from '../panSafe';
-  import Icon from '../Icon.svelte';
-  import Seg from '../Seg.svelte';
-  import SwitchTrack from '../SwitchTrack.svelte';
-  import ChoiceSheet from '../settings/ChoiceSheet.svelte';
-  import { longpress } from '../longpress';
+  import { panSafe } from '../ui/panSafe';
+  import Icon from '../ui/Icon.svelte';
+  import Seg from '../ui/Seg.svelte';
+  import SwitchTrack from '../ui/SwitchTrack.svelte';
+  import ChoiceSheet from '../ui/ChoiceSheet.svelte';
+  import { longpress } from '../ui/longpress';
   import { held } from './held.svelte';
   import CurveEditor from './CurveEditor.svelte';
   import KnobCables from './KnobCables.svelte';

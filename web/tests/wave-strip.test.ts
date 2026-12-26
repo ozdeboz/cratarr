@@ -1,11 +1,11 @@
-// A hold's waveform as one strip on one grid (lib/waveStrip; 0.12, the owner: "the waveform is no longer pure through
+// A hold's waveform as one strip on one grid (lib/playing/waveStrip; 0.12, the owner: "the waveform is no longer pure through
 // zoom!!! Not the same number of sections in the viewport permanently"): n bars across whatever the zoom, each the
 // music's envelope at its middle at its span, each track against its own loudest; where a strip stands as it slides and
 // scales.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { loudness, gridCover, gridBars, trackBars, planStrip, placeOf, covers, barTracks, originFor, steadyAt, linedUp, SPAN_SLACK } = await import('../src/lib/waveStrip.ts');
+const { loudness, gridCover, gridBars, trackBars, planStrip, placeOf, covers, barTracks, originFor, steadyAt, linedUp, SPAN_SLACK } = await import('../src/lib/playing/waveStrip.ts');
 
 /** A track's bins: a music-like envelope, its loudest `top` (its own scale). */
 function binsOf(seed: number, top = 255, n = 512): Uint8Array {

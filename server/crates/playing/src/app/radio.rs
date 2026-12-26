@@ -13,27 +13,25 @@
 //! The picker lives in the rules crate (`cratarr_rules::radio`), and is named here too, so the server says `radio::Mode`
 //! as it always did. What stays is the server's own: the index read from its files, the listener's marks, Bandcamp.
 
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
 use cratarr_domain::ids::AccountId;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-#[cfg(test)]
-use rusqlite::Connection;
-use rusqlite::params;
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
-use cratarr_store::app::error::ToggleError;
+use cratarr_core::app::error::ToggleError;
 #[cfg(test)]
 use cratarr_rules::Rng;
 use super::playing_host::PlayingHost;
 use cratarr_base::app::playon_base::QueueTrack;
 use cratarr_rules::{similarity::Profile, similarity::Signal, similarity::Track, similarity::unique, similarity::Weights};
 
-use cratarr_base::{app::radio_base::AutoMode, app::radio_base::Within};
-use cratarr_crates::{app::crates_from_radio::more_music_of, app::crates_from_radio::similar_by_of};
+use cratarr_domain::{app::radio_base::AutoMode, app::radio_base::Within};
+use cratarr_base::{app::crates_from_radio::more_music_of, app::crates_from_radio::similar_by_of};
 use cratarr_rules::{radio::Ask, radio::choose, radio::choose_alike, radio::Index, radio::MAX_COUNT, radio::Mode, radio::RadioBy, radio::Song};
 
 /// The lane of Radio's inserts (`QueueTrack::lane`): right after the own track they are like (and its hand-added run).
@@ -117,13 +115,13 @@ pub struct NextRequest {
 }
 
 /// The listener's own "Similar by" ([similar_by_of] the account asking).
-pub(crate) fn similar_by_of_listener(served: &cratarr_served::serve::Serve, acting: &cratarr_core::serve::who::Acting) -> Option<Vec<Signal>> {
-    similar_by_of(served, (served.account_for(acting)?).as_str())
+pub(crate) fn similar_by_of_listener(userdata: &Arc<cratarr_store::userdata::UserData>, acting: &cratarr_domain::serve::who::Acting) -> Option<Vec<Signal>> {
+    similar_by_of(userdata, acting.account()?.as_str())
 }
 
-use cratarr_crates::{app::crates_from_radio::read_only, app::crates_from_radio::recent_plays};
+use cratarr_crates::app::crates_from_radio::recent_plays;
 #[cfg(test)]
-use cratarr_crates::{app::crates_from_radio::more_music_in, app::crates_from_radio::similar_by_in};
+use cratarr_base::{app::crates_from_radio::more_music_in, app::crates_from_radio::similar_by_in};
 
 /// An index older than this is built again even when the library is not.
 const FRESH: Duration = Duration::from_secs(600);
@@ -163,20 +161,22 @@ fn let_go() {
 }
 
 /// The album artist Radio takes a song's artists to go on with: in `serve::index_rows`, below the app, which reads it too.
-pub(crate) use cratarr_store::serve::index_rows::ALBUM_ARTIST_HEARD;
+pub(crate) use cratarr_index::serve::index_rows::ALBUM_ARTIST_HEARD;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_index::index_data::IndexData;
 
 /// A request as its listener's settings make it: their Similar by, and the libraries they let Radio and Autoplay choose
 /// from (0.9.5: their folders). With the account it is for, and whether Bandcamp joins.
-pub fn as_asked(served: &cratarr_served::serve::Serve, mut req: NextRequest, acting: &cratarr_core::serve::who::Acting) -> Result<(NextRequest, Option<String>, bool), ToggleError> {
+pub fn as_asked(library: &cratarr_index::serve::library::Library, userdata: &Arc<cratarr_store::userdata::UserData>, mut req: NextRequest, acting: &cratarr_domain::serve::who::Acting) -> Result<(NextRequest, Option<String>, bool), ToggleError> {
     if req.ask.similar_by.is_none() {
-        req.ask.similar_by = similar_by_of_listener(served, acting);
+        req.ask.similar_by = similar_by_of_listener(userdata, acting);
     }
-    let account = req.account.clone().or_else(|| served.account_for(acting).map(|a| a.to_string()) /* I2: playing next */);
-    let (libraries, bandcamp) = account.as_deref().map(|a| more_music_of(served, a)).unwrap_or((None, false));
+    let account = req.account.clone().or_else(|| acting.account().map(|a| a.to_string()) /* I2: playing next */);
+    let (libraries, bandcamp) = account.as_deref().map(|a| more_music_of(userdata, a)).unwrap_or((None, false));
     if let Some(libraries) = libraries {
         // Each by its folder (CU17: a library is its folder's id for life), never its key read as a path.
         // The rules' Ask names them as numbers (the rules stay i64): each root's FolderKey turns into one here.
-        let folders = served.library.roots().into_iter().map(|(f, _)| f.number()).filter(|f| libraries.iter().any(|l| cratarr_rules::crates::own_folder(l) == Some(*f))).collect::<Vec<_>>();
+        let folders = library.roots().into_iter().map(|(f, _)| f.number()).filter(|f| libraries.iter().any(|l| cratarr_rules::crates::own_folder(l) == Some(*f))).collect::<Vec<_>>();
         if folders.is_empty() {
             return Err(ToggleError::Refused("No library is switched on for Radio and Autoplay.".into()));
         }
@@ -213,16 +213,18 @@ pub fn said_nothing(ask: &Ask, why: cratarr_rules::radio::Why, account: Option<&
 }
 
 /// The next radio tracks for a player (decision 0036).
-pub async fn next<H: PlayingHost>(app: &Arc<H>, req: NextRequest, acting: &cratarr_core::serve::who::Acting, by: cratarr_outside::app::outside::By) -> Result<Next, ToggleError> {
+pub async fn next<H: PlayingHost>(app: &Arc<H>, req: NextRequest, acting: &cratarr_domain::serve::who::Acting, by: cratarr_outside::app::outside::By) -> Result<Next, ToggleError> {
     next_with(&**app, req, acting, by).await
 }
 
 /// `next`, on its host (Play On's Start radio asks it so).
-pub async fn next_with(app: &dyn PlayingHost, req: NextRequest, acting: &cratarr_core::serve::who::Acting, by: cratarr_outside::app::outside::By) -> Result<Next, ToggleError> {
+pub async fn next_with(app: &dyn PlayingHost, req: NextRequest, acting: &cratarr_domain::serve::who::Acting, by: cratarr_outside::app::outside::By) -> Result<Next, ToggleError> {
     // Its host's server (G2.2): the index, the listener's settings and Bandcamp's places read there.
-    let served = app.served().clone().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
-    let (index, recent) = ready(&served, acting).await?;
-    let (req, account, bandcamp) = as_asked(&served, req, acting)?;
+    let library = app.index().cloned().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+    let catalogue = app.cat().cloned().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+    let userdata = app.userdata().cloned().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+    let (index, recent) = ready(&library, &catalogue, &userdata, Some(app.crates()), acting).await?;
+    let (req, account, bandcamp) = as_asked(&library, &userdata, req, acting)?;
     let within = match &req.within {
         Some(w) => Some(index.find(&super::play::own_songs_with(app, &w.collection(), account.as_deref(), acting).await?)),
         None => None,
@@ -238,7 +240,7 @@ pub async fn next_with(app: &dyn PlayingHost, req: NextRequest, acting: &cratarr
     // Bandcamp's suggestions join where the account lets them, on likeness alone (0.9.5; not inside a list).
     let tracks = match account.as_deref() {
         Some(who) if bandcamp && within.is_none() && matches!(req.ask.mode, Mode::Similar | Mode::Radio | Mode::Continuous) => {
-            with_elsewhere(&served, &index, &req.ask, &picks, tracks, who, lane, by).await
+            with_elsewhere(&catalogue, &userdata, &index, &req.ask, &picks, tracks, who, lane, by).await
         }
         _ => tracks,
     };
@@ -259,8 +261,8 @@ struct Elsewhere {
 }
 
 /// Discover's suggestions that play on Bandcamp (the account's last look), those whose album is queued left out.
-fn elsewhere_of(index: &Index, found: &[cratarr_records::app::discover::Suggestion], artist_ids: &HashMap<String, i64>, exclude: &[String]) -> Vec<Elsewhere> {
-    let queued: HashSet<String> = exclude.iter().filter_map(|id| cratarr_store::bandcamp_ids::read_id(id).map(|(page, _)| page)).collect();
+fn elsewhere_of(index: &Index, found: &[cratarr_discover::app::discover::Suggestion], artist_ids: &HashMap<String, i64>, exclude: &[String]) -> Vec<Elsewhere> {
+    let queued: HashSet<String> = exclude.iter().filter_map(|id| cratarr_outside::bandcamp_ids::read_id(id).map(|(page, _)| page)).collect();
     found
         .iter()
         .filter_map(|s| {
@@ -268,7 +270,7 @@ fn elsewhere_of(index: &Index, found: &[cratarr_records::app::discover::Suggesti
             let names = std::iter::once(s.artist.as_str())
                 .chain(s.alike.iter().map(|a| a.seed.as_str()))
                 .chain(s.why.iter().filter_map(|w| w.strip_prefix("Like ")));
-            let number = |n: &str| index.artist_number(&cratarr_library::ids::artist(*artist_ids.get(&cratarr_domain::identity::artist_key(n))?));
+            let number = |n: &str| index.artist_number(&cratarr_domain::ids::served::artist(*artist_ids.get(&cratarr_domain::identity::artist_key(n))?));
             let mut artists: Vec<u32> = names.filter_map(number).collect();
             artists.dedup();
             let genres = s.genres.iter().filter_map(|g| index.genre_number(g)).collect();
@@ -311,9 +313,9 @@ fn mix_elsewhere(index: &Index, req: &Ask, picks: &[usize], elsewhere: &[Elsewhe
 
 /// The picks with Bandcamp's suggestions in the places they take: a track of each album that streams (any), as a
 /// preview (decision 0071: never a play, never scrobbled). An album Bandcamp does not answer for leaves its place.
-async fn with_elsewhere(served: &std::sync::Arc<cratarr_served::serve::Serve>, index: &Index, req: &Ask, picks: &[usize], mut tracks: Vec<QueueTrack>, account: &str, lane: cratarr_rules::QueueLane, by: cratarr_outside::app::outside::By) -> Vec<QueueTrack> {
-    let (s, a) = (served.clone(), account.to_string());
-    let (found, artist_ids) = match cratarr_core::run::spawn_blocking(move || anyhow::Ok((cratarr_records::app::discover::kept(&s, &a)?, s.artist_ids()?))).await {
+async fn with_elsewhere(catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, index: &Index, req: &Ask, picks: &[usize], mut tracks: Vec<QueueTrack>, account: &str, lane: cratarr_rules::QueueLane, by: cratarr_outside::app::outside::By) -> Vec<QueueTrack> {
+    let (catalogue, userdata, a) = (catalogue.clone(), userdata.clone(), account.to_string());
+    let (found, artist_ids) = match cratarr_core::run::spawn_blocking(move || anyhow::Ok((cratarr_discover::app::discover::kept(&catalogue, &userdata, &a)?, catalogue.artist_ids()?))).await {
         Ok(Ok((Some(f), artist_ids))) => (f.albums, artist_ids),
         _ => return tracks,
     };
@@ -335,7 +337,7 @@ async fn with_elsewhere(served: &std::sync::Arc<cratarr_served::serve::Serve>, i
         let t = streams[rng.below(streams.len())];
         tracks[place] = QueueTrack {
             lane: Some(lane),
-            source: cratarr_store::bandcamp_ids::SOURCE.to_string(),
+            source: cratarr_outside::bandcamp_ids::SOURCE.to_string(),
             id: cratarr_outside::bandcamp::track_id(page, t.n),
             name: t.title.clone(),
             artist: Some(t.artist.clone().unwrap_or_else(|| album.artist.clone())),
@@ -350,7 +352,7 @@ async fn with_elsewhere(served: &std::sync::Arc<cratarr_served::serve::Serve>, i
 
 /// The index with the account's taste on its songs (decision 0094): how each fits it (for Your taste only), and how
 /// like each is to what the account skips (none while its skipped source is off: `CrateService::skipped_fits`).
-pub async fn with_taste(app: &dyn PlayingHost, index: Arc<Index>, account: Option<&str>, taste: bool, acting: &cratarr_core::serve::who::Acting) -> Result<Arc<Index>, ToggleError> {
+pub async fn with_taste(app: &dyn PlayingHost, index: Arc<Index>, account: Option<&str>, taste: bool, acting: &cratarr_domain::serve::who::Acting) -> Result<Arc<Index>, ToggleError> {
     let Some(user) = account else { return Ok(index) };
     let fits = if taste { app.crates().taste_fits(&AccountId::from_raw(user) /* I2: playing next */, &[], acting).await? } else { HashMap::new() };
     let skipped = app.crates().skipped_fits(&AccountId::from_raw(user) /* I2: playing next */, &[], acting).await?;
@@ -368,7 +370,7 @@ pub async fn with_taste(app: &dyn PlayingHost, index: Arc<Index>, account: Optio
 fn track(s: &Song, lane: cratarr_rules::QueueLane) -> QueueTrack {
     QueueTrack {
         lane: Some(lane),
-        source: cratarr_base::source::cratarr::KIND.id.to_string(),
+        source: cratarr_core::source::cratarr::KIND.id.to_string(),
         id: s.id.clone(),
         name: s.title.clone(),
         artist: s.artist.clone(),
@@ -380,11 +382,10 @@ fn track(s: &Song, lane: cratarr_rules::QueueLane) -> QueueTrack {
 }
 
 /// The index, built again when the library was or it is ten minutes old.
-async fn index(served: &Arc<cratarr_served::serve::Serve>, dir: &Path) -> Result<Arc<Index>> {
-    let library = dir.join("library.sqlite");
+async fn index(library: &Arc<cratarr_index::serve::library::Library>, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, crates: Option<&cratarr_crates::app::crates::CrateService>) -> Result<Arc<Index>> {
     let library_now = || async {
         let library = library.clone();
-        cratarr_core::run::spawn_blocking(move || built_from(&library)).await.map_err(|e| anyhow::anyhow!("{e}"))?
+        cratarr_core::run::spawn_blocking(move || built_from(&*library.reader()?)).await.map_err(|e| anyhow::anyhow!("{e}"))?
     };
     if let Some(index) = kept(&library_now().await?) {
         return Ok(index);
@@ -396,17 +397,19 @@ async fn index(served: &Arc<cratarr_served::serve::Serve>, dir: &Path) -> Result
         return Ok(index);
     }
     // The playlists' songs: every account's playlists' lines through the catalogue (what people put together).
-    let lines = match cratarr_crates::app::crates::CrateService::held_by(served).map(|c| c.playlists().clone()) {
+    let lines = match crates.map(|c| c.playlists().clone()) {
         Some(p) => p.snapshot_all().await.map_err(|e| anyhow::anyhow!("reading the playlists: {e:?}"))?,
         None => Vec::new(),
     };
-    let (served2, dir) = (served.clone(), dir.to_path_buf());
+    let library2 = library.clone();
+    let catalogue2 = catalogue.clone();
+    let userdata2 = userdata.clone();
     let index = cratarr_core::run::spawn_blocking(move || -> Result<(Index, std::sync::Weak<Vec<cratarr_rules::crates::Facts>>)> {
-        let cat = served2.catalogue();
+        let cat = &catalogue2;
         let mut member: HashMap<String, Vec<u32>> = HashMap::new();
         for (n, (_, lines, _)) in lines.iter().enumerate() {
             for line in lines {
-                if let Some(song) = cratarr_served::serve::playlists::song_of_line(cat, line) {
+                if let Some(song) = cratarr_playlists::serve::playlists::song_of_line(cat, line) {
                     member.entry(song).or_default().push(n as u32);
                 }
             }
@@ -414,8 +417,8 @@ async fn index(served: &Arc<cratarr_served::serve::Serve>, dir: &Path) -> Result
         // Everyone's: the listener's favourites are marked for each choice. Each song's facts as the crates read them
         // (one reading of a track, `Index::with_facts`).
         // The last complete version, or "being prepared" before the first (SCENARIOS-S3.1): never built here, a request's.
-        let facts = cratarr_crates::app::facts_job::facts_for_request(cat)?;
-        let mut index = read_index(&dir.join("library.sqlite"), &dir.join("userdata.sqlite"), None, &member)?.with_facts(&facts);
+        let facts = cratarr_catalogue::app::facts_job::facts_for_request(cat)?;
+        let mut index = read_index(&*library2.reader_apart()?, &*userdata2.reader_apart()?, None, &member)?.with_facts(&facts);
         // Each playlist's number is its place in that reading: a playlist's own membership is no signal of it (SIM, Q-SIM-6).
         index.playlist_ids = lines.iter().map(|(id, _, _)| id.clone()).collect();
         Ok((index, Arc::downgrade(&facts)))
@@ -424,7 +427,7 @@ async fn index(served: &Arc<cratarr_served::serve::Serve>, dir: &Path) -> Result
     .map_err(|e| anyhow::anyhow!("{e}"))??;
     let (index, facts) = (Arc::new(index.0), index.1);
     // Let go at the next swap of the facts, so it never holds a version gone (once per catalogue: the name keeps it once).
-    served.catalogue().on_facts_swapped("radio index", Box::new(let_go));
+    catalogue.on_facts_swapped("radio index", Box::new(let_go));
     // One built over a version swapped out meanwhile answers this ask and is not kept.
     if facts.strong_count() > 0 {
         *CACHE.lock().unwrap_or_else(|p| p.into_inner()) = Some(Cache { index: index.clone(), built_from, at: Instant::now(), facts });
@@ -433,15 +436,13 @@ async fn index(served: &Arc<cratarr_served::serve::Serve>, dir: &Path) -> Result
 }
 
 /// What the library was last built from (its meta row), so an index from before is built again.
-fn built_from(library: &Path) -> Result<String> {
-    let conn = read_only(library)?;
-    Ok(conn.query_row("SELECT value FROM meta WHERE key = 'built_from'", [], |r| r.get(0)).unwrap_or_default())
+fn built_from(library: &Connection) -> Result<String> {
+    Ok(library.query_row("SELECT value FROM meta WHERE key = 'built_from'", [], |r| r.get(0)).unwrap_or_default())
 }
 
 /// The songs `user` hearted.
-fn starred_songs(userdata: &Path, user: &str) -> Result<HashSet<String>> {
-    let conn = read_only(userdata)?;
-    let mut st = conn.prepare("SELECT item FROM annotation WHERE user = ?1 AND kind = 'song' AND starred = 1")?;
+fn starred_songs(userdata: &Connection, user: &str) -> Result<HashSet<String>> {
+    let mut st = userdata.prepare("SELECT item FROM annotation WHERE user = ?1 AND kind = 'song' AND starred = 1")?;
     Ok(st.query_map(params![user], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -472,9 +473,7 @@ impl Names {
 }
 
 /// The index from the library's file, the user data's file (album tags, favourites) and the playlists' members.
-fn read_index(library: &Path, userdata: &Path, owner: Option<&str>, member: &HashMap<String, Vec<u32>>) -> Result<Index> {
-    let lib = read_only(library)?;
-    let ud = read_only(userdata)?;
+fn read_index(lib: &Connection, ud: &Connection, owner: Option<&str>, member: &HashMap<String, Vec<u32>>) -> Result<Index> {
     let mut tags_of: HashMap<String, Vec<String>> = HashMap::new();
     {
         let mut st = ud.prepare("SELECT album, tag FROM album_tags")?;
@@ -484,7 +483,7 @@ fn read_index(library: &Path, userdata: &Path, owner: Option<&str>, member: &Has
         }
     }
     let starred = match owner {
-        Some(o) => starred_songs(userdata, o)?,
+        Some(o) => starred_songs(ud, o)?,
         None => HashSet::new(),
     };
     let mut artists_of: HashMap<String, Vec<String>> = HashMap::new();
@@ -559,9 +558,9 @@ fn read_index(library: &Path, userdata: &Path, owner: Option<&str>, member: &Has
 // --- OpenSubsonic's similar songs and artists, from the same choice (decision 0036) ---
 
 /// Songs like an item (a song, an album or an artist): Similar with the item as its seed, its own songs left out.
-pub async fn similar_songs(served: &std::sync::Arc<cratarr_served::serve::Serve>, item: &str, count: usize, acting: &cratarr_core::serve::who::Acting) -> Result<Vec<String>, ToggleError> {
-    let (index, recent) = ready(served, acting).await?;
-    Ok(songs_like(&index, item, count, similar_by_of_listener(served, acting), &recent, &mut super::play::rng()))
+pub async fn similar_songs(library: &Arc<cratarr_index::serve::library::Library>, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, crates: Option<&cratarr_crates::app::crates::CrateService>, item: &str, count: usize, acting: &cratarr_domain::serve::who::Acting) -> Result<Vec<String>, ToggleError> {
+    let (index, recent) = ready(library, catalogue, userdata, crates, acting).await?;
+    Ok(songs_like(&index, item, count, similar_by_of_listener(userdata, acting), &recent, &mut super::play::rng()))
 }
 
 /// `similar_songs`' choice (SIM, Q-SIM-4: similar songs are a radio): as Autoplay's Similar, as many as asked while the library
@@ -617,14 +616,14 @@ fn closest_of(index: &Index, seed: &[usize], own: Option<&str>, candidates: Vec<
     out.into_iter().map(|(id, alike)| (id, (alike * 1000.0).round() / 10.0)).collect()
 }
 
-fn listener_weights(served: &cratarr_served::serve::Serve, acting: &cratarr_core::serve::who::Acting) -> Weights {
-    similar_by_of_listener(served, acting).map(|o| Weights::ranked(&o)).unwrap_or(Weights::EQUAL)
+fn listener_weights(userdata: &Arc<cratarr_store::userdata::UserData>, acting: &cratarr_domain::serve::who::Acting) -> Weights {
+    similar_by_of_listener(userdata, acting).map(|o| Weights::ranked(&o)).unwrap_or(Weights::EQUAL)
 }
 
 /// Albums like an album (its OpenSubsonic id), the closest first, with how alike (0 to 100); none by its own artist.
-pub async fn similar_albums(served: &std::sync::Arc<cratarr_served::serve::Serve>, album: &str, count: usize, acting: &cratarr_core::serve::who::Acting) -> Result<Vec<(String, f64)>, ToggleError> {
-    let (index, _) = ready(served, acting).await?;
-    let (album, weights) = (album.to_string(), listener_weights(served, acting));
+pub async fn similar_albums(library: &Arc<cratarr_index::serve::library::Library>, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, crates: Option<&cratarr_crates::app::crates::CrateService>, album: &str, count: usize, acting: &cratarr_domain::serve::who::Acting) -> Result<Vec<(String, f64)>, ToggleError> {
+    let (index, _) = ready(library, catalogue, userdata, crates, acting).await?;
+    let (album, weights) = (album.to_string(), listener_weights(userdata, acting));
     cratarr_core::run::spawn_blocking(move || albums_like(&index, &album, &weights, count)).await.map_err(|e| ToggleError::from(anyhow::anyhow!("{e}")))
 }
 
@@ -654,9 +653,9 @@ fn albums_like(index: &Index, album: &str, weights: &Weights, count: usize) -> V
 /// Lists like a list of songs (their OpenSubsonic ids), among `candidates` (an id and its songs' ids), the closest first,
 /// with how alike (0 to 100): a playlist's similar playlists (`playlist`: the seed's own id, whose membership is no signal of
 /// it), a crate's similar crates.
-pub async fn similar_lists(served: &std::sync::Arc<cratarr_served::serve::Serve>, seed: Vec<String>, playlist: Option<String>, candidates: Vec<(String, Vec<String>)>, count: usize, acting: &cratarr_core::serve::who::Acting) -> Result<Vec<(String, f64)>, ToggleError> {
-    let (index, _) = ready(served, acting).await?;
-    let weights = listener_weights(served, acting);
+pub async fn similar_lists(library: &Arc<cratarr_index::serve::library::Library>, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, crates: Option<&cratarr_crates::app::crates::CrateService>, seed: Vec<String>, playlist: Option<String>, candidates: Vec<(String, Vec<String>)>, count: usize, acting: &cratarr_domain::serve::who::Acting) -> Result<Vec<(String, f64)>, ToggleError> {
+    let (index, _) = ready(library, catalogue, userdata, crates, acting).await?;
+    let weights = listener_weights(userdata, acting);
     cratarr_core::run::spawn_blocking(move || {
         let seed = index.find(&seed);
         let candidates = candidates.into_iter().map(|(id, songs)| (id, index.find(&songs))).collect();
@@ -670,9 +669,9 @@ pub async fn similar_lists(served: &std::sync::Arc<cratarr_served::serve::Serve>
 }
 
 /// Artists like an artist: the artists of the songs Similar finds for it, the most frequent first.
-pub async fn similar_artists(served: &std::sync::Arc<cratarr_served::serve::Serve>, artist: &str, count: usize, acting: &cratarr_core::serve::who::Acting) -> Result<Vec<String>, ToggleError> {
-    let (index, recent) = ready(served, acting).await?;
-    Ok(artists_like(&index, artist, similar_by_of_listener(served, acting), &recent, &mut super::play::rng(), count))
+pub async fn similar_artists(library: &Arc<cratarr_index::serve::library::Library>, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, crates: Option<&cratarr_crates::app::crates::CrateService>, artist: &str, count: usize, acting: &cratarr_domain::serve::who::Acting) -> Result<Vec<String>, ToggleError> {
+    let (index, recent) = ready(library, catalogue, userdata, crates, acting).await?;
+    Ok(artists_like(&index, artist, similar_by_of_listener(userdata, acting), &recent, &mut super::play::rng(), count))
 }
 
 /// `similar_artists`' choice, by the listener's Similar by: the artists of Similar's picks alike enough on something telling (SIM:
@@ -697,24 +696,26 @@ fn artists_like(index: &Index, artist: &str, similar_by: Option<Vec<Signal>>, re
 }
 
 /// The index with the listener's favourites and exclusions marked, and their recent plays, for a choice made here: the
-/// running request's account's, whose player asks (decision 0051).
-pub async fn ready(served: &std::sync::Arc<cratarr_served::serve::Serve>, acting: &cratarr_core::serve::who::Acting) -> Result<(Arc<Index>, HashMap<String, i64>), ToggleError> {
-    let served = served.clone();
-    let dir = served.data_dir.clone().ok_or_else(|| ToggleError::Refused("Radio needs Cratarr's data folder.".into()))?;
+/// running request's account's, whose player asks (decision 0051). `crates`: the server's, whose playlists the index reads and whose
+/// exclusions it marks; none only for a test's server without an app.
+pub async fn ready(library: &Arc<cratarr_index::serve::library::Library>, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, user_data: &Arc<cratarr_store::userdata::UserData>, crates: Option<&cratarr_crates::app::crates::CrateService>, acting: &cratarr_domain::serve::who::Acting) -> Result<(Arc<Index>, HashMap<String, i64>), ToggleError> {
+    let library = library.clone();
+    let catalogue = catalogue.clone();
+    let user_data = user_data.clone();
     // Being prepared (the facts not built yet, SCENARIOS-S3.1) stays itself: an answer that says so, never a failure.
-    let index = index(&served, &dir).await.map_err(|e| match e.downcast_ref::<ToggleError>() {
+    let index = index(&library, &catalogue, &user_data, crates).await.map_err(|e| match e.downcast_ref::<ToggleError>() {
         Some(ToggleError::Preparing) => ToggleError::Preparing,
         _ => ToggleError::from(e),
     })?;
-    let user = served.account_for(acting);
-    let excluded = match cratarr_crates::app::crates::CrateService::held_by(&served) {
+    let user = acting.account().cloned();
+    let excluded = match crates {
         Some(p) => p.excluded_songs_of(user.as_ref().map(AccountId::as_str)).await?,
         None => HashSet::new(),
     };
-    let ud = served.userdata.clone();
+    let ud = user_data.clone();
     let (recent, starred) = match user {
         Some(user) => cratarr_core::run::spawn_blocking(move || -> Result<_> {
-            let userdata = dir.join("userdata.sqlite");
+            let userdata = ud.reader_apart()?;
             // Its play history off (0.9.5): what it played is not learned from.
             let keeps = ud.tracking(&user);
             let recent = if keeps { recent_plays(&userdata, user.as_str())? } else { HashMap::new() };
@@ -745,6 +746,14 @@ pub async fn ready(served: &std::sync::Arc<cratarr_served::serve::Serve>, acting
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cratarr_rules::radio::testing::{ask, library, shelf};
+
+    /// A file made by hand, read as its owner's readers read it: a compilation's names by their one rule (3a-3).
+    fn read_only(file: &std::path::Path) -> Result<Connection> {
+        let conn = cratarr_core::db::open_read_only(file)?;
+        cratarr_index::schema::register_various(&conn)?;
+        Ok(conn)
+    }
 
     #[test]
     fn the_radios_recent_plays_are_ones_own() {
@@ -753,11 +762,11 @@ mod tests {
         let file = dir.join("userdata.sqlite");
         let _ = std::fs::remove_file(&file);
         let u = cratarr_store::userdata::UserData::open(Some(&file)).unwrap();
-        let now = cratarr_store::app::moment::now_secs();
-        u.count_play(&AccountId::from_raw("me"), ("tr-1", "p1"), "al-1", &[], now - 60).unwrap();
+        let now = cratarr_core::app::moment::now_secs();
+        u.file().write_blocking(|ud_tx| u.count_play(ud_tx, &AccountId::from_raw("me"), ("tr-1", "p1"), "al-1", &[], now - 60)).unwrap();
         let along = cratarr_store::userdata::Heard { event: Some("f1".into()), followed: true, ..cratarr_store::userdata::Heard::counted(now - 30) };
-        u.record(&AccountId::from_raw("me"), ("tr-2", "p2"), "al-1", &[], &along).unwrap();
-        let recent = recent_plays(&file, "me").unwrap();
+        u.file().write_blocking(|ud_tx| u.record(ud_tx, &AccountId::from_raw("me"), ("tr-2", "p2"), "al-1", &[], &along)).unwrap();
+        let recent = recent_plays(&u.reader_apart().unwrap(), "me").unwrap();
         assert_eq!(recent, [("tr-1".to_string(), now - 60)].into(), "a song heard while following may come again");
         drop(u);
         let _ = std::fs::remove_dir_all(&dir);
@@ -769,28 +778,6 @@ mod tests {
         assert_eq!(similar_by_in(&set), Some(vec![Signal::Genres, Signal::Artists]));
         assert_eq!(similar_by_in(&serde_json::json!({ "similar_by": ["nonsense"] })), None);
         assert_eq!(similar_by_in(&serde_json::json!({})), None);
-    }
-
-    fn song(id: &str, album: u32, artist: u32, genre: u32, year: u32, playlists: &[u32]) -> Song {
-        Song {
-            id: id.into(),
-            title: id.into(),
-            album: format!("album {album}"),
-            album_id: format!("al-{album}"),
-            album_n: album,
-            like: Track { artists: vec![artist], genres: vec![genre], year: Some(year), playlists: playlists.to_vec(), ..Track::default() },
-            ..Song::default()
-        }
-    }
-
-    /// Seed: album 1 (artist 1, genre 1, 1990, playlist 7). Kin: album 2 (same playlist, artist, genre, era).
-    /// Strangers: albums 3.. (other artist, genre, 2020, no playlist).
-    fn library() -> Index {
-        let mut s = vec![song("s1", 1, 1, 1, 1990, &[7]), song("s2", 1, 1, 1, 1990, &[7]), song("k1", 2, 1, 1, 1991, &[7]), song("k2", 2, 2, 1, 1992, &[7])];
-        for n in 0..40 {
-            s.push(song(&format!("x{n}"), 3 + n, 9, 9, 2020, &[]));
-        }
-        Index::new(s)
     }
 
     #[test]
@@ -827,7 +814,7 @@ mod tests {
         .unwrap();
         Connection::open(dir.join("userdata.sqlite")).unwrap().execute_batch("CREATE TABLE album_tags (album TEXT, tag TEXT);").unwrap();
         drop(lib);
-        let index = read_index(&dir.join("library.sqlite"), &dir.join("userdata.sqlite"), None, &HashMap::new()).unwrap();
+        let index = read_index(&read_only(&dir.join("library.sqlite")).unwrap(), &read_only(&dir.join("userdata.sqlite")).unwrap(), None, &HashMap::new()).unwrap();
         let bpms: Vec<Option<f32>> = index.songs.iter().map(|s| s.like.bpm).collect();
         assert_eq!(bpms, [Some(128.0), None]);
         assert_eq!(index.artist_ids, ["ar-ana"], "the album artist read as an artist");
@@ -858,10 +845,6 @@ mod tests {
         assert_eq!(more_music_in(&serde_json::json!({})), (None, false), "all libraries, no Bandcamp, by default");
     }
 
-    fn ask(mode: Mode) -> Ask {
-        Ask { mode, seed: vec!["s1".into(), "s2".into()], exclude: vec!["s1".into(), "s2".into()], last: Some("s2".into()), count: Some(2), albums: false, by: RadioBy::Track, skip_favourites: false, similar_by: None, folders: None }
-    }
-
     #[test]
     fn within_takes_each_collection_the_page_names_as_a_play_reads_it() {
         use super::super::play::Collection;
@@ -884,14 +867,14 @@ mod tests {
     /// Against copies of a real library and user data (RADIO_DATA: a folder with library.sqlite and userdata.sqlite):
     /// `RADIO_DATA=… cargo test real_library -- --ignored --nocapture`. Prints what each mode picks for a few albums.
     #[test]
-    #[ignore]
+    #[ignore = "not a test: needs copies of a real library and user data (RADIO_DATA), run by hand"]
     fn real_library() {
         let dir = std::path::PathBuf::from(std::env::var("RADIO_DATA").expect("RADIO_DATA"));
         let ud = read_only(&dir.join("userdata.sqlite")).unwrap();
         let owner: Option<String> = ud.query_row("SELECT user FROM annotation GROUP BY user ORDER BY count(*) DESC LIMIT 1", [], |r| r.get(0)).ok();
         let t = Instant::now();
-        let index = read_index(&dir.join("library.sqlite"), &dir.join("userdata.sqlite"), owner.as_deref(), &HashMap::new()).unwrap();
-        let recent = owner.as_deref().map(|o| recent_plays(&dir.join("userdata.sqlite"), o).unwrap()).unwrap_or_default();
+        let index = read_index(&read_only(&dir.join("library.sqlite")).unwrap(), &ud, owner.as_deref(), &HashMap::new()).unwrap();
+        let recent = owner.as_deref().map(|o| recent_plays(&ud, o).unwrap()).unwrap_or_default();
         println!(
             "index: {} songs, {} albums, {} artists, {} favourites, {} with genres, {} with a year, {} with a length, {} recent plays, in {:?}",
             index.songs.len(),
@@ -936,13 +919,13 @@ mod tests {
     /// --nocapture`. For 300 tracks spread over the library: how often the inserts share the track's artist, how far
     /// they are in years, how often they come short, and that "Ignore favourites" lets none through; then a few examples.
     #[test]
-    #[ignore]
+    #[ignore = "not a test: needs copies of a real library and user data (RADIO_DATA), run by hand"]
     fn real_radio_choices() {
         let dir = std::path::PathBuf::from(std::env::var("RADIO_DATA").expect("RADIO_DATA"));
         let ud = read_only(&dir.join("userdata.sqlite")).unwrap();
         let owner: Option<String> = ud.query_row("SELECT user FROM annotation GROUP BY user ORDER BY count(*) DESC LIMIT 1", [], |r| r.get(0)).ok();
-        let index = read_index(&dir.join("library.sqlite"), &dir.join("userdata.sqlite"), owner.as_deref(), &HashMap::new()).unwrap();
-        let recent = owner.as_deref().map(|o| recent_plays(&dir.join("userdata.sqlite"), o).unwrap()).unwrap_or_default();
+        let index = read_index(&read_only(&dir.join("library.sqlite")).unwrap(), &ud, owner.as_deref(), &HashMap::new()).unwrap();
+        let recent = owner.as_deref().map(|o| recent_plays(&ud, o).unwrap()).unwrap_or_default();
         let favourites = index.songs.iter().filter(|s| s.favourite).count();
         println!("index: {} songs, {} favourites, {} recent plays", index.songs.len(), favourites, recent.len());
         let step = (index.songs.len() / 300).max(1);
@@ -1045,8 +1028,9 @@ mod tests {
     // --- SIM (SCENARIOS-SIM.md): the shown lists count what the seed knows, hold the floor and something telling ---
 
     use cratarr_rules::{similarity::ALIKE_FLOOR, similarity::Library};
-            use cratarr_base::{app::radio_base::AutoMode, app::radio_base::Within};
+            use cratarr_domain::{app::radio_base::AutoMode, app::radio_base::Within};
             use cratarr_rules::{radio::Ask, radio::choose, radio::Index, radio::Mode, radio::RadioBy, radio::Song};
+    use cratarr_listening::app::listening_data::ListeningData;
 
     /// Names as numbers, as the library's reading numbers them.
     #[derive(Default)]
@@ -1340,25 +1324,8 @@ mod tests {
 
     /// F-SHELF as the server's index reads it: the catalogue's facts of each track (`with_facts`), its records under served ids.
     fn f_shelf(split: bool) -> Index {
-        type Record = (&'static str, usize, &'static str, &'static str, u32, Option<f64>, &'static [&'static str], bool);
-        let mut records: Vec<Record> = vec![
-            ("al-rg", 14, "Hip-Hop/Rap", "Hip Hop", 2026, None, &[], false),
-            ("al-aft", 15, "", "", 2025, Some(120.0), &["dance", "electronic", "france", "french"], true),
-            ("al-crash", 4, "", "", 2025, None, &[], false),
-            ("al-open", 9, "", "", 2024, Some(100.0), &[], true),
-            ("al-n26a", 10, "", "", 2026, None, &[], false),
-            ("al-n26b", 10, "", "", 2026, None, &[], false),
-            ("al-n26c", 10, "", "", 2026, None, &[], false),
-            ("al-rap26", 10, "rap", "Hip Hop", 2026, None, &[], false),
-            ("al-hh24", 10, "hip hop", "Hip Hop", 2024, None, &[], false),
-            ("al-hh19", 10, "hip-hop", "Hip Hop", 2019, Some(90.0), &[], true),
-            ("al-el26", 10, "electronic", "Electronic", 2026, Some(120.0), &[], true),
-        ];
-        for (n, year) in [1990; 9].into_iter().chain([2000; 9]).chain([2013; 18]).enumerate() {
-            records.push((Box::leak(format!("al-rock{n}").into_boxed_str()), 10, "rock", "Rock", year, None, &[], false));
-        }
         let (mut songs, mut facts, mut track) = (Vec::new(), Vec::new(), 0i64);
-        for (r, (id, tracks, before, now, year, bpm, tags, heard)) in records.iter().enumerate() {
+        for (r, (id, tracks, before, now, year, bpm, tags, heard)) in shelf().iter().enumerate() {
             let genre = if split { *now } else { *before };
             for _ in 0..*tracks {
                 track += 1;
@@ -1369,7 +1336,7 @@ mod tests {
                     genres: (!genre.is_empty()).then(|| genre.into()).into_iter().collect(),
                     tags: tags.iter().map(|t| t.to_string().into()).collect(),
                     year: Some(f64::from(*year)),
-                    bpm: *bpm,
+                    bpm: bpm.map(f64::from),
                     energy: heard.then_some(50.0),
                     sound: heard.then(|| Arc::from(near(C_P, track as usize))),
                     ..cratarr_rules::crates::Facts::default()
@@ -1435,8 +1402,8 @@ mod tests {
         let mut index = Index::new(songs);
         index.genre_ids = vec!["rock".into(), "jazz".into()];
         let mut index = index.with_facts(&facts);
-        index.artist_ids = (1..=30).map(cratarr_library::ids::artist).collect();
-        let suggestion: cratarr_records::app::discover::Suggestion = serde_json::from_value(serde_json::json!({
+        index.artist_ids = (1..=30).map(cratarr_domain::ids::served::artist).collect();
+        let suggestion: cratarr_discover::app::discover::Suggestion = serde_json::from_value(serde_json::json!({
             "key": "e", "album": "E", "artist": "M", "artist_key": "m", "year": 1975, "release_group": null, "cover": null, "links": [],
             "new_artist": false, "why": [], "bandcamp": "https://m.bandcamp.com/album/e", "genres": ["Jazz"]
         }))
@@ -1478,7 +1445,7 @@ mod rd1_tests {
     fn an_empty_answer_is_one_line_with_its_why() {
         use cratarr_rules::radio::{RadioBy, Why};
         let ask = Ask { mode: Mode::Radio, seed: vec!["A1".into()], count: Some(1), by: RadioBy::Artist, ..Ask::default() };
-        let lines = cratarr_core::diagnostics::logged_lines(|| said_nothing(&ask, Why::AllQueued, Some("alice")));
+        let lines = cratarr_core::diagnostics::testing::logged_lines(|| said_nothing(&ask, Why::AllQueued, Some("alice")));
         assert_eq!(lines.len(), 1, "{lines:?}");
         let line = &lines[0];
         assert!(line.starts_with("radio: radio found nothing"), "{line}");
@@ -1486,7 +1453,7 @@ mod rd1_tests {
             assert!(line.contains(part), "{part} in {line}");
         }
         let auto = Ask { mode: Mode::Similar, ..ask };
-        let lines = cratarr_core::diagnostics::logged_lines(|| said_nothing(&auto, Why::NoneAlike, None));
+        let lines = cratarr_core::diagnostics::testing::logged_lines(|| said_nothing(&auto, Why::NoneAlike, None));
         assert!(lines.len() == 1 && lines[0].starts_with("radio: autoplay found nothing") && lines[0].contains("why=none_alike"), "{lines:?}");
     }
 }

@@ -1,3 +1,4 @@
+// e2e: both (the real server's run and the stand-in's)
 // SCENARIOS-SR SR1 and SR3 in a real browser (e2e/standin.mjs; the stand-in has no records, so the Library's list and the
 // server's answer for them are stubbed): three ticked records, the selection's ⋮ offers the move into Music for the two that may
 // go there, by the server's answer (`POST /api/records/several`, asked once with the three ids); the menu closed without an

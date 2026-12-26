@@ -1,11 +1,11 @@
-// What the system's media controls show (lib/player/mediaSession): the playing track's metadata, given whenever a track becomes
+// What the system's media controls show (lib/playing/player/mediaSession): the playing track's metadata, given whenever a track becomes
 // the one playing, by a start or a resume (a restart's own resume among them), through one function; a resume shows exactly
 // what a start does.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { metadataDue, metadataOf, positionDue } = await import('../src/lib/player/mediaSession.ts');
+const { metadataDue, metadataOf, positionDue } = await import('../src/lib/playing/player/mediaSession.ts');
 
 test('another track is due its metadata, playing or not', () => {
   assert.equal(metadataDue({ index: 2, playing: true }, { index: 3, playing: true }), true);
@@ -34,7 +34,7 @@ test("a track's metadata: its title, artist, album and cover", () => {
 });
 
 test('the player gives it in one place, by that rule', () => {
-  const player = readFileSync(new URL('../src/lib/localPlayer.svelte.ts', import.meta.url), 'utf8');
+  const player = readFileSync(new URL('../src/lib/playing/localPlayer.svelte.ts', import.meta.url), 'utf8');
   assert.equal((player.match(/mediaSession\.metadata = (?!null)/g) ?? []).length, 1, 'one place');
   // Taken off in one place too: a stop (tests/stop-lets-go.test.ts).
   assert.equal((player.match(/mediaSession\.metadata = null/g) ?? []).length, 1, 'taken off once, by a stop');
@@ -70,7 +70,7 @@ test('another track, a start or a pause, another length, or a jump is due', () =
 });
 
 test('the player gives the position in one place, only when it is due', () => {
-  const player = readFileSync(new URL('../src/lib/localPlayer.svelte.ts', import.meta.url), 'utf8');
+  const player = readFileSync(new URL('../src/lib/playing/localPlayer.svelte.ts', import.meta.url), 'utf8');
   assert.equal((player.match(/setPositionState\(/g) ?? []).length, 1, 'one place');
   assert.match(player, /if \(positionDue\(placed, here\)\) \{\s*try \{\s*navigator\.mediaSession\.setPositionState\(/, 'only when due');
   assert.match(player, /placed = here;/, 'what was given kept');

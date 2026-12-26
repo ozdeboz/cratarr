@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { approvePayload, anyOver, copyOf, foundIds, itemEnd, itemLine, itemTone, keptTicks, lookedFor, tickable, underWay } = await import('../src/lib/trackIntake.ts');
+const { approvePayload, anyOver, copyOf, foundIds, itemEnd, itemLine, itemTone, keptTicks, lookedFor, tickable, underWay } = await import('../src/lib/incoming/trackIntake.ts');
 
 const copy = (id: number, lossless = true) => ({
   id,

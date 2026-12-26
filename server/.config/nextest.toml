@@ -9,6 +9,11 @@ fail-fast = false
 # one to two.
 slow-timeout = { period = "60s", terminate-after = 10 }
 
+[profile.mutants]
+fail-fast = true
+# The pure core's mutants (scripts/gate/mutants-run.sh): a mutant is caught by its first failing test, so the run stops
+# there; the rest of default's above.
+
 [profile.ci]
 # The image's runs, CI's and the batch proofs' (`--profile ci`; the rest of default's above). A failed test is tried twice more,
 # to tell a flake from a failure (0.19, flakes tracked): one that passes only on a retry still fails the run, never green, and the

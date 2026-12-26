@@ -1,9 +1,9 @@
-// Queue requests in the queue (lib/queueRequests; the owner, 2026-10-30): where each shows, whether they show, and how
+// Queue requests in the queue (lib/playing/queueRequests; the owner, 2026-10-30): where each shows, whether they show, and how
 // long one accepted stands in for the player's report.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { ACCEPTED_MS, requestsShown, stillComing, withRequests } = await import('../src/lib/queueRequests.ts');
+const { ACCEPTED_MS, requestsShown, stillComing, withRequests } = await import('../src/lib/playing/queueRequests.ts');
 
 const t = (id: string, lane?: string) => ({ id, lane });
 const r = (id: string, how: 'next' | 'last', at: number) => ({ id, from: { user: 'ann' }, track: { source: 'cratarr', id, name: id, artist: null, album: null, album_id: null }, how, at, player: 'Tab' });

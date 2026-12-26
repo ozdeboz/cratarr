@@ -6,14 +6,14 @@ use cratarr_core::db::owned::acting;
 use cratarr_domain::ids::{FolderId, FolderKey};
 use rusqlite::{Connection, params};
 
-use crate::{Mark, now};
+use cratarr_core::now;
 
 /// A copy Cratarr places: its placing folder `dir` in catalogue folder `folder`, and the record it was fetched for (a later
 /// placing of the same folder says it again).
 pub fn copy_placed(tx: &Connection, folder: FolderId, dir: &str, record: i64) -> Result<()> {
     // A folder in use: its rows lie under its id (SCENARIOS-S3 I4).
     let folder = FolderKey::in_use(folder).number();
-    let _catalogue = acting::<Mark>();
+    let _catalogue = acting::<cratarr_core::db::marks::Catalogue>();
     tx.execute(
         "INSERT INTO placements (folder, path, record, at) VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT (folder, path) DO UPDATE SET record = excluded.record, track = NULL, disc = NULL, number = NULL, at = excluded.at",
@@ -27,7 +27,7 @@ pub fn copy_placed(tx: &Connection, folder: FolderId, dir: &str, record: i64) ->
 pub fn file_placed(tx: &Connection, folder: FolderId, rel: &str, record: i64, track: Option<i64>, place: (u32, u32)) -> Result<()> {
     // A folder in use: its rows lie under its id (SCENARIOS-S3 I4).
     let folder = FolderKey::in_use(folder).number();
-    let _catalogue = acting::<Mark>();
+    let _catalogue = acting::<cratarr_core::db::marks::Catalogue>();
     tx.execute(
         "INSERT OR REPLACE INTO placements (folder, path, record, track, disc, number, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![folder, rel, record, track, place.0, place.1, now()],
@@ -43,7 +43,7 @@ pub fn file_placed(tx: &Connection, folder: FolderId, rel: &str, record: i64, tr
 pub fn rewritten(tx: &Connection, folder: FolderId, rel: &str, before: (i64, i64), after: (u64, i64)) -> Result<()> {
     // A folder in use: its rows lie under its id (SCENARIOS-S3 I4).
     let folder = FolderKey::in_use(folder).number();
-    let _catalogue = acting::<Mark>();
+    let _catalogue = acting::<cratarr_core::db::marks::Catalogue>();
     tx.execute(
         "UPDATE placements SET size = ?3, mtime = ?4 WHERE folder = ?1 AND path = ?2 AND number IS NOT NULL
            AND (size IS NULL OR size = ?5) AND (mtime IS NULL OR mtime = ?6)",

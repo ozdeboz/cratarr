@@ -2630,6 +2630,7 @@ mod tests {
         let bytes = built(&rows).save();
         let mut r = Rng::seeded(17);
         let body = |bytes: &[u8]| bytes[HEADER..].to_vec();
+        let mut read = 0;
         for _ in 0..3_000 {
             let mut changed = body(&bytes);
             for _ in 0..1 + r.below(3) {
@@ -2639,13 +2640,21 @@ mod tests {
             let mut out = vec![0; HEADER];
             out.extend(changed);
             let sealed = sealed(out, INDEX, VERSION);
-            // Read or refused, and what is read can be gone through.
+            // Read or refused, and what is read can be gone through, and holds together as `check` has it: a fact for each
+            // track, every track on a record held, every artist it names one held.
             if let Ok(index) = Index::load(&sealed) {
-                index.rows();
-                index.facts(None);
+                let rows = index.rows();
+                assert_eq!(rows.tracks.len(), index.tracks());
+                assert_eq!(index.facts(None).len(), index.tracks(), "a fact for each track");
+                for t in &rows.tracks {
+                    assert!(index.record(t.record).is_some(), "track {}'s record {}", t.id, t.record);
+                    assert!(t.artist_ids.iter().all(|a| index.artist(*a).is_some()), "track {}'s artists {:?}", t.id, t.artist_ids);
+                }
                 index.radio(&[], &HashMap::new());
+                read += 1;
             }
         }
+        assert!(read > 0, "some changed bodies read, not every one refused");
     }
 
     #[test]
@@ -2935,7 +2944,7 @@ mod tests {
     /// D11's measure, on made-up vectors. Their centres are random, so what this says of a real library's closest tracks is how
     /// much eight bits move a score, not whether a real seed's neighbours lie as near: D22 reads that off real ones.
     #[test]
-    #[ignore = "measures: --ignored --nocapture"]
+    #[ignore = "not a test: measures: --ignored --nocapture"]
     fn measured_sounds_like_from_eight_bits_at_34_000_tracks() {
         let (rows, heard) = made_up(34_000, 37);
         let index = built(&rows);
@@ -3047,13 +3056,13 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "measures: --ignored --nocapture"]
+    #[ignore = "not a test: measures: --ignored --nocapture"]
     fn measured_at_34_000_tracks() {
         measure(34_000);
     }
 
     #[test]
-    #[ignore = "measures: --ignored --nocapture"]
+    #[ignore = "not a test: measures: --ignored --nocapture"]
     fn measured_at_100_000_tracks() {
         measure(100_000);
     }

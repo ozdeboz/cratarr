@@ -1,8 +1,8 @@
-// A range condition's scale where its tracks are (lib/rangeScale; the owner, 2026-11-02: BPM 30 to 999).
+// A range condition's scale where its tracks are (lib/lists/rangeScale; the owner, 2026-11-02: BPM 30 to 999).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { trimScale } = await import('../src/lib/rangeScale.ts');
+const { trimScale } = await import('../src/lib/lists/rangeScale.ts');
 
 test("a few outliers' tail is cut off, the tracks' own span kept", () => {
   // 30..990 in ten 96-wide bins: nearly every track in the first two, one at the far end.

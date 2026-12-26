@@ -1,0 +1,2 @@
+# The crates' edges that break the owner order (OWN-1's tiers): up or across a tier, or to or from a crate with no
+# tier. A list that only shrinks (server/crates/domain/tests/crate_edges.rs); each goes with 0.20's moves (B1).

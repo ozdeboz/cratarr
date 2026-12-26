@@ -5,21 +5,22 @@
   // directory never gives); their devices (each plays only on its own) and their sign-ins, each to end. Acts at once.
   // Their Spotify (decision 0073; the owner, 2026-10-27: each connects here): a row opening its own page
   // (`thing`: `spotify`, lib/settings/SpotifyPart).
-  import { changeOwnPassword, endMySession, removable, removeMyDevice, setAppPassword, type AccountDevice, type AccountSession } from '../api';
-  import { downloads, inApp } from '../app.svelte';
-  import MenuEntry from '../MenuEntry.svelte';
-  import MenuSheet from '../MenuSheet.svelte';
-  import { loadMe, me } from '../me.svelte';
-  import { signOut } from '../signOut.svelte';
-  import { toast } from '../toast.svelte';
-  import FormSheet from './FormSheet.svelte';
-  import Group from './Group.svelte';
-  import Item from './Item.svelte';
-  import { when } from './when';
-  import { openThing } from '../panel.svelte';
-  import { loadSpotify, spotify } from '../spotify.svelte';
+  import { type AccountDevice, type AccountSession } from '../core/api';
+import { changeOwnPassword, endMySession, removable, removeMyDevice, setAppPassword } from './calls';
+  import { downloads, inApp } from '../core/app.svelte';
+  import MenuEntry from '../ui/MenuEntry.svelte';
+  import MenuSheet from '../ui/MenuSheet.svelte';
+  import { loadMe, me } from '../core/me.svelte';
+  import { signOut } from '../core/signOut.svelte';
+  import { toast } from '../core/toast.svelte';
+  import FormSheet from '../ui/FormSheet.svelte';
+  import Group from '../ui/Group.svelte';
+  import Item from '../ui/Item.svelte';
+  import { when } from '../ui/when';
+  import { openThing } from '../core/panel.svelte';
+  import { loadSpotify, spotify } from '../discover/spotify.svelte';
   import SpotifyPart from './SpotifyPart.svelte';
-  import { errorWords } from '../said';
+  import { errorWords } from '../core/said';
 
   let { thing = null }: { thing?: string | null } = $props();
   loadSpotify(true);

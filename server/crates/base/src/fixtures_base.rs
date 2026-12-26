@@ -4,6 +4,10 @@
 use std::path::Path;
 
 use anyhow::Result;
+#[cfg(any(test, feature = "test-utils"))]
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+#[cfg(any(test, feature = "test-utils"))]
+use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
 const RATE: u32 = 44_100;
 

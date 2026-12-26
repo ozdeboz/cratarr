@@ -6,37 +6,49 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// Where a `Job` is made: the runner's `run` (a job's work, a schedule's round), `run::job::background`, and the sizing tool (no
-/// request: it measures the builds as a job runs them).
-const JOB_MAKERS: [&str; 3] = ["crates/core/src/run/job.rs", "crates/runner/src/jobs.rs", "src/sizes.rs"];
+/// Where a `Job` is made, by the function making it (`<file>::<function>`, which the 0.20 move carries where the function
+/// goes): the runner's `run` (a job's work, a schedule's round), `run::job::background`, and the sizing tool (no request: it
+/// measures the builds as a job runs them).
+const JOB_MAKERS: [&str; 4] =
+    ["crates/core/src/run/job.rs::background", "crates/core/src/run/job.rs::background_blocking", "crates/runner/src/jobs.rs::run", "src/sizes.rs::run"];
 
-/// Where a `ByHand` is made: the hand edits that rebuild the library before they answer.
-const BY_HAND_MAKERS: [&str; 9] = [
-    "crates/api/src/api/library.rs",
-    "crates/api/src/api/records.rs",
-    "crates/app/src/app/core/artists.rs",
-    "crates/app/src/app/core/credit_hand.rs",
-    "crates/app/src/app/core/labels.rs",
-    "crates/incoming/src/app/covers.rs",
-    "crates/incoming/src/app/file_runs.rs",
-    "crates/records/src/app/references.rs",
-    "crates/requests/src/app/track_fetch.rs",
+/// Where a `ByHand` is made, by the function making it: the hand edits that rebuild the library before they answer.
+const BY_HAND_MAKERS: [&str; 15] = [
+    "crates/api/src/api/library.rs::missing_gone",
+    "crates/api/src/api/library.rs::reconnect_track",
+    "crates/api/src/api/records.rs::set_overrides",
+    "crates/app/src/app/core/artists.rs::after_join",
+    "crates/app/src/app/core/artists.rs::set_name",
+    "crates/app/src/app/core/credit_hand.rs::apply",
+    "crates/app/src/app/core/credit_hand.rs::undo",
+    "crates/app/src/app/core/labels.rs::after_label_join",
+    "crates/file-changes/src/app/file_runs.rs::reread",
+    "crates/file-changes/src/app/file_runs.rs::restore_whole",
+    "crates/file-changes/src/app/file_runs.rs::undo_on",
+    "crates/record-writes/src/app/covers.rs::give_pictures",
+    "crates/records/src/app/covers.rs::set_cover",
+    "crates/records/src/app/references.rs::choose_in",
+    "crates/requests/src/app/track_fetch.rs::add",
 ];
 
 fn server() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Each production file of the server that calls `call`, by its path from the server's root.
+/// Each function of the server's production code whose line calls `call`, as `<file>::<function>` (its file by its path from
+/// the server's root; `code::enclosing` names it), a call outside any function by its file alone.
 fn makers(call: &str) -> BTreeSet<String> {
     let root = server();
     let mut files = cratarr_test_utils::code::walk(root.join("crates")).unwrap();
     files.extend(cratarr_test_utils::code::walk(root.join("src")).unwrap());
-    files
-        .into_iter()
-        .filter(|(_, text)| text.contains(call))
-        .map(|(f, _)| f.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/"))
-        .collect()
+    let mut out = BTreeSet::new();
+    for (f, text) in files {
+        let file = f.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+        for (n, _) in text.lines().enumerate().filter(|(_, line)| line.contains(call)) {
+            out.insert(cratarr_test_utils::code::enclosing(&text, n).map_or_else(|| file.clone(), |function| format!("{file}::{function}")));
+        }
+    }
+    out
 }
 
 #[test]

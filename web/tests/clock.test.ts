@@ -7,7 +7,7 @@ import { FPS, track } from './harness/recorded.ts';
 
 const { newClockTriggers, stepClockTriggers, RATIOS, UNIT_RATIO } = await import('../src/lib/visuals/engine/clock.ts');
 const { musicOf, newMusicState } = await import('../src/lib/visuals/music-core.ts');
-const { ID, seriesAt } = await import('../src/lib/visuals/signals.ts');
+const { ID, seriesAt } = await import('../src/lib/playing/signals.ts');
 const { MODULATORS, defaultsOf } = await import('../src/lib/visuals/modulators/modulators.ts');
 type Music = import('../src/lib/visuals/music-core.ts').Music;
 

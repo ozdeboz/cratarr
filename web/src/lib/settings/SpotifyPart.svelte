@@ -4,20 +4,21 @@
   // connection, Premium's: the person's own Spotify app (its Client ID; the server has none of its own), Spotify's
   // sign-in coming back to this page, read again every 6 hours. Live wins; disconnected, the export shows again. No
   // playing on Spotify: what is here plays from the library, what is not is asked for.
-  import { connectSpotify, disconnectSpotify, forgetSpotifyImport, setSpotifyClient, syncSpotify } from '../api';
-  import { hrefOf, wordHere } from '../addresses';
-  import { copyText } from '../clipboard';
-  import { openThing } from '../panel.svelte';
-  import { prefs } from '../prefs.svelte';
-  import { nameThing } from '../settingsSections.svelte';
-  import { loadSpotify, spotify } from '../spotify.svelte';
-  import { toast } from '../toast.svelte';
-  import ConfirmSheet from './ConfirmSheet.svelte';
-  import Group from './Group.svelte';
-  import Item from './Item.svelte';
-  import ValueSheet from './ValueSheet.svelte';
-  import { when } from './when';
-  import { errorWords } from '../said';
+  import { route } from '../core/route';
+import { connectSpotify, disconnectSpotify, forgetSpotifyImport, setSpotifyClient, syncSpotify } from './calls';
+  import { hrefOf, wordHere } from '../core/addresses';
+  import { copyText } from '../core/clipboard';
+  import { openThing } from '../core/panel.svelte';
+  import { discoverPrefs } from '../discover/discoverPrefs';
+  import { nameThing } from './settingsSections.svelte';
+  import { loadSpotify, spotify } from '../discover/spotify.svelte';
+  import { toast } from '../core/toast.svelte';
+  import ConfirmSheet from '../ui/ConfirmSheet.svelte';
+  import Group from '../ui/Group.svelte';
+  import Item from '../ui/Item.svelte';
+  import ValueSheet from '../ui/ValueSheet.svelte';
+  import { when } from '../ui/when';
+  import { errorWords } from '../core/said';
 
   nameThing(() => 'Spotify');
 
@@ -27,7 +28,7 @@
     'Premium only, with your own Spotify app: at developer.spotify.com, Dashboard › Create app (any name), add the address below as its Redirect URI, and give its Client ID here. It is your app, so you need not add yourself as its user. Read again every 6 hours.';
 
   const sp = $derived(spotify.state);
-  const callback = `${location.origin}/api/spotify/callback`;
+  const callback = `${location.origin}${route('/api/spotify/callback')}`;
   // Spotify takes an https address only (a loopback one aside): the LAN's http one cannot connect.
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   const secure = location.protocol === 'https:' || loopback;
@@ -52,7 +53,7 @@
   });
 
   function showInDiscover() {
-    prefs.discoverMode = 'spotify-albums';
+    discoverPrefs.discoverMode = 'spotify-albums';
     location.hash = hrefOf('discover');
   }
 

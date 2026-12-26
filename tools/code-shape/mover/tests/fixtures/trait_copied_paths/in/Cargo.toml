@@ -1,0 +1,17 @@
+# A fixture of the mover's tests: an owner's methods on a hub, moved into its extension trait.
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+fix-base = { path = "crates/base" }
+fix-store = { path = "crates/store" }
+fix-listening = { path = "crates/listening" }
+fix-app = { path = "crates/app" }
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"

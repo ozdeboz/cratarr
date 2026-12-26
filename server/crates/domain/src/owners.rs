@@ -29,7 +29,6 @@ pub enum Owner {
     Playing,
     Requests,
     Incoming,
-    Api,
 }
 
 /// A statement's use of a table: reading it, or changing its rows.
@@ -78,8 +77,8 @@ pub const CLAIMS: Claims<'static> = Claims {
         (
             Owner::Base,
             &[
-                "journal.change_steps", "journal.changes", "journal.entries", "journal.events", "journal.handled", "migration_report",
-                "track_words", "words", "words_asked",
+                "journal.change_steps", "journal.changes", "journal.entries", "journal.events", "journal.handled", "kept_answer",
+                "migration_report", "track_words", "words", "words_asked",
             ],
         ),
         // The listening's: the plays heard and told, what imports brought in, and each item's plays, rating and star.
@@ -127,10 +126,9 @@ pub const CLAIMS: Claims<'static> = Claims {
                 "spotify.lists", "spotify.mb",
             ],
         ),
-        // The incoming's: each album's review and how complete it is, what was heard of a copy, and the file runs.
+        // The incoming's: each album's review and how complete it is, the file runs, and what the intake card heard of a copy (the
+        // card is Incoming's, 0.20's list; it alone hears and keeps it, until each hearing is kept with its file: versions/0.21).
         (Owner::Incoming, &["album_complete", "album_review", "file_runs", "intake_heard"]),
-        // The API's: a change's first answer, kept for a device's retry of it.
-        (Owner::Api, &["kept_answer"]),
     ],
     reads: &[
         (Owner::Catalogue, &["analysis", "analysis_band_wave", "analysis_failed", "analysis_shape", "audiomuse", "beat_this"]),
@@ -261,7 +259,7 @@ mod tests {
 
     #[test]
     fn a_table_no_one_claims_is_anyones() {
-        for acting in [None, Some(Owner::Core), Some(Owner::Api)] {
+        for acting in [None, Some(Owner::Core), Some(Owner::Incoming)] {
             for access in [Access::Read, Access::Write] {
                 assert!(SOME.may(acting, StoreName::Catalogue, "notes", access), "{acting:?} {access:?}");
                 assert!(CLAIMS.may(acting, StoreName::Catalogue, "notes", access), "a table no one claims: {acting:?} {access:?}");
@@ -405,21 +403,29 @@ mod tests {
         assert!(CLAIMS.faults().is_empty(), "{:?}", CLAIMS.faults());
     }
 
-    /// SE2's slice for incoming: each album's review and how complete it is, what was heard of a copy, and the file runs
-    /// (what one run of filing did, for its undo).
+    /// SE2's slice for incoming: each album's review and how complete it is, and the file runs (what one run of filing did, for
+    /// its undo).
     #[test]
     fn the_incoming_claims_its_reviews_and_runs() {
-        for table in ["album_complete", "album_review", "intake_heard"] {
+        for table in ["album_complete", "album_review"] {
             assert_eq!(CLAIMS.owner_in(StoreName::Userdata, table), Some(Owner::Incoming), "{table}");
         }
         assert_eq!(CLAIMS.owner_in(StoreName::Journal, "file_runs"), Some(Owner::Incoming));
         assert!(CLAIMS.faults().is_empty(), "{:?}", CLAIMS.faults());
     }
 
-    /// SE2's slice for the API: the answers kept for a device's retry of the same request.
+    /// The intake card is Incoming's (0.20's list), and so is what it heard of a copy, kept beside its reviews until each hearing is
+    /// kept with its file (versions/0.21).
     #[test]
-    fn the_api_claims_its_kept_answers() {
-        assert_eq!(CLAIMS.owner_in(StoreName::Userdata, "kept_answer"), Some(Owner::Api));
+    fn the_incoming_claims_what_its_card_heard() {
+        assert_eq!(CLAIMS.owner_in(StoreName::Userdata, "intake_heard"), Some(Owner::Incoming));
+    }
+
+    /// The first answers kept for a device's retry of the same change are the base's, which has the one path a change takes:
+    /// the API shows and asks, and owns no table.
+    #[test]
+    fn the_base_claims_the_kept_answers() {
+        assert_eq!(CLAIMS.owner_in(StoreName::Userdata, "kept_answer"), Some(Owner::Base));
         assert!(CLAIMS.faults().is_empty(), "{:?}", CLAIMS.faults());
     }
 

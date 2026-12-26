@@ -8,7 +8,7 @@ by a later record that says so in its header. A new decision takes the next numb
   playing track's memberships marked and adds or removes that track; a Rust server with the Svelte page built into it,
   playlists kept in Jellyfin.
 - [0002: Playlists are `.m3u` files; Jellyfin supplies what is playing](0002-playlists-are-m3u-files.md): accepted
-  (supersedes the playlist handling in 0001). The `.m3u` files beside the music are the truth, read and edited in place
+  (supersedes the playlist handling in 0001); where playlists are kept superseded by 0096. The `.m3u` files beside the music were the truth, read and edited in place
   with a backup; what plays comes from Jellyfin's activity log.
 - [0003: Album covers are read from the album folder](0003-album-cover-endpoint.md): accepted. The playing track's cover
   is served from the image file in its album folder, cached by the browser, never from a path in the request.
@@ -284,8 +284,12 @@ by a later record that says so in its header. A new decision takes the next numb
 - [0096: Libraries equal; playlists in Cratarr; Incoming a library's setting](0096-libraries-equal.md): accepted, to be
   built in 0.15/0.16. Playlists in Cratarr's database, .m3u an export; any number of main libraries, each with its own
   name, colour, naming and format; Incoming one library per fetcher, its records the only new ones, Keep into a chosen
-  main library; Health over every library; each user's own music a main library with an owner. Amends 0009, 0034 and
-  0084.
+  main library; Health over every library; each user's own music a main library with an owner. Amends 0002, 0009, 0034
+  and 0084.
+- [0097: Words, one truth, from every source to the files](0097-words.md): accepted, for 0.14 and 0.15. Cratarr's data is
+  the truth and the files mirror it; words are a record's, a track's own where it differs; hand, then the files, then
+  the services, mood AudioMuse's; one spelling per word; one place writes to the files, the Catalogue sheet, always
+  reviewed.
 - [0098: Modes per server](0098-modes-per-server.md): accepted, for 0.15. A Jellyfin or a Subsonic server in the app,
   as Local: the app signs in and streams itself, on this device only; added in Settings › This device › Servers; its
   library, search, playlists (edited on that server), Home (its lists) and Radio (its own mix); no crates, Discover,
@@ -355,3 +359,8 @@ by a later record that says so in its header. A new decision takes the next numb
 - [0115: Owners by meaning; every call points down](0115-owners-by-meaning-calls-point-down.md): accepted. A typed handle per
   owner over shared files; open steps and cross-owner writes at the top; an upward call fixed by moving code or claim to its
   meaning's owner, never by who calls it.
+- [0116: The upgrade path from 1.0: any 1.x opens on any later 1.x](0116-the-upgrade-path-from-1-0.md): accepted. Numbered,
+  frozen migrations per store on one runner, a baseline at each major with one required stop, a copy before migrating, the
+  upgrade shown as it runs, and two tests; 1.0.0 a milestone gated on them.
+- [0117: Complexity by the tools' own rules](0117-complexity-by-the-tools-own-rules.md): accepted. Amends 0114 (0.19's
+  ratchet): Clippy's complexity group, ESLint's bulk suppressions and detekt's baseline in place of complexity.txt.

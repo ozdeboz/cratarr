@@ -1,0 +1,17 @@
+[package]
+name = "fix-n"
+version.workspace = true
+edition.workspace = true
+
+[features]
+# Its type's writer, for the page's types of the crates above.
+test-utils = ["dep:ts-rs"]
+
+[dependencies]
+ts-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
+ts-rs.workspace = true
+
+[lints]
+workspace = true

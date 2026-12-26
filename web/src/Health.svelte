@@ -1,28 +1,28 @@
 <script lang="ts">
   // Health (decision 0063), laid out as Settings (0.13; the owner, 2026-10-31, mockup C: "keeping a straight style"):
-  // three areas (the owner, 2026-11-01): Library, Connections, Activity (lib/health AREAS), each under its small
-  // heading, its problems most urgent first (lib/healthThrough byArea); only problems show. Each a row
-  // (lib/settings/Item): a dot (red: it needs you, amber: a warning, grey: to know), the thing it is about, one line,
+  // three areas (the owner, 2026-11-01): Library, Connections, Activity (lib/health/health AREAS), each under its small
+  // heading, its problems most urgent first (lib/health/healthThrough byArea); only problems show. Each a row
+  // (lib/ui/Item): a dot (red: it needs you, amber: a warning, grey: to know), the thing it is about, one line,
   // how many and how it stands ("Covers · 3 missing", where the server says so), and ›. A tap opens the problem in the panel
-  // (lib/HealthPanel, one layout for every problem): beside the list on a roomy window, where one is always open (App:
+  // (lib/health/HealthPanel, one layout for every problem): beside the list on a roomy window, where one is always open (App:
   // the one last open, else the first), its row tinted; over the list on a phone. The report is an administrator's;
   // anyone else sees the files.
-  import { panelBeside } from './lib/glass.svelte';
-  import { health, loadHealth, problems } from './lib/healthReport.svelte';
-  import { byArea, dotOf } from './lib/healthThrough';
-  import Notice from './lib/Notice.svelte';
-  import PageLoading from './lib/PageLoading.svelte';
-  import { HEALTH, healthOf, healthThing, panel, viewPlaylist } from './lib/panel.svelte';
-  import { matchesSearch, pageView, searchNone } from './lib/pageView.svelte';
-  import Group from './lib/settings/Group.svelte';
-  import Item from './lib/settings/Item.svelte';
-  import { fileFacts, loadFileFacts } from './lib/fileFacts.svelte';
-  import { CHANGES, fileRuns, loadRuns, openChanges, openReview } from './lib/fileRuns.svelte';
-  import { AREAS } from './lib/health';
-  import { me } from './lib/me.svelte';
-  import { activity, loadActivity } from './lib/activity.svelte';
-  import { activityItem } from './lib/activityRows';
-  import { when } from './lib/settings/when';
+  import { panelBeside } from './lib/ui/glass.svelte';
+  import { health, loadHealth, problems } from './lib/health/healthReport.svelte';
+  import { byArea, dotOf } from './lib/health/healthThrough';
+  import Notice from './lib/ui/Notice.svelte';
+  import PageLoading from './lib/ui/PageLoading.svelte';
+  import { HEALTH, healthOf, healthThing, panel, viewPlaylist } from './lib/core/panel.svelte';
+  import { matchesSearch, pageView, searchNone } from './lib/lists/pageView.svelte';
+  import Group from './lib/ui/Group.svelte';
+  import Item from './lib/ui/Item.svelte';
+  import { fileFacts, loadFileFacts } from './lib/library/fileFacts.svelte';
+  import { CHANGES, fileRuns, loadRuns, openChanges, openReview } from './lib/files/fileRuns.svelte';
+  import { AREAS } from './lib/health/health';
+  import { me } from './lib/core/me.svelte';
+  import { activity, loadActivity } from './lib/listening/activity.svelte';
+  import { activityItem } from './lib/listening/activityRows';
+  import { when } from './lib/ui/when';
 
   $effect(loadHealth);
   // The pill's search (the owner, 2026-10-25): a problem whose words, or one of its items', hold every word.

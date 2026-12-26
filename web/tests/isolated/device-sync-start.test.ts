@@ -4,11 +4,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import '../harness/pageGlobals.ts';
 import '../harness/fakeIdb.ts';
+import '../harness/pageScreen.ts';
+import { nothingNew } from '../harness/pageCratarr.ts';
 
 const g = globalThis as Record<string, unknown>;
-g.window = globalThis;
-g.matchMedia = () => ({ matches: false, addEventListener() {} });
-g.screen = { width: 1000, height: 800 };
 const connection = Object.assign(new EventTarget(), { type: 'wifi', saveData: false });
 Object.defineProperty(globalThis, 'navigator', { value: { onLine: true, connection, storage: { persist: async () => true }, serviceWorker: { addEventListener() {} } }, configurable: true });
 localStorage.setItem('cratarr-who', '"ann"');
@@ -42,19 +41,17 @@ globalThis.fetch = (async (input: string) => {
   if (url === '/api/index/sounds') return new Response(vector('sounds.bin'));
   if (url === '/api/index/covers') return new Response(COVERS);
   if (url === '/api/index/own') return new Response(vector('own.bin'));
-  if (url.startsWith('/api/index')) return new Response(null, { status: 204 });
-  if (url.startsWith('/api/changes')) return new Response(JSON.stringify({ rev: 1, changes: [], more: false, ...(url.includes('index=5') ? log : {}) }));
-  if (url.startsWith('/api/capabilities')) return new Response(JSON.stringify({ capabilities: ['changes'], version: '1' }));
-  return new Response('{}', { headers: { 'content-type': 'application/json' } });
+  if (url.startsWith('/api/changes') && url.includes('index=5')) return new Response(JSON.stringify({ rev: 1, changes: [], more: false, ...log }));
+  return nothingNew(url);
 }) as typeof fetch;
 
 mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 2_000_000_000 });
-const { accountForgotten, accountLearnt, whoOf } = await import('../../src/lib/account.ts');
-const { writePart } = await import('../../src/lib/indexStore.ts');
-const { ANEW_AFTER_MS, FIRST_LOOK_MS, indexSync, lookDone, stopLooking } = await import('../../src/lib/deviceSync.svelte.ts');
-const { networkSaid, reached } = await import('../../src/lib/reach.svelte.ts');
-const { readChangesNow } = await import('../../src/lib/changes.svelte.ts');
-const { loadCapabilities } = await import('../../src/lib/capabilities.svelte.ts');
+const { accountForgotten, accountLearnt, whoOf } = await import('../../src/lib/core/account.ts');
+const { writePart } = await import('../../src/lib/core/indexStore.ts');
+const { ANEW_AFTER_MS, FIRST_LOOK_MS, indexSync, lookDone, stopLooking } = await import('../../src/lib/core/deviceSync.svelte.ts');
+const { networkSaid, reached } = await import('../../src/lib/core/reach.svelte.ts');
+const { readChangesNow } = await import('../../src/lib/core/changes.svelte.ts');
+const { loadCapabilities } = await import('../../src/lib/core/capabilities.svelte.ts');
 const page = document as unknown as EventTarget & { hidden: boolean };
 
 /** Turns enough for what began to end: the fake store answers on the next one. */

@@ -1,0 +1,7 @@
+# What replaces a deleted item its users still reach (target.py, steps/deletion.py; the owner, 2026-12-14, by question, from
+# 0.20's design review). deleted item's prefix <tab> the crate its uses go to (`-`: they dissolve, each user's reference
+# becoming what the other rules route) <tab> why. Without a row here, a use of a deleted item is a finding.
+crates/store/src/catalogue/parts/record_glue.rs#catalogue/parts/record_glue/impl#[Catalogue]facts_unwatched().	-	the build on a read with no watcher goes: crate_facts reads what the top built first (the owner, 2026-12-14, by question)
+crates/served/src/serve/mod.rs#serve/impl#[Serve]learn().	records	Requests' Soulseek search takes the learner from Records' handle, which it holds (the owner, 2026-12-14, by question: Records' hooks on Records' own handle)
+crates/served/src/serve/mod.rs#serve/impl#[Serve]set_learn().	records	the top hands its learner to Records' handle as it builds it (the owner, 2026-12-14, by question: Records' hooks on Records' own handle)
+crates/served/src/serve/mod.rs#serve/impl#[Serve]set_heard().	records	the top hands Requests' heard-reader to Records' handle as it builds it (the owner, 2026-12-14, by question: Records' hooks on Records' own handle)

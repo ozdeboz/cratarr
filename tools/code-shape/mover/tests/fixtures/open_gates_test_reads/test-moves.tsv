@@ -1,0 +1,3 @@
+test	file	how	crate	methods	why
+crates/a/src/meter.rs#meter/tests/a_failed_read_answers_nothing().	crates/a/src/meter.rs	stay			reads nothing moved
+crates/a/src/meter.rs#meter/cost/tests/one_is_spent().	crates/a/src/meter.rs	stay			reads nothing moved

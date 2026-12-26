@@ -1,19 +1,14 @@
 // The playlists with Cratarr out of reach (0.17, the owner: every page answers from the device where it can): their list and a
-// playlist's rows through the read door (lib/api), from the device's copy (the app's here: lib/deviceAnswers on a stand-in for the
+// playlist's rows through the read door (lib/core/api), from the device's copy (the app's here: lib/deviceAnswers on a stand-in for the
 // app's end), and the shell's state keeps them so (lib/live). The real modules.
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
+import '../harness/pageWindow.ts';
 
 const g = globalThis as Record<string, unknown>;
 const bridge: { postMessage(m: string): void; onmessage: ((e: { data: string }) => void) | null } = { postMessage() {}, onmessage: null };
 g.CratarrApp = bridge;
-g.window = globalThis;
-const every = setInterval;
-g.setInterval = (...args: Parameters<typeof setInterval>) => every(...args).unref();
-g.matchMedia = () => ({ matches: false, addEventListener() {} });
-g.screen = { width: 1000, height: 800 };
-Object.defineProperty(globalThis, 'navigator', { value: { onLine: true, serviceWorker: { addEventListener() {} } }, configurable: true });
 localStorage.setItem('cratarr-who', '"ann"');
 
 const json = (v: unknown) => new Response(JSON.stringify(v), { headers: { 'content-type': 'application/json' } });
@@ -32,9 +27,9 @@ globalThis.fetch = (async (input: string) => {
   throw new TypeError('no network');
 }) as typeof fetch;
 
-await import('../../src/lib/away.svelte.ts');
-const { playlistRows, readPlaylists } = await import('../../src/lib/api.ts');
-const { live, refresh } = await import('../../src/lib/live.svelte.ts');
+await import('../../src/lib/core/away.svelte.ts');
+const { playlistRows, readPlaylists } = await import('../../src/lib/core/api.ts');
+const { live, refresh } = await import('../../src/lib/core/live.svelte.ts');
 const fromApp = (m: Record<string, unknown>) => bridge.onmessage!({ data: JSON.stringify(m) });
 
 beforeEach(() => {

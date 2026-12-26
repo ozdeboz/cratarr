@@ -1,8 +1,8 @@
 //! The marks of the owners whose crates sit above the store (SCENARIOS-S3 SE2's first part, 0.19: claims and marks, no code
 //! moved). The store's statements on such an owner's tables are made as it through these, below the store, while its code stays
 //! where it is; where a later part moves that code into a crate of the owner's own, its mark goes with it. The owners below the
-//! store keep theirs in their own crates (`cratarr_catalogue::Mark`, `cratarr_library::Mark`, `cratarr_discography::Mark`,
-//! `cratarr_media::Mark`). The core's own is here too: this is its crate.
+//! store keep theirs here too, no longer in their own crates: `Catalogue`, `Records` (discography's), `Served` (library's) and
+//! `Media`. The core's own is here too: this is its crate.
 
 use cratarr_domain::owners::Owner;
 
@@ -62,8 +62,26 @@ impl Owns for Incoming {
     const OWNER: Owner = Owner::Incoming;
 }
 
-/// The API's.
-pub struct Api;
-impl Owns for Api {
-    const OWNER: Owner = Owner::Api;
+/// The catalogue's: a statement made through `Owned<Catalogue>` is the catalogue's.
+pub struct Catalogue;
+impl Owns for Catalogue {
+    const OWNER: Owner = Owner::Catalogue;
+}
+
+/// The records' (discography's): a statement made through `Owned<Records>`, or while its guard lives, is the records'.
+pub struct Records;
+impl Owns for Records {
+    const OWNER: Owner = Owner::Records;
+}
+
+/// The served's (library's): a statement made through `Owned<Served>` is the served's.
+pub struct Served;
+impl Owns for Served {
+    const OWNER: Owner = Owner::Served;
+}
+
+/// The media's (SCENARIOS-S3 SE2): a statement made through `Owned<Media>` is the media's (its analyses, signals, AudioMuse).
+pub struct Media;
+impl Owns for Media {
+    const OWNER: Owner = Owner::Media;
 }

@@ -5,15 +5,8 @@ import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
 import '../harness/pageGlobals.ts';
 import { opening } from '../harness/fakeIdb.ts';
-
-const g = globalThis as Record<string, unknown>;
-g.window = globalThis;
-const every = setInterval;
-g.setInterval = (...args: Parameters<typeof setInterval>) => every(...args).unref();
-g.matchMedia = () => ({ matches: false, addEventListener() {} });
-g.screen = { width: 1000, height: 800 };
-g.MediaSource = { isTypeSupported: () => true };
-Object.defineProperty(globalThis, 'navigator', { value: { onLine: true, serviceWorker: { addEventListener() {} } }, configurable: true });
+import '../harness/pageWindow.ts';
+import '../harness/mediaSource.ts';
 
 const asked: string[] = [];
 globalThis.fetch = (async (input: string) => {
@@ -30,17 +23,17 @@ localStorage.setItem('cratarr-kept-plays', JSON.stringify([play('hers', 'ann'), 
 // (the read starts as lib/output loads; the modules after it took over 50 ms to load, so a 50 ms answer was in before the file looked).
 opening.late = 1_000;
 
-const { reach } = await import('../../src/lib/reach.svelte.ts');
+const { reach } = await import('../../src/lib/core/reach.svelte.ts');
 reach.away = true;
-const { offline } = await import('../../src/lib/offline.svelte.ts');
+const { offline } = await import('../../src/lib/core/offline.svelte.ts');
 const kept = (source: string, id: string) => ({ source, id, name: id, artist: null, album: null, album_id: null }) as (typeof offline.kept)[string];
 offline.kept = { 'cratarr/tr-100': kept('cratarr', 'tr-100'), 'bandcamp/tr-100': kept('bandcamp', 'tr-200') };
 
-const { heldHere } = await import('../../src/lib/deviceAnswers.svelte.ts');
-await import('../../src/lib/away.svelte.ts');
-await import('../../src/lib/output.svelte.ts');
-const { crates } = await import('../../src/lib/crates.svelte.ts');
-const { whenReadsMove } = await import('../../src/lib/deviceIndex.svelte.ts');
+const { heldHere } = await import('../../src/lib/core/deviceAnswers.svelte.ts');
+await import('../../src/lib/core/away.svelte.ts');
+await import('../../src/lib/playing/output.svelte.ts');
+const { crates } = await import('../../src/lib/crates/crates.svelte.ts');
+const { whenReadsMove } = await import('../../src/lib/core/deviceIndex.svelte.ts');
 // Until the plays kept here are read in (lib/output's read of the kept store), however late it answers: never a fixed wait.
 for (const end = Date.now() + 5_000; !heldHere.plays().length && Date.now() < end; ) await wait(10);
 await wait(20);

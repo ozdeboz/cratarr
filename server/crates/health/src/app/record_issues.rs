@@ -7,7 +7,10 @@ use std::collections::{HashMap, HashSet};
 
 use cratarr_domain::issues::{self, Issue, Known, Record, Tracks};
 
-use cratarr_library::ids;
+use cratarr_domain::ids::served as ids;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_base::app::base_data::BaseData;
+use cratarr_discography::discography_data::DiscographyData;
 
 /// One record's issue, with what Health lists it by (its artist) and what its fix asks with (a release group, Tracks missing's).
 #[derive(Debug, Clone, PartialEq)]
@@ -20,9 +23,9 @@ pub struct Issued {
     pub asked: Vec<(String, bool)>,
 }
 
-/// Every live record's issues (`only`: that record's alone, by its `al-<id>`), each kind by the one rule, records by id. A record
-/// it can't name has none.
-pub fn of(served: &cratarr_served::serve::Serve, only: Option<&str>) -> anyhow::Result<Vec<Issued>> {
+/// Every live record's issues (`only`: that record's alone, by its `al-<id>`), each kind by the one rule, records by id, with the
+/// records still `short` and those `held` complete as Health's host answers them. A record it can't name has none.
+pub fn of(library: &cratarr_index::serve::library::Library, catalogue: &std::sync::Arc<cratarr_store::catalogue::Catalogue>, userdata: &cratarr_store::userdata::UserData, only: Option<&str>, short: &super::health_host::RecordsShort, held: &HashSet<String>) -> anyhow::Result<Vec<Issued>> {
     let number = match only {
         Some(id) => match ids::record_number(id) {
             Some(n) => Some(n),
@@ -30,21 +33,19 @@ pub fn of(served: &cratarr_served::serve::Serve, only: Option<&str>) -> anyhow::
         },
         None => None,
     };
-    let kinds = served.library.kinds();
-    let sure = |folder: i64| cratarr_store::serve::library::kind_in(&kinds, FolderKey::of_row(folder)).0 != cratarr_store::settings::LibraryKind::Incoming;
-    let kept = served.catalogue().issues_known(number, &sure)?;
-    let lastfm = served.userdata.subjects_with_words("lastfm")?;
-    let asked = served.userdata.asked_all()?;
-    let hand = served.userdata.overrides()?;
-    let stored = cratarr_base::app::words::stored(served)?;
-    let coverless = served.library.coverless()?;
+    let kinds = library.kinds();
+    let sure = |folder: i64| cratarr_domain::serve::library::kind_in(&kinds, FolderKey::of_row(folder)).0 != cratarr_domain::settings::LibraryKind::Incoming;
+    let kept = catalogue.issues_known(number, &sure)?;
+    let lastfm = userdata.subjects_with_words("lastfm")?;
+    let asked = userdata.asked_all()?;
+    let hand = userdata.overrides()?;
+    let stored = cratarr_records::app::words::stored(catalogue)?;
+    let coverless = library.coverless()?;
     let named: HashMap<String, (String, String, Vec<(Option<u32>, Option<u32>)>)> =
-        served.library.numbering()?.into_iter().map(|(id, name, artist, numbers)| (id, (name, artist, numbers))).collect();
-    let totals = served.library.track_totals()?;
-    let short: HashMap<String, cratarr_base::app::incomplete_base::Incomplete> = cratarr_base::app::incomplete_base::still_short(served)?.into_iter().collect();
-    let held: HashSet<String> = served.userdata.album_complete_at()?.into_keys().collect();
+        library.numbering()?.into_iter().map(|(id, name, artist, numbers)| (id, (name, artist, numbers))).collect();
+    let totals = library.track_totals()?;
     // A had record's year by the one rule, as its files read now (FINDINGS-SF: never stored).
-    let years = served.library.every_album_years()?;
+    let years = library.every_album_years()?;
     let mut out = Vec::new();
     for k in kept {
         let id = ids::record(k.record);

@@ -8,6 +8,8 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::lists_dc1b::{Late, send, world};
+use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
 
 /// Every run at `site` so far was on the blocking pool, and there was one.
 fn on_pool_only(site: &str) {
@@ -19,7 +21,7 @@ fn on_pool_only(site: &str) {
 async fn lists(l: &Late) -> (String, String) {
     let late = l.made(Some("alice"), "Late", &[l.night.clone(), l.two.clone()]).await;
     let other = l.made(Some("alice"), "Signals", &[l.night.clone(), l.signal.clone()]).await;
-    l.w.served.userdata.set_starred(&AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Song, std::slice::from_ref(&l.night_song), true).unwrap();
+    l.w.served.userdata.file().write_blocking(|ud_tx| l.w.served.userdata.set_starred(ud_tx, &AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Song, std::slice::from_ref(&l.night_song), true)).unwrap();
     (late, other)
 }
 

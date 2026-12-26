@@ -1,9 +1,9 @@
-// Two administrators' switches in Connections (W13, lib/serverSwitches): Bandcamp's row says it is off, or until when its browser
+// Two administrators' switches in Connections (W13, lib/settings/serverSwitches): Bandcamp's row says it is off, or until when its browser
 // check holds it; "Pause background reading" is on while the server's background reading is off.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { backgroundPaused, bandcampHeld, bandcampRow, pausedBody } = await import('../src/lib/serverSwitches.ts');
+const { backgroundPaused, bandcampHeld, bandcampRow, pausedBody } = await import('../src/lib/settings/serverSwitches.ts');
 
 const at = (t: number) => `t${t}`;
 

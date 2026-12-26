@@ -9,21 +9,21 @@ import { readFileSync } from 'node:fs';
 const source = (file: string) => readFileSync(new URL(`../src/lib/${file}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 test("the artist page's list reads every library", () => {
-  const view = source('PlaylistView.svelte');
+  const view = source('playlists/PlaylistView.svelte');
   assert.match(view, /: artistView\(ar\.source, ar\.name\)\)\.then\(/, 'their view, no switch');
   // Their cards' filter (`artist_records`) is asked without the switch too: tests/isolated/filter-kinds.
 });
 
 test('playing an artist takes every record', () => {
-  assert.doesNotMatch(source('play.svelte.ts'), /what\.kind === 'artist'\) return \{ \.\.\.what, \.\.\.\(hiddenLibraries/, 'the pick: no without');
-  assert.match(source('away.svelte.ts'), /const v = await artistView\(what\.source, what\.name\);/, 'out of reach, the same');
-  assert.match(source('ArtistRowMenu.svelte'), /artistView\(source, id \?\? name\)\.then\(/, "an artist's menu reads them all");
-  const view = source('PlaylistView.svelte');
+  assert.doesNotMatch(source('playing/play.svelte.ts'), /what\.kind === 'artist'\) return \{ \.\.\.what, \.\.\.\(hiddenLibraries/, 'the pick: no without');
+  assert.match(source('core/away.svelte.ts'), /const v = await artistView\(what\.source, what\.name\);/, 'out of reach, the same');
+  assert.match(source('records/ArtistRowMenu.svelte'), /artistView\(source, id \?\? name\)\.then\(/, "an artist's menu reads them all");
+  const view = source('playlists/PlaylistView.svelte');
   assert.match(view, /within: a \? \{ kind: 'artist', source: a\.source, name: artistName, \.\.\.byId\(\) \} : null,/, 'Radio within them all');
 });
 
 test("the header's entity counts every library; a row of artists keeps the switch", () => {
-  const cache = source('cache.svelte.ts');
+  const cache = source('core/cache.svelte.ts');
   assert.match(cache, /export const artistPagePlace = \(\): Place => ARTIST_PLACE;/);
   assert.match(cache, /return id \? \{ id, place: artistPagePlace\(\) \} : null;/, "the page's and a chip's");
   assert.match(cache, /const place = artistPlace\(\);/, "a list's rows: the switch");

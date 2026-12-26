@@ -1,15 +1,16 @@
-// An album's About (lib/AlbumAbout): where a record comes from (F7: a chip per source, the tracklist's marked) and its labels
+// An album's About (lib/records/AlbumAbout): where a record comes from (F7: a chip per source, the tracklist's marked) and its labels
 // opening their pages where they have a reference (F9). What it draws is read from the source: it takes a whole app to run.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { apiSource } from './api-source.ts';
 
-const { TRACKLIST } = await import('../src/lib/recordPage.ts');
-const { ENTRY_WORDS, ICON_OF } = await import('../src/lib/menuTable.ts');
-const { aboutLabels, labelChip, labelOpenBody, labelOpens } = await import('../src/lib/labelPage.ts');
+const { TRACKLIST } = await import('../src/lib/records/recordPage.ts');
+const { ENTRY_WORDS, ICON_OF } = await import('../src/lib/ui/menuTable.ts');
+const { aboutLabels, labelChip, labelOpenBody, labelOpens } = await import('../src/lib/records/labelPage.ts');
 
 const source = (file: string) => readFileSync(new URL(`../src/lib/${file}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-const about = source('AlbumAbout.svelte');
+const about = source('records/AlbumAbout.svelte');
 
 test('a record with no reference has no Sources row', () => {
   // Its entity sends no Sources link (record.rs: the_entity_sends_its_sources_as_links); none sent, no chip.
@@ -24,11 +25,11 @@ test("About's Sources row: the record's entity's Sources links (DL2 (a), RV9), a
   assert.match(about, /sources\?: readonly LinkView\[\];/, 'the links as the entity sends them');
   assert.match(about, /const sourced = \$derived\(sources \?\? \[\]\);/, "drawn as sent: which chips, their order, edition and mark are the server's (record.rs, source_chips)");
   assert.match(about, /\{provider\.server\}<span class="sep">·<\/span>/, "the separator is Media provider's");
-  const view = source('PlaylistView.svelte');
+  const view = source('playlists/PlaylistView.svelte');
   assert.match(view, /const headSources = \$derived\(headEntity\?\.links\.filter\(\(l\) => l\.section === 'sources'\) \?\? \[\]\);/, "the head's entity's Sources section");
   assert.equal(view.match(/<AlbumAbout source=\{album\.source\} album=\{album\.id\}[^>]*sources=\{headSources\} again=\{saved\} onsaved=\{\(\) => saved\+\+\} \/>/g)?.length, 2, 'a record not had and an album had alike');
-  assert.doesNotMatch(source('api.ts'), /RecordSource/, 'no references on the album view');
-  assert.doesNotMatch(source('recordPage.ts'), /sourceChips/, 'no chip rule on the page');
+  assert.doesNotMatch(apiSource(), /RecordSource/, 'no references on the album view');
+  assert.doesNotMatch(source('records/recordPage.ts'), /sourceChips/, 'no chip rule on the page');
 });
 
 // F9.1 (every label in About opens its page where it has a reference).
@@ -72,7 +73,7 @@ test('F9: About draws every label from one list: a chip opening its page, a chip
   assert.match(about, /\{#if plain\.length\}<p class="words">\{plain\.map\(labelChip\)\.join\('\\n'\)\}<\/p>\{\/if\}/);
   assert.match(about, /if \(l\.id\) return viewOver\(labelSubject\(l\.id\)\);/);
   assert.match(about, /const \{ id \} = await openLabelByRef\(labelOpenBody\(l\)\);\s*viewOver\(labelSubject\(id\)\);/);
-  assert.match(source('api.ts'), /export const openLabelByRef = \(b: import\('\.\/labelPage'\)\.LabelOpenBody\) => post<OpenLabelAnswer>\('\/api\/labels\/open', b\);/);
+  assert.match(apiSource(), /export const openLabelByRef = \(b: import\('\.\.\/records\/labelPage'\)\.LabelOpenBody\) => post<OpenLabelAnswer>\(route\('\/api\/labels\/open'\), b\);/);
   assert.match(source('generated/OpenLabelAnswer.ts'), /export type OpenLabelAnswer = \{ id: string,/, 'the label opened answers its id');
   assert.doesNotMatch(about, /discogs\.labels\.map\(/, "Discogs' labels go through the one list");
 });
@@ -88,7 +89,7 @@ const bandcampAnswer = JSON.parse(`{
 }`);
 
 test("F9 (c) on a Bandcamp album: the label its answer names, the one label of its name, opens that label's page", () => {
-  const view = source('PlaylistView.svelte');
+  const view = source('playlists/PlaylistView.svelte');
   assert.match(view, /label: r\.label, about: r\.about,[^\n]*, labels: r\.labels, /, 'the page keeps what the answer names');
   const drawn = view.match(/<AlbumAbout\s+source=\{album\.source\}\s+album=\{album\.id\}[^>]*provider=\{\{ server: 'Bandcamp', libraries: \[\] \}\}[^>]*\/>/)?.[0] ?? '';
   assert.match(drawn, /more=\{albumHead\}\s+labels=\{albumHead\.labels \?\? \[\]\}/, "its About drawn with its answer's labels");
@@ -104,7 +105,7 @@ test("F9 (c) on a Bandcamp album: the label its answer names, the one label of i
 test("a chip's tap opens the link sheet: the album's page there, the edition, and References for an administrator", () => {
   assert.match(about, /<LinkSheet\s+url=\{s\.href\}\s+name=\{s\.title\}\s+also=\{s\.edition \? \[\{ label: ENTRY_WORDS\.openEdition, url: s\.edition \}\] : \[\]\}\s+onreferences=\{me\.admin && source === 'cratarr' \? \(\) => \(\(linked = null\), \(referencesOpen = true\)\) : undefined\}/);
   assert.match(about, /<MenuSheet label="References"[^>]*>\s*<RecordReferences \{album\} onchange=\{\(\) => \(referencesChanged = true\)\} \/>\s*<\/MenuSheet>/, 'the References sheet Health shows, over the page');
-  const sheet = source('LinkSheet.svelte');
+  const sheet = source('ui/LinkSheet.svelte');
   assert.match(sheet, /\{#each also as a \(a\.url\)\}<MenuEntry icon=\{ICON_OF\.outside\} label=\{a\.label\}/);
   assert.match(sheet, /\{#if onreferences\}<MenuEntry icon="link" label=\{ENTRY_WORDS\.references\} onclick=\{onreferences\} \/>\{\/if\}/);
   assert.match(sheet, /<MenuEntry icon="externalLink" label="Open" onclick=\{open\} \/>\s*<MenuEntry icon="copy" label="Copy link" onclick=\{copy\} \/>/, 'every other link asks as before');
@@ -119,7 +120,7 @@ test("on a record's page Elsewhere is no row of its own (its Discogs lookup is t
 });
 
 test('one word for the source the tracklist comes from: About and References say Tracklist from one constant', () => {
-  const refs = source('RecordReferences.svelte');
+  const refs = source('records/RecordReferences.svelte');
   assert.equal(TRACKLIST, 'Tracklist');
   assert.match(refs, /import \{ TRACKLIST \} from '\.\/recordPage';/);
   assert.match(refs, /value=\{counts \? TRACKLIST : null\}/);
@@ -130,8 +131,9 @@ test('one word for the source the tracklist comes from: About and References say
 
 test('Use this while the page is open: closing References after a change reads the record again; two taps, one sheet', () => {
   assert.match(about, /function closeReferences\(\) \{\s*referencesOpen = false;\s*if \(referencesChanged\) onsaved\?\.\(\);/);
-  assert.match(source('RecordReferences.svelte'), /refs = await setReferences\(album, choice\);\s*loadHealth\(\);\s*onchange\?\.\(\);/);
-  const view = source('PlaylistView.svelte');
+  assert.match(source('records/RecordReferences.svelte'), /refs = await setReferences\(album, choice\);\s*changedHere\('references'\);\s*onchange\?\.\(\);/);
+  assert.match(source('health/healthReport.svelte.ts'), /\nwhenChangedHere\('references', loadHealth\);\n/, 'Health reads again at once');
+  const view = source('playlists/PlaylistView.svelte');
   assert.equal(view.match(/sources=\{headSources\} again=\{saved\} onsaved=\{\(\) => saved\+\+\} \/>/g)?.length, 2, "the page's saved bumped");
   assert.match(about, /onclick=\{\(\) => \(linked \?\?= s\)\}/, 'a second tap opens no second sheet');
 });

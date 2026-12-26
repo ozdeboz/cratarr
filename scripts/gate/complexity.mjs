@@ -1,21 +1,28 @@
-// The complexity ratchet (0.19, decision 0114): every function's cognitive complexity, as the three tools score it (the
-// server's by Clippy, the page's by ESLint's sonarjs, Android's by detekt; the Dockerfile's complexity-report stage and
-// `pnpm complexity` write their reports), read against complexity.txt. A function over the limit that the list does not
-// name fails, as does a listed one scoring higher than its line; a listed one scoring lower or no longer over fails too,
-// until the list is shrunk to it, so the list only shrinks and never keeps room to grow back into.
+// The complexity ratchet (0.19, decision 0114): the server's functions' cognitive complexity, as Clippy scores it (the
+// Dockerfile's complexity-report stage writes its report), read against complexity.txt. The page's and Android's are their
+// tools' own since decision 0117 (ESLint's bulk suppressions, `pnpm complexity`'s exit; detekt's baseline, judged here from
+// the same stage's report); the server's follow after B1b, and this script retires. A function over the limit that the list
+// does not name fails, as does a listed one scoring higher than its line; a listed one scoring lower or no longer over fails
+// too, until the list is shrunk to it, so the list only shrinks and never keeps room to grow back into.
 //
 //   node scripts/gate/complexity.mjs check|start|shrink <reports folder> [list, complexity.txt]
+//   node scripts/gate/complexity.mjs move <list> <from> <to> [<from> <to>...]
 //
-// check: the answer above. start: writes the list from the reports, once, while it names nothing (its starting list is the
+// check: the answer above, every function worse and every one better named, with both totals. start: writes the list from the reports, once, while it names nothing (its starting list is the
 // tools', never typed). shrink: writes the list's lines at their scores now, dropping those no longer over; it refuses while
 // anything is new or worse. Run from the repository's root: a function is its codebase, its file from the root, its name
-// (the tool's own word for it; `name#2` for a file's second of that name, in line order) and its score.
+// (the tool's own word for it; `name#2` for a file's second of that name, in line order) and its score. move: the list's
+// lines following moved functions, at their scores (the owner, 2026-12-16, by question: rows follow the move, as the other
+// lists' do): a `from` that is a file takes every line of that file to `to`; `<file>#<name>` takes that function's line
+// alone. A move that would make two lines one refuses, writing nothing.
 
+import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 
 const LIMIT = 15;
 const [mode, reports, list = 'complexity.txt'] = process.argv.slice(2);
+if (mode === 'move') process.exit(move(process.argv.slice(3)));
 if (!['check', 'start', 'shrink'].includes(mode) || !reports) {
   console.error('check|start|shrink <reports folder> [list]');
   process.exit(2);
@@ -49,41 +56,27 @@ function server() {
   return found;
 }
 
-// The page's: ESLint's JSON, sonarjs/cognitive-complexity's alone; the function's name is the source the finding marks.
-function page() {
-  const found = [];
-  for (const file of JSON.parse(read('page.json'))) {
-    const path = slash(relative(process.cwd(), file.filePath));
-    const lines = readFileSync(file.filePath, 'utf8').split('\n');
-    for (const m of file.messages) {
-      if (m.fatal) failures.push(`${path}:${m.line}: ${m.message}`);
-      if (m.ruleId !== 'sonarjs/cognitive-complexity') continue;
-      const text = lines[m.line - 1] ?? '';
-      const name = m.endLine === m.line ? text.slice(m.column - 1, m.endColumn - 1).trim() : text.trim();
-      const score = Number(/from (\d+)/.exec(m.message)?.[1]);
-      found.push({ codebase: 'page', file: path, line: m.line, name, score });
-    }
-  }
-  return found;
-}
-
-// Android's: detekt's SARIF, CognitiveComplexMethod's alone; the function's name is in its message. Exit 2 is detekt's
-// "findings over the limit", an answer; anything else but 0 is its failure.
+// Android's (decision 0117): detekt's own rules, its old findings its baseline's (android/detekt-baseline.xml), never this
+// list's. Exit 2 is a finding past the baseline: each fails, named. A baseline entry a fresh baseline lacks (the stage's
+// --create-baseline beside it) fails too, so the baseline only shrinks, as the page's suppressions do. Anything but 0 or 2
+// is detekt's failure.
 function android() {
-  const found = [];
+  const BASELINE = 'android/detekt-baseline.xml';
   for (const run of JSON.parse(read('android.sarif')).runs) {
     for (const r of run.results ?? []) {
-      if (!r.ruleId?.endsWith('CognitiveComplexMethod')) continue;
       const at = r.locations[0].physicalLocation;
       const uri = slash(decodeURIComponent(at.artifactLocation.uri));
-      const file = uri.slice(uri.indexOf('android/'));
       const name = /function (\S+)/.exec(r.message.text)?.[1] ?? `line ${at.region.startLine}`;
-      const score = Number(/complexity:? \(?(\d+)/i.exec(r.message.text)?.[1]);
-      found.push({ codebase: 'android', file, line: at.region.startLine, name, score });
+      failures.push(`past detekt's baseline (${BASELINE}): ${uri.slice(uri.indexOf('android/'))} ${name}: ${r.message.text}`);
     }
   }
-  if (!['0', '2'].includes(status('android-status'))) failures.push(`detekt's status ${status('android-status')}`);
-  return found;
+  const s = status('android-status');
+  if (!['0', '2'].includes(s)) failures.push(`detekt's status ${s}`);
+  const ids = (name) => new Set([...read(name).matchAll(/<ID>([^<]*)<\/ID>/g)].map((m) => m[1]));
+  const fresh = ids('android-baseline-fresh.xml');
+  for (const id of ids('android-baseline.xml')) {
+    if (!fresh.has(id)) failures.push(`no longer found, so out of ${BASELINE}: ${id} (write it again with detekt's --create-baseline)`);
+  }
 }
 
 // One line a function: a tool scoring a file twice (Clippy's library and its tests) keeps one, the second of a name in a
@@ -106,7 +99,19 @@ function functions(found) {
   return named;
 }
 
-const now = functions([...server(), ...page(), ...android()].filter((f) => f.score > LIMIT));
+// A generated file (.gitattributes' linguist-generated, the attribute GitHub's own reading of a repository uses) is no one's
+// to simplify: its functions are not scored.
+function generated(files) {
+  if (!files.length) return new Set();
+  const out = execFileSync('git', ['check-attr', '-z', 'linguist-generated', '--', ...files], { encoding: 'utf8' }).split('\0');
+  const set = new Set();
+  for (let i = 0; i + 2 < out.length; i += 3) if (out[i + 2] === 'set' || out[i + 2] === 'true') set.add(out[i]);
+  return set;
+}
+android();
+const over = server().filter((f) => f.score > LIMIT);
+const made = generated([...new Set(over.map((f) => f.file))]);
+const now = functions(over.filter((f) => !made.has(f.file)));
 const text = readFileSync(list, 'utf8').replaceAll('\r', '');
 const header = text.split('\n').filter((l) => l.startsWith('#'));
 const listed = new Map(
@@ -138,18 +143,57 @@ if (mode === 'start') {
   console.log(`${list}: ${now.size} functions over ${LIMIT}, as the tools score them`);
   process.exit(0);
 }
-if (grown.length) {
-  console.error(grown.join('\n'));
-  process.exit(1);
+if (grown.length) console.error(grown.join('\n'));
+if (mode === 'check' && (grown.length || fallen.length)) {
+  const total = (of) => [...of.values()].reduce((sum, n) => sum + n, 0);
+  for (const [key, score] of fallen) console.error(`better: ${key.replaceAll('\t', ' ')} scores ${now.get(key) ?? `${LIMIT} or less`}, listed at ${score}`);
+  console.error(`complexity: ${total(now)} in all now, ${total(listed)} listed`);
 }
+if (grown.length) process.exit(1);
 if (mode === 'shrink') {
   write([...listed].filter(([key]) => now.has(key)).map(([key]) => [key, now.get(key)]));
   console.log(`${list}: ${fallen.length} lines lowered or gone, ${now.size} functions over ${LIMIT}`);
   process.exit(0);
 }
 if (fallen.length) {
-  for (const [key, score] of fallen) console.error(`better: ${key.replaceAll('\t', ' ')} scores ${now.get(key) ?? `${LIMIT} or less`}, listed at ${score}`);
   console.error(`the list only shrinks: \`scripts/gate.sh ratchet shrink\` writes it`);
   process.exit(1);
 }
 console.log(`complexity: ${now.size} functions over ${LIMIT}, none new, none worse`);
+
+/** move: `<list> <from> <to> [...]`, the list's lines following moved functions, written back; nothing written where the
+ * move refuses. Its exit code. A line is `<codebase>\t<file>\t<name>\t<score>`. */
+function move([file, ...pairs]) {
+  if (!file || !pairs.length || pairs.length % 2) {
+    console.error('move <list> <from> <to> [<from> <to>...]');
+    return 2;
+  }
+  const moves = [];
+  for (let i = 0; i < pairs.length; i += 2) moves.push([pairs[i].replaceAll('\\', '/'), pairs[i + 1].replaceAll('\\', '/')]);
+  const lines = readFileSync(file, 'utf8').replaceAll('\r', '').split('\n');
+  const out = [];
+  const seen = new Set();
+  let changed = 0;
+  for (const line of lines) {
+    if (!line.trim() || line.startsWith('#')) {
+      out.push(line);
+      continue;
+    }
+    const [codebase, path, name, score] = line.split('\t');
+    const to = moves.find(([from]) => from === path || from === `${path}#${name}`)?.[1] ?? path;
+    const key = [codebase, to, name].join('\t');
+    if (seen.has(key)) {
+      console.error(`${file}: two lines would be one: ${key.replaceAll('\t', ' ')}: nothing written`);
+      return 1;
+    }
+    seen.add(key);
+    if (to !== path) changed += 1;
+    out.push([codebase, to, name, score].join('\t'));
+  }
+  const kept = out.filter((l) => l.trim() && !l.startsWith('#'));
+  const header = out.filter((l) => l.startsWith('#'));
+  kept.sort((a, b) => a.slice(0, a.lastIndexOf('\t')).localeCompare(b.slice(0, b.lastIndexOf('\t'))));
+  writeFileSync(file, [...header, ...kept].join('\n') + '\n');
+  console.log(`${file}: ${changed} lines moved`);
+  return 0;
+}

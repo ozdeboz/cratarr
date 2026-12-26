@@ -1,0 +1,40 @@
+[package]
+name = "cratarr-file-changes"
+description = "Cratarr's file gate: writing tags, moving files, the trash"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[features]
+# Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
+test-utils = ["cratarr-core/test-utils", "cratarr-media/test-utils", "cratarr-catalogue/test-utils", "cratarr-domain/ts", "cratarr-base/test-utils"]
+
+[dependencies]
+anyhow.workspace = true
+image.workspace = true
+libc.workspace = true
+lofty.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+# SE3: named directly, the re-export chain gone
+cratarr-core.workspace = true
+cratarr-media.workspace = true
+cratarr-store.workspace = true
+cratarr-catalogue.workspace = true
+# What Cratarr may do in a folder (SCENARIOS-WR): Files::rights answers in its words.
+cratarr-domain.workspace = true
+cratarr-base.workspace = true
+cratarr-discography.workspace = true
+
+[dev-dependencies]
+cratarr-base = { workspace = true, features = ["test-utils"] }
+cratarr-store = { workspace = true, features = ["test-utils"] }
+cratarr-discography = { workspace = true, features = ["test-utils"] }
+
+[lints]
+workspace = true

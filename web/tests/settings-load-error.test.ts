@@ -5,12 +5,7 @@
 // settings, with Try again.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { join } from 'node:path';
-
-const LIB = fileURLToPath(new URL('../src/lib/', import.meta.url));
-const read = (f: string) => readFileSync(join(LIB, f), 'utf8').replace(/\r\n/g, '\n');
+import { libText as read } from './harness/lib.ts';
 
 test("the server's settings read answering clears its last failure", () => {
   const editor = read('settings/editor.svelte.ts');
@@ -20,7 +15,7 @@ test("the server's settings read answering clears its last failure", () => {
 });
 
 test("the server's settings' failure is said only over the parts that read them, with Try again", () => {
-  const panel = read('SettingsPanel.svelte');
+  const panel = read('settings/SettingsPanel.svelte');
   const notice = panel.indexOf('<Notice text={ed.loadError}');
   assert.ok(notice > 0, 'the notice is there');
   assert.equal(panel.indexOf('<Notice text={ed.loadError}', notice + 1), -1, 'once');

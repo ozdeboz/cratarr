@@ -5,6 +5,7 @@ use cratarr_domain::ids::FolderKey;
 use anyhow::Result;
 
 use cratarr_store::journal::Event;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
 
 /// The catalogue rows after a Replace from someone's own copy's files (`finish_from_copy`), safe to repeat: the main library's old
 /// rows into its trash, marked trashed with the token, letting go of their tracks (as Replace's old files do); the copies' rows made
@@ -17,8 +18,8 @@ pub fn rows_of_copy(c: &cratarr_store::catalogue::Catalogue, event: &Event, shar
             c.move_into_trash((r.from.0, &r.from.1), (r.to.0, &r.to.1), token)?;
         }
     }
-    c.set_tracks(&replaced.iter().map(|r| (r.to.clone(), None)).collect::<Vec<_>>())?;
+    c.file().write_blocking(|cat_tx| c.set_tracks(cat_tx, &replaced.iter().map(|r| (r.to.clone(), None)).collect::<Vec<_>>()))?;
     let rows: Vec<((i64, String), (i64, String), bool)> = copies.iter().enumerate().map(|(i, m)| (m.from.clone(), m.to.clone(), shared.get(i).copied().unwrap_or(false))).collect();
-    c.copy_rows(&rows)?;
+    c.file().write_blocking(|cat_tx| c.copy_rows(cat_tx, &rows))?;
     Ok(())
 }

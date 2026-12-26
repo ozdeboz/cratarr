@@ -145,11 +145,6 @@ pub fn pairs_with(list: &[RefTrack], files: &[Present]) -> Vec<(usize, usize)> {
     assign(&tracks, &sides, |t, f| fits(&list[t], &files[f]))
 }
 
-/// How many of a list's tracks a copy's files pair with, one for one ([`pairs_with`]).
-pub fn paired_with(list: &[RefTrack], files: &[Present]) -> usize {
-    pairs_with(list, files).len()
-}
-
 /// Whether a copy's files confirm a list (RV-22, the owner's 02:32 and "both ways"): every file and every track of the list pair
 /// one for one, titles by X3's rule, each length within the slack (a length unknown on either side confirms nothing). A
 /// standard edition never confirms a deluxe release, nor a partial copy its whole list.
@@ -583,7 +578,7 @@ mod tests {
         assert!(!agree(&plain, &edit) && !agree(&edit, &plain), "(i) both ways");
         assert_eq!(agree(&plain, &edit), agree(&edit, &plain));
         assert!(titled_as("T10", "T10 (Edit)"), "a version word on the list's side only still pairs a file");
-        assert_eq!(paired_with(&edit, &copy_of(&plain)), 10, "the file side pairs");
+        assert_eq!(pairs_with(&edit, &copy_of(&plain)).len(), 10, "the file side pairs");
         // Symmetric over every pair above.
         for (a, b) in [(&mb, &bc), (&mb, &guest), (&mb, &late), (&mb, &brackets), (&plain, &edit)] {
             assert_eq!(agree(a, b), agree(b, a));

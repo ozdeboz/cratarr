@@ -1,0 +1,2 @@
+# a whole file	its path below the source folder of the crate it goes to (else its own)	why
+crates/a/src/thing/far.rs	far.rs	c keeps it at its root

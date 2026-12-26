@@ -12,7 +12,7 @@ repository.workspace = true
 # dev-dependencies turn it on (SPLIT-PLAN 5.4).
 [features]
 ts = ["dep:ts-rs"]
-test-utils = []
+test-utils = ["cratarr-rules/ts", "dep:ts-rs"]
 
 # Pure (DOMAIN-CORE §14): no I/O, no clock, no async, no app or store crate. It reads only what it is handed.
 [dependencies]
@@ -20,6 +20,8 @@ cratarr-assign.workspace = true
 cratarr-rules.workspace = true
 serde.workspace = true
 ts-rs = { workspace = true, optional = true }
+md-5.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 cratarr-test-utils.workspace = true

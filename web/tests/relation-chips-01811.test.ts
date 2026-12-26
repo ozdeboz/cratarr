@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const chips = (await import('../src/lib/relationChips.ts')) as typeof import('../src/lib/relationChips.ts');
+const chips = (await import('../src/lib/records/relationChips.ts')) as typeof import('../src/lib/records/relationChips.ts');
 const source = (file: string) => readFileSync(new URL(`../src/lib/${file}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const fact = (value: Record<string, unknown>) => ({ value: { past: false, had: false, ...value }, by: ['musicbrainz'], versions: [] }) as any;
 
@@ -42,7 +42,7 @@ test('Real name only where Discogs gives one other than the name; no relations, 
 });
 
 test("ArtistBody: the rows are relationRows of the entity's relations, each relation a button opening it; past struck through, not muted", () => {
-  const body = source('ArtistBody.svelte');
+  const body = source('records/ArtistBody.svelte');
   assert.match(body, /relationRows\(relations, discogs\?\.real_name \?\? null, name\)/);
   assert.doesNotMatch(body, /d\.members|d\.groups|d\.aliases/, "Discogs' lists are no row any more");
   assert.match(body, /<button class="chip" class:past=\{x\.past\} class:dim=\{!x\.bright\} onclick=\{\(\) => openChip\(open\)\}/);
@@ -50,5 +50,5 @@ test("ArtistBody: the rows are relationRows of the entity's relations, each rela
   const css = body.slice(body.indexOf('<style'));
   assert.match(css, /\.facts \.chip\.past \{\s*text-decoration: line-through;\s*\}/);
   assert.match(css, /\.facts \.chip\.dim \{\s*color: var\(--muted\);\s*\}/);
-  assert.match(source('PlaylistView.svelte'), /relations=\{artistEntity\.shown\?\.entity\?\.properties\?\.relations \?\? \[\]\}/);
+  assert.match(source('playlists/PlaylistView.svelte'), /relations=\{artistEntity\.shown\?\.entity\?\.properties\?\.relations \?\? \[\]\}/);
 });

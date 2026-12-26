@@ -4,12 +4,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { apiSource } from './api-source.ts';
 
 const read = (f: string) => readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-const states = await import('../src/lib/connectionStates.ts').catch(() => null);
+const states = await import('../src/lib/settings/connectionStates.ts').catch(() => null);
 
 test("Connections: each service's word is the server's, the page works none out", () => {
-  assert.ok(states, 'lib/connectionStates.ts: the route\'s answer read as words');
+  assert.ok(states, 'lib/settings/connectionStates.ts: the route\'s answer read as words');
   const { stateWord, connectionLine, stateTone } = states!;
   const answer = {
     connections: [
@@ -38,8 +39,8 @@ test("Connections: each service's word is the server's, the page works none out"
 });
 
 test('Connections reads the route; its own mbFailing goes', () => {
-  const api = read('lib/api.ts');
-  assert.match(api, /export const getConnectionStates = \(\) => \w+<ConnectionStates>\('\/api\/settings\/connections\/state'\)/);
+  const api = apiSource();
+  assert.match(api, /export const getConnectionStates = \(\) => \w+<ConnectionStates>\(route\('\/api\/settings\/connections\/state'\)\)/);
   const part = read('lib/settings/ConnectionsPart.svelte');
   assert.doesNotMatch(part, /mbFailing|last_error\.at > mb\.last_ok/, 'no failing rule of the page\'s own');
   assert.match(part, /getConnectionStates\(\)/);

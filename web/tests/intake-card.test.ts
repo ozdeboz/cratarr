@@ -1,13 +1,13 @@
 // The intake card's look (SCENARIOS-F53 F52b, the owner's staging look of 2026-11-20): an arrival's tracks as rows on one grid, each
 // row's waveform its whole track scaled to its own row, each play button in one column, and the one snippet player the rest of the
-// page uses (lib/SnippetRows' button, lib/SnippetStrip's waveform), its behaviour unchanged (each track once, from its middle). The
-// rule is lib/waveStrip's and lib/intakeRows' (pure); the card is read for its grid and its parts. The built page at phone and
+// page uses (lib/crates/SnippetRows' button, lib/playing/SnippetStrip's waveform), its behaviour unchanged (each track once, from its middle). The
+// rule is lib/playing/waveStrip's and lib/intakeRows' (pure); the card is read for its grid and its parts. The built page at phone and
 // desktop widths is its other half (a check of its own, in the page run's report).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const strip = await import('../src/lib/waveStrip.ts');
+const strip = await import('../src/lib/playing/waveStrip.ts');
 async function tryImport<T>(path: string): Promise<T | null> {
   try {
     return (await import(path)) as T;
@@ -15,7 +15,7 @@ async function tryImport<T>(path: string): Promise<T | null> {
     return null;
   }
 }
-const rows = await tryImport<typeof import('../src/lib/intakeRows.ts')>('../src/lib/intakeRows.ts');
+const rows = await tryImport<typeof import('../src/lib/incoming/intakeRows.ts')>('../src/lib/incoming/intakeRows.ts');
 const read = (f: string) => readFileSync(new URL(`../src/lib/${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 /** An arrival's four tracks: 2:10, 4:45, 7:30 and 12:02, their peaks (0..255) as the card sends them, one a second; each loud in its
@@ -50,7 +50,7 @@ test("F52b: the row's play hears the track once, from its middle, as before", ()
 });
 
 test("F52b: the card's rows sit on one grid, each play button in one column, whatever the track's length or title", () => {
-  const card = read('IntakeCard.svelte');
+  const card = read('incoming/IntakeCard.svelte');
   const css = card.slice(card.indexOf('<style>'));
   assert.match(css, /\.tracks \{[^}]*display: grid;[^}]*grid-template-columns: [^;]+;/, "the list's one grid, its columns");
   assert.match(css, /li \{[^}]*grid-column: 1 \/ -1;[^}]*grid-template-columns: subgrid;/, "each row on the list's columns, not its own");
@@ -58,8 +58,8 @@ test("F52b: the card's rows sit on one grid, each play button in one column, wha
 });
 
 test('F52b: its snippet player is the one the rest of the page uses, with its look and its controls; its behaviour unchanged', () => {
-  const card = read('IntakeCard.svelte');
-  assert.match(card, /import SnippetStrip from '\.\/SnippetStrip\.svelte'/, "the waveform as the player's strip draws it");
+  const card = read('incoming/IntakeCard.svelte');
+  assert.match(card, /import SnippetStrip from '(?:\.\.?\/)+(?:[\w-]+\/)*SnippetStrip\.svelte'/, "the waveform as the player's strip draws it");
   assert.match(card, /<SnippetStrip track=\{heard\} bins=\{peaksOf\(t\)\} stretch=\{middleOf\(t\)\} playing=\{snippetAtOn\(heard, t\.snippets\.middle\)\} \/>/);
   assert.doesNotMatch(card, /<svg class="peaks"/, 'no waveform of its own');
   assert.match(card, /<button class="snip"[^>]*aria-pressed=\{snippetAtOn\(heard, t\.snippets\.middle\)\}/, "SnippetRows' button");
@@ -67,7 +67,7 @@ test('F52b: its snippet player is the one the rest of the page uses, with its lo
   assert.doesNotMatch(card, /<SnippetMark[^>]*size=/, 'no size of its own');
   assert.match(card, /onclick=\{\(\) => toggleSnippetAt\(heard, t\.snippets\.middle\)\}/, 'each track once, from its middle, as before');
   // One rule for a strip's bars: SnippetStrip draws by stripHeights, whoever gives its bins.
-  const s = read('SnippetStrip.svelte');
+  const s = read('playing/SnippetStrip.svelte');
   assert.match(s, /stripHeights\(bins, width\)/);
   assert.doesNotMatch(s, /Math\.floor\(width \/ 3\)/, 'the bar count in one place');
 });

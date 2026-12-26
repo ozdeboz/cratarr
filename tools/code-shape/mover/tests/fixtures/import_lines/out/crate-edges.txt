@@ -1,0 +1,6 @@
+# The crates' edges that break the owner order. A list that only shrinks.
+fix-a -> fix-e
+fix-b -> fix-a
+fix-b -> fix-c
+fix-b -> fix-d
+fix-b -> fix-e

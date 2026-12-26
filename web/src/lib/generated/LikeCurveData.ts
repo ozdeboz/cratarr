@@ -2,7 +2,7 @@
 import type { LikeCurveStep } from "./LikeCurveStep";
 
 /**
- * A Sounds like curve (lib/LikeCurve): how alike the closest are, closest first, and the profile at every step its
+ * A Sounds like curve (lib/lists/LikeCurve): how alike the closest are, closest first, and the profile at every step its
  * handle can stop at.
  */
 export type LikeCurveData = { alike: Array<number>, profiles: Array<LikeCurveStep>, };

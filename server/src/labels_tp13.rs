@@ -74,11 +74,11 @@ async fn start_radio_from_a_label_plays_its_records() {
     let asked = |within: Value| serde_json::from_value::<cratarr_playing::app::radio::NextRequest>(json!({ "mode": "radio", "within": within }));
     let req = asked(json!({ "kind": "label", "id": la(warp) })).expect("a radio within a label, by its id");
     let within = req.within.expect("within the label").collection();
-    let mut inside = cratarr_playing::app::play::own_songs_with(&*w.app, &within, Some("bob"), &cratarr_core::serve::who::Acting::Cratarr).await.expect("its tracks");
+    let mut inside = cratarr_playing::app::play::own_songs_with(&*w.app, &within, Some("bob"), &cratarr_domain::serve::who::Acting::Cratarr).await.expect("its tracks");
     inside.sort();
     assert_eq!(inside, warped, "every track of a record tied to Warp, by any of its labels; none of Ninja Tune's");
     let by_name = asked(json!({ "kind": "label", "id": "Warp" })).expect("asked").within.expect("within").collection();
-    let named = cratarr_playing::app::play::own_songs_with(&*w.app, &by_name, Some("bob"), &cratarr_core::serve::who::Acting::Cratarr).await;
+    let named = cratarr_playing::app::play::own_songs_with(&*w.app, &by_name, Some("bob"), &cratarr_domain::serve::who::Acting::Cratarr).await;
     assert!(named.as_ref().is_ok_and(Vec::is_empty) || named.is_err(), "never by a label's name: {named:?}");
 }
 

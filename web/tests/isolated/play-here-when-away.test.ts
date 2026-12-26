@@ -6,9 +6,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import '../harness/pageGlobals.ts';
 
-const { prefs } = await import('../../src/lib/prefs.svelte.ts');
-const { reach } = await import('../../src/lib/reach.svelte.ts');
-const { outputNow } = await import('../../src/lib/outputNow.svelte.ts');
+const { prefs } = await import('../../src/lib/core/prefs.svelte.ts');
+const { reach } = await import('../../src/lib/core/reach.svelte.ts');
+const { outputNow } = await import('../../src/lib/playing/outputNow.svelte.ts');
 
 test('away, a player chosen plays here for the moment; back, the choice is used as before and was never changed', () => {
   prefs.output = 'player:Laptop';
@@ -26,8 +26,8 @@ test('away, a player chosen plays here for the moment; back, the choice is used 
 
 test('where the music is routed reads the moment, not the choice', () => {
   const read = (p: string) => readFileSync(new URL(`../../src/lib/${p}`, import.meta.url), 'utf8');
-  assert.match(read('player/port.svelte.ts'), /holdsQueue\(outputNow\(\), canPlayHere, drivenName\(\)\)/, 'which side holds the queue');
-  assert.match(read('playOn.svelte.ts'), /const out = outputNow\(\);\s*return out\.startsWith\('player:'\)/, 'the player driven');
-  assert.match(read('output.svelte.ts'), /playsHere = \(\) => outputNow\(\) === 'local'/);
-  assert.match(read('localPlayer.svelte.ts'), /handed\(\) \|\| outputNow\(\) !== 'local'/, 'the kept queue taken up away');
+  assert.match(read('playing/player/port.svelte.ts'), /holdsQueue\(outputNow\(\), canPlayHere, drivenName\(\)\)/, 'which side holds the queue');
+  assert.match(read('playing/playOn.svelte.ts'), /const out = outputNow\(\);\s*return out\.startsWith\('player:'\)/, 'the player driven');
+  assert.match(read('playing/output.svelte.ts'), /playsHere = \(\) => outputNow\(\) === 'local'/);
+  assert.match(read('playing/localPlayer.svelte.ts'), /handed\(\) \|\| outputNow\(\) !== 'local'/, 'the kept queue taken up away');
 });

@@ -4,14 +4,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { apiSource } from './api-source.ts';
 
-const { emptyLine, sectionPlace } = await import('../src/lib/recordPage.ts');
-const { artistLine, nothingBy, recordsTitle, recordsWord } = await import('../src/lib/recordTypeRules.ts');
-const { when } = await import('../src/lib/settings/when.ts');
+const { emptyLine, sectionPlace } = await import('../src/lib/records/recordPage.ts');
+const { artistLine, nothingBy, recordsTitle, recordsWord } = await import('../src/lib/core/recordTypeRules.ts');
+const { when } = await import('../src/lib/ui/when.ts');
 
 const source = (file: string) => readFileSync(new URL(`../src/lib/${file}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-const body = source('ArtistBody.svelte');
-const related = source('RelatedArtists.svelte');
+const body = source('records/ArtistBody.svelte');
+const related = source('records/RelatedArtists.svelte');
 const T = Date.UTC(2026, 10, 18, 21, 30) / 1000;
 const at = (t: number) => `at ${t}`;
 
@@ -74,12 +75,12 @@ test('Not in your library: the loader naming the read, its rows, or why; asked a
   assert.match(body, /: \(refused \?\? \(filtersOn\(ARTIST_MISSING\) && missingHit\.length && !missingShown\.length \? FILTERED : missing && sectionPlace\(missing, missingShown\.length\)\)\),/);
   assert.match(
     body,
-    /\{#if missingPlace\}\s*<section aria-label="Not in your library">\s*<SectionHead title="Not in your library" onfilter=\{funnel\(ARTIST_MISSING, missingHit\.length > 0\)\} filters=\{filtersOn\(ARTIST_MISSING\)\} \/>\s*\{#if missingPlace === 'rows'\}[\s\S]*?\{:else if 'reading' in missingPlace\}<PageLoading held=\{false\}><p class="opening">\{missingPlace\.reading\}<\/p><\/PageLoading>\{:else\}<p class="empty">\{missingPlace\.line\}<\/p>\{\/if\}\s*<\/section>\s*\{\/if\}/,
+    /\{#if missingPlace\}\s*<section aria-label="Not in your library">\s*<SectionHead title="Not in your library" onfilter=\{funnel\(ARTIST_MISSING, missingHit\.length > 0\)\} filters=\{filtersOn\(ARTIST_MISSING\)\} \/>\s*\{#if missingPlace === 'rows'\}[\s\S]*?\{:else if 'reading' in missingPlace\}<PageLoading held=\{false\} waits=\{missingPlace\.reading\} \/>\{:else\}<p class="empty">\{missingPlace\.line\}<\/p>\{\/if\}\s*<\/section>\s*\{\/if\}/,
   );
   // LVA.4 (changed by design): the poll goes; the read's end is told live.
   assert.match(body, /const stop = on<Changed>\('changed', \(c\) => namesArtist\(c, told\) && void ask\(\)\);/);
   assert.doesNotMatch(body, /setTimeout\(\(\) => ask|lookAgainAfter/, 'no timer');
-  assert.match(source('api.ts'), /quietly<ArtistMissing>\(`\/api\/artists\/missing/);
+  assert.match(apiSource(), /quietly<ArtistMissing>\(withQuery\(route\('\/api\/artists\/missing'\)/);
   // The answer: its rows, whose they are, and the read's state (ListRead's looking, reading, no_list), as the server's type says.
   assert.match(source('generated/ArtistMissing.ts'), /albums: Array<MissingAlbum>,[\s\S]*?artist\?: string, looking: boolean, reading\?: string, no_list\?: Array<NoList>, \};/);
 });
@@ -88,17 +89,17 @@ test('the recommendations: the loader naming the read, their artists, or why; as
   assert.match(related, /const place = \$derived\(answer && sectionPlace\(answer, answer\.artists\.length\)\);/);
   assert.match(
     related,
-    /\{#if place\}\s*<section aria-label="Related artists to explore">\s*<SectionHead title="Related artists to explore" \/>\s*\{#if place === 'rows'\}[\s\S]*?\{:else if 'reading' in place\}<PageLoading row><p class="opening">\{place\.reading\}<\/p><\/PageLoading>\{:else\}<p class="empty">\{place\.line\}<\/p>\{\/if\}\s*<\/section>\s*\{\/if\}/,
+    /\{#if place\}\s*<section aria-label="Related artists to explore">\s*<SectionHead title="Related artists to explore" \/>\s*\{#if place === 'rows'\}[\s\S]*?\{:else if 'reading' in place\}<PageLoading row waits=\{place\.reading\} \/>\{:else\}<p class="empty">\{place\.line\}<\/p>\{\/if\}\s*<\/section>\s*\{\/if\}/,
   );
   assert.match(related, /if \(r\.looking\) timer = setTimeout\(look, lookAgainAfter\(n\+\+\)\);/);
   assert.doesNotMatch(related, /TRIES|AGAIN_MS/, 'no last ask');
-  assert.match(source('api.ts'), /quietly<RelatedAnswer>\(`\/api\/artists\/related/);
+  assert.match(apiSource(), /quietly<RelatedAnswer>\(withQuery\(route\('\/api\/artists\/related'\)/);
   assert.match(source('generated/RelatedAnswer.ts'), /export type RelatedAnswer = \{ artists: Array<Related>, looking: boolean, reading\?: string, no_list\?: Array<NoList>, \};/);
 });
 
 test("an artist page's sections never hold it: the page shows at once, what is read follows in its place", () => {
   assert.match(body, /setContext\(HOLD, undefined\);/);
-  assert.match(body, /import \{ HOLD \} from '\.\/holdPlace\.svelte';/);
+  assert.match(body, /import \{ HOLD \} from '\.\.\/ui\/holdPlace\.svelte';/);
 });
 
 // SB5: an artist's header counts what it has, above 0 alone, in its records' word; "Nothing by" only where there is nothing at all.
@@ -111,7 +112,7 @@ test("SB5.1: an artist's header counts what it has, above 0 alone, in its record
     assert.doesNotMatch(line, /\b0 (albums|tracks|records)\b/);
   }
   assert.doesNotMatch(artistLine(['ep', 'single'], 4, null), /albums/, 'never "albums" over EPs');
-  const view = readFileSync(new URL('../src/lib/PlaylistView.svelte', import.meta.url), 'utf8');
+  const view = readFileSync(new URL('../src/lib/playlists/PlaylistView.svelte', import.meta.url), 'utf8');
   assert.match(view, /if \(artist\) return artistLine\(artist\.tracks \? null : \(artistHead\?\.albums \?\? \[\]\)\.map\(\(a\) => a\.type\), rows\.length, length \? clockText\(length\) : null\);/);
   assert.doesNotMatch(view, /plural\(artistHead\?\.albums\.length \?\? 0, 'album'\)/);
 });

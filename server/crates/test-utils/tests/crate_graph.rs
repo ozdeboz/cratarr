@@ -12,10 +12,10 @@ use std::path::Path;
 use cratarr_test_utils::graph;
 
 /// The longest chain of packages, counted in packages.
-const LEVELS: usize = 18;
+const LEVELS: usize = 12;
 /// The heaviest chain's share of all production lines, in whole percent: held to within two points (lines move with every
 /// change; a chain's share moves with them), never above.
-const HEAVIEST_PERCENT: usize = 86;
+const HEAVIEST_PERCENT: usize = 61;
 
 #[test]
 fn the_crate_graph_grows_no_taller_and_its_heaviest_chain_no_heavier() {

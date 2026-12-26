@@ -5,6 +5,8 @@
 /web/node_modules/
 /web/dist/
 /web/.svelte-kit/
+# pnpm coverage's LCOV (the gate's coverage step reads it into .gate/coverage).
+/web/coverage/
 # Local config and secrets
 .env
 *.local
@@ -20,3 +22,5 @@ Thumbs.db
 .vscode/
 # The gate's reports (scripts/gate.sh), in its own checkout
 /.gate/
+# Python tools (tools/): compiled caches
+__pycache__/

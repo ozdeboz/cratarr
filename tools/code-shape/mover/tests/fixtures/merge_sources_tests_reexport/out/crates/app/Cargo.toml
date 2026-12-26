@@ -1,0 +1,15 @@
+[package]
+name = "fix-app"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+fix-store.workspace = true
+fix-listening.workspace = true
+
+[dev-dependencies]
+fix-store = { workspace = true, features = ["test-utils"] }
+fix-listening = { workspace = true, features = ["test-utils"] }
+
+[lints]
+workspace = true

@@ -5,16 +5,19 @@
   // state, its fields as rows, and Disconnect at the foot. The signed-in account's only; acts at once. ListenBrainz
   // connects with the user token from its settings page; Last.fm with the API key and shared secret made at
   // last.fm/api, then its own sign-in page, which comes back to this page.
-  import type { SettingsSection } from '../settingsSections.svelte';
-  import { wordHere } from '../addresses';
-  import { forgetScrobble, getScrobbles, scrobbleLastFm, scrobbleListenBrainz, setScrobbleOn, type ScrobbleTarget } from '../api';
-  import { backFromThing, openThing } from '../panel.svelte';
-  import { nameThing } from '../settingsSections.svelte';
-  import ConfirmSheet from './ConfirmSheet.svelte';
-  import Group from './Group.svelte';
-  import Item from './Item.svelte';
-  import ValueSheet from './ValueSheet.svelte';
-  import { errorWords } from '../said';
+  import type { SettingsSection } from './settingsSections.svelte';
+  import { wordHere } from '../core/addresses';
+  import { type ScrobbleTarget } from '../core/api';
+  import { route } from '../core/route';
+import { forgetScrobble, scrobbleLastFm, scrobbleListenBrainz, setScrobbleOn } from './calls';
+import { getScrobbles } from '../listening/calls';
+  import { backFromThing, openThing } from '../core/panel.svelte';
+  import { nameThing } from './settingsSections.svelte';
+  import ConfirmSheet from '../ui/ConfirmSheet.svelte';
+  import Group from '../ui/Group.svelte';
+  import Item from '../ui/Item.svelte';
+  import ValueSheet from '../ui/ValueSheet.svelte';
+  import { errorWords } from '../core/said';
 
   /** `own`: the part alone, naming its pages itself; `part`: the Settings part it is in (Tracking, since 0.9.5). */
   let { thing = null, own = false, part = 'tracking' }: { thing?: string | null; own?: boolean; part?: SettingsSection } = $props();
@@ -69,7 +72,9 @@
     try {
       // In the Android app, Last.fm opens in the browser, and its way back ends in the app (cratarr://).
       const inApp = navigator.userAgent.includes('CratarrApp/');
-      const { url } = await scrobbleLastFm(apiKey.trim(), apiSecret.trim(), `${location.origin}/api/scrobble/lastfm/callback`, inApp);
+      // The way back: Last.fm's callback route, its code left for the server to add (it trims the slash before it).
+      const back = `${location.origin}${route('/api/scrobble/lastfm/callback/{code}', '')}`;
+      const { url } = await scrobbleLastFm(apiKey.trim(), apiSecret.trim(), back, inApp);
       location.assign(url);
     } catch (e) {
       error = errorWords(e, "Last.fm couldn't be connected.");

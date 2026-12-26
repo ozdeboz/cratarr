@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { bandcampAlbumOf } = await import('../src/lib/bandcampPreview.ts');
+const { bandcampAlbumOf } = await import('../src/lib/playing/bandcampPreview.ts');
 const source = (file: string) => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 test("a Bandcamp album link reads as its page; anything else as none", () => {
@@ -23,7 +23,7 @@ test("a Bandcamp album link reads as its page; anything else as none", () => {
 });
 
 test('the search box opens a pasted album link as its Bandcamp view', () => {
-  const box = source('lib/ContentControls.svelte');
+  const box = source('lib/shell/ContentControls.svelte');
   assert.match(box, /oninput=\{\(e\) => \(\(typedHere = true\), noteChange\('search'\), follow\(\), e instanceof InputEvent && e\.inputType === 'insertFromPaste' && openPasted\(\)\)\}/,
     'a paste opens it at once (a link typed letter by letter is read on Enter, never half typed)');
   assert.match(box, /else if \(e\.key === 'Enter' && !e\.isComposing\) \{\s*e\.preventDefault\(\);\s*openPasted\(\);/, 'Enter reads it');

@@ -1,10 +1,10 @@
-// Discover's modes (lib/discoverModes; the owner, 2026-10-29): each suggestion in the one whose reason fits it best
+// Discover's modes (lib/discover/discoverModes; the owner, 2026-10-29): each suggestion in the one whose reason fits it best
 // (the server's `mode`), worked out from why it was suggested where a server from before gives none, and each mode in
 // its own order.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { inModeOrder, modeOf } = await import('../src/lib/discoverModes.ts');
+const { inModeOrder, modeOf } = await import('../src/lib/discover/discoverModes.ts');
 type S = Parameters<typeof modeOf>[0];
 const s = (x: Partial<S>): S => ({ why: [], new_artist: false, year: null, ...x });
 const NOW = Date.UTC(2026, 9, 29);

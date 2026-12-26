@@ -13,9 +13,10 @@ use std::time::{Duration, Instant};
 
 use super::search_host::SearchHost;
 use cratarr_rules::matcher::closeness;
-use cratarr_core::search::words;
+use cratarr_domain::search::words;
 
-pub use cratarr_base::app::search_base::{Answer, Group, Item, Matched, SearchKind};
+pub use cratarr_domain::app::search_base::{Answer, Group, Item, Matched, SearchKind};
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
 
 /// What a search may find, and how much each kind weighs in `top`.
 const KINDS: [(SearchKind, f32); 16] = [
@@ -108,7 +109,7 @@ struct Entry {
 /// are spread over them.
 fn entry(title: String, artist: String, album: String, w: &[String]) -> Entry {
     for (rank, on, text) in [(3, "track", &title), (2, "artist", &artist), (1, "album", &album)] {
-        if cratarr_core::search::matches(text, w) {
+        if cratarr_domain::search::matches(text, w) {
             return Entry { rank: (rank, closeness(text, w)), on, text: text.clone() };
         }
     }
@@ -133,10 +134,10 @@ fn word_hits<'a>(index: &'a [(&'static str, String, usize)], kind: &str, w: &[St
         .filter(|(k, ..)| *k == kind)
         .filter_map(|e| {
             if aliased {
-                let name = cratarr_core::search::genre_name(&e.1);
-                cratarr_core::search::matches_name(&name, w).then_some((e, Some(name)))
+                let name = cratarr_domain::search::genre_name(&e.1);
+                cratarr_domain::search::matches_name(&name, w).then_some((e, Some(name)))
             } else {
-                cratarr_core::search::matches(&e.1, w).then_some((e, None))
+                cratarr_domain::search::matches(&e.1, w).then_some((e, None))
             }
         })
         .collect();
@@ -146,7 +147,7 @@ fn word_hits<'a>(index: &'a [(&'static str, String, usize)], kind: &str, w: &[St
         .enumerate()
         .map(|(i, (e, name))| {
             let s = match &name {
-                Some(name) => cratarr_core::search::rank_name(name, w, i, n),
+                Some(name) => cratarr_domain::search::rank_name(name, w, i, n),
                 None => score(&e.1, w, i, n),
             };
             (e, s)
@@ -163,15 +164,14 @@ pub async fn genre_aliases<H: SearchHost>(app: &Arc<H>) -> anyhow::Result<BTreeM
 
 /// `genre_aliases`, on its host.
 async fn genre_aliases_on(app: &dyn SearchHost) -> anyhow::Result<BTreeMap<String, Vec<String>>> {
-    let Some(served) = app.served().clone() else { return Ok(BTreeMap::new()) };
-    let cat = app.library().catalogue();
+    let Some((library, catalogue)) = app.index().cloned().zip(app.cat().cloned()) else { return Ok(BTreeMap::new()) };
     cratarr_core::run::spawn_blocking(move || -> anyhow::Result<BTreeMap<String, Vec<String>>> {
-        let mut genres: Vec<String> = served.library.genres()?.into_iter().map(|(g, _, _)| g).collect();
-        match cratarr_base::app::words::search_index(&served, &cat, &std::collections::HashSet::new()) {
+        let mut genres: Vec<String> = library.genres()?.into_iter().map(|(g, _, _)| g).collect();
+        match cratarr_records::app::words::search_index(&library, &catalogue, &std::collections::HashSet::new()) {
             Ok(index) => genres.extend(index.iter().filter(|(kind, ..)| *kind == "genre").map(|(_, g, _)| g.clone())),
             Err(e) => tracing::debug!("genre aliases: the library's words not read: {e:#}"),
         }
-        Ok(cratarr_core::search::library_genre_aliases(genres.iter().map(String::as_str)))
+        Ok(cratarr_domain::search::library_genre_aliases(genres.iter().map(String::as_str)))
     })
     .await?
 }
@@ -180,7 +180,7 @@ fn matched_name(title: &str) -> Vec<Matched> {
     vec![Matched { on: "name", text: title.to_string(), count: None }]
 }
 
-fn matched(h: &cratarr_store::serve::read::Hit) -> Vec<Matched> {
+fn matched(h: &cratarr_index::serve::read::Hit) -> Vec<Matched> {
     vec![Matched { on: h.on, text: h.text.clone(), count: h.count }]
 }
 
@@ -190,9 +190,9 @@ fn matched(h: &cratarr_store::serve::read::Hit) -> Vec<Matched> {
 /// labels the house's kept facts name by a reference no label here holds, of a record in the set, each opened by its reference. Nothing
 /// is made. The domain's rules decide which are found and listed and how each row reads (`wanted`, `search_rows`, `listed_rows`); search
 /// reads what they need and scores the rows as its other groups. Blocking.
-fn label_items(served: &cratarr_served::serve::Serve, q: &str, w: &[String], off: &[i64]) -> anyhow::Result<Vec<Item>> {
-    let cat = served.catalogue();
-    let wanted = |name: &str| cratarr_domain::label::wanted(name, q, cratarr_core::search::matches(name, w));
+fn label_items(catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &cratarr_store::userdata::UserData, q: &str, w: &[String], off: &[i64]) -> anyhow::Result<Vec<Item>> {
+    let cat = catalogue;
+    let wanted = |name: &str| cratarr_domain::label::wanted(name, q, cratarr_domain::search::matches(name, w));
     let labels: Vec<cratarr_domain::label::InSet> = cat
         .labels_in_set(off)?
         .into_iter()
@@ -227,11 +227,11 @@ fn label_items(served: &cratarr_served::serve::Serve, q: &str, w: &[String], off
     let n = shown.len();
     let mut out: Vec<Item> = shown.into_iter().enumerate().map(|(i, (at, row))| item(row.subject, row.title, row.sub, score(&labels[at].name, w, i, n))).collect();
     // Listed labels: by a reference no label here holds, named by the house's facts of a record in the viewer's set.
-    let listed: Vec<cratarr_records::app::discogs_facts::ListedLabel> = cratarr_records::app::discogs_facts::listed_labels(served)?.iter().filter(|l| wanted(&l.name)).cloned().collect();
+    let listed: Vec<cratarr_records::app::discogs_facts::ListedLabel> = cratarr_records::app::discogs_facts::listed_labels(userdata)?.iter().filter(|l| wanted(&l.name)).cloned().collect();
     if !listed.is_empty() {
-        let records: Vec<i64> = listed.iter().filter_map(|l| cratarr_library::ids::record_number(&l.album)).collect();
+        let records: Vec<i64> = listed.iter().filter_map(|l| cratarr_domain::ids::served::record_number(&l.album)).collect();
         let in_set = cat.held_in_set(&records, off)?;
-        let asked: Vec<(Option<cratarr_store::catalogue::records::Ref>, String)> = listed.iter().map(|l| (Some(cratarr_store::catalogue::records::Ref::new(l.source, "label", &l.id)), String::new())).collect();
+        let asked: Vec<(Option<cratarr_catalogue::catalogue::identity::Ref>, String)> = listed.iter().map(|l| (Some(cratarr_catalogue::catalogue::identity::Ref::new(l.source, "label", &l.id)), String::new())).collect();
         let held = cat.labels_shown(&asked)?;
         let facts: Vec<cratarr_domain::label::Listed> = listed
             .iter()
@@ -241,7 +241,7 @@ fn label_items(served: &cratarr_served::serve::Serve, q: &str, w: &[String], off
                 id: l.id.clone(),
                 name: l.name.clone(),
                 held: holder.is_some(),
-                in_set: cratarr_library::ids::record_number(&l.album).is_some_and(|r| in_set.contains(&r)),
+                in_set: cratarr_domain::ids::served::record_number(&l.album).is_some_and(|r| in_set.contains(&r)),
             })
             .collect();
         for row in cratarr_domain::label::listed_rows(&facts) {
@@ -253,16 +253,15 @@ fn label_items(served: &cratarr_served::serve::Serve, q: &str, w: &[String], off
 }
 
 /// The lines of the tracks the words name (title, artist, album), with why; none without Cratarr's own library.
-async fn found_lines(served: Option<Arc<cratarr_served::serve::Serve>>, w: &[String]) -> anyhow::Result<HashMap<String, Entry>> {
-    let Some(served) = served else { return Ok(HashMap::new()) };
+async fn found_lines(library: Option<Arc<cratarr_index::serve::library::Library>>, catalogue: Option<Arc<cratarr_store::catalogue::Catalogue>>, w: &[String]) -> anyhow::Result<HashMap<String, Entry>> {
+    let Some((library, catalogue)) = library.zip(catalogue) else { return Ok(HashMap::new()) };
     let words = w.to_vec();
     cratarr_core::run::spawn_blocking(move || -> anyhow::Result<HashMap<String, Entry>> {
-        let cat = served.catalogue();
-        Ok(served
-            .library
+        let cat = &catalogue;
+        Ok(library
             .songs_naming(&words, DEEP)?
             .into_iter()
-            .filter_map(|(id, title, artist, album)| Some((cratarr_served::serve::playlists::line_of_song(cat, &id)?, entry(title, artist, album, &words))))
+            .filter_map(|(id, title, artist, album)| Some((cratarr_playlists::serve::playlists::line_of_song(cat, &id)?, entry(title, artist, album, &words))))
             .collect())
     })
     .await?
@@ -290,11 +289,11 @@ fn by_tracks(count: u32, e: Entry) -> (f32, Vec<Matched>) {
 /// Why an album not in the library is there: its name holding the words, else its artist; its name where the words are
 /// spread over both. Its closeness, the better of the two.
 fn album_match(title: &str, artist: &str, w: &[String]) -> Option<(u8, Vec<Matched>)> {
-    if !cratarr_core::search::matches(&format!("{title} {artist}"), w) {
+    if !cratarr_domain::search::matches(&format!("{title} {artist}"), w) {
         return None;
     }
     let close = closeness(title, w).max(closeness(artist, w));
-    let on = if !cratarr_core::search::matches(title, w) && cratarr_core::search::matches(artist, w) { ("artist", artist) } else { ("name", title) };
+    let on = if !cratarr_domain::search::matches(title, w) && cratarr_domain::search::matches(artist, w) { ("artist", artist) } else { ("name", title) };
     Some((close, vec![Matched { on: on.0, text: on.1.to_string(), count: None }]))
 }
 
@@ -302,10 +301,10 @@ fn album_match(title: &str, artist: &str, w: &[String]) -> Option<(u8, Vec<Match
 /// the one matched needs, then how much of it the words make up.
 fn matched_rank(close: u8, matched: &[Matched], w: &[String], at: usize, of: usize) -> f32 {
     let text = matched.first().map_or("", |m| m.text.as_str());
-    cratarr_rules::matcher::ranked(close, cratarr_core::search::typos(text, w), cratarr_rules::matcher::coverage(text, w), at, of)
+    cratarr_rules::matcher::ranked(close, cratarr_domain::search::typos(text, w), cratarr_rules::matcher::coverage(text, w), at, of)
 }
 
-/// An artist found: how many albums of their own; one with tracks only, no count (the device's the same, lib/deviceReads).
+/// An artist found: how many albums of their own; one with tracks only, no count (the device's the same, lib/core/deviceReads).
 fn artist_line(albums: u32) -> String {
     match albums {
         0 => String::new(),
@@ -315,7 +314,7 @@ fn artist_line(albums: u32) -> String {
 }
 
 /// The missing records the words name, each by its record (`album:cratarr/al-<n>`, C53b), the best first, the newest among equals.
-fn missing_items(list: &[cratarr_records::app::discover::Missing], w: &[String], marks: Option<&cratarr_base::app::requests_base::Marks>) -> Vec<Item> {
+fn missing_items(list: &[cratarr_discover::app::discover::Missing], w: &[String], marks: Option<&cratarr_base::app::requests_base::Marks>) -> Vec<Item> {
     let n = list.len();
     let mut out: Vec<Item> = list
         .iter()
@@ -332,7 +331,7 @@ fn missing_items(list: &[cratarr_records::app::discover::Missing], w: &[String],
                 album_secondary: Vec::new(),
                 duration_secs: None,
                 // A list row no record holds (ENT.14 (e)) has no subject here: its open is by its references (the page's).
-                subject: format!("album:{}/{}", cratarr_base::source::cratarr::KIND.id, m.record.as_deref()?),
+                subject: format!("album:{}/{}", cratarr_core::source::cratarr::KIND.id, m.record.as_deref()?),
                 known: vec![format!("Missing from {}", m.artist)],
                 composers: Vec::new(),
                 id: None,
@@ -342,7 +341,7 @@ fn missing_items(list: &[cratarr_records::app::discover::Missing], w: &[String],
                 track: None,
                 artist: Some(m.artist.clone()),
                 bandcamp: m.bandcamp.clone(),
-                request: marks.and_then(|k| m.record.as_deref().and_then(cratarr_library::ids::record_number).and_then(|r| k.of_record(r))),
+                request: marks.and_then(|k| m.record.as_deref().and_then(cratarr_domain::ids::served::record_number).and_then(|r| k.of_record(r))),
                 score: matched_rank(close, &matched, w, i, n),
                 matched,
             })
@@ -357,8 +356,8 @@ fn missing_items(list: &[cratarr_records::app::discover::Missing], w: &[String],
 /// their own (`excluded-everywhere:<their key>`, decision 0083: what DELETE /api/me/excluded-artists/{key} takes back).
 /// The best first, the newest among equals.
 fn excluded_items(
-    albums: &[cratarr_records::app::discover::Excluded],
-    artists: &[cratarr_records::app::discover::LeftOutArtist],
+    albums: &[cratarr_discover::app::discover::Excluded],
+    artists: &[cratarr_discover::app::discover::LeftOutArtist],
     everywhere: &[cratarr_store::userdata::ExcludedArtist],
     w: &[String],
 ) -> Vec<Item> {
@@ -392,7 +391,7 @@ fn excluded_items(
                 matched,
             })
         })
-        .chain(artists.iter().enumerate().filter(|(_, a)| cratarr_core::search::matches(&a.artist, w)).map(|(i, a)| Item {
+        .chain(artists.iter().enumerate().filter(|(_, a)| cratarr_domain::search::matches(&a.artist, w)).map(|(i, a)| Item {
             editions: None,
             number: None, picture: None,
             kind: SearchKind::Excluded,
@@ -415,7 +414,7 @@ fn excluded_items(
             score: score(&a.artist, w, i, n),
             matched: matched_name(&a.artist),
         }))
-        .chain(everywhere.iter().enumerate().filter(|(_, a)| cratarr_core::search::matches(&a.name, w)).map(|(i, a)| Item {
+        .chain(everywhere.iter().enumerate().filter(|(_, a)| cratarr_domain::search::matches(&a.name, w)).map(|(i, a)| Item {
             editions: None,
             number: None, picture: None,
             kind: SearchKind::Excluded,
@@ -500,10 +499,10 @@ fn once_known(groups: &mut BTreeMap<SearchKind, Vec<Item>>) {
 
 /// A request found, as the known-elsewhere lists show it: by its record where it names one (`album:cratarr/al-<n>`, C53b: a
 /// missing record it asks for is one row), else by its release group, else its id.
-fn requested_item(r: &cratarr_store::userdata::Request, w: &[String], at: usize, of: usize) -> Option<Item> {
+fn requested_item(r: &super::search_host::OpenRequest, w: &[String], at: usize, of: usize) -> Option<Item> {
     let mut item = known_item(SearchKind::Requested, r.release_group.clone().unwrap_or_else(|| r.id.to_string()), &r.album, &r.artist, r.year, r.cover.clone(), "Requested", w, at, of)?;
     if let Some(record) = r.record {
-        item.subject = format!("album:{}/{}", cratarr_base::source::cratarr::KIND.id, cratarr_library::ids::record(record));
+        item.subject = format!("album:{}/{}", cratarr_core::source::cratarr::KIND.id, cratarr_domain::ids::served::record(record));
     }
     Some(item)
 }
@@ -595,13 +594,13 @@ fn work_items(c: &cratarr_records::app::classical::Index, w: &[String]) -> Vec<I
         .filter_map(|(i, x)| {
             let names = x.composers.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(" ");
             let text = format!("{} {names}", x.title);
-            if !cratarr_core::search::matches(&text, w) {
+            if !cratarr_domain::search::matches(&text, w) {
                 return None;
             }
             // The better of the two where the title is found (one the matcher only likens beside a direct hit on both).
-            let (score, matched) = if cratarr_core::search::matches(&x.title, w) {
+            let (score, matched) = if cratarr_domain::search::matches(&x.title, w) {
                 (score(&x.title, w, i, n).max(score(&text, w, i, n)), matched_name(&x.title))
-            } else if let Some(by) = x.composers.iter().find(|c| cratarr_core::search::matches(&c.name, w)) {
+            } else if let Some(by) = x.composers.iter().find(|c| cratarr_domain::search::matches(&c.name, w)) {
                 (score(&text, w, i, n), vec![Matched { on: "composer", text: by.name.clone(), count: None }])
             } else {
                 (score(&text, w, i, n), matched_name(&x.title))
@@ -648,8 +647,8 @@ fn work_items(c: &cratarr_records::app::classical::Index, w: &[String]) -> Vec<I
 /// inline by one search at a time too (0.18.1, the stall of 2026-12-02: the first search after a start found no list; each search
 /// while it was made made it again, each holding one of the catalogue's two readers for six minutes, so every read waited, health
 /// too). A search while it is made answers with the old list, or with none: no missing albums this once, never a second making.
-async fn all_missing(app: &dyn SearchHost) -> anyhow::Result<Arc<Vec<cratarr_records::app::discover::Missing>>> {
-    type List = Vec<cratarr_records::app::discover::Missing>;
+async fn all_missing(app: &dyn SearchHost) -> anyhow::Result<Arc<Vec<cratarr_discover::app::discover::Missing>>> {
+    type List = Vec<cratarr_discover::app::discover::Missing>;
     let cat = app.library().catalogue();
     let kept = cat.missing_kept();
     let old: Option<(Instant, Arc<List>)> =
@@ -669,7 +668,7 @@ async fn all_missing(app: &dyn SearchHost) -> anyhow::Result<Arc<Vec<cratarr_rec
                             }
                             kept.making.store(false, Ordering::Release);
                         });
-                        match cratarr_records::app::discover::all_missing(cat.clone()).await {
+                        match cratarr_discover::app::discover::all_missing(cat.clone()).await {
                             Ok((m, _)) => {
                                 *kept.list.lock().unwrap_or_else(|p| p.into_inner()) = Some((Instant::now(), Arc::new(m) as Arc<dyn std::any::Any + Send + Sync>));
                                 kept.failed.store(false, Ordering::Release);
@@ -695,7 +694,7 @@ async fn all_missing(app: &dyn SearchHost) -> anyhow::Result<Arc<Vec<cratarr_rec
         }
         kept.making.store(false, Ordering::Release);
     });
-    match cratarr_records::app::discover::all_missing(cat.clone()).await {
+    match cratarr_discover::app::discover::all_missing(cat.clone()).await {
         Ok((m, _)) => {
             let m = Arc::new(m);
             *kept.list.lock().unwrap_or_else(|p| p.into_inner()) = Some((Instant::now(), m.clone() as Arc<dyn std::any::Any + Send + Sync>));
@@ -724,7 +723,7 @@ pub async fn warm_missing(app: &dyn SearchHost) {
 /// The asking account's crates with their tracks. Made once per account and libraries switched off; then the last answer comes at
 /// once and, older than `CRATES_KEEP`, is made again behind it as that account, one making at a time (F45: making every crate
 /// inside a search is not cheap).
-async fn crate_members(app: &dyn SearchHost, without: &[String], acting: &cratarr_core::serve::who::Acting) -> anyhow::Result<Members> {
+async fn crate_members(app: &dyn SearchHost, without: &[String], acting: &cratarr_domain::serve::who::Acting) -> anyhow::Result<Members> {
     type Key = (Option<String>, Vec<String>);
     static KEPT: OnceLock<Mutex<HashMap<Key, (Instant, Members)>>> = OnceLock::new();
     static MAKING: OnceLock<Mutex<std::collections::HashSet<Key>>> = OnceLock::new();
@@ -741,7 +740,7 @@ async fn crate_members(app: &dyn SearchHost, without: &[String], acting: &cratar
                 let making = MAKING.get_or_init(Default::default);
                 if making.lock().unwrap_or_else(|p| p.into_inner()).insert(account.clone()) {
                     // The asking account's, handed to the task (it was carried there before).
-                    let (crates, key, acting) = (app.crates().clone(), account.clone(), acting.clone());
+                    let (key, made) = (account.clone(), app.crate_members(account.1.clone(), acting.clone()));
                     cratarr_core::run::spawn(async move {
                         // M6: the mark let go of however the making ends; a panic is a failure.
                         let gone = key.clone();
@@ -751,7 +750,7 @@ async fn crate_members(app: &dyn SearchHost, without: &[String], acting: &cratar
                             }
                             making.lock().unwrap_or_else(|p| p.into_inner()).remove(&gone);
                         });
-                        match crates.crate_members(&key.1, &acting).await {
+                        match made.await {
                             Ok(m) => {
                                 kept.lock().unwrap_or_else(|p| p.into_inner()).insert(key.clone(), (Instant::now(), Arc::new(m)));
                                 failed.lock().unwrap_or_else(|p| p.into_inner()).remove(&key);
@@ -768,7 +767,7 @@ async fn crate_members(app: &dyn SearchHost, without: &[String], acting: &cratar
             KeptUse::Inline => {}
         }
     }
-    match app.crates().crate_members(without, acting).await {
+    match app.crate_members(without.to_vec(), acting.clone()).await {
         Ok(m) => {
             let m: Members = Arc::new(m);
             kept.lock().unwrap_or_else(|p| p.into_inner()).insert(account.clone(), (Instant::now(), m.clone()));
@@ -781,7 +780,7 @@ async fn crate_members(app: &dyn SearchHost, without: &[String], acting: &cratar
                 tracing::warn!(target: "search", "the crates not made again: {e}");
                 Ok(m)
             }
-            None => Err(e.into()),
+            None => Err(e),
         },
     }
 }
@@ -819,12 +818,12 @@ impl Laps {
 /// Answers a query for the asking account (its playlists and crates): every kind asked for (`kinds`, all when empty).
 /// `without`: the libraries switched off (`source/library` keys): a word's albums and a crate's tracks are counted, and
 /// found, in those switched on, as what they open shows them (the owner, 2026-11-02).
-pub async fn search<H: SearchHost>(app: &Arc<H>, q: &str, kinds: &[String], limit: usize, offset: usize, without: &[String], acting: &cratarr_core::serve::who::Acting) -> anyhow::Result<Answer> {
+pub async fn search<H: SearchHost>(app: &Arc<H>, q: &str, kinds: &[String], limit: usize, offset: usize, without: &[String], acting: &cratarr_domain::serve::who::Acting) -> anyhow::Result<Answer> {
     search_on(&**app, q, kinds, limit, offset, without, acting).await
 }
 
 /// `search`, on its host.
-async fn search_on(app: &dyn SearchHost, q: &str, kinds: &[String], limit: usize, offset: usize, without: &[String], acting: &cratarr_core::serve::who::Acting) -> anyhow::Result<Answer> {
+async fn search_on(app: &dyn SearchHost, q: &str, kinds: &[String], limit: usize, offset: usize, without: &[String], acting: &cratarr_domain::serve::who::Acting) -> anyhow::Result<Answer> {
     let mut laps = Laps::new();
     let w = words(q);
     let mut answer = Answer { q: q.to_string(), ..Answer::default() };
@@ -844,9 +843,9 @@ async fn search_on(app: &dyn SearchHost, q: &str, kinds: &[String], limit: usize
     let mut totals: HashMap<SearchKind, usize> = HashMap::new();
     // Classical (0.10): the records' composers, and the records found by them ("Brahms" finds Arrau's); and (0.12,
     // decision 0086: works reachable) the works.
-    let classical = match app.served().clone() {
-        Some(s) if [SearchKind::Album, SearchKind::Artist, SearchKind::Track, SearchKind::Genre, SearchKind::Work].into_iter().any(wants) => {
-            cratarr_core::run::spawn_blocking(move || cratarr_records::app::classical::index(&s)).await?.inspect_err(|e| tracing::debug!("search: Classical not read: {e:#}")).ok()
+    let classical = match app.index().cloned().zip(app.userdata().cloned()) {
+        Some((library, userdata)) if [SearchKind::Album, SearchKind::Artist, SearchKind::Track, SearchKind::Genre, SearchKind::Work].into_iter().any(wants) => {
+            cratarr_core::run::spawn_blocking(move || cratarr_records::app::classical::index(&library, &userdata)).await?.inspect_err(|e| tracing::debug!("search: Classical not read: {e:#}")).ok()
         }
         _ => None,
     };
@@ -857,10 +856,10 @@ async fn search_on(app: &dyn SearchHost, q: &str, kinds: &[String], limit: usize
         groups.insert(SearchKind::Work, work_items(c, &w));
     }
     if [SearchKind::Album, SearchKind::Artist, SearchKind::Track, SearchKind::Genre].into_iter().any(wants)
-        && let Some(served) = app.served().clone()
+        && let Some(library) = app.index().cloned()
     {
         // Of the libraries switched on (SCENARIOS-DC1b LC7): a hit opens to what it promises, each kind's count of those.
-        let (lib, words_, off) = (served.library.clone(), w.clone(), app.library().folders_off(without));
+        let (lib, words_, off) = (library.clone(), w.clone(), app.library().folders_off(without));
         let found = cratarr_core::run::spawn_blocking(move || lib.find_on(&words_, reach, &off)).await??;
         let t = found.totals;
         totals.extend([(SearchKind::Album, t.albums), (SearchKind::Artist, t.artists), (SearchKind::Track, t.tracks), (SearchKind::Genre, t.genres)]);
@@ -950,7 +949,7 @@ async fn search_on(app: &dyn SearchHost, q: &str, kinds: &[String], limit: usize
         );
         // GOTO.S1, S6: each track its record's type, as the Library list serves it, one read for the answer.
         let track_albums: Vec<String> = found.tracks.iter().map(|t| t.album_id.clone()).collect();
-        let types = app.served().as_ref().map(|s| s.record_types(&track_albums)).unwrap_or_default();
+        let types = app.index().zip(app.cat()).map(|(library, catalogue)| cratarr_discography::facts::record_types(library, catalogue, &track_albums)).unwrap_or_default();
         let n = found.tracks.len();
         groups.insert(
             SearchKind::Track,
@@ -979,7 +978,7 @@ async fn search_on(app: &dyn SearchHost, q: &str, kinds: &[String], limit: usize
                     id: None,
                     request: None,
                     score: score(&t.title, &w, i, n),
-                    matched: if cratarr_core::search::matches(&t.title, &w) { matched_name(&t.title) } else { vec![Matched { on: "artist", text: t.artist.clone(), count: None }] },
+                    matched: if cratarr_domain::search::matches(&t.title, &w) { matched_name(&t.title) } else { vec![Matched { on: "artist", text: t.artist.clone(), count: None }] },
                 })
                 .collect(),
         );
@@ -1014,7 +1013,7 @@ async fn search_on(app: &dyn SearchHost, q: &str, kinds: &[String], limit: usize
                     id: None,
                     request: None,
                     // By its name or an alias (0.12: one matcher, genre aliases).
-                    score: cratarr_core::search::rank_name(&cratarr_core::search::genre_name(g), &w, i, n),
+                    score: cratarr_domain::search::rank_name(&cratarr_domain::search::genre_name(g), &w, i, n),
                     matched: matched_name(g),
                 })
                 .collect(),
@@ -1025,11 +1024,11 @@ async fn search_on(app: &dyn SearchHost, q: &str, kinds: &[String], limit: usize
     // house's facts name by a reference no label here holds (`label-open:<source>/<id>`, opened through `POST /api/labels/open`): from
     // the labels and the kept facts, by bare key, never the crates' word index; counted and listed by the viewer's set; nothing made.
     if wants(SearchKind::Label)
-        && let Some(served) = app.served().clone()
+        && let Some((catalogue, userdata)) = app.cat().cloned().zip(app.userdata().cloned())
     {
         let off = app.library().folders_off(without);
         let (q, words_) = (q.to_string(), w.clone());
-        match cratarr_core::run::spawn_blocking(move || label_items(&served, &q, &words_, &off)).await? {
+        match cratarr_core::run::spawn_blocking(move || label_items(&catalogue, &userdata, &q, &words_, &off)).await? {
             Ok(items) => {
                 totals.insert(SearchKind::Label, items.len());
                 groups.insert(SearchKind::Label, items);
@@ -1040,14 +1039,15 @@ async fn search_on(app: &dyn SearchHost, q: &str, kinds: &[String], limit: usize
     laps.lap("labels");
     // The library's words (0.9.7, `app::words`): a group per kind, each word opening its crate (`crate:<kind>:<word>`),
     // by how many albums carry it among equals. In place of the library's genres where they can be read.
-    if cratarr_base::app::words::KINDS.iter().filter_map(|k| SearchKind::named(k)).any(wants)
-        && let Some(served) = app.served().clone()
+    if cratarr_records::app::words::KINDS.iter().filter_map(|k| SearchKind::named(k)).any(wants)
+        && let Some((library, catalogue)) = app.index().cloned().zip(app.cat().cloned())
     {
-        let (s, cat) = (served.clone(), app.library().catalogue());
+        let library = library.clone();
+        let catalogue = catalogue.clone();
         let off: std::collections::HashSet<i64> = app.library().folders_off(without).into_iter().collect();
-        match cratarr_core::run::spawn_blocking(move || cratarr_base::app::words::search_index(&s, &cat, &off)).await? {
+        match cratarr_core::run::spawn_blocking(move || cratarr_records::app::words::search_index(&library, &catalogue, &off)).await? {
             Ok(index) => {
-                for (word_kind, kind) in cratarr_base::app::words::KINDS.into_iter().filter_map(|k| SearchKind::named(k).filter(|&s| wants(s)).map(|s| (k, s))) {
+                for (word_kind, kind) in cratarr_records::app::words::KINDS.into_iter().filter_map(|k| SearchKind::named(k).filter(|&s| wants(s)).map(|s| (k, s))) {
                     let hits = word_hits(&index, word_kind, &w);
                     totals.insert(kind, hits.len());
                     groups.insert(
@@ -1088,14 +1088,14 @@ async fn search_on(app: &dyn SearchHost, q: &str, kinds: &[String], limit: usize
     }
     laps.lap("words");
     // Playlists and crates by their names, and by the tracks in them (a track's title, artist or album).
-    let deep = if wants(SearchKind::Playlist) || wants(SearchKind::Crate) { found_lines(app.served().clone(), &w).await? } else { HashMap::new() };
+    let deep = if wants(SearchKind::Playlist) || wants(SearchKind::Crate) { found_lines(app.index().cloned(), app.cat().cloned(), &w).await? } else { HashMap::new() };
     laps.lap("tracks in lists");
     if wants(SearchKind::Playlist) {
         let lines: HashMap<String, Vec<String>> =
             if deep.is_empty() { HashMap::new() } else { app.playlists().visible_lines(acting).await?.into_iter().map(|(id, _, l)| (id, l)).collect() };
         let mut lists: Vec<Item> = Vec::new();
         for p in app.playlists().view(None, acting).await? {
-            let (score, matched) = if cratarr_core::search::matches(&p.name, &w) {
+            let (score, matched) = if cratarr_domain::search::matches(&p.name, &w) {
                 (score(&p.name, &w, 0, 1), matched_name(&p.name))
             } else if let Some((count, e)) = lines.get(&p.id).and_then(|l| holding(l, &deep)) {
                 by_tracks(count, e)
@@ -1138,11 +1138,11 @@ async fn search_on(app: &dyn SearchHost, q: &str, kinds: &[String], limit: usize
         let members = if deep.is_empty() { None } else { Some(crate_members(app, without, acting).await?) };
         let names = match &members {
             Some(m) => m.iter().map(|(id, name, _)| (id.clone(), name.clone())).collect(),
-            None => app.crates().crate_names(acting).await?,
+            None => app.crate_names(acting).await?,
         };
         let mut found: Vec<Item> = Vec::new();
         for (id, name) in names {
-            let (score, matched) = if cratarr_core::search::matches(&name, &w) {
+            let (score, matched) = if cratarr_domain::search::matches(&name, &w) {
                 (score(&name, &w, 0, 1), matched_name(&name))
             } else if let Some((count, e)) = members.as_ref().and_then(|m| m.iter().find(|x| x.0 == id)).and_then(|x| holding(&x.2, &deep)) {
                 by_tracks(count, e)
@@ -1156,36 +1156,27 @@ async fn search_on(app: &dyn SearchHost, q: &str, kinds: &[String], limit: usize
     }
     laps.lap("crates");
     // What is not in the library (point 7): only from Cratarr's own library; the exclusions an account's own.
-    if let Some(served) = app.served().clone() {
+    if let Some(((library, catalogue), userdata)) = app.index().cloned().zip(app.cat().cloned()).zip(app.userdata().cloned()) {
         if wants(SearchKind::Missing) {
-            let marks = app.request_marks(&served).await.inspect_err(|e| tracing::debug!("search: the requests' marks not read: {e:#}")).ok();
+            let marks = app.request_marks(&library, &catalogue, &userdata).await.inspect_err(|e| tracing::debug!("search: the requests' marks not read: {e:#}")).ok();
             groups.insert(SearchKind::Missing, missing_items(&all_missing(app).await?, &w, marks.as_deref()));
         }
         if wants(SearchKind::Excluded)
-            && let Some(account) = served.account_for(acting)
+            && let Some(account) = acting.account().cloned()
         {
-            let s = served.clone();
-            let (albums, artists, everywhere) = cratarr_core::run::spawn_blocking(move || -> anyhow::Result<_> {
-                let (albums, artists) = cratarr_records::app::discover::exclusions(&s, account.as_str())?;
-                Ok((albums, artists, cratarr_crates::app::crates::out::named_list(&s, account.as_str())?))
-            })
-            .await??;
+            let (userdata2, a) = (userdata.clone(), account.clone());
+            let (albums, artists) = cratarr_core::run::spawn_blocking(move || cratarr_discover::app::discover::exclusions(&userdata2, a.as_str())).await??;
+            let everywhere = app.left_out_everywhere(&catalogue, &userdata, &account).await?;
             groups.insert(SearchKind::Excluded, excluded_items(&albums, &artists, &everywhere, &w));
         }
         // The rest of the indexed universe (0076): the account's requests, its Spotify lists, Discover's suggestions.
-        if let Some(account) = served.account_for(acting)
+        if let Some(account) = acting.account().cloned()
             && (wants(SearchKind::Requested) || wants(SearchKind::Spotify) || wants(SearchKind::Suggested))
         {
-            let marks = app.request_marks(&served).await.ok();
+            let marks = app.request_marks(&library, &catalogue, &userdata).await.ok();
             if wants(SearchKind::Requested) {
-                let (s, a) = (served.clone(), account.clone());
-                let open: Vec<cratarr_store::userdata::Request> = cratarr_core::run::spawn_blocking(move || s.userdata.requests(Some(&a), None, 1000))
-                    .await??
-                    .into_iter()
-                    .filter(|r| r.status == cratarr_requests::app::requests::PENDING || r.status == cratarr_requests::app::requests::APPROVED)
-                    .collect();
                 // One in the library is the library's now: requested only on the Requests page.
-                let open = cratarr_requests::app::requests::not_in_library(&served, open).await;
+                let open = app.open_requests(&library, &catalogue, &userdata, &account).await?;
                 let n = open.len();
                 let items = open
                     .iter()
@@ -1195,11 +1186,8 @@ async fn search_on(app: &dyn SearchHost, q: &str, kinds: &[String], limit: usize
                 groups.insert(SearchKind::Requested, items);
             }
             if wants(SearchKind::Spotify)
-                && let Some(sp) = app.spotify().cloned()
+                && let Some(albums) = app.spotify_albums(&account).await?
             {
-                let a = account.clone();
-                let albums = cratarr_core::run::spawn_blocking(move || cratarr_requests::app::spotify::albums(&sp, a.as_str(), None, &[], None)).await?.unwrap_or_default();
-                let albums: Vec<_> = albums.into_iter().filter(|x| x.status != cratarr_requests::app::spotify::marks::IN).collect();
                 let n = albums.len();
                 let items = albums
                     .iter()
@@ -1213,8 +1201,8 @@ async fn search_on(app: &dyn SearchHost, q: &str, kinds: &[String], limit: usize
                 groups.insert(SearchKind::Spotify, items);
             }
             if wants(SearchKind::Suggested) {
-                let (s, a) = (served.clone(), account.clone());
-                let found = cratarr_core::run::spawn_blocking(move || cratarr_records::app::discover::kept(&s, a.as_str())).await?.ok().flatten();
+                let (catalogue, userdata, a) = (catalogue.clone(), userdata.clone(), account.clone());
+                let found = cratarr_core::run::spawn_blocking(move || cratarr_discover::app::discover::kept(&catalogue, &userdata, a.as_str())).await?.ok().flatten();
                 let albums = found.map(|f| f.albums).unwrap_or_default();
                 let n = albums.len();
                 let items = albums
@@ -1236,13 +1224,13 @@ async fn search_on(app: &dyn SearchHost, q: &str, kinds: &[String], limit: usize
     // An artist's number for their name (G5), read once for the artists found: the page shows "Name (n)" where it lists two.
     if let Some(artists) = groups.get_mut(&SearchKind::Artist) {
         let ids: Vec<cratarr_domain::ids::ArtistId> =
-            artists.iter().filter_map(|i| i.id.as_deref().and_then(cratarr_library::ids::artist_number)).map(cratarr_domain::ids::ArtistId::from_raw).collect();
+            artists.iter().filter_map(|i| i.id.as_deref().and_then(cratarr_domain::ids::served::artist_number)).map(cratarr_domain::ids::ArtistId::from_raw).collect();
         let cat = app.library().catalogue();
         if !ids.is_empty()
             && let Ok(Ok(numbers)) = cratarr_core::run::spawn_blocking(move || cat.artist_numbers(&ids)).await
         {
             for i in artists.iter_mut() {
-                i.number = i.id.as_deref().and_then(cratarr_library::ids::artist_number).and_then(|a| numbers.get(&a).copied());
+                i.number = i.id.as_deref().and_then(cratarr_domain::ids::served::artist_number).and_then(|a| numbers.get(&a).copied());
             }
         }
     }
@@ -1271,9 +1259,8 @@ async fn search_on(app: &dyn SearchHost, q: &str, kinds: &[String], limit: usize
 
 #[cfg(test)]
 mod tests {
-    use cratarr_domain::ids::AccountId;
     use super::*;
-            use cratarr_base::{app::search_base::Item, app::search_base::Matched};
+            use cratarr_domain::{app::search_base::Item, app::search_base::Matched};
 
     /// M6 (the review of 1.2): a kept list is served while fresh, served and made again behind once older, and made again inline
     /// past ten minutes only where the last making behind failed (an idle while's first search still served at once); a making that
@@ -1316,7 +1303,7 @@ mod tests {
         use cratarr_records::{
             app::works::Performer, app::works::Person, app::works::Role, app::works::Stored, app::works::TrackWorks,
         };
-        use cratarr_store::{serve::read::WorkAlbum, serve::read::WorkArtist};
+        use cratarr_index::{serve::read::WorkAlbum, serve::read::WorkArtist};
         let mut i = Inputs::default();
         let album = |id: &str, artist: &str, release: &str| WorkAlbum {
             id: id.into(),
@@ -1358,7 +1345,7 @@ mod tests {
         use cratarr_records::{
             app::works::Performer, app::works::Person, app::works::Role, app::works::Stored, app::works::TrackWorks,
         };
-        use cratarr_store::{serve::read::WorkAlbum, serve::read::WorkArtist};
+        use cratarr_index::{serve::read::WorkAlbum, serve::read::WorkArtist};
         let mut i = Inputs::default();
         let album = |id: &str, artist: &str, release: &str, genre: &str| WorkAlbum {
             id: id.into(),
@@ -1419,7 +1406,7 @@ mod tests {
         use cratarr_records::{
             app::works::Performer, app::works::Person, app::works::Role, app::works::Stored, app::works::TrackWorks,
         };
-        use cratarr_store::{serve::read::WorkAlbum, serve::read::WorkArtist, serve::read::WorkSong};
+        use cratarr_index::{serve::read::WorkAlbum, serve::read::WorkArtist, serve::read::WorkSong};
         let mut i = Inputs::default();
         let records: [(&str, u32, &[&str]); 3] =
             [("al-one", 1990, &["w-s5-1", "w-s5-2", "w-goldberg", "w-p2"]), ("al-two", 1975, &["w-s5-1", "w-p2"]), ("al-three", 2001, &["w-goldberg", "w-p1", "w-sonata"])];
@@ -1518,9 +1505,9 @@ mod tests {
     }
 
     /// A record of an artist's the library has none of, as Discover's list holds it.
-    fn missing(record: i64, title: &str, artist: &str, year: Option<i32>) -> cratarr_records::app::discover::Missing {
-        cratarr_records::app::discover::Missing {
-            record: Some(cratarr_library::ids::record(record)),
+    fn missing(record: i64, title: &str, artist: &str, year: Option<i32>) -> cratarr_discover::app::discover::Missing {
+        cratarr_discover::app::discover::Missing {
+            record: Some(cratarr_domain::ids::served::record(record)),
             title: title.into(),
             artist: artist.into(),
             year,
@@ -1545,22 +1532,13 @@ mod tests {
         let w = words("somersault");
         let mut groups: BTreeMap<SearchKind, Vec<Item>> = BTreeMap::new();
         groups.insert(SearchKind::Missing, missing_items(&[missing(7, "Somersault", "Jacco Gardner", Some(2023))], &w, None));
-        let asked = cratarr_store::userdata::Request {
+        let asked = super::super::search_host::OpenRequest {
             id: 3,
-            user: AccountId::from_raw("bob"),
-            album_key: cratarr_domain::ids::AlbumKey::from_raw("k"),
-            artist_key: "a".into(),
             release_group: None,
             album: "Somersault (Deluxe Edition)".into(),
             artist: "Jacco Gardner & Friends".into(),
             year: None,
             cover: None,
-            at: 1,
-            status: "approved".into(),
-            reason: None,
-            decided_by: None,
-            decided_at: None,
-            fetched: None,
             record: Some(7),
         };
         groups.insert(SearchKind::Requested, requested_item(&asked, &w, 0, 1).into_iter().collect());
@@ -1572,7 +1550,7 @@ mod tests {
 
     #[test]
     fn albums_not_in_the_library_are_found_by_their_name_or_artist_with_the_artist_apart() {
-        use cratarr_records::{app::discover::Excluded, app::discover::LeftOutArtist};
+        use cratarr_discover::{app::discover::Excluded, app::discover::LeftOutArtist};
         let list = [missing(1, "Somersault", "Jacco Gardner", Some(2023)), missing(2, "Hypnophobia", "Jacco Gardner", Some(2015)), missing(3, "Moon Safari", "Air", Some(1998))];
         let found = missing_items(&list, &words("gardner"), None);
         assert_eq!(found.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(), ["Somersault", "Hypnophobia"]);

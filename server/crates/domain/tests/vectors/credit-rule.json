@@ -1,5 +1,5 @@
 {
-  "about": "The record's one credit rule (SCENARIOS-NAMES NAMES.20, written from the scenarios for DC3a 3a-1): NAMES.20's rows (h)-(l) and (ft1)-(ft3), NAMES.18's (a)-(g), SCENARIOS-DC3 F54.1's (m)-(z2), SCENARIOS-COUPLING COU.10 (a), (b), SCENARIOS-CRED CRED.25's record half and CRED.27 (q2), (q3), NAMES.22's and NAMES.24's source rows, ALIKE.1 (the owner's fold of 2026-12-08: one record's names that fold alike are one artist); and `parts`, CRED.19's role values through F54's `credit_parts`. A file's credit: its line as written, its names apart (its list tag, else the line as its library's separators split it: the caller's, here given), its MusicBrainz ids in order ('' none), its title. `artists`: the record's credit, in order, each with its role (main unless said) and the phrase printed after it; `text`: what the credit prints. Read by cratarr-domain's credited tests.",
+  "about": "The record's one credit rule (SCENARIOS-NAMES NAMES.20, written from the scenarios for DC3a 3a-1): NAMES.20's rows (h)-(l) and (ft1)-(ft3), NAMES.18's (a)-(g), SCENARIOS-DC3 F54.1's (m)-(z2), SCENARIOS-COUPLING COU.10 (a), (b), SCENARIOS-CRED CRED.25's record half and CRED.27 (q2), (q3), (q6), NAMES.22's and NAMES.24's source rows, ALIKE.1 (the owner's fold of 2026-12-08: one record's names that fold alike are one artist); and `parts`, CRED.19's role values through F54's `credit_parts`. A file's credit: its line as written, its names apart (its list tag, else the line as its library's separators split it: the caller's, here given), its MusicBrainz ids in order ('' none), its title. `artists`: the record's credit, in order, each with its role (main unless said) and the phrase printed after it; `text`: what the credit prints. Read by cratarr-domain's credited tests.",
   "records": [
     {
       "row": "h", "scenario": "NAMES.20", "says": "Deep Harbour: tracks [Commodo, Alfa Mist] x2, [Anz, Commodo, Alfa Mist] x2: Commodo, Alfa Mist; Anz a track credit on 3 and 4",
@@ -424,6 +424,36 @@
       "album": { "line": "Sigur Ros", "names": ["Sigur Ros"] },
       "tracks": [{ "line": "Sigur Rós", "names": ["Sigur Rós"], "ids": ["00000000-0000-4000-8000-000000000221"] }, { "line": "Sigur Rós", "names": ["Sigur Rós"], "ids": ["00000000-0000-4000-8000-000000000221"] }],
       "artists": [{ "name": "Sigur Ros", "id": "00000000-0000-4000-8000-000000000221" }], "text": "Sigur Ros", "rule": 1, "compilation": false, "by": ["files"]
+    },
+    {
+      "row": "q6-a", "scenario": "CRED.27 (q6)", "says": "An artist every track credits, the id only a later track gives: that id (the first a file pairs that artist with), never none, never another artist's",
+      "album": { "line": "Alba", "names": ["Alba"] },
+      "tracks": [{ "line": "Alba / Bruno", "names": ["Alba", "Bruno"], "ids": ["", ""] }, { "line": "Alba / Bruno", "names": ["Alba", "Bruno"], "ids": ["mb:al", "mb:br"] }],
+      "artists": [{ "name": "Alba", "id": "mb:al" }, { "name": "Bruno", "id": "mb:br" }], "text": "Alba & Bruno", "rule": 1, "compilation": false, "by": ["files"]
+    },
+    {
+      "row": "q6-b", "scenario": "CRED.27 (q6)", "says": "Every track credits the album's second artist with an id: that artist has it, never the album's first, which has none of its own",
+      "album": { "line": "Cora & Dane", "names": ["Cora", "Dane"] },
+      "tracks": [{ "line": "Dane", "names": ["Dane"], "ids": ["mb:da"] }, { "line": "Dane", "names": ["Dane"], "ids": ["mb:da"] }],
+      "artists": [{ "name": "Cora", "phrase": "&" }, { "name": "Dane", "id": "mb:da" }], "text": "Cora & Dane", "rule": 1, "compilation": false, "by": ["files"]
+    },
+    {
+      "row": "q6-c", "scenario": "CRED.27 (q6)", "says": "Every track credits only a placeholder (\"Friends\"): no artist beside the album's own",
+      "album": { "line": "Gil", "names": ["Gil"] },
+      "tracks": [{ "line": "Friends", "names": ["Friends"] }, { "line": "Friends", "names": ["Friends"] }],
+      "artists": [{ "name": "Gil" }], "text": "Gil", "rule": 1, "compilation": false, "by": ["files"]
+    },
+    {
+      "row": "q6-d", "scenario": "CRED.27 (q6)", "says": "The artists every track credits joined by \"&\" (\"Ivy & Jo & Hal\") are added with no phrase of a track's: the credit's own join prints them",
+      "album": { "line": "Hal", "names": ["Hal"] },
+      "tracks": [{ "line": "Ivy & Jo & Hal", "names": ["Ivy", "Jo", "Hal"] }, { "line": "Ivy & Jo & Hal", "names": ["Ivy", "Jo", "Hal"] }],
+      "artists": [{ "name": "Hal" }, { "name": "Ivy" }, { "name": "Jo" }], "text": "Hal, Ivy & Jo", "rule": 1, "compilation": false, "by": ["files"]
+    },
+    {
+      "row": "q6-e", "scenario": "CRED.27 (q6)", "says": "An artist joins the album's two (\"Kai & Lu\"): the album's own phrases go with its line, never kept beside the one added",
+      "album": { "line": "Kai & Lu", "names": ["Kai", "Lu"] },
+      "tracks": [{ "line": "Kai / Lu / Nia", "names": ["Kai", "Lu", "Nia"] }, { "line": "Kai / Lu / Nia", "names": ["Kai", "Lu", "Nia"] }],
+      "artists": [{ "name": "Kai" }, { "name": "Lu" }, { "name": "Nia" }], "text": "Kai, Lu & Nia", "rule": 1, "compilation": false, "by": ["files"]
     }
   ],
   "parts": [

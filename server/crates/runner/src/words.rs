@@ -102,19 +102,6 @@ pub fn say(key: &str, parts: &[(&str, &str)]) -> Option<String> {
     Some(out)
 }
 
-/// A count as the page writes it: thousands apart ("1,204").
-pub fn number(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
-
 /// The table as `shared/states.json` holds it.
 pub fn table() -> serde_json::Value {
     serde_json::json!({
@@ -171,6 +158,5 @@ mod tests {
         }
         let shared: serde_json::Value = serde_json::from_str(include_str!("../../../../shared/states.json")).unwrap();
         assert_eq!(shared, table(), "shared/states.json is the table");
-        assert_eq!((number(1_204), number(3_580), number(31_639), number(999)), ("1,204".into(), "3,580".into(), "31,639".into(), "999".into()));
     }
 }

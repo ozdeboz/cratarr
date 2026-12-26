@@ -1,7 +1,7 @@
 //! What a device reads of its index, as JSON: how rows reach the page across WebAssembly, and across the bridge in the app. A row is
 //! put together only when it is asked for, and the fields go by the names the page's lists give them. What a list says and an index
 //! does not hold (what the viewer may do, plays, a record's own tags) is not here: the page's side says what it leaves out
-//! (lib/deviceReads). Written by hand, as the rules take no JSON crate.
+//! (lib/core/deviceReads). Written by hand, as the rules take no JSON crate.
 
 use std::collections::HashMap;
 use std::fmt::{Display, Write};

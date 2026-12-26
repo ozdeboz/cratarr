@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { audio, fromRest, player, runFor, server, settle, track } from '../harness/fakeStream.ts';
 
 const { emptyHere, enqueue, jump, keptHere, local, next, playOnCommand, playQueue, queueTold, stop, tapQueue, togglePlay } = player;
-const { accountForgotten, accountLearnt, perAccount } = await import('../../src/lib/account.ts');
-const { reach, unreached } = await import('../../src/lib/reach.svelte.ts');
+const { accountForgotten, accountLearnt, perAccount } = await import('../../src/lib/core/account.ts');
+const { reach, unreached } = await import('../../src/lib/core/reach.svelte.ts');
 
 const near = (a: number, b: number, what: string) => assert.ok(Math.abs(a - b) < 1, `${what}: ${a}, not about ${b}`);
 /** What this device keeps for `who` now. */

@@ -1,0 +1,14 @@
+# A fixture of the mover's tests: one file's methods moved into two traits of one crate, each in a file of its own.
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+fix-store = { path = "crates/store" }
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"

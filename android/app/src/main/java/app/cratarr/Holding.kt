@@ -1,7 +1,7 @@
 package app.cratarr
 
 /**
- * Holding on server loss (the owner, 2026-11-06), the app's side of the page's lib/player/holdOn: with Cratarr out of reach the
+ * Holding on server loss (the owner, 2026-11-06), the app's side of the page's lib/playing/player/holdOn: with Cratarr out of reach the
  * player stands at the place reached, the queue kept, and carries on by itself when Cratarr answers. A failure that says so
  * ([Patience.outOfReach]) never moves the queue on, so it does not run out through tracks that could not be fetched either.
  * Nothing here knows which player plays: [again] asks whichever it is to try from where it stands.

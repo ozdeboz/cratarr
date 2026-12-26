@@ -1,4 +1,4 @@
-// IndexedDB in memory, as much of it as the page's stores use (lib/keptStore, lib/localCovers, lib/shelfStore), so that their
+// IndexedDB in memory, as much of it as the page's stores use (lib/core/keptStore, lib/localCovers, lib/shelfStore), so that their
 // real code runs in a test and a test can say which database holds what. Requests answer on the next turn, as a
 // browser's do. Install it before the page's modules load.
 

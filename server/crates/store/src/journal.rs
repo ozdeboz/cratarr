@@ -14,7 +14,8 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use anyhow::{Context, Result};
-use rusqlite::{Connection, OptionalExtension, params};
+use cratarr_core::db::file::JournalTx;
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 pub type EventId = i64;
@@ -188,8 +189,6 @@ pub enum Change {
     /// A change an older Cratarr kept that 0.18's step could not read to rewrite it by id (UPG.3, T-DC3-19): kept as it was, its
     /// Undo refused in words.
     Stale { was: serde_json::Value },
-    /// Tracks' tempo adjusted (Adjust BPM, 2026-10-23): each one's BPM tag before and after.
-    Tempo { tracks: Vec<TempoChange> },
 }
 
 /// One entry of an account's everywhere list as an `ArtistOut` keeps it: its key, and an own list's records (OQ-DC3-6 (b)).
@@ -205,15 +204,6 @@ impl OutEntry {
     pub fn of(key: &str) -> Self {
         Self { key: key.to_string(), records: None }
     }
-}
-
-/// One track's tempo changed: its BPM tag before (none: it had none) and after, for the undo.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TempoChange {
-    pub source: String,
-    pub id: String,
-    pub before: Option<u32>,
-    pub after: Option<u32>,
 }
 
 /// A run of changes to the library's files (decision 0092): what wrote it, and each file it wrote with its fields before
@@ -362,8 +352,8 @@ const ADDED_COLUMNS: [(&str, &str); 4] =
     [("events", "applied INTEGER NOT NULL DEFAULT 1"), ("changes", "account TEXT"), ("events", "account TEXT"), ("events", "undone_by TEXT")];
 
 pub struct Journal {
-    /// Its writer and its one kept WAL reader (SE0, SCENARIOS-S3: every store a `db::Store`).
-    store: cratarr_core::db::Store,
+    /// Its writer and its one kept WAL reader (SE0, SCENARIOS-S3: every store a `db::Store`), typed as the journal's file (S11).
+    journal_file: cratarr_core::db::file::JournalFile,
     /// New events, for the handlers listening (`subscribe`).
     tell: tokio::sync::broadcast::Sender<EventId>,
     /// Events just undone, for handlers that put their work back (`subscribe_undone`).
@@ -409,25 +399,25 @@ fn let_in() {
 /// The journal's writer or a reader while a step holds it (tests): `between`'s step comes once it is let go (SE0: the reader's
 /// too, so a test's step comes around a read as it did when every read took the one connection).
 #[cfg(any(test, feature = "test-utils"))]
-pub(crate) struct Held<C: std::ops::DerefMut<Target = Connection>>(Option<C>);
+pub struct Held<C: std::ops::DerefMut<Target = rusqlite::Connection>>(pub Option<C>);
 
 #[cfg(any(test, feature = "test-utils"))]
-impl<C: std::ops::DerefMut<Target = Connection>> std::ops::Deref for Held<C> {
-    type Target = Connection;
-    fn deref(&self) -> &Connection {
+impl<C: std::ops::DerefMut<Target = rusqlite::Connection>> std::ops::Deref for Held<C> {
+    type Target = rusqlite::Connection;
+    fn deref(&self) -> &rusqlite::Connection {
         self.0.as_deref().expect("held until let go")
     }
 }
 
 #[cfg(any(test, feature = "test-utils"))]
-impl<C: std::ops::DerefMut<Target = Connection>> std::ops::DerefMut for Held<C> {
-    fn deref_mut(&mut self) -> &mut Connection {
+impl<C: std::ops::DerefMut<Target = rusqlite::Connection>> std::ops::DerefMut for Held<C> {
+    fn deref_mut(&mut self) -> &mut rusqlite::Connection {
         self.0.as_deref_mut().expect("held until let go")
     }
 }
 
 #[cfg(any(test, feature = "test-utils"))]
-impl<C: std::ops::DerefMut<Target = Connection>> Drop for Held<C> {
+impl<C: std::ops::DerefMut<Target = rusqlite::Connection>> Drop for Held<C> {
     fn drop(&mut self) {
         drop(self.0.take());
         let_in();
@@ -455,10 +445,10 @@ impl Journal {
         }
         conn.execute_batch(crate::intake::AT_OPEN).context("opening the saved queues")?;
         let key = NEXT_KEY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let store = cratarr_core::db::Store::new(cratarr_domain::store::StoreName::Journal, file, conn)?;
+        let store = cratarr_core::db::file::JournalFile::new(cratarr_core::db::Store::new(cratarr_domain::store::StoreName::Journal, file, conn)?)?;
         // SE0: its reader opened with it, as its one connection was before.
         store.open_readers_now()?;
-        Ok(Self { store, tell: tokio::sync::broadcast::channel(64).0, tell_undone: tokio::sync::broadcast::channel(64).0, writing: Mutex::default(), key })
+        Ok(Self { journal_file: store, tell: tokio::sync::broadcast::channel(64).0, tell_undone: tokio::sync::broadcast::channel(64).0, writing: Mutex::default(), key })
     }
 
     /// Which journal this is among those open in the process: what keeps one journal's runs from another's where both
@@ -467,23 +457,40 @@ impl Journal {
         self.key
     }
 
-    /// Its writer held bare, for the tests alone (SE1 by type: the journal writes through `write_blocking` and `write`), with the
-    /// step a test set (`between`) before it is taken and once it is let go.
+    /// Its writer held bare, for the tests alone (SE1 by type: the journal writes through `write_blocking`), with the step a test set
+    /// (`between`) before it is taken and once it is let go.
     #[cfg(any(test, feature = "test-utils"))]
     #[track_caller]
-    pub(crate) fn db(&self) -> Held<cratarr_core::db::Writing<'_>> {
+    pub fn db(&self) -> Held<cratarr_core::db::Writing<'_>> {
         let_in();
-        Held(Some(self.store.writer_for_tests()))
+        Held(Some(self.journal_file.writer_for_tests()))
     }
 
-    /// `f`'s writes, as one transaction on the journal's file: all kept, or none (SE1 by type: every write of the journal's goes
-    /// through here or `write`). A test's step (`between`) comes before the writer is taken and once it is let go, as it did around
-    /// `db()`.
+    /// Tests elsewhere: SE1's fault hook on the journal's writer (`Store::fail_write_at_for_tests`): the `n`th write statement
+    /// this thread runs on it from now interrupted, `None` lifting it. This thread's alone: a write on the blocking pool is not
+    /// reached.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn fail_write_at_for_tests(&self, n: Option<usize>) {
+        self.journal_file.fail_write_at_for_tests(n);
+    }
+
+    /// `f`'s writes, as one transaction on the journal's file: all kept, or none (SE1 by type; R2: a step that journals commits its
+    /// row with its entry's write). The journal's one opener (S11): every write function of its file takes the transaction its
+    /// caller opened here, so the writes of one operation compose into one. A test's step (`between`) comes before the writer is
+    /// taken and once it is let go, as it did around `db()`; a test's cut (`intake::cut_next_write`) stops it before its commit, so
+    /// nothing of it is kept. Blocking, as its name says: off the async workers (ST1.6).
     #[track_caller]
-    pub(crate) fn write_blocking<R>(&self, f: impl FnOnce(&rusqlite::Transaction) -> Result<R>) -> Result<R> {
+    pub fn write_blocking<R>(&self, f: impl FnOnce(&JournalTx) -> Result<R>) -> Result<R> {
         #[cfg(any(test, feature = "test-utils"))]
         let_in();
-        let out = self.store.write_blocking(f);
+        let out = self.journal_file.write_blocking(|tx| {
+            let out = f(tx)?;
+            #[cfg(any(test, feature = "test-utils"))]
+            if crate::intake::cut_taken() {
+                anyhow::bail!("cut off before its commit");
+            }
+            Ok(out)
+        });
         #[cfg(any(test, feature = "test-utils"))]
         let_in();
         out
@@ -492,49 +499,49 @@ impl Journal {
     /// Its kept reader (SE0): a read beside the writer, never waiting on a write.
     #[cfg(not(any(test, feature = "test-utils")))]
     #[track_caller]
-    pub(crate) fn reader(&self) -> Result<cratarr_core::db::Reading<'_>> {
-        self.store.reader_blocking("journal")
+    pub fn reader(&self) -> Result<cratarr_core::db::Reading<'_>> {
+        self.journal_file.reader_blocking("journal")
     }
 
     /// As above, with the step a test set (`between`) before the reader is taken and once it is given back.
     #[cfg(any(test, feature = "test-utils"))]
     #[track_caller]
-    pub(crate) fn reader(&self) -> Result<Held<cratarr_core::db::Reading<'_>>> {
+    pub fn reader(&self) -> Result<Held<cratarr_core::db::Reading<'_>>> {
         let_in();
-        Ok(Held(Some(self.store.reader_blocking("journal")?)))
+        Ok(Held(Some(self.journal_file.reader_blocking("journal")?)))
     }
 
-    /// Write-ahead: write what is about to be done, before doing it. Nobody hears of it until `applied`; a crash in
-    /// between leaves it in `intents`, to be finished or forgotten (whichever the disk shows). Returns its id.
-    pub fn intend(&self, at: i64, event: &Event, by: Option<&AccountId>) -> Result<EventId> {
+    /// Write-ahead: write what is about to be done, before doing it, in its caller's transaction (S11). Nobody hears of it
+    /// until `applied`; a crash in between leaves it in `intents`, to be finished or forgotten (whichever the disk shows).
+    /// Returns its id.
+    pub fn intend(&self, tx: &JournalTx, at: i64, event: &Event, by: Option<&AccountId>) -> Result<EventId> {
         // SE2: the base's tables written here, made as the base.
         let _base = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Base>();
         let event = serde_json::to_string(event)?;
-        self.write_blocking(|tx| {
-            tx.execute("INSERT INTO events (at, event, applied, account) VALUES (?1, ?2, 0, ?3)", params![at, event, by.map(AccountId::as_str)])?;
-            Ok(tx.last_insert_rowid())
-        })
+        tx.execute("INSERT INTO events (at, event, applied, account) VALUES (?1, ?2, 0, ?3)", params![at, event, by.map(AccountId::as_str)])?;
+        Ok(tx.last_insert_rowid())
     }
 
-    /// The intended action happened: tell whoever listens. Safe to call twice.
-    pub fn applied(&self, id: EventId) -> Result<()> {
+    /// The intended action happened: whoever listens told once its caller's transaction commits (S11: never of a write
+    /// not kept). Safe to call twice.
+    pub fn applied(&self, tx: &JournalTx, id: EventId) -> Result<()> {
         // SE2: the base's tables written here, made as the base.
         let _base = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Base>();
-        self.write_blocking(|tx| Ok(tx.execute("UPDATE events SET applied = 1 WHERE id = ?1", [id])?))?;
-        let _ = self.tell.send(id);
+        tx.execute("UPDATE events SET applied = 1 WHERE id = ?1", [id])?;
+        let tell = self.tell.clone();
+        tx.after_commit(move || {
+            let _ = tell.send(id);
+        });
         Ok(())
     }
 
-    /// The intended action did not happen: forget it.
-    pub fn forget(&self, id: EventId) -> Result<()> {
+    /// The intended action did not happen: forget it, the event and what handled it in its caller's transaction (SE1, S11).
+    pub fn forget(&self, tx: &JournalTx, id: EventId) -> Result<()> {
         // SE2: the base's tables written here, made as the base.
         let _base = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Base>();
-        // SE1: the event and what handled it, in one transaction (on `db()`, so a test's `between` step still comes).
-        self.write_blocking(|tx| {
-            tx.execute("DELETE FROM handled WHERE event = ?1", [id])?;
-            tx.execute("DELETE FROM events WHERE id = ?1 AND applied = 0", [id])?;
-            Ok(())
-        })
+        tx.execute("DELETE FROM handled WHERE event = ?1", [id])?;
+        tx.execute("DELETE FROM events WHERE id = ?1 AND applied = 0", [id])?;
+        Ok(())
     }
 
     /// Actions intended but not known to have happened (a crash in between), oldest first.
@@ -551,17 +558,18 @@ impl Journal {
         .collect()
     }
 
-    /// Write an event that already happened, then tell whoever listens. Returns its id.
-    #[allow(dead_code)] // album actions use intend/applied; kept for events with nothing to apply
-    pub fn record(&self, at: i64, event: &Event, by: Option<&AccountId>) -> Result<EventId> {
+    /// Write an event that already happened, in its caller's transaction, whoever listens told once it commits (S11).
+    /// Returns its id.
+    pub fn record(&self, tx: &JournalTx, at: i64, event: &Event, by: Option<&AccountId>) -> Result<EventId> {
         // SE2: the base's tables written here, made as the base.
         let _base = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Base>();
         let event = serde_json::to_string(event)?;
-        let id = self.write_blocking(|tx| {
-            tx.execute("INSERT INTO events (at, event, account) VALUES (?1, ?2, ?3)", params![at, event, by.map(AccountId::as_str)])?;
-            Ok(tx.last_insert_rowid())
-        })?;
-        let _ = self.tell.send(id);
+        tx.execute("INSERT INTO events (at, event, account) VALUES (?1, ?2, ?3)", params![at, event, by.map(AccountId::as_str)])?;
+        let id = tx.last_insert_rowid();
+        let tell = self.tell.clone();
+        tx.after_commit(move || {
+            let _ = tell.send(id);
+        });
         Ok(id)
     }
 
@@ -593,14 +601,12 @@ impl Journal {
         .transpose()
     }
 
-    /// Record that `handler` is done with an event, and what it returned (what its undo needs).
-    pub fn done(&self, id: EventId, handler: &str, at: i64, result: &serde_json::Value) -> Result<()> {
+    /// Record that `handler` is done with an event, and what it returned (what its undo needs), in its caller's transaction
+    /// (S11).
+    pub fn done(&self, tx: &JournalTx, id: EventId, handler: &str, at: i64, result: &serde_json::Value) -> Result<()> {
         // SE2: the base's tables written here, made as the base.
         let _base = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Base>();
-        self.write_blocking(|tx| Ok(tx.execute(
-            "INSERT OR REPLACE INTO handled (event, handler, at, result) VALUES (?1, ?2, ?3, ?4)",
-            params![id, handler, at, result.to_string()],
-        )?))?;
+        tx.execute("INSERT OR REPLACE INTO handled (event, handler, at, result) VALUES (?1, ?2, ?3, ?4)", params![id, handler, at, result.to_string()])?;
         Ok(())
     }
 
@@ -633,11 +639,12 @@ impl Journal {
         .collect()
     }
 
-    /// What `handler` returned for an event, forgotten: it never happened after all (an Undo put back whole, RF9).
-    pub fn forget_result(&self, id: EventId, handler: &str) -> Result<()> {
+    /// What `handler` returned for an event, forgotten in its caller's transaction (S11): it never happened after all (an Undo
+    /// put back whole, RF9).
+    pub fn forget_result(&self, tx: &JournalTx, id: EventId, handler: &str) -> Result<()> {
         // SE2: the base's tables written here, made as the base.
         let _base = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Base>();
-        self.write_blocking(|tx| Ok(tx.execute("DELETE FROM handled WHERE event = ?1 AND handler = ?2", params![id, handler])?))?;
+        tx.execute("DELETE FROM handled WHERE event = ?1 AND handler = ?2", params![id, handler])?;
         Ok(())
     }
 
@@ -694,13 +701,17 @@ impl Journal {
         Ok(event.map(|e| serde_json::from_str(&e)).transpose()?)
     }
 
-    /// Mark an event undone, then tell whoever listens for that. False when it already was (so an Undo runs once).
-    pub fn mark_undone(&self, id: EventId, at: i64, by: Option<&AccountId>) -> Result<bool> {
+    /// Mark an event undone in its caller's transaction, whoever listens for that told once it commits (S11). False when it
+    /// already was (so an Undo runs once).
+    pub fn mark_undone(&self, tx: &JournalTx, id: EventId, at: i64, by: Option<&AccountId>) -> Result<bool> {
         // SE2: the base's tables written here, made as the base.
         let _base = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Base>();
-        let marked = self.write_blocking(|tx| Ok(tx.execute("UPDATE events SET undone_at = ?2, undone_by = ?3 WHERE id = ?1 AND undone_at IS NULL", params![id, at, by.map(AccountId::as_str)])?))? == 1;
+        let marked = tx.execute("UPDATE events SET undone_at = ?2, undone_by = ?3 WHERE id = ?1 AND undone_at IS NULL", params![id, at, by.map(AccountId::as_str)])? == 1;
         if marked {
-            let _ = self.tell_undone.send(id);
+            let tell = self.tell_undone.clone();
+            tx.after_commit(move || {
+                let _ = tell.send(id);
+            });
         }
         Ok(marked)
     }
@@ -731,16 +742,13 @@ impl Journal {
 
     /// Keep a change to playlists or crates (decision 0026) of `account`'s (decision 0051; `None`: the first
     /// administrator's); changes older than a day are forgotten on the way.
-    pub fn record_change(&self, at: i64, change: &Change, account: Option<&AccountId>) -> Result<EventId> {
+    pub fn record_change(&self, tx: &JournalTx, at: i64, change: &Change, account: Option<&AccountId>) -> Result<EventId> {
         // SE2: the base's tables written here, made as the base.
         let _base = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Base>();
-        // SE1: the old ones pruned and this one kept, in one transaction.
-        self.write_blocking(|tx| {
-            tx.execute("DELETE FROM changes WHERE at < ?1", [at - CHANGE_SECS])?;
-            tx.execute("INSERT INTO changes (at, change, account) VALUES (?1, ?2, ?3)", params![at, serde_json::to_string(change)?, account.map(AccountId::as_str)])?;
-            let id = tx.last_insert_rowid();
-            Ok(id)
-        })
+        // SE1: the old ones pruned and this one kept, in its caller's transaction (S11).
+        tx.execute("DELETE FROM changes WHERE at < ?1", [at - CHANGE_SECS])?;
+        tx.execute("INSERT INTO changes (at, change, account) VALUES (?1, ?2, ?3)", params![at, serde_json::to_string(change)?, account.map(AccountId::as_str)])?;
+        Ok(tx.last_insert_rowid())
     }
 
     /// Tests elsewhere: a change kept as an older Cratarr wrote it (its JSON as given), of `account`'s: its id.
@@ -777,92 +785,28 @@ impl Journal {
     }
 
     /// Take a change for undoing: true for the one caller that may undo it (it was not undone yet).
-    pub fn claim_change(&self, id: EventId, at: i64) -> Result<bool> {
+    pub fn claim_change(&self, tx: &JournalTx, id: EventId, at: i64) -> Result<bool> {
         // SE2: the base's tables written here, made as the base.
         let _base = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Base>();
-        Ok(self.write_blocking(|tx| Ok(tx.execute("UPDATE changes SET undone_at = ?2 WHERE id = ?1 AND undone_at IS NULL", params![id, at])?))? == 1)
+        Ok(tx.execute("UPDATE changes SET undone_at = ?2 WHERE id = ?1 AND undone_at IS NULL", params![id, at])? == 1)
     }
 
     /// Hand a claimed change back (its undo was refused or failed): it can be undone again.
-    pub fn release_change(&self, id: EventId) -> Result<()> {
+    pub fn release_change(&self, tx: &JournalTx, id: EventId) -> Result<()> {
         // SE2: the base's tables written here, made as the base.
         let _base = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Base>();
-        self.write_blocking(|tx| Ok(tx.execute("UPDATE changes SET undone_at = NULL WHERE id = ?1", [id])?))?;
+        tx.execute("UPDATE changes SET undone_at = NULL WHERE id = ?1", [id])?;
         Ok(())
     }
 
-    /// Every kept change as it is written, by its id (0.18's step reads them to rewrite their names by id). Blocking.
-    pub fn change_rows(&self) -> Result<Vec<(EventId, String)>> {
-        // SE2: the base's tables read here, made as the base.
-        let _base = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Base>();
-        let db = self.reader()?;
-        let mut st = db.prepare("SELECT id, change FROM changes ORDER BY id")?;
-        Ok(st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
-    }
-
-    /// A step part's mark kept here (its report), none before it ran.
-    pub fn step_mark(&self, part: &str) -> Result<Option<String>> {
-        // SE2: the requests' tables read here, made as the requests.
-        let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
-        Ok(self.reader()?.query_row("SELECT value FROM intake_marks WHERE name = ?1", [part], |r| r.get(0)).optional()?)
-    }
-
-    /// 0.18's step, the journal's part (UPG.3): each of `rewritten` (a change's id and its JSON as it must read now) written, `after`
-    /// heard after them and before the mark, the part's report its mark, its last write; one IMMEDIATE transaction. Blocking.
-    pub fn step_018_changes(&self, part: &str, rewritten: &[(EventId, String)], report: &str, after: &dyn Fn() -> Result<()>) -> Result<()> {
-        self.write_blocking(|tx| {
-            {
-                // SE2: the changes made as their owner; `after` and the mark below are others'.
-                let _owner = cratarr_core::db::owned::acting_for("changes");
-                for (id, change) in rewritten {
-                    tx.execute("UPDATE changes SET change = ?2 WHERE id = ?1", params![id, change])?;
-                }
-            }
-            after()?;
-            // SE2: the requests' step mark written here, made as the requests.
-            let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
-            tx.execute("INSERT INTO intake_marks (name, value) VALUES (?1, ?2) ON CONFLICT(name) DO UPDATE SET value = ?2", params![part, report])?;
-            Ok(())
-        })
-    }
-
-    /// The kept changes as they must read after the move (`Moved::change`, Q25): what a day's Undo holds against the stores.
-    /// `events` and `file_runs` are left: an old link to a gone album finds "was deleted" by its old id, and a run's ids only
-    /// match each other. Both are in the report, as left. Blocking.
-    pub fn move_changes(&self, moved: &crate::moved::Moved) -> Result<crate::moved::Report> {
-        // SE2: the base's tables written here, made as the base.
-        let _base = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Base>();
-        self.write_blocking(|tx| {
-            let rows: Vec<(i64, String)> = tx.prepare("SELECT id, change FROM changes")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
-            let (n, mut walk) = (rows.len() as u64, crate::moved::Walk::default());
-            for (id, text) in rows {
-                let mut change: serde_json::Value = serde_json::from_str(&text)?;
-                let was = change.clone();
-                moved.change(&mut change, &mut walk);
-                if change != was {
-                    tx.execute("UPDATE changes SET change = ?2 WHERE id = ?1", params![id, change.to_string()])?;
-                }
-            }
-            let mut report = crate::moved::Report::default();
-            report.walked("journal: changes", n, walk);
-            for table in ["events", "file_runs"] {
-                // SE2: each count made as its table's owner (`file_runs` is above the base).
-                let _owner = cratarr_core::db::owned::acting_for(table);
-                let held: i64 = tx.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))?;
-                report.table(&format!("journal: {table} (left)"), held as u64, held as u64, 0);
-            }
-            Ok(report)
-        })
-    }
-
     /// Keep a run of changes to the library's files (decision 0092) of `account`'s; runs older than `keep` seconds (the
-    /// trash's days) are forgotten on the way.
-    pub fn record_run(&self, at: i64, run: &FileRun, account: Option<&AccountId>, keep: i64) -> Result<EventId> {
-        // SE1: the old runs pruned and this one kept, in one transaction.
-        self.write_blocking(|tx| {
-            let id = Self::keep_run(tx, at, run, account, keep)?;
-            Ok(id)
-        })
+    /// trash's days) are forgotten on the way. In its caller's transaction (S11; R2: with the rows of the step that made it).
+    pub fn record_run(&self, tx: &JournalTx, at: i64, run: &FileRun, account: Option<&AccountId>, keep: i64) -> Result<EventId> {
+        // SE2: the incoming's file_runs written here, made as the incoming.
+        let _incoming = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Incoming>();
+        tx.execute("DELETE FROM file_runs WHERE at < ?1", [at - keep])?;
+        tx.execute("INSERT INTO file_runs (at, run, account) VALUES (?1, ?2, ?3)", params![at, serde_json::to_string(run)?, account.map(AccountId::as_str)])?;
+        Ok(tx.last_insert_rowid())
     }
 
     /// A run kept before it writes, and writing from that moment, both in one hold of the journal: a reading of the list
@@ -872,9 +816,11 @@ impl Journal {
     pub fn record_run_writing(&self, at: i64, run: &FileRun, account: Option<&AccountId>, keep: i64) -> Result<EventId> {
         // SE1: the old runs pruned and this one kept, in one transaction, and set writing before it commits: a reader that sees
         // the run kept then finds it writing (`file_runs_since` reads the rows first, then this list). Not kept, not writing.
+        // A top of its own (S11): the list is in memory beside the file, and a write not kept must take its run off it, which
+        // a transaction's after-commit work cannot (it has no side for a rollback).
         let mut set = None;
         let kept = self.write_blocking(|tx| {
-            let id = Self::keep_run(tx, at, run, account, keep)?;
+            let id = self.record_run(tx, at, run, account, keep)?;
             self.writing.lock().unwrap_or_else(|p| p.into_inner()).push(id);
             set = Some(id);
             Ok(id)
@@ -885,23 +831,6 @@ impl Journal {
             self.run_ended(id);
         }
         kept
-    }
-
-    /// A run into the journal, those older than `keep` seconds out.
-    pub(crate) fn keep_run(db: &Connection, at: i64, run: &FileRun, account: Option<&AccountId>, keep: i64) -> Result<EventId> {
-        // SE2: the incoming's file_runs written here, made as the incoming.
-        let _incoming = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Incoming>();
-        db.execute("DELETE FROM file_runs WHERE at < ?1", [at - keep])?;
-        db.execute("INSERT INTO file_runs (at, run, account) VALUES (?1, ?2, ?3)", params![at, serde_json::to_string(run)?, account.map(AccountId::as_str)])?;
-        Ok(db.last_insert_rowid())
-    }
-
-    /// A run kept again, in `db`'s transaction, its Undo as it was.
-    pub(crate) fn keep_run_again(db: &Connection, id: EventId, run: &FileRun) -> Result<()> {
-        // SE2: the incoming's file_runs written here, made as the incoming.
-        let _incoming = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Incoming>();
-        db.execute("UPDATE file_runs SET run = ?2 WHERE id = ?1", params![id, serde_json::to_string(run)?])?;
-        Ok(())
     }
 
     /// A run, when it ran, and whether it was undone; `None` when it is not (or no longer) kept.
@@ -918,10 +847,10 @@ impl Journal {
     }
 
     /// A run kept again after some of it was undone; `undone` once all of it is.
-    pub fn update_run(&self, id: EventId, run: &FileRun, undone: Option<i64>) -> Result<()> {
+    pub fn update_run(&self, tx: &JournalTx, id: EventId, run: &FileRun, undone: Option<i64>) -> Result<()> {
         // SE2: the incoming's file_runs written here, made as the incoming.
         let _incoming = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Incoming>();
-        self.write_blocking(|tx| Ok(tx.execute("UPDATE file_runs SET run = ?2, undone_at = ?3 WHERE id = ?1", params![id, serde_json::to_string(run)?, undone])?))?;
+        tx.execute("UPDATE file_runs SET run = ?2, undone_at = ?3 WHERE id = ?1", params![id, serde_json::to_string(run)?, undone])?;
         Ok(())
     }
 
@@ -931,10 +860,10 @@ impl Journal {
     }
 
     /// A run that came to nothing: it wrote no file and set none aside.
-    pub fn forget_run(&self, id: EventId) -> Result<()> {
+    pub fn forget_run(&self, tx: &JournalTx, id: EventId) -> Result<()> {
         // SE2: the incoming's file_runs written here, made as the incoming.
         let _incoming = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Incoming>();
-        self.write_blocking(|tx| Ok(tx.execute("DELETE FROM file_runs WHERE id = ?1", [id])?))?;
+        tx.execute("DELETE FROM file_runs WHERE id = ?1", [id])?;
         Ok(())
     }
 
@@ -962,68 +891,18 @@ impl Journal {
     }
 
     /// Forget events older than `before` (epoch seconds): nothing can undo or handle them any more.
-    pub fn prune(&self, before: i64) -> Result<usize> {
+    pub fn prune(&self, tx: &JournalTx, before: i64) -> Result<usize> {
         // SE2: the base's tables written here, made as the base.
         let _base = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Base>();
-        // SE1: the events and what handled them, in one transaction.
-        self.write_blocking(|tx| {
-            tx.execute("DELETE FROM handled WHERE event IN (SELECT id FROM events WHERE at < ?1)", [before])?;
-            let n = tx.execute("DELETE FROM events WHERE at < ?1", [before])?;
-            Ok(n)
-        })
+        // SE1: the events and what handled them, in its caller's transaction (S11).
+        tx.execute("DELETE FROM handled WHERE event IN (SELECT id FROM events WHERE at < ?1)", [before])?;
+        Ok(tx.execute("DELETE FROM events WHERE at < ?1", [before])?)
     }
 }
 
 #[cfg(test)]
 mod change_tests {
     use super::*;
-
-    /// Q25: `changes` read as the stores will, by the same mapper, from what 0.15 kept: a left-out list's `lines`, the excluded
-    /// lines, conditions, a crate's id. `events` and `file_runs` stay, and the report says so.
-    #[test]
-    fn a_change_from_before_the_move_reads_as_the_move_left_it() {
-        use cratarr_rules::{crates::Condition, crates::LeftOut, crates::Value};
-        let j = Journal::open(None).unwrap();
-        let like = |of: &str| serde_json::json!({ "axis": "like", "not": false, "value": { "kind": "like", "of": [of], "count": 5 } });
-        let kept = [
-            serde_json::json!({ "kind": "left_out", "crate_id": "like:al-old", "before": { "lines": [], "albums": [] }, "after": { "lines": ["A/1.flac", "Gone.flac"], "albums": ["al-old"] } }),
-            serde_json::json!({ "kind": "excluded", "before": [], "after": ["A/1.flac"] }),
-            serde_json::json!({ "kind": "crate", "before": null, "after": { "id": "c1", "name": "One", "conditions": [like("al-old")] } }),
-            serde_json::json!({ "kind": "added", "crate_id": "like:al-old@50", "before": [], "after": [like("ar-old")] }),
-            serde_json::json!({ "kind": "renamed", "from": "al-old", "to": "b" }),
-        ];
-        let ids: Vec<i64> = kept
-            .iter()
-            .map(|c| {
-                let db = j.db();
-                db.execute("INSERT INTO changes (at, change) VALUES (1, ?1)", [c.to_string()]).unwrap();
-                db.last_insert_rowid()
-            })
-            .collect();
-        j.db().execute("INSERT INTO events (at, event) VALUES (1, '{}')", []).unwrap();
-        let moved = crate::moved::Moved {
-            ids: [("al-old", "al-7"), ("ar-old", "ar-3")].map(|(a, b)| (a.to_string(), b.to_string())).into(),
-            lines: [("A/1.flac".to_string(), "tr-1".to_string())].into(),
-        };
-        let report = j.move_changes(&moved).unwrap();
-        let change = |n: usize| j.change(ids[n]).unwrap().unwrap().0;
-        assert_eq!(
-            change(0),
-            Change::LeftOut { crate_id: cratarr_domain::ids::CrateId::from_raw("like:al-7"), before: LeftOut::default(), after: LeftOut { tracks: vec!["tr-1".into(), "Gone.flac".into()], albums: vec!["al-7".into()] } }
-        );
-        assert_eq!(change(1), Change::Excluded { before: Vec::new(), after: vec!["tr-1".to_string()] });
-        let seeds = |c: &[Condition]| cratarr_rules::crates::named_ids(c);
-        assert!(matches!(change(2), Change::Crate { after: Some(def), .. } if seeds(&def.conditions) == ["al-7"]));
-        assert!(matches!(change(3), Change::Added { crate_id, after, .. } if crate_id.as_str() == "like:al-7@50" && seeds(&after) == ["ar-3"]));
-        assert_eq!(change(4), Change::Renamed { from: "al-old".into(), to: "b".into(), playlist: None }, "a playlist's name is no id");
-        assert!(matches!(&change(2), Change::Crate { after: Some(def), .. } if matches!(def.conditions[0].value, Value::Like { .. })));
-        let row = |name: &str| report.table_named(name).map(|t| (t.before, t.after, t.moved));
-        assert_eq!(row("journal: changes"), Some((5, 5, 7)));
-        assert_eq!((row("journal: events (left)"), row("journal: file_runs (left)")), (Some((1, 1, 0)), Some((0, 0, 0))));
-        assert_eq!(report.unmatched_count(), 1, "the line no track holds");
-        let again = j.move_changes(&moved).unwrap();
-        assert_eq!(again.table_named("journal: changes").unwrap().moved, 0, "safe to repeat");
-    }
 
     #[test]
     fn a_file_run_is_kept_while_the_trash_keeps_and_undone_once() {
@@ -1039,13 +918,13 @@ mod change_tests {
         };
         let record = RunRecord { album: "al-1".into(), title: "Skylon".into(), artist: "Ott".into() };
         let mut run = FileRun { what: "types".into(), title: "Types and years".into(), records: vec![record], files: vec![file], failed: Vec::new(), planned: Vec::new() };
-        let old = j.record_run(1_000, &run, None, 100).unwrap();
-        let id = j.record_run(2_000, &run, Some(&AccountId::from_raw("ann")), 100).unwrap();
+        let old = j.write_blocking(|tx| j.record_run(tx, 1_000, &run, None, 100)).unwrap();
+        let id = j.write_blocking(|tx| j.record_run(tx, 2_000, &run, Some(&AccountId::from_raw("ann")), 100)).unwrap();
         assert_eq!(j.file_run(old).unwrap(), None, "older than the trash keeps: forgotten");
         assert_eq!(j.file_run(id).unwrap(), Some((run.clone(), 2_000, false)));
         assert_eq!(j.file_runs_since(1_500).unwrap().len(), 1);
         run.files[0].undone = true;
-        j.update_run(id, &run, Some(2_010)).unwrap();
+        j.write_blocking(|tx| j.update_run(tx, id, &run, Some(2_010))).unwrap();
         assert_eq!(j.file_run(id).unwrap(), Some((run, 2_000, true)));
     }
 
@@ -1053,17 +932,28 @@ mod change_tests {
     fn a_change_is_kept_for_a_day_and_claimed_once() {
         let j = Journal::open(None).unwrap();
         let c = Change::Renamed { from: "a".into(), to: "b".into(), playlist: None };
-        let id = j.record_change(1_000_000, &c, Some(&AccountId::from_raw("ann"))).unwrap();
+        let id = j.write_blocking(|tx| j.record_change(tx, 1_000_000, &c, Some(&AccountId::from_raw("ann")))).unwrap();
         assert_eq!(j.change(id).unwrap(), Some((c.clone(), false, Some("ann".into()))));
-        assert!(j.claim_change(id, 1_000_010).unwrap(), "the first undo takes it");
-        assert!(!j.claim_change(id, 1_000_011).unwrap(), "a second, at the same time, does not");
-        j.release_change(id).unwrap();
+        assert!(j.write_blocking(|tx| j.claim_change(tx, id, 1_000_010)).unwrap(), "the first undo takes it");
+        assert!(!j.write_blocking(|tx| j.claim_change(tx, id, 1_000_011)).unwrap(), "a second, at the same time, does not");
+        j.write_blocking(|tx| j.release_change(tx, id)).unwrap();
         assert_eq!(j.change(id).unwrap(), Some((c.clone(), false, Some("ann".into()))), "handed back after a refusal");
-        j.record_change(1_000_000 + CHANGE_SECS + 1, &c, None).unwrap();
+        j.write_blocking(|tx| j.record_change(tx, 1_000_000 + CHANGE_SECS + 1, &c, None)).unwrap();
         assert_eq!(j.change(id).unwrap(), None, "forgotten after a day");
         assert_eq!(fingerprint("x"), fingerprint("x"));
         assert_ne!(fingerprint("x"), fingerprint("y"));
         assert_eq!(fingerprint(""), 0xcbf2_9ce4_8422_2325, "FNV-1a's offset basis: stable");
+    }
+}
+
+/// Test support, for the tests here and the crates' above (SPLIT-PLAN 5.4).
+#[cfg(any(test, feature = "test-utils"))]
+pub mod testing {
+    use super::*;
+
+    /// The journal's writer, held as [`Journal::db`] holds it, for the tests here and the crates' above.
+    pub fn journal_db(journal: &Journal) -> Held<cratarr_core::db::Writing<'_>> {
+        journal.db()
     }
 }
 
@@ -1079,18 +969,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let store = Journal::open(Some(&dir.join("journal.sqlite"))).unwrap();
-        let holding = std::sync::Barrier::new(2);
-        std::thread::scope(|s| {
-            s.spawn(|| {
-                let _job = store.db();
-                holding.wait();
-                std::thread::sleep(std::time::Duration::from_millis(1_500));
-            });
-            holding.wait();
-            let t = std::time::Instant::now();
-            assert!(store.intents().unwrap().is_empty());
-            assert!(t.elapsed() < std::time::Duration::from_millis(500), "the read waited {:?} for the writer", t.elapsed());
-        });
+        cratarr_core::db::testing::read_while_written(|| store.db(), || assert!(store.intents().unwrap().is_empty()));
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1111,12 +990,12 @@ mod tests {
     #[test]
     fn a_library_change_says_who_made_it_and_who_undid_it() {
         let j = Journal::open(None).unwrap();
-        let id = j.intend(100, &rejected("A"), Some(&AccountId::from_raw("ann"))).unwrap();
-        j.mark_undone(id, 200, Some(&AccountId::from_raw("bob"))).unwrap();
+        let id = j.write_blocking(|tx| j.intend(tx, 100, &rejected("A"), Some(&AccountId::from_raw("ann")))).unwrap();
+        j.write_blocking(|tx| j.mark_undone(tx, id, 200, Some(&AccountId::from_raw("bob")))).unwrap();
         let who: (Option<String>, Option<String>) =
             j.db().query_row("SELECT account, undone_by FROM events WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!(who, (Some("ann".into()), Some("bob".into())), "a queued job's: who queued it; an undo: who asked");
-        let own = j.intend(300, &rejected("B"), None).unwrap();
+        let own = j.write_blocking(|tx| j.intend(tx, 300, &rejected("B"), None)).unwrap();
         let by: Option<String> = j.db().query_row("SELECT account FROM events WHERE id = ?1", [own], |r| r.get(0)).unwrap();
         assert_eq!(by, None, "Cratarr's own");
     }
@@ -1125,11 +1004,11 @@ mod tests {
     fn an_albums_fate_is_its_last_action_not_undone() {
         let j = Journal::open(None).unwrap();
         assert_eq!(j.album_fate("jellyfin", "a1").unwrap(), None);
-        let id = j.record(100, &rejected("Album"), None).unwrap();
+        let id = j.write_blocking(|tx| j.record(tx, 100, &rejected("Album"), None)).unwrap();
         assert_eq!(j.album_fate("jellyfin", "a1").unwrap(), Some(rejected("Album")));
         assert_eq!(j.album_fate("other", "a1").unwrap(), None);
         assert_eq!(j.album_fate("jellyfin", "a2").unwrap(), None);
-        j.mark_undone(id, 101, None).unwrap();
+        j.write_blocking(|tx| j.mark_undone(tx, id, 101, None)).unwrap();
         assert_eq!(j.album_fate("jellyfin", "a1").unwrap(), None);
     }
 
@@ -1137,12 +1016,12 @@ mod tests {
     fn events_are_kept_with_what_each_handler_did() {
         let j = Journal::open(None).unwrap();
         let mut rx = j.subscribe();
-        let id = j.record(100, &rejected("Album"), None).unwrap();
+        let id = j.write_blocking(|tx| j.record(tx, 100, &rejected("Album"), None)).unwrap();
         assert_eq!(rx.try_recv().unwrap(), id, "listeners hear of it");
         let e = j.get(id).unwrap().unwrap();
         assert_eq!((e.at, e.undone, e.applied, e.event), (100, false, true, rejected("Album")));
         assert_eq!(j.pending("acquisition", 0).unwrap().len(), 1);
-        j.done(id, "acquisition", 101, &serde_json::json!([7, 8])).unwrap();
+        j.write_blocking(|tx| j.done(tx, id, "acquisition", 101, &serde_json::json!([7, 8]))).unwrap();
         assert!(j.pending("acquisition", 0).unwrap().is_empty(), "handled once");
         assert_eq!(j.pending("playlists", 0).unwrap().len(), 1, "per handler");
         assert_eq!(j.result(id, "acquisition").unwrap(), Some(serde_json::json!([7, 8])));
@@ -1153,20 +1032,20 @@ mod tests {
     fn an_intent_is_heard_of_only_once_applied_and_can_be_forgotten() {
         let j = Journal::open(None).unwrap();
         let mut rx = j.subscribe();
-        let id = j.intend(100, &rejected("Album"), None).unwrap();
+        let id = j.write_blocking(|tx| j.intend(tx, 100, &rejected("Album"), None)).unwrap();
         assert!(rx.try_recv().is_err(), "nobody hears of an intent");
         assert!(j.pending("acquisition", 0).unwrap().is_empty(), "not handled before it happened");
         assert_eq!(j.intents().unwrap().iter().map(|e| e.id).collect::<Vec<_>>(), vec![id]);
         assert!(!j.get(id).unwrap().unwrap().applied);
-        j.applied(id).unwrap();
-        j.applied(id).unwrap();
+        j.write_blocking(|tx| j.applied(tx, id)).unwrap();
+        j.write_blocking(|tx| j.applied(tx, id)).unwrap();
         assert_eq!(rx.try_recv().unwrap(), id);
         assert!(j.intents().unwrap().is_empty());
         assert_eq!(j.pending("acquisition", 0).unwrap().len(), 1);
-        let other = j.intend(100, &rejected("Never"), None).unwrap();
-        j.forget(other).unwrap();
+        let other = j.write_blocking(|tx| j.intend(tx, 100, &rejected("Never"), None)).unwrap();
+        j.write_blocking(|tx| j.forget(tx, other)).unwrap();
         assert!(j.get(other).unwrap().is_none());
-        j.forget(id).unwrap();
+        j.write_blocking(|tx| j.forget(tx, id)).unwrap();
         assert!(j.get(id).unwrap().is_some(), "an applied event is never forgotten");
     }
 
@@ -1176,7 +1055,7 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let file = d.join("journal.sqlite");
         {
-            let c = Connection::open(&file).unwrap();
+            let c = rusqlite::Connection::open(&file).unwrap();
             c.execute_batch(
                 "CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, event TEXT NOT NULL, undone_at INTEGER);",
             )
@@ -1193,9 +1072,9 @@ mod tests {
     #[test]
     fn an_event_is_undone_once_and_then_no_longer_pending() {
         let j = Journal::open(None).unwrap();
-        let id = j.record(100, &rejected("Album"), None).unwrap();
-        assert!(j.mark_undone(id, 200, None).unwrap());
-        assert!(!j.mark_undone(id, 201, None).unwrap(), "twice: no");
+        let id = j.write_blocking(|tx| j.record(tx, 100, &rejected("Album"), None)).unwrap();
+        assert!(j.write_blocking(|tx| j.mark_undone(tx, id, 200, None)).unwrap());
+        assert!(!j.write_blocking(|tx| j.mark_undone(tx, id, 201, None)).unwrap(), "twice: no");
         assert!(j.get(id).unwrap().unwrap().undone);
         assert!(j.pending("acquisition", 0).unwrap().is_empty());
     }
@@ -1204,16 +1083,16 @@ mod tests {
     fn an_undo_is_heard_of_and_listed_until_put_back() {
         let j = Journal::open(None).unwrap();
         let mut rx = j.subscribe_undone();
-        let (a, b) = (j.record(100, &rejected("A"), None).unwrap(), j.record(100, &rejected("B"), None).unwrap());
-        j.done(a, "playlists", 101, &serde_json::json!(1)).unwrap();
-        j.mark_undone(a, 200, None).unwrap();
-        j.mark_undone(b, 200, None).unwrap();
-        j.mark_undone(a, 201, None).unwrap();
+        let (a, b) = (j.write_blocking(|tx| j.record(tx, 100, &rejected("A"), None)).unwrap(), j.write_blocking(|tx| j.record(tx, 100, &rejected("B"), None)).unwrap());
+        j.write_blocking(|tx| j.done(tx, a, "playlists", 101, &serde_json::json!(1))).unwrap();
+        j.write_blocking(|tx| j.mark_undone(tx, a, 200, None)).unwrap();
+        j.write_blocking(|tx| j.mark_undone(tx, b, 200, None)).unwrap();
+        j.write_blocking(|tx| j.mark_undone(tx, a, 201, None)).unwrap();
         assert_eq!((rx.try_recv().unwrap(), rx.try_recv().unwrap()), (a, b));
         assert!(rx.try_recv().is_err(), "heard of once");
         let ids = |v: Vec<Entry>| v.into_iter().map(|e| e.id).collect::<Vec<_>>();
         assert_eq!(ids(j.undone_since("playlists", "playlists-undone", 0).unwrap()), vec![a], "only what the handler did");
-        j.done(a, "playlists-undone", 202, &serde_json::json!(1)).unwrap();
+        j.write_blocking(|tx| j.done(tx, a, "playlists-undone", 202, &serde_json::json!(1))).unwrap();
         assert!(j.undone_since("playlists", "playlists-undone", 0).unwrap().is_empty());
     }
 
@@ -1224,11 +1103,11 @@ mod tests {
         let file = d.join("journal.sqlite");
         let (old, new) = {
             let j = Journal::open(Some(&file)).unwrap();
-            (j.record(100, &rejected("Old"), None).unwrap(), j.record(5_000, &rejected("New"), None).unwrap())
+            (j.write_blocking(|tx| j.record(tx, 100, &rejected("Old"), None)).unwrap(), j.write_blocking(|tx| j.record(tx, 5_000, &rejected("New"), None)).unwrap())
         };
         let j = Journal::open(Some(&file)).unwrap();
         assert!(j.get(new).unwrap().is_some(), "kept across a restart");
-        assert_eq!(j.prune(1_000).unwrap(), 1);
+        assert_eq!(j.write_blocking(|tx| j.prune(tx, 1_000)).unwrap(), 1);
         assert!(j.get(old).unwrap().is_none());
         assert!(j.pending("acquisition", 1_000).unwrap().iter().all(|e| e.id == new));
         drop(j);

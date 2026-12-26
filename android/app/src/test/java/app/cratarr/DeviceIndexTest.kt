@@ -696,7 +696,7 @@ class DeviceIndexTest {
     }
 
     private fun source(name: String) = File("src/main/java/app/cratarr/$name").readText().replace("\r\n", "\n")
-    private fun page(name: String) = File("../../web/src/lib/$name").readText().replace("\r\n", "\n")
+    private fun page(name: String) = File("../../web/src/lib/core/$name").readText().replace("\r\n", "\n")
 
     @Test
     fun the_app_opening_starts_it_and_so_does_its_service_opened_alone() {
@@ -711,8 +711,7 @@ class DeviceIndexTest {
 
     @Test
     fun a_new_network_looks_once_the_address_is_settled() {
-        // 0.16's fresh start looks then too (decision 0101 point 23, FreshStart): what waits may be fetched on the new network.
-        assertTrue(source("Reach.kt").contains("checkSoon(app, SETTLE_MS) { DeviceIndex.look(app); FreshStart.look(app) }"))
+        assertTrue(source("Reach.kt").contains("checkSoon(app, SETTLE_MS) { DeviceIndex.look(app) }"))
     }
 
     @Test

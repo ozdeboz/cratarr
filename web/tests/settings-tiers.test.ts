@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 
 (globalThis as Record<string, unknown>).$state = <T>(v: T) => v;
 (globalThis as Record<string, unknown>).$effect = () => {};
-const { SECTIONS } = await import('../src/lib/settingsSections.svelte.ts');
+const { SECTIONS } = await import('../src/lib/settings/settingsSections.svelte.ts');
 const { ADVANCED_PARTS, GROUPS, ROWS, TIERED, basicResets, basicShows, groupTier, listedInBasic, rowTier } = await import('../src/lib/settings/tiers.ts');
 
 const source = (f: string) => readFileSync(new URL(`../src/lib/settings/${f}.svelte`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -18,7 +18,8 @@ const FILES: Record<string, string[]> = {
   account: ['AccountPart'],
   taste: ['TastePart'],
   tracking: ['TrackingPart', 'ListeningPart', 'DeviceListening'],
-  device: ['DevicePart', 'LevelItems', 'TapeItems', 'VisualsAutoGroup', 'ServersGroup'],
+  // The player's own rows of This device (its levelling, the tape) are playing's (lib/playing/LevelItems, TapeItems).
+  device: ['DevicePart', '../playing/LevelItems', '../playing/TapeItems', 'VisualsAutoGroup', 'ServersGroup'],
   network: ['NetworkPart'],
   sync: ['SyncPart'],
   appearance: ['AppearancePart'],

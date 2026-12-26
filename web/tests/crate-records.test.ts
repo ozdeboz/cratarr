@@ -1,9 +1,9 @@
-// A crate as records (lib/crateRecords; the owner, 2026-10-30): its tracks grouped by album in the crate's order, the
+// A crate as records (lib/crates/crateRecords; the owner, 2026-10-30): its tracks grouped by album in the crate's order, the
 // album orders, the crates that start as records, and what a record holds of its album.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { crateViewOf, holdsLine, orderRecords, ownOrderOf, ranksAlike, recordCell, recordOrderOf, recordOrders, recordsOf, tracksForRecords } = await import('../src/lib/crateRecords.ts');
+const { crateViewOf, holdsLine, orderRecords, ownOrderOf, ranksAlike, recordCell, recordOrderOf, recordOrders, recordsOf, tracksForRecords } = await import('../src/lib/crates/crateRecords.ts');
 
 const row = (album_id: string | undefined, album: string, artist: string, year?: number, added?: number) => ({ album_id, album, artist, year, added });
 const rows = [
@@ -104,7 +104,7 @@ test('a crate with a Sounds like opens on Most alike, its records and its tracks
 // 0.18.5 (the owner 2026-12-02: "Server groups records"): the server groups and orders a crate's records; the page asks Best match
 // and its own as the tracks' order, a field by its name, and counts the records its rows hold.
 test("the records order the server is asked for, and its records made by the sizes it says", async () => {
-  const { recordsAsked, recordsBySize } = await import('../src/lib/crateRecords.ts');
+  const { recordsAsked, recordsBySize } = await import('../src/lib/crates/crateRecords.ts');
   assert.deepEqual((['bestMatch', 'own', 'artist', 'title', 'year', 'added', 'tracks', 'length'] as const).map(recordsAsked), ['crate', 'crate', 'artist', 'title', 'year', 'added', 'tracks', 'length']);
   const row = (album_id: string | undefined, album: string, artist: string) => ({ album_id, album, artist });
   // Two records as the server grouped them, the second's two rows spelled apart (the page's own key would split them).

@@ -9,16 +9,16 @@ repository.workspace = true
 
 [features]
 # Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
-test-utils = ["cratarr-records/test-utils", "cratarr-outside/test-utils", "cratarr-fetchers/test-utils", "dep:ts-rs"]
+test-utils = ["cratarr-records/test-utils", "cratarr-outside/test-utils", "cratarr-fetchers/test-utils", "dep:ts-rs", "tokio/test-util", "cratarr-runner/test-utils", "cratarr-domain/test-utils", "cratarr-domain/ts", "cratarr-rules/ts", "cratarr-listening/test-utils"]
 
 [dependencies]
 cratarr-fetchers.workspace = true
+cratarr-index.workspace = true
 cratarr-records.workspace = true
 cratarr-domain.workspace = true
 cratarr-rules.workspace = true
 cratarr-assign.workspace = true
 anyhow.workspace = true
-axum.workspace = true
 base64.workspace = true
 getrandom.workspace = true
 image.workspace = true
@@ -32,30 +32,38 @@ ts-rs = { workspace = true, optional = true }
 sha2.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-tracing-subscriber.workspace = true
 # SE3: named directly, the re-export chain gone
 cratarr-base.workspace = true
 cratarr-outside.workspace = true
 cratarr-core.workspace = true
-cratarr-gate.workspace = true
+cratarr-file-changes.workspace = true
 cratarr-media.workspace = true
 cratarr-runner.workspace = true
-cratarr-served.workspace = true
 cratarr-store.workspace = true
 cratarr-catalogue.workspace = true
-cratarr-library.workspace = true
+cratarr-discography.workspace = true
+cratarr-listening.workspace = true
+cratarr-accounts.workspace = true
+cratarr-discover.workspace = true
 
 [dev-dependencies]
 # A turn of the tests' own over the files they change (`Turn::for_tests`).
-cratarr-gate = { workspace = true, features = ["test-utils"] }
+cratarr-file-changes = { workspace = true, features = ["test-utils"] }
 # A Soulseek copy is among the page's types a track search answers.
 cratarr-outside = { workspace = true, features = ["test-utils"] }
 cratarr-fetchers = { workspace = true, features = ["test-utils"] }
 ts-rs.workspace = true
 cratarr-test-utils.workspace = true
 cratarr-records = { workspace = true, features = ["test-utils"] }
+# The stores' shared tests (`db::testing`): SE0's read while the writer is held.
+cratarr-core = { workspace = true, features = ["test-utils"] }
 tokio = { workspace = true, features = ["test-util"] }
 tower.workspace = true
+cratarr-catalogue = { workspace = true, features = ["test-utils"] }
+cratarr-domain = { workspace = true, features = ["test-utils"] }
+cratarr-analyses.workspace = true
+axum.workspace = true
+cratarr-listening = { workspace = true, features = ["test-utils"] }
 
 [lints]
 workspace = true

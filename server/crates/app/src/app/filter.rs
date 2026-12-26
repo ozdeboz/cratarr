@@ -13,8 +13,11 @@ use serde::{Deserialize, Serialize};
 use cratarr_rules::lists;
 
 use super::App;
-use cratarr_store::app::error::ToggleError;
+use cratarr_core::app::error::ToggleError;
 use cratarr_rules::{crates::Condition, crates::Facts, crates::Value};
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
 
 /// What the list in view is.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -143,7 +146,7 @@ fn facts_of<'a>(by_line: &HashMap<&str, &'a Facts>, none: &'a Facts, line: Optio
 /// nothing passes, or `explain` asks, the list is judged from every library too, so what only the libraries switched
 /// off hold is judged with them as one more cause; the reasons, what lifting each brings back, all there would be with
 /// every cause lifted, and what keeps each item out are all read from those verdicts.
-pub async fn filter(app: &Arc<App>, want: Option<&str>, r: Request, acting: &cratarr_core::serve::who::Acting) -> Result<Filtered, ToggleError> {
+pub async fn filter(app: &Arc<App>, want: Option<&str>, r: Request, acting: &cratarr_domain::serve::who::Acting) -> Result<Filtered, ToggleError> {
     let causes = Causes::of(&r)?;
     // An account's builds one at a time; a newer ask from this place stops this one at its next stage (FB1-FB3). Held to the end.
     let build = app.builds.begin(acting.account().map(|a| a.as_str()), r.place.as_deref()).await?;
@@ -220,7 +223,7 @@ fn fails(tracks: &[&Facts], conditions: &[(Condition, u64)], w: &cratarr_rules::
 /// its items (their keys kept with `keys`).
 /// `stop`: its build's, read at each stage (FB1-FB3).
 #[allow(clippy::too_many_arguments)]
-async fn work_out(app: &Arc<App>, want: Option<&str>, r: &Request, causes: &Causes, full: bool, keys: bool, stop: &cratarr_core::run::builds::Stop, acting: &cratarr_core::serve::who::Acting) -> Result<(Filtered, cratarr_rules::crates::Verdicts), ToggleError> {
+async fn work_out(app: &Arc<App>, want: Option<&str>, r: &Request, causes: &Causes, full: bool, keys: bool, stop: &cratarr_core::run::builds::Stop, acting: &cratarr_domain::serve::who::Acting) -> Result<(Filtered, cratarr_rules::crates::Verdicts), ToggleError> {
     if let Some(c) = r.conditions.iter().find(|c| !cratarr_rules::crates::is_axis(&c.axis)) {
         return Err(ToggleError::Refused(format!("Unknown axis: {}.", c.axis)));
     }
@@ -319,7 +322,7 @@ enum Records<'a> {
 
 /// What a list of records holds: its records as listed, Cratarr's own songs' albums on `library` (the library's source), and
 /// the albums' stars where 4 stars and up asks (`top_rated`).
-async fn held_records(app: &Arc<App>, which: Records<'_>, library: &str, without: &[String], top_rated: bool, acting: &cratarr_core::serve::who::Acting) -> Result<Held, ToggleError> {
+async fn held_records(app: &Arc<App>, which: Records<'_>, library: &str, without: &[String], top_rated: bool, acting: &cratarr_domain::serve::who::Acting) -> Result<Held, ToggleError> {
     let album_of = own_album_of(app.served.clone(), library).await;
     Ok(match which {
         Records::Library => {
@@ -346,7 +349,7 @@ async fn held_records(app: &Arc<App>, which: Records<'_>, library: &str, without
 }
 
 /// 4 stars and up (`top_rated`): the albums' own stars on `library`, as the account sees each album; else none read.
-async fn album_stars(app: &Arc<App>, library: &str, top_rated: bool, acting: &cratarr_core::serve::who::Acting) -> Result<Option<std::collections::BTreeMap<String, cratarr_store::source::AlbumUse>>, ToggleError> {
+async fn album_stars(app: &Arc<App>, library: &str, top_rated: bool, acting: &cratarr_domain::serve::who::Acting) -> Result<Option<std::collections::BTreeMap<String, cratarr_core::source::AlbumUse>>, ToggleError> {
     if !top_rated {
         return Ok(None);
     }
@@ -365,10 +368,10 @@ enum Held {
     /// An album's or an artist's rows by their `entry`, each with its file's line.
     Rows(Vec<(String, Option<String>)>),
     /// The Library's records as listed, Cratarr's own songs' albums, and the albums' stars where 4 stars and up asks.
-    Library { listed: Vec<Listed>, album_of: HashMap<String, String>, stars: Option<std::collections::BTreeMap<String, cratarr_store::source::AlbumUse>> },
+    Library { listed: Vec<Listed>, album_of: HashMap<String, String>, stars: Option<std::collections::BTreeMap<String, cratarr_core::source::AlbumUse>> },
     /// Records as their page lists them, each read into its key and own facts: a label's (`List::Label`, `label_item`), an artist's
     /// not had (`List::ArtistMissing`, `missing_item`); their records' files by `album_of`, as the Library's.
-    Label { rows: Vec<LabelItem>, album_of: HashMap<String, String>, stars: Option<std::collections::BTreeMap<String, cratarr_store::source::AlbumUse>> },
+    Label { rows: Vec<LabelItem>, album_of: HashMap<String, String>, stars: Option<std::collections::BTreeMap<String, cratarr_core::source::AlbumUse>> },
 }
 
 /// How many items are judged between two looks at the build's stop (FB3): a look is one atomic read, so a stopped build ends within
@@ -546,7 +549,7 @@ fn judged(lib: &cratarr_crates::app::crates::CrateLibrary, r: &Request, causes: 
 /// counted over the items its other conditions hold, `rules::recount`); the Library's Type axis counts records by their types (a
 /// record under each it has: the counts overlap).
 fn filter_axes(lib: &cratarr_crates::app::crates::CrateLibrary, tracks: &[&[&Facts]], kinds: Option<&[Vec<String>]>, sets: &[u64], bits: &[(&str, u64)], names: &[String]) -> Vec<cratarr_rules::crates::AxisView> {
-    let now = cratarr_store::app::moment::now_secs();
+    let now = cratarr_core::app::moment::now_secs();
     let count = |at: &[usize]| {
         let some: Vec<&[&Facts]> = at.iter().map(|&i| tracks[i]).collect();
         let mut axes = cratarr_rules::crates::list_axes(&some, names, Some(lib.membership()), lib.uses(), now);
@@ -561,7 +564,7 @@ fn filter_axes(lib: &cratarr_crates::app::crates::CrateLibrary, tracks: &[&[&Fac
     cratarr_rules::crates::recount(count(&all), sets, bits, count)
 }
 
-/// A label's record as its list is judged (`List::Label`): its key as the page keys its row (lib/missingRows `rowKey`), its own
+/// A label's record as its list is judged (`List::Label`): its key as the page keys its row (lib/listening/missingRows `rowKey`), its own
 /// facts as its row says them (`label_item`), the record that holds it, and its types (the Type rows judge a record by them, as the
 /// Library's).
 struct LabelItem {
@@ -590,7 +593,7 @@ fn label_item(row: &cratarr_records::app::labels::LabelEntry, label: &str, name:
     LabelItem { key: label_row_key(row), own, record: row.record.clone(), kinds }
 }
 
-/// A label's row's key, as the page keys it (lib/missingRows `rowKey`): its record, else its release group, else its Discogs master
+/// A label's row's key, as the page keys it (lib/listening/missingRows `rowKey`): its record, else its release group, else its Discogs master
 /// (`d<n>`) or release (`r<n>`), else its credit, title and year.
 fn label_row_key(row: &cratarr_records::app::labels::LabelEntry) -> String {
     RowKey {
@@ -606,7 +609,7 @@ fn label_row_key(row: &cratarr_records::app::labels::LabelEntry) -> String {
     .key()
 }
 
-/// What a listed record's row is known by (a label's, an artist's not had), as the page keys it (lib/missingRows `rowKey`).
+/// What a listed record's row is known by (a label's, an artist's not had), as the page keys it (lib/listening/missingRows `rowKey`).
 struct RowKey<'a> {
     record: Option<&'a str>,
     release_group: Option<&'a str>,
@@ -640,10 +643,10 @@ fn on_cards(listed: Vec<Listed>, cards: &[String]) -> Vec<Listed> {
     listed.into_iter().filter(|l| cards.contains(l.id.as_str())).collect()
 }
 
-/// An artist's record not had as its list judges it: its key as the page keys its card (lib/missingRows `missingKey`: a card of
+/// An artist's record not had as its list judges it: its key as the page keys its card (lib/listening/missingRows `missingKey`: a card of
 /// several versions by theirs, `v:<key>+<key>`), its own facts as the card says them (its type, year and credit), its record
 /// where one holds it, and its types.
-fn missing_item(m: &cratarr_records::app::discover::Missing) -> LabelItem {
+fn missing_item(m: &cratarr_discover::app::discover::Missing) -> LabelItem {
     use cratarr_rules::crates::word_list;
     let kinds: Vec<String> = m.kind.iter().cloned().collect();
     let credit = || Some(m.artist.as_str()).filter(|a| !a.is_empty());
@@ -659,9 +662,9 @@ fn missing_item(m: &cratarr_records::app::discover::Missing) -> LabelItem {
     LabelItem { key: missing_key(m), own, record: m.record.clone(), kinds }
 }
 
-/// A missing card's key (lib/missingRows `missingKey`): a card of several versions by theirs (`v:<key>+<key>`), else its own.
-fn missing_key(m: &cratarr_records::app::discover::Missing) -> String {
-    let one = |m: &cratarr_records::app::discover::Missing| {
+/// A missing card's key (lib/listening/missingRows `missingKey`): a card of several versions by theirs (`v:<key>+<key>`), else its own.
+fn missing_key(m: &cratarr_discover::app::discover::Missing) -> String {
+    let one = |m: &cratarr_discover::app::discover::Missing| {
         RowKey {
             record: m.record.as_deref(),
             release_group: m.release_group.as_deref(),
@@ -683,12 +686,12 @@ fn missing_key(m: &cratarr_records::app::discover::Missing) -> String {
 /// An artist's records not had (`ar-<n>`, else a name), as their page lists them: the stored lists, asking no source (the GET's
 /// read, never its job's), the versions of one title, kind and date one card. Cratarr's own catalogue's.
 async fn missing_rows(app: &Arc<App>, artist: &str) -> Result<Vec<LabelItem>, ToggleError> {
-    use cratarr_records::app::discover;
+    use cratarr_discover::app::discover;
     let serve = app.served.clone().ok_or_else(|| ToggleError::Refused("The artists' records are not read here.".into()))?;
-    let sources = discover::artist_sources(&cratarr_records::app::discogs::Discogs::of(&serve));
-    let by = cratarr_outside::app::outside::By::listed_page(&serve.outside());
+    let sources = discover::artist_sources(&cratarr_records::app::discogs::Discogs::with(serve.userdata.clone()));
+    let by = cratarr_outside::app::outside::By::listed_page(&serve.outside);
     let cat = app.library.catalogue();
-    let read = match cratarr_library::ids::artist_number(artist) {
+    let read = match cratarr_domain::ids::served::artist_number(artist) {
         Some(id) => discover::missing_albums(cat, cratarr_domain::ids::ArtistId::from_raw(id), &sources, by).await,
         None => discover::missing_by_name(cat, artist, &sources, by).await,
     };
@@ -699,7 +702,7 @@ async fn missing_rows(app: &Arc<App>, artist: &str) -> Result<Vec<LabelItem>, To
 /// A label's rows had, or not had (`had`), for the libraries switched on (`without` the rest), as its page lists them; read off the
 /// async workers. A label never given is refused.
 async fn label_rows(app: &Arc<App>, id: &str, had: bool, without: &[String]) -> Result<Vec<LabelItem>, ToggleError> {
-    let label = cratarr_library::ids::label_number(id).ok_or_else(|| ToggleError::Refused("That is not a label.".into()))?;
+    let label = cratarr_domain::ids::served::label_number(id).ok_or_else(|| ToggleError::Refused("That is not a label.".into()))?;
     let served = app.served.clone().ok_or_else(|| ToggleError::Refused("The labels are not read here.".into()))?;
     let off = app.library.folders_off(without);
     let id = id.to_string();
@@ -724,7 +727,7 @@ fn list_source<'a>(list: &'a List, asked: Option<&'a str>) -> Option<&'a str> {
     match list {
         List::Album { source, .. } | List::Artist { source, .. } | List::ArtistRecords { source, .. } => Some(source.as_str()),
         // Cratarr's own lists (its catalogue's): their records' files and stars are its library's.
-        List::Label { .. } | List::ArtistMissing { .. } => Some(cratarr_base::source::cratarr::KIND.id),
+        List::Label { .. } | List::ArtistMissing { .. } => Some(cratarr_core::source::cratarr::KIND.id),
         _ => asked,
     }
 }
@@ -732,7 +735,7 @@ fn list_source<'a>(list: &'a List, asked: Option<&'a str>) -> Option<&'a str> {
 /// Cratarr's own songs' albums (`source` its own library's), by each song's id, through the library; none for another server's (an
 /// album there is its folder).
 async fn own_album_of(served: Option<Arc<cratarr_served::serve::Serve>>, source: &str) -> HashMap<String, String> {
-    if source != cratarr_base::source::cratarr::KIND.id {
+    if source != cratarr_core::source::cratarr::KIND.id {
         return HashMap::new();
     }
     let Some(served) = served else { return HashMap::new() };
@@ -754,7 +757,7 @@ fn by_album<'a>(files: impl Iterator<Item = &'a Facts>, album_of: &HashMap<Strin
 
 /// An album's or an artist's rows by their `entry`, each with its file's line (the catalogue's link of the server's
 /// id), none for one it cannot place.
-async fn row_lines(app: &Arc<App>, source: &str, rows: Vec<cratarr_served::serve::playlists_row::PlaylistRow>) -> Vec<(String, Option<String>)> {
+async fn row_lines(app: &Arc<App>, source: &str, rows: Vec<cratarr_playlists::row::PlaylistRow>) -> Vec<(String, Option<String>)> {
     let (c, sid, ids) = (app.library.catalogue(), source.to_string(), rows.iter().map(|r| r.id.clone().unwrap_or_default()).collect::<Vec<_>>());
     let lines: Vec<Option<String>> = cratarr_core::run::spawn_blocking(move || {
         ids.iter().map(|id| c.track_of_source(&sid, id).and_then(|t| c.row_line(t))).collect()
@@ -776,14 +779,14 @@ struct Listed {
 /// The Library's albums on a server, of the libraries not switched off (as the Library page shows them), each with
 /// the line of its folder, as its files' lines begin, and its kinds; and the album artists of each album the
 /// libraries switched off leave out (decision 0095: what they hold).
-async fn library_albums(app: &Arc<App>, source: &str, without: &[String], acting: &cratarr_core::serve::who::Acting) -> (Vec<Listed>, Vec<Vec<String>>) {
+async fn library_albums(app: &Arc<App>, source: &str, without: &[String], acting: &cratarr_domain::serve::who::Acting) -> (Vec<Listed>, Vec<Vec<String>>) {
     let view = app.albums(Some(source), acting).await;
     let Some(s) = view.sources.into_iter().find(|s| s.id == source) else { return (Vec::new(), Vec::new()) };
     let roots = app.library.connected().into_iter().find(|(a, _)| a.cfg.id == source).map(|(a, _)| a.placement.roots.clone()).unwrap_or_default();
     let cat = app.library.catalogue();
     let folders = cat.folders();
     // Each album artist by the name the page keys the Library's artists by (the row carries their ids too, MORE.1).
-    let album_artists = |artist: Option<String>, artists: Vec<cratarr_store::source::AlbumArtist>| -> Vec<String> {
+    let album_artists = |artist: Option<String>, artists: Vec<cratarr_core::source::AlbumArtist>| -> Vec<String> {
         if artists.is_empty() { artist.into_iter().collect() } else { artists.into_iter().map(|a| a.name).collect() }
     };
     // On while any copy is (the one rule, LC9): a record's list entry names the copy that plays, and that one can be the library
@@ -932,7 +935,7 @@ fn or_none<T>(viewed: Result<Vec<T>, ToggleError>, not_had: bool) -> Result<Vec<
 
 /// Whether `id` is a record not had on Cratarr's own source: a record the catalogue holds, none of it had.
 async fn not_had(app: &Arc<App>, source: &str, id: &str) -> bool {
-    let Some(n) = cratarr_library::ids::record_number(id).filter(|_| source == cratarr_base::source::cratarr::KIND.id) else { return false };
+    let Some(n) = cratarr_domain::ids::served::record_number(id).filter(|_| source == cratarr_core::source::cratarr::KIND.id) else { return false };
     let cat = app.library.catalogue();
     matches!(cratarr_core::run::spawn_blocking(move || cat.record(n)).await, Ok(Ok(Some(r))) if !r.had)
 }
@@ -942,18 +945,17 @@ mod tests {
     /// SCENARIOS-S3 T2: a list's answer's parts (the rules crate's, beside `List`'s own export), written for the page.
     #[test]
     fn a_lists_answers_parts_are_written() {
-        use ts_rs::TS;
-        let cfg = ts_rs::Config::from_env();
-        cratarr_rules::crates::Reason::export_all(&cfg).unwrap();
-        cratarr_rules::crates::Blocked::export_all(&cfg).unwrap();
-        cratarr_rules::crates::Profile::export_all(&cfg).unwrap();
+        use crate::app::core::generated::current;
+        current::<cratarr_rules::crates::Reason>("list-reason");
+        current::<cratarr_rules::crates::Blocked>("list-blocked");
+        current::<cratarr_rules::crates::Profile>("list-profile");
     }
 
     use super::*;
     use cratarr_rules::crates::Use;
 
     /// 0.19.2 (a label's panel, a funnel per list): a label's row is judged as a record of its list, keyed as the page keys it
-    /// (lib/missingRows `rowKey`: its record, else its release group, else `d<master>`, `r<release>`, else credit/title/year), its
+    /// (lib/listening/missingRows `rowKey`: its record, else its release group, else `d<master>`, `r<release>`, else credit/title/year), its
     /// own facts what the row says (its type, year and credit, the label it is listed on by name and id). Red: no key, no facts.
     #[test]
     fn a_label_rows_item_is_keyed_and_known_as_its_row_says() {
@@ -983,7 +985,7 @@ mod tests {
     /// is read on its own server, the rest on the one asked for. Red: a label's list on the server asked for.
     #[test]
     fn a_labels_and_an_artists_missing_lists_are_read_on_cratarrs_own() {
-        let own = Some(cratarr_base::source::cratarr::KIND.id);
+        let own = Some(cratarr_core::source::cratarr::KIND.id);
         assert_eq!(list_source(&List::Label { id: "la-3".into(), had: true }, Some("jellyfin-1")), own);
         assert_eq!(list_source(&List::Label { id: "la-3".into(), had: false }, None), own);
         assert_eq!(list_source(&List::ArtistMissing { artist: "ar-9".into() }, Some("jellyfin-1")), own);
@@ -1003,12 +1005,12 @@ mod tests {
         assert!(on_cards(vec![listed("al-1")], &[]).is_empty(), "no cards, no records");
     }
 
-    /// 0.19.2: an artist's record not had is keyed as the page keys its card (lib/missingRows `missingKey`: its own row key, a card
+    /// 0.19.2: an artist's record not had is keyed as the page keys its card (lib/listening/missingRows `missingKey`: its own row key, a card
     /// of several versions `v:` and theirs joined by `+`), its own facts its type, year and credit, its record where one holds it.
     /// Red: no key, no facts.
     #[test]
     fn an_artists_missing_record_is_keyed_and_known_as_its_card_says() {
-        use cratarr_records::app::discover::Missing;
+        use cratarr_discover::app::discover::Missing;
         let said = |w: &[Arc<str>]| w.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         let m = Missing { title: "Tri Repetae".into(), artist: "Autechre".into(), year: Some(1995), kind: Some("Album".into()), release_group: Some("rg-9".into()), ..Default::default() };
         let item = missing_item(&m);

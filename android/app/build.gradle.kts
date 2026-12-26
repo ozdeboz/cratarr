@@ -5,6 +5,7 @@ import java.util.zip.ZipFile
 
 plugins {
     alias(libs.plugins.android.app)
+    alias(libs.plugins.kover)
 }
 
 /** VERSION at the repository's root (the audit, 2026-10-29: one version for everything). */

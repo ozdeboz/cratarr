@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { cardOpenable, howToOpen } = await import('../src/lib/openRecord.ts');
+const { cardOpenable, howToOpen } = await import('../src/lib/library/openRecord.ts');
 
 const card = (x: { release_group?: string | null; bandcamp?: string | null; year?: number | null }) => ({
   album: 'Concrete and Glass', artist: 'Tropidélico', year: x.year ?? null, release_group: x.release_group ?? null, bandcamp: x.bandcamp ?? null,

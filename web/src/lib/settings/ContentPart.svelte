@@ -1,25 +1,25 @@
 <script lang="ts">
   // Content (the owner, 2026-10-25: Home's part and Display's music profiles together). Home (the owner, 2026-10-24):
-  // its sections in the user's order, each switched on or off (lib/settings/OrderList,
+  // its sections in the user's order, each switched on or off (lib/ui/OrderList,
   // as the player's details and the profile's rows); and its header: a personal greeting in place of the moment's name,
   // and a picture of one's own in place of the weather's sky, kept on this device (lib/localCovers). Acts at once.
-  import OrderReset from './OrderReset.svelte';
-  import { CRATE_PART, FLOW_PARTS, HOME_PARTS, homeDefault, PROFILE_ROWS, prefs, type HomePart } from '../prefs.svelte';
-  import { crates, loadCrates } from '../crates.svelte';
-  import { toast } from '../toast.svelte';
-  import Group from './Group.svelte';
-  import Item from './Item.svelte';
-  import OrderList from './OrderList.svelte';
-  import { localMode } from '../deviceMusic.svelte';
-  import { serverMode } from '../serverMode.svelte';
-  import { HOME_LIST_NAMES, HOME_LISTS, type HomeList } from '../servers/server';
+  import OrderReset from '../ui/OrderReset.svelte';
+  import { CRATE_PART, FLOW_PARTS, HOME_PARTS, homeDefault, PROFILE_ROWS, prefs, type HomePart } from '../core/prefs.svelte';
+  import { crates, loadCrates } from '../crates/crates.svelte';
+  import { toast } from '../core/toast.svelte';
+  import Group from '../ui/Group.svelte';
+  import Item from '../ui/Item.svelte';
+  import OrderList from '../ui/OrderList.svelte';
+  import { localMode } from '../core/deviceMusic.svelte';
+  import { serverMode } from '../core/serverMode.svelte';
+  import { HOME_LIST_NAMES, HOME_LISTS, type HomeList } from '../core/servers/server';
 
   // A server's mode (decision 0098; the owner, 2026-11-03: Home per mode): its Home is that server's rows, switched on
   // and ordered here for it alone.
   const server = $derived(serverMode());
   const serverItems = HOME_LISTS.map((id) => ({ id, label: HOME_LIST_NAMES[id] }));
-  import { LOCAL_PARTS } from '../localHome.svelte';
-  import { offerReset } from './reset.svelte';
+  import { LOCAL_PARTS } from '../home/localHome.svelte';
+  import { offerReset } from '../core/reset.svelte';
   import { contentItems, HOME, PROFILES } from './resetItems.svelte';
 
   // What Reset puts back: the part's declaration (lib/settings/resetItems), each section's Reset its own of it.

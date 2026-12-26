@@ -1,0 +1,7 @@
+unit	from	to	lines	why
+crates/a/src/serve/foo.rs#serve/foo/MOST.	a	b	2	every unit to its owner
+crates/a/src/serve/foo.rs#serve/foo/Foo#	a	b	2	every unit to its owner
+crates/a/src/serve/foo.rs#serve/foo/impl#[Foo]new().	a	b	3	every unit to its owner
+crates/a/src/serve/foo.rs#serve/foo/impl#[Foo][Display]fmt().	a	b	3	every unit to its owner
+crates/a/src/serve/foo.rs#serve/foo/most().	a	b	4	every unit to its owner
+crates/a/src/serve/foo.rs#serve/foo/some_foos().	a	b	5	every unit to its owner

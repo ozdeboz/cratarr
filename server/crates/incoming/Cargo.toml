@@ -9,56 +9,54 @@ repository.workspace = true
 
 [features]
 # Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
-test-utils = ["cratarr-requests/test-utils", "cratarr-playing/test-utils", "cratarr-gate/test-utils"]
+test-utils = ["cratarr-outside/test-utils", "cratarr-fetchers/test-utils", "dep:ts-rs", "cratarr-media/test-utils", "cratarr-index/test-utils", "cratarr-domain/ts", "cratarr-discography/test-utils", "dep:cratarr-playlists"]
 
 [dependencies]
 cratarr-fetchers.workspace = true
-cratarr-requests.workspace = true
-cratarr-playing.workspace = true
 # Change cover on the one path (COU.11): its command's rights and Change kind.
 cratarr-domain.workspace = true
 anyhow.workspace = true
-image.workspace = true
-lofty.workspace = true
-realfft.workspace = true
-reqwest.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-tract-onnx.workspace = true
 # SE3: named directly, the re-export chain gone
 cratarr-base.workspace = true
 cratarr-outside.workspace = true
 cratarr-core.workspace = true
-cratarr-gate.workspace = true
-cratarr-listening.workspace = true
+cratarr-file-changes.workspace = true
 cratarr-media.workspace = true
 cratarr-records.workspace = true
 cratarr-rules.workspace = true
 cratarr-runner.workspace = true
-cratarr-served.workspace = true
+cratarr-accounts.workspace = true
 cratarr-store.workspace = true
 cratarr-catalogue.workspace = true
-cratarr-library.workspace = true
+cratarr-index.workspace = true
+ts-rs = { workspace = true, optional = true }
+cratarr-discography.workspace = true
+cratarr-playlists = { workspace = true, optional = true }
+cratarr-analyses.workspace = true
 
 [dev-dependencies]
-# A turn of the tests' own over the files they change (`Turn::for_tests`).
-cratarr-gate = { workspace = true, features = ["test-utils"] }
 cratarr-test-utils.workspace = true
 # The page's types: a record's sheet's answers (ts-rs, test only).
 ts-rs.workspace = true
 cratarr-requests = { workspace = true, features = ["test-utils"] }
 # A Soulseek copy is among the page's types the bulk intake answers.
 cratarr-outside = { workspace = true, features = ["test-utils"] }
-cratarr-fetchers = { workspace = true, features = ["test-utils"] }
-cratarr-playing = { workspace = true, features = ["test-utils"] }
+# A Copy to's files copied another way (`ports::CopiedBy`); a turn of the tests' own over the files they change (`Turn::for_tests`).
+cratarr-file-changes = { workspace = true, features = ["test-utils"] }
 axum.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber.workspace = true
+cratarr-domain = { workspace = true, features = ["ts"] }
 # The conversion queue's frozen case opens it as another account (`setresuid`, that thread alone).
 libc.workspace = true
+cratarr-discography = { workspace = true, features = ["test-utils"] }
+cratarr-playlists.workspace = true
+cratarr-analyses = { workspace = true, features = ["test-utils"] }
 
 [lints]
 workspace = true

@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { asked } = await import('../src/lib/playOnChoice.ts');
+const { asked } = await import('../src/lib/playing/playOnChoice.ts');
 
 const playing = { online: true, playing: true };
 const paused = { online: true, playing: false };

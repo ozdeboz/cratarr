@@ -1,11 +1,11 @@
 // The tape head's two WebAssembly modules as the page calls them (decision 0102, as amended): decode.wasm
-// through lib/tape/decoder (a file's bytes in, any stretch read out, on from the last or sought), and tape.wasm's
+// through lib/playing/tape/decoder (a file's bytes in, any stretch read out, on from the last or sought), and tape.wasm's
 // motions as the worklet calls them (a steady speed, a hold doubling to its top, a let-go braking to a stand).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { decoded } = await import('../src/lib/tape/decoder.ts');
+const { decoded } = await import('../src/lib/playing/tape/decoder.ts');
 const wasm = (name: string) => new WebAssembly.Module(readFileSync(new URL(`../src/lib/wasm/${name}.wasm`, import.meta.url)));
 
 /** A WAV of `frames` frames at 44.1 kHz, 16-bit stereo: left the frame's number (mod 20000), right the same negated. */

@@ -3,18 +3,8 @@
 //! tests/vectors/record_on.json. The page's and the device's tests read the same files.
 
 use cratarr_rules::lists::{self, Facts, KINDS, PLACES, kind, order, record_on};
+use cratarr_test_utils::shared::written;
 use serde::{Deserialize, Serialize};
-
-/// A table the rules hold, kept in shared/ in its written form: written where it differs, and the test fails until it is committed.
-fn written(file: &str, table: &impl Serialize) {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared").join(file);
-    let json = serde_json::to_string_pretty(table).unwrap() + "\n";
-    let kept = std::fs::read_to_string(&path).unwrap_or_default().replace('\r', "");
-    if kept != json {
-        std::fs::write(&path, &json).unwrap();
-        panic!("shared/{file} was not the table's written form: written now, commit it");
-    }
-}
 
 /// LK1. Red first: three tables of switches (the page's SWITCHES and TRACK_SWITCHES, the server's `switches_of` and `switch_label`)
 /// and none of them data both read.
@@ -75,12 +65,13 @@ fn each_kinds_list_is_declared_once() {
     }
     written(
         "lists.json",
-        &Table {
+        &serde_json::to_string_pretty(&Table {
             about: "Each kind's list, declared once (SCENARIOS-DC1b LK1; DOMAIN-CORE §9), written by cratarr-rules' tests: per kind its conditions, switches (key, word, section; `device`: only the device answers it; `hides`: on, it leaves out what it names, else keeps only what it names: the one engine, LK4), orders (key, word, `down`: starts most first) and views; per place its kind and the order of its own that comes first. The server's filter and the page read only this. `lists`: the request and Soulseek lists (SCENARIOS-DC2 LI1-LI5).",
             kinds: &KINDS,
             places: &PLACES,
             lists: [lists::SOULSEEK, lists::REQUESTS],
-        },
+        })
+        .unwrap(),
     );
 }
 

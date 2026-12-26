@@ -1,8 +1,8 @@
-// A shown playlist's three views as lib/PlaylistView and lib/SuggestedTracks set them up (SCENARIOS-0181.8, 0181.9), each effect
+// A shown playlist's three views as lib/playlists/PlaylistView and lib/playlists/SuggestedTracks set them up (SCENARIOS-0181.8, 0181.9), each effect
 // counting the asks it would make: the playlist found in the shell's playlists by its id, its values through `shownValues`, the
 // profile's list from its id, the suggestions given its count. The views' own source is checked to set them up so (the test).
-import { shownValues } from '../../src/lib/viewAsks.svelte';
-import type { Playlist } from '../../src/lib/api';
+import { shownValues } from '../../src/lib/playlists/viewAsks.svelte';
+import type { Playlist } from '../../src/lib/core/api';
 
 /** The shell's playlists, as a pushed state or a read from the device replaces them whole (lib/live's `take`, `refresh`). */
 export const live = $state({ playlists: [] as Playlist[] });

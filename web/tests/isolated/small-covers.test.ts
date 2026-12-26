@@ -1,11 +1,11 @@
-// A record's small cover with Cratarr away (public/sw.js, the real one, over lib/indexStore, the real one, on stand-ins): a list shows
+// A record's small cover with Cratarr away (public/sw.js, the real one, over lib/core/indexStore, the real one, on stand-ins): a list shows
 // it under the full cover's address, each account its own, and what the app holds comes from the app.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { databases } from '../harness/fakeIdb.ts';
 import { name, worker } from '../harness/serviceWorker.ts';
 
-const { putCovers } = await import('../../src/lib/indexStore.ts');
+const { putCovers } = await import('../../src/lib/core/indexStore.ts');
 
 const COVER = '/api/albums/cratarr/al-10/cover';
 const COVERS = name('COVERS');

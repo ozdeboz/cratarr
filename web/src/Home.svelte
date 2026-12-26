@@ -4,66 +4,55 @@
   // than 5% of their length, a swipe row; All opens the Library by date added), Sounds like your week (the week's crate: what sounds like the last seven
   // days' plays, none of them), Jump back in (the albums and playlists played last, and the queues left last), Blast
   // from the past (the favourite tracks unplayed longest) and Grave digging (the albums most like the taste and furthest
-  // from the listening), and System status (lib/HomeStatus). A tile with nothing to show is left out.
+  // from the listening), and System status (lib/health/HomeStatus). A tile with nothing to show is left out.
   import { onMount, untrack, type Snippet } from 'svelte';
-  import { hrefOf } from './lib/addresses';
-  import {
-    albumView,
-    coverUrl,
-    getDigging,
-    getFavoriteAlbums,
-    getFavoriteTracks,
-    getHomeBack,
-    getHomeNew,
-    getHomeWeek,
-    type Digging,
-    type HomeBack,
-    type HomeWeek,
-    type ListedAlbum,
-    type Moment,
-    type PlaylistRow,
-  } from './lib/api';
-  import AlbumMenu from './lib/AlbumMenu.svelte';
-  import RecordMenu, { opensRecord } from './lib/sheet/Record.svelte';
-  import { longpress } from './lib/longpress';
-  import PlaylistMenu from './lib/PlaylistMenu.svelte';
-  import QueuesSheet from './lib/QueuesSheet.svelte';
-  import TrackMenu, { type MenuTrack } from './lib/TrackMenu.svelte';
-  import AlbumCard from './lib/AlbumCard.svelte';
-  import { addedOn, library, readLibrary } from './lib/albums.svelte';
-  import { albumCoverUrl, crateRows, getCrate } from './lib/api';
-  import Cover from './lib/Cover.svelte';
-  import CoverCard from './lib/CoverCard.svelte';
-  import CoverFlow from './lib/CoverFlow.svelte';
-  import ArtistsToExplore from './lib/ArtistsToExplore.svelte';
-  import HomeStatus from './lib/HomeStatus.svelte';
-  import { CRATE, LIKE, viewGenre, viewLike, withoutFor } from './lib/crates.svelte';
-  import { device, DEVICE, localMode } from './lib/deviceMusic.svelte';
-  import { serverList, serverMode, serverSource } from './lib/serverMode.svelte';
-  import { HOME_LIST_NAMES, HOME_LISTS, type HomeList } from './lib/servers/server';
-  import { playRadio } from './lib/player/port.svelte';
-  import Icon, { type IconName } from './lib/Icon.svelte';
-  import { hiddenLibraries } from './lib/listFilter.svelte';
-  import { homeKept, momentFresh, partOfDay, type CrateShelf } from './lib/homeKept.svelte';
-  import { shownPlaylists } from './lib/output.svelte';
-  import { albumSubject, viewFor, viewOver, viewPlaylist } from './lib/panel.svelte';
-  import { playCollection } from './lib/play.svelte';
-  import { CRATE_PART, FLOW_PARTS, prefs, type HomePart } from './lib/prefs.svelte';
-  import { homeShows, type SectionState } from './lib/homeShows';
-  import { backdropUrl } from './lib/backdrop.svelte';
-  import { me } from './lib/me.svelte';
+  import { hrefOf } from './lib/core/addresses';
+  import { albumView, crateRows, getDigging, getFavoriteTracks, getHomeBack, getHomeNew, getHomeWeek, type Digging, type HomeBack, type HomeWeek, type ListedAlbum, type Moment, type PlaylistRow } from './lib/core/api';
+import { getFavoriteAlbums } from './lib/library/calls';
+import { albumCoverUrl, coverUrl } from './lib/listening/calls';
+  import AlbumMenu from './lib/records/AlbumMenu.svelte';
+  import RecordMenu from './lib/records/sheet/Record.svelte';
+  import { opensRecord } from './lib/core/opensRecord';
+  import { longpress } from './lib/ui/longpress';
+  import PlaylistMenu from './lib/playlists/PlaylistMenu.svelte';
+  import QueuesSheet from './lib/playing/QueuesSheet.svelte';
+  import TrackMenu from './lib/records/TrackMenu.svelte';
+  import type { MenuTrack } from './lib/ui/slots';
+  import AlbumCard from './lib/library/AlbumCard.svelte';
+  import { addedOn, library, readLibrary } from './lib/library/albums.svelte';
+  import { getCrate } from './lib/crates/calls';
+  import Cover from './lib/ui/Cover.svelte';
+  import CoverCard from './lib/home/CoverCard.svelte';
+  import CoverFlow from './lib/home/CoverFlow.svelte';
+  import ArtistsToExplore from './lib/home/ArtistsToExplore.svelte';
+  import HomeStatus from './lib/health/HomeStatus.svelte';
+  import { LIKE, viewGenre, viewLike, withoutFor } from './lib/crates/crates.svelte';
+  import { device, DEVICE, localMode } from './lib/core/deviceMusic.svelte';
+  import { serverList, serverMode, serverSource } from './lib/core/serverMode.svelte';
+  import { HOME_LIST_NAMES, HOME_LISTS, type HomeList } from './lib/core/servers/server';
+  import { playRadio } from './lib/playing/player/port.svelte';
+  import Icon, { type IconName } from './lib/ui/Icon.svelte';
+  import { hiddenLibraries } from './lib/lists/listFilter.svelte';
+  import { homeKept, momentFresh, partOfDay, type CrateShelf } from './lib/home/homeKept.svelte';
+  import { shownPlaylists } from './lib/playing/output.svelte';
+  import { albumSubject, CRATE, viewFor, viewOver, viewPlaylist } from './lib/core/panel.svelte';
+  import { playCollection } from './lib/playing/play.svelte';
+  import { CRATE_PART, FLOW_PARTS, prefs, type HomePart } from './lib/core/prefs.svelte';
+  import { homeShows, type SectionState } from './lib/home/homeShows';
+  import { backdropUrl } from './lib/home/backdrop.svelte';
+  import { me } from './lib/core/me.svelte';
   import greet from 'greet-by-time';
-  import { queuesPlayer, queuesVersion, switchQueue } from './lib/queueHistory.svelte';
-  import SectionHead from './lib/SectionHead.svelte';
-  import Notice from './lib/Notice.svelte';
-  import PageLoading from './lib/PageLoading.svelte';
-  import { holdUntil } from './lib/holdPlace.svelte';
-  import { toast } from './lib/toast.svelte';
-  import { albumAway, away, rowsAway } from './lib/away.svelte';
-  import { momentNow } from './lib/momentHere.svelte';
-  import { whenReadsMove } from './lib/deviceIndex.svelte';
-  import { askDevicePlays, backHere, devicePlays, LOCAL_PARTS, newestHere, playHereAlbums } from './lib/localHome.svelte';
-  import { errorWords } from './lib/said';
+  import { queuesPlayer, queuesVersion, switchQueue } from './lib/playing/queueHistory.svelte';
+  import SectionHead from './lib/ui/SectionHead.svelte';
+  import Notice from './lib/ui/Notice.svelte';
+  import PageLoading from './lib/ui/PageLoading.svelte';
+  import { holdUntil } from './lib/ui/holdPlace.svelte';
+  import { toast } from './lib/core/toast.svelte';
+  import { albumAway, away, rowsAway } from './lib/core/away.svelte';
+  import { momentNow } from './lib/home/momentHere.svelte';
+  import { whenReadsMove } from './lib/core/deviceIndex.svelte';
+  import { askDevicePlays, backHere, devicePlays, LOCAL_PARTS, newestHere, playHereAlbums } from './lib/home/localHome.svelte';
+  import { errorWords } from './lib/core/said';
 
   const WEEK = `${LIKE}week`;
   const NEWEST_HERE = 'Newest on this device';
@@ -157,7 +146,7 @@
     if (local) return void (weekIn = true);
     readWeek();
   });
-  /** Its first four albums, as a seeded crate's mosaic (lib/PlaylistView). */
+  /** Its first four albums, as a seeded crate's mosaic (lib/playlists/PlaylistView). */
   const weekCovers = $derived((week?.covers ?? []).map((c) => coverUrl({ source: week!.source, id: c.track, album_id: c.album_id })));
   let starting = $state(false);
   async function playWeek(how: 'play' | 'shuffle') {
@@ -242,7 +231,7 @@
     );
     return () => (current = false);
   });
-  /** A queue's icon by where it came from, as the queue switcher has it (lib/QueuesSheet). */
+  /** A queue's icon by where it came from, as the queue switcher has it (lib/playing/QueuesSheet). */
   const FROM: Record<string, IconName> = { playlist: 'playlists', album: 'albums', favourites: 'heart', library: 'library', tracks: 'music', player: 'speaker' };
   // Blast from the past and Grave digging (the server's), of the libraries switched on.
   let dug = $state<Digging | null>(kept.dug ?? null);
@@ -412,7 +401,7 @@
         return false;
     }
   };
-  /** Out of reach, what Home's line says (lib/homeShows): from each section's answer, in Home's order. */
+  /** Out of reach, what Home's line says (lib/home/homeShows): from each section's answer, in Home's order. */
   const shows = $derived(
     homeShows(
       order.map((part, i): SectionState =>
@@ -481,7 +470,7 @@
   $effect(() => {
     if (!loading) kept.seen = true;
   });
-  // One commit (lib/Hold; the owner, 2026-10-26: "Hold until its first screen is ready"): the page before stays until
+  // One commit (lib/ui/Hold; the owner, 2026-10-26: "Hold until its first screen is ready"): the page before stays until
   // the header's picture and the first sections are in; those further down may follow.
   holdUntil(
     () => 0,
@@ -816,12 +805,12 @@
 {/snippet}
 
 {#snippet explorePart()}
-  <!-- Artists to explore (lib/ArtistsToExplore; the owner, 2026-10-23). -->
+  <!-- Artists to explore (lib/home/ArtistsToExplore; the owner, 2026-10-23). -->
   <div class="turn" class:held={!turn('explore')}><ArtistsToExplore onsettled={() => (exploreIn = true)} bind:failed={exploreFailed} /></div>
 {/snippet}
 
 {#snippet statusPart()}
-  <!-- System status (lib/HomeStatus): an administrator's, shown only when something waits. -->
+  <!-- System status (lib/health/HomeStatus): an administrator's, shown only when something waits. -->
   <div class="turn" class:held={!turn('status')}><HomeStatus onsettled={() => (statusIn = true)} bind:failed={statusFailed} /></div>
 {/snippet}
 
@@ -1095,7 +1084,7 @@
     white-space: nowrap;
   }
 
-  /* Its card is Home's and the crate card's one piece (lib/CoverCard). */
+  /* Its card is Home's and the crate card's one piece (lib/home/CoverCard). */
   .week {
     margin: 4px 16px 0;
   }

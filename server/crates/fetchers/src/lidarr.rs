@@ -324,7 +324,7 @@ impl Lidarr {
         v.set_sensitive(true);
         headers.insert("X-Api-Key", v);
         // Never a redirect (O1): its key stays on the host given.
-        let http = cratarr_store::app::reach::lan_client().default_headers(headers).timeout(wait).build()?;
+        let http = cratarr_core::app::reach::lan_client().default_headers(headers).timeout(wait).build()?;
         Ok(Self { http, base: url.trim_end_matches('/').to_string() })
     }
 
@@ -753,9 +753,7 @@ pub mod fake {
             let (s, imports) = (s.clone(), imports.clone());
             async move { answer(&s, &imports, &method, &uri, &headers, &body).await }
         });
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        cratarr_core::run::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let url = crate::served(app).await;
         (url, seen)
     }
 
@@ -882,9 +880,7 @@ mod tests {
             .route("/api/v1/album", albums)
             .route("/api/v1/command", search)
             .route("/api/v1/artist", artists);
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        cratarr_core::run::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let url = crate::served(app).await;
         (Lidarr::new(&url, "key").unwrap(), calls)
     }
 
@@ -1033,9 +1029,7 @@ mod tests {
                     ready(Json(queue.clone()))
                 }),
             );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        cratarr_core::run::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let url = crate::served(app).await;
         let groups: Vec<String> = (1..=7).map(|n| format!("g{n}")).collect();
         let p = Lidarr::new(&url, "key").unwrap().progress(&groups).await.unwrap();
         assert_eq!(p["g1"], Progress::Looking, "looked for");

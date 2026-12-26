@@ -2,7 +2,7 @@
   // What moves a knob (decision 0056): its cables, routes and extras alike, a row each: where it comes from, its curve
   // drawn small, how much at most. A tap opens it (CableSheet), a long press offers to delete or reroute it (CableMenu);
   // "+ Add" picks a source (SourcePicker).
-  import { longpress } from '../longpress';
+  import { longpress } from '../ui/longpress';
   import { curveOf, endOf } from './curves';
   import type { RouteValue } from './curves';
 

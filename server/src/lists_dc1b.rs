@@ -9,6 +9,10 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::whole_router::Whole;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
+use cratarr_app::app::app_serve::AppServe;
+use cratarr_playlists::app::playlists_data::PlaylistsData;
 
 const NIGHT: &str = "Glass Harbour/Night Ferry/03 Track 3.wav";
 const SIGNAL: &str = "Glass Harbour/Signal/03 Track 3.wav";
@@ -40,11 +44,35 @@ fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64
 }
 
+/// Player `name` online on `on` (Play On), holding `queue` and playing its first track a second in, as Cratarr's own source hears
+/// it: what it is told, as it is told it (each told line as JSON, else as its text).
+pub(crate) fn online(on: &std::sync::Arc<cratarr_playing::app::playon::PlayOn>, name: &str, queue: Value) -> tokio::sync::mpsc::UnboundedReceiver<Value> {
+    let cratarr = &cratarr_domain::serve::who::Acting::Cratarr;
+    on.keep_for_tests(name, queue);
+    let mut told = on.connect(name, cratarr).unwrap();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Some(said) = tokio_stream::StreamExt::next(&mut told).await {
+            let _ = tx.send(serde_json::from_str(&said).unwrap_or(Value::String(said)));
+        }
+    });
+    let version = on.get(name, cratarr).unwrap().queue_version;
+    on.report(name, cratarr_playing::app::playon::Report { index: 0, version: Some(version), position_ms: 1_000, playing: true, ..Default::default() }, cratarr).unwrap();
+    rx
+}
+
+/// How many tracks crate `id`'s rows hold for alice.
+pub(crate) async fn rows(l: &Late, id: &str) -> u64 {
+    let (status, rows) = send(&l.w, &l.w.session("alice"), Method::GET, &format!("/api/crates/{id}/rows?limit=500"), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{rows}");
+    rows["total"].as_u64().unwrap_or_else(|| panic!("a total: {rows}"))
+}
+
 /// The world, `late` lines in alice's "Late" (and the gone line's file gone).
 pub(crate) async fn world(name: &str) -> Late {
     let w = Whole::open_with_incoming(name).await;
     for user in ["alice", "bob"] {
-        w.served.users.from_directory(user, false, None).unwrap();
+        w.served.accounts.users.from_directory(user, false, None).unwrap();
     }
     let (music, inc) = (w.dir().to_path_buf(), w.incoming_dir());
     let wav = crate::rights_dc1b::silence();
@@ -63,7 +91,7 @@ pub(crate) async fn world(name: &str) -> Late {
         let tags = [("album", album), ("albumartist", artist), ("artist", artist), ("title", title.as_str()), ("tracknumber", number.as_str())];
         cat.tag_for_tests(folder, rel, &tags);
     }
-    cat.identify().unwrap();
+    cat.file().write_blocking(|cat_tx| cat.identify(cat_tx)).unwrap();
     // Night Ferry's two copies hold one track (the take's).
     cat.give_track_for_tests(i, NIGHT, cat.track_of(m, NIGHT).unwrap());
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
@@ -71,7 +99,7 @@ pub(crate) async fn world(name: &str) -> Late {
     let in_key = w.app.library.live()[0]
         .libraries()
         .into_iter()
-        .find(|l| l.kind == crate::settings::LibraryKind::Incoming)
+        .find(|l| l.kind == cratarr_domain::settings::LibraryKind::Incoming)
         .map(|l| format!("cratarr/{}", l.id))
         .expect("IN, a library of Cratarr's own");
     Late {
@@ -86,6 +114,11 @@ pub(crate) async fn world(name: &str) -> Late {
 }
 
 impl Late {
+    /// Night Ferry's record's id (`al-<n>`).
+    pub(crate) fn night_ferry(&self) -> String {
+        self.w.served.library.songs_by_id(std::slice::from_ref(&self.night_song)).unwrap().pop().expect("Night Ferry's song").album_id
+    }
+
     /// Late's lines in LC11's order: tr-423, tr-203, tr-91, the unmatched line, the gone line.
     fn lines(&self) -> Vec<String> {
         vec![self.night.clone(), self.signal.clone(), self.two.clone(), UNMATCHED.to_string(), GONE.to_string()]
@@ -93,7 +126,7 @@ impl Late {
 
     /// A playlist of `owner`'s holding `lines`: its id.
     pub(crate) async fn made(&self, owner: Option<&str>, name: &str, lines: &[String]) -> String {
-        let store = self.w.app.playlists.lib().store_for(owner).unwrap();
+        let store = self.w.app.playlists.stores().store_for(owner).unwrap();
         store.create(name).await.unwrap();
         assert!(store.set_entries_if(name, &[], lines).await.unwrap());
         store.key(name).as_str().to_string()
@@ -122,7 +155,7 @@ impl Late {
     }
 
     async fn entries(&self, owner: Option<&str>, name: &str) -> Vec<String> {
-        self.w.app.playlists.lib().store_for(owner).unwrap().entries(name).await.unwrap()
+        self.w.app.playlists.stores().store_for(owner).unwrap().entries(name).await.unwrap()
     }
 
     /// A playlist's rows as `cookie` reads them: each row's line.
@@ -176,7 +209,7 @@ async fn a_playlist_follows_the_switch_and_keeps_its_lines() {
     let l = world("lc11-a").await;
     let late = l.late().await;
     let gym = l.made(Some("bob"), "Gym", &[l.signal.clone(), l.night.clone()]).await;
-    l.w.served.userdata.set_playlist_shared(&cratarr_domain::ids::PlaylistKey::Id(cratarr_domain::ids::PlaylistId::from_raw(gym.clone())), true).unwrap();
+    l.w.served.userdata.file().write_blocking(|ud_tx| l.w.served.userdata.set_playlist_shared(ud_tx, &cratarr_domain::ids::PlaylistKey::Id(cratarr_domain::ids::PlaylistId::from_raw(gym.clone())), true)).unwrap();
     let evening = l.made(None, "Evening", &[l.signal.clone(), l.two.clone()]).await;
     let (alice, me) = (l.w.session("alice"), l.w.session("me"));
     let (all, _) = l.rows(&alice, &late).await;
@@ -217,7 +250,7 @@ async fn a_playlist_follows_the_switch_and_keeps_its_lines() {
     assert!(status.is_success(), "(b) {answer}");
     let repaired = l.entries(Some("alice"), "Late").await;
     assert_eq!(repaired[..4], l.lines()[..4], "(b) Repair… never touches the hidden line, nor the lines that show");
-    let store = l.w.app.playlists.lib().store_for(Some("alice")).unwrap();
+    let store = l.w.app.playlists.stores().store_for(Some("alice")).unwrap();
     assert!(store.set_entries_if("Late", &repaired, &l.lines()).await.unwrap());
     // Remove repeats never touches a hidden line: tr-203 twice stays, tr-423's repeat goes.
     let twice = vec![l.night.clone(), l.signal.clone(), l.signal.clone(), l.night.clone()];
@@ -262,7 +295,7 @@ async fn an_edit_meets_a_switch_changed_meanwhile() {
     assert_eq!(status, StatusCode::OK, "opened with IN on, saved with it off: {answer}");
     assert_eq!(l.entries(Some("alice"), "Late").await, result, "applied to all five lines");
     // The other way round.
-    let store = l.w.app.playlists.lib().store_for(Some("alice")).unwrap();
+    let store = l.w.app.playlists.stores().store_for(Some("alice")).unwrap();
     assert!(store.set_entries_if("Late", &result, &l.lines()).await.unwrap());
     let (opened, answer) = l.rows(&alice, &late).await;
     assert_eq!(answer["without"], json!([l.in_key]), "{answer}");

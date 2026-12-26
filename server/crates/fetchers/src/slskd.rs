@@ -33,8 +33,8 @@ const LISTEN_MS: u64 = 15_000;
 /// What slskd's own error comes to (TN.1): its trouble as every side reads it (`reach::trouble_of`; slskd has no policy, so a
 /// limit answer holds a minute and its 503 is none), decided by the one rule (`failures::class`).
 fn class(e: &anyhow::Error) -> failures::Failure {
-    let now = cratarr_store::app::moment::now_secs();
-    e.chain().find_map(|cause| cratarr_store::app::reach::trouble_of(cause, &|_| (60, false))).map_or(failures::Failure::Other, |t| failures::class(t, now))
+    let now = cratarr_core::app::moment::now_secs();
+    e.chain().find_map(|cause| cratarr_core::app::reach::trouble_of(cause, &|_| (60, false))).map_or(failures::Failure::Other, |t| failures::class(t, now))
 }
 
 /// The name a record's line gives slskd's source (the owner's words, 2026-12-06).
@@ -42,7 +42,7 @@ const SOULSEEK: &str = "Soulseek";
 
 /// slskd not asked: Soulseek and its trouble (`reach::trouble_words`), what it met beneath it.
 fn unreached(e: reqwest::Error) -> Away {
-    Away(cratarr_store::app::reach::trouble_words(SOULSEEK, &e), Some(Box::new(e)))
+    Away(cratarr_core::app::reach::trouble_words(SOULSEEK, &e), Some(Box::new(e)))
 }
 
 /// An operation not sent: what asked for it was no longer there when its turn came (SK1.6: the start looks inside the lane).
@@ -240,7 +240,7 @@ struct Failure {
 impl Slskd {
     pub fn new(url: &str, key: &str) -> Result<Self> {
         // Never a redirect (O1): its key stays on the host given.
-        let http = cratarr_store::app::reach::lan_client().timeout(Duration::from_secs(20)).build()?;
+        let http = cratarr_core::app::reach::lan_client().timeout(Duration::from_secs(20)).build()?;
         Ok(Self {
             url: url.trim_end_matches('/').to_string(),
             key: key.to_string(),
@@ -728,7 +728,6 @@ pub fn candidates(answers: Vec<Answer>, length_ms: Option<i64>) -> Vec<Candidate
 /// DELETE is recorded, with when it began on the fake's clock; a call it does not expect is a violation, answered with an error.
 /// The tests of the crates above script it too (test-utils).
 #[cfg(any(test, feature = "test-utils"))]
-#[allow(dead_code)]
 pub mod scripted {
     use super::*;
     use axum::extract::{Path as Part, State as Held};
@@ -940,6 +939,11 @@ pub mod scripted {
         /// A client of this slskd, its lane on the fake's clock.
         pub fn client(&self) -> Slskd {
             Slskd::new(&self.url, "key").unwrap().with_clock(self.clock())
+        }
+
+        /// Where it listens, as Settings › Server takes slskd's address.
+        pub fn url(&self) -> &str {
+            &self.url
         }
 
         pub fn clock(&self) -> Clock {
@@ -1211,9 +1215,18 @@ pub mod scripted {
 
     async fn take_search(Held(me): Held<Scripted>, axum::Json(b): axum::Json<serde_json::Value>) -> Response {
         match small(&me, Kind::Search, String::new(), b["searchText"].as_str().unwrap_or_default().to_string()).await {
-            Ok(()) => axum::Json(json!({})).into_response(),
+            Ok(()) => axum::Json(search_begun(&b)).into_response(),
             Err(r) => r,
         }
+    }
+
+    /// What slskd answers a search it took: the search itself (its source's `SearchesController.Post`, a `Search` of `Search.cs`,
+    /// camelCase), nothing found yet. Its `state` is left out: its values are the Soulseek library's, not read from slskd's source.
+    pub fn search_begun(asked: &serde_json::Value) -> serde_json::Value {
+        json!({
+            "id": asked["id"], "searchText": asked["searchText"], "token": 1, "startedAt": "2026-12-13T12:00:00Z", "endedAt": null,
+            "isComplete": false, "fileCount": 0, "lockedFileCount": 0, "responseCount": 0, "responses": [],
+        })
     }
 
     async fn searched(Held(me): Held<Scripted>, Part(id): Part<String>) -> Response {
@@ -1272,10 +1285,29 @@ mod tests {
         let app = axum::Router::new()
             .route("/api/v0/transfers/downloads/batches", axum::routing::post(move || std::future::ready((code, axum::Json(body.clone())))))
             .route("/api/v0/application", axum::routing::get(move || std::future::ready(axum::Json(state.clone()))));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        cratarr_core::run::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let url = crate::served(app).await;
         Slskd::new(&url, "key").unwrap()
+    }
+
+    /// A search begun is the search Cratarr named, whatever slskd answers beside its yes: the search itself as slskd's source answers
+    /// it (`scripted::search_begun`), nothing, or no JSON at all. Nothing of the answer is read.
+    #[tokio::test]
+    async fn a_search_begun_reads_nothing_of_slskds_answer() {
+        for answer in [None, Some(String::new()), Some("ok".to_string())] {
+            let named = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+            let kept = named.clone();
+            let app = axum::Router::new().route(
+                "/api/v0/searches",
+                axum::routing::post(move |axum::Json(body): axum::Json<serde_json::Value>| {
+                    *kept.lock().unwrap() = body["id"].as_str().unwrap_or_default().to_string();
+                    let said = answer.clone().unwrap_or_else(|| super::scripted::search_begun(&body).to_string());
+                    std::future::ready(said)
+                }),
+            );
+            let url = crate::served(app).await;
+            let id = Slskd::new(&url, "key").unwrap().search("Air Moon Safari").await.unwrap();
+            assert_eq!(id, *named.lock().unwrap(), "the search Cratarr named");
+        }
     }
 
     #[tokio::test]
@@ -1289,9 +1321,7 @@ mod tests {
                 std::future::ready(axum::Json(serde_json::json!({})))
             }),
         );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        cratarr_core::run::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let url = crate::served(app).await;
         Slskd::new(&url, "key").unwrap().search("Air Moon Safari").await.unwrap();
         assert_eq!(sent.lock().unwrap()["searchTimeout"], 15_000);
     }
@@ -1341,7 +1371,7 @@ mod tests {
         let (_, said) = failure_of(&answering(500, page, on.clone()).await).await;
         assert_eq!(said, "Soulseek would not fetch them: it answered 500 Internal Server Error");
         // Nothing listening.
-        let gone = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap();
+        let gone = cratarr_core::app::reach::nowhere();
         let (away, said) = failure_of(&Slskd::new(&format!("http://{gone}"), "key").unwrap()).await;
         assert!(away);
         assert!(said.starts_with("Soulseek could not be reached: "), "the whole chain beneath, for the warn line: {said}");

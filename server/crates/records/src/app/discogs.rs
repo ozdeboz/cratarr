@@ -29,6 +29,7 @@ const COVER_NONE_SECS: i64 = 7 * 86_400;
 /// The limit a minute Discogs said last (0: not yet).
 static PER_MINUTE: AtomicU32 = AtomicU32::new(0);
 use cratarr_store::userdata::is_mbid;
+use cratarr_discography::discography_data::DiscographyData;
 
 /// The limit a minute Discogs reported last, for Settings.
 pub fn per_minute() -> Option<u32> {
@@ -53,15 +54,10 @@ pub fn credentials(ud: &UserData) -> Result<Option<(String, String)>> {
 /// (a key changed in Settings applies to the next). `anonymous()` asks with none (Discogs allows it, at its lower pace): only where
 /// there is no server, said where it is used. No `Default`: a caller that forgets its server shows.
 #[derive(Clone)]
-pub struct Discogs(Option<std::sync::Arc<UserData>>);
+pub struct Discogs(pub Option<std::sync::Arc<UserData>>);
 
 impl Discogs {
-    /// Discogs as `served` asks it.
-    pub fn of(served: &cratarr_served::serve::Serve) -> Self {
-        Self(Some(served.userdata.clone()))
-    }
-
-    /// Discogs as these user data's key asks it (a holder that keeps its server's user data, not the server: the references door).
+    /// Discogs as these user data's key asks it.
     pub fn with(userdata: std::sync::Arc<UserData>) -> Self {
         Self(Some(userdata))
     }
@@ -90,10 +86,10 @@ pub fn none_kept(kept: Option<(i64, Option<String>)>, now: i64) -> bool {
 }
 
 /// `none_kept` for a release group, as the user data keeps its answer.
-pub async fn kept_without_cover(served: &cratarr_served::serve::Serve, rg: &str) -> bool {
-    let (ud, key) = (served.userdata.clone(), rg.to_string());
+pub async fn kept_without_cover(userdata: &std::sync::Arc<UserData>, rg: &str) -> bool {
+    let (ud, key) = (userdata.clone(), rg.to_string());
     let kept = cratarr_core::run::spawn_blocking(move || ud.rg_cover(&key)).await.ok().and_then(Result::ok).flatten();
-    none_kept(kept, cratarr_store::app::moment::now_secs())
+    none_kept(kept, cratarr_core::app::moment::now_secs())
 }
 
 /// What a reply says of the limits (TN.4): the limit a minute, `turn`'s questions `gap` apart at it from the next on; and every caller
@@ -308,58 +304,6 @@ async fn masters_of(dc: &Discogs, release_group: Option<&str>, artist: &str, tit
     Ok(v["results"].as_array().into_iter().flatten().filter(|r| r["title"].as_str().is_some_and(|t| cratarr_rules::names::loose(t) == want)).filter_map(|r| r["id"].as_u64()).collect())
 }
 
-/// A Discogs release's tracklist as counted: its tracks (an index track's parts each one, headings none), and their
-/// length (s) where every one has one.
-fn tracklist_size(release: &Value) -> (usize, Option<u64>) {
-    let (mut n, mut secs) = (0usize, Some(0u64));
-    for t in release["tracklist"].as_array().into_iter().flatten() {
-        let parts: Vec<&Value> = match t["type_"].as_str() {
-            Some("heading") => continue,
-            Some("index") => match t["sub_tracks"].as_array() {
-                Some(s) if !s.is_empty() => s.iter().collect(),
-                _ => vec![t],
-            },
-            _ => vec![t],
-        };
-        for p in parts {
-            n += 1;
-            secs = secs.zip(p["duration"].as_str().and_then(cratarr_base::app::renumber_base::duration)).map(|(a, b)| a + u64::from(b));
-        }
-    }
-    (n, secs.filter(|_| n > 0))
-}
-
-/// Whether a Discogs release is the album (0.10, the owner: albums were typed from their same-named single): by length
-/// where Discogs gives every track's, within 15%; else by tracks, within two or a fifth, whichever is more. An empty
-/// tracklist is never the album.
-fn fits((n, length): (usize, Option<u64>), tracks: usize, secs: u64) -> bool {
-    if n == 0 || tracks == 0 {
-        return false;
-    }
-    match length {
-        Some(l) if secs > 0 => l.abs_diff(secs) * 100 <= secs * 15,
-        _ => n.abs_diff(tracks) <= 2 || n.abs_diff(tracks) * 5 <= tracks,
-    }
-}
-
-/// The main release of the first of the album's masters that `fits` it, each asked in turn (`main_release`); none where
-/// none does: the type is then left unknown, never taken from another record.
-#[cfg_attr(not(test), allow(dead_code))] // `types_pass`'s, folded into the one scheduled job (T-CRED-28)
-async fn fitting_release<F, Fut>(masters: Vec<u64>, tracks: usize, secs: u64, mut main_release: F) -> Result<Option<Value>>
-where
-    F: FnMut(u64) -> Fut,
-    Fut: std::future::Future<Output = Result<Option<Value>>>,
-{
-    for m in masters {
-        if let Some(r) = main_release(m).await?
-            && fits(tracklist_size(&r), tracks, secs)
-        {
-            return Ok(Some(r));
-        }
-    }
-    Ok(None)
-}
-
 /// Some of a master's releases (its `main` one left out: the master's images are its), each with what it is
 /// ("CD · Germany · 2012").
 pub async fn versions(dc: &Discogs, master: u64, main: Option<u64>, most: usize, by: cratarr_outside::app::outside::By) -> Result<Vec<(u64, String)>> {
@@ -418,12 +362,12 @@ pub async fn artist_image_of(dc: &Discogs, id: u64, by: cratarr_outside::app::ou
 
 /// An album's cover for a release group not in the library (Discover, missing albums, requests): the Cover Art
 /// Archive's where it has one, else its Discogs master's primary image; none otherwise. Kept a month (a week when none).
-pub async fn release_group_cover(dc: &Discogs, served: &cratarr_served::serve::Serve, rg: &str, by: cratarr_outside::app::outside::By) -> Result<Option<String>> {
+pub async fn release_group_cover(dc: &Discogs, userdata: &std::sync::Arc<UserData>, rg: &str, by: cratarr_outside::app::outside::By) -> Result<Option<String>> {
     if !is_mbid(rg) {
         return Ok(None);
     }
-    let now = cratarr_store::app::moment::now_secs();
-    let (ud, key) = (served.userdata.clone(), rg.to_string());
+    let now = cratarr_core::app::moment::now_secs();
+    let (ud, key) = (userdata.clone(), rg.to_string());
     if let Some((at, url)) = cratarr_core::run::spawn_blocking(move || ud.rg_cover(&key)).await??
         && now - at <= if url.is_some() { COVER_FOUND_SECS } else { COVER_NONE_SECS }
     {
@@ -438,8 +382,8 @@ pub async fn release_group_cover(dc: &Discogs, served: &cratarr_served::serve::S
             None => None,
         }
     };
-    let (ud, key, url) = (served.userdata.clone(), rg.to_string(), found.clone());
-    cratarr_core::run::spawn_blocking(move || ud.set_rg_cover(&key, url.as_deref(), now)).await??;
+    let (ud, key, url) = (userdata.clone(), rg.to_string(), found.clone());
+    cratarr_core::run::spawn_blocking(move || ud.file().write_blocking(|ud_tx| ud.set_rg_cover(ud_tx, &key, url.as_deref(), now))).await??;
     Ok(found)
 }
 
@@ -454,30 +398,20 @@ pub fn provide(outside: std::sync::Arc<cratarr_outside::app::outside::Outside>) 
 /// runner (SCENARIOS-RN2 RN2.1), every `ROUND_EVERY` from ten minutes after the start, held while background reading is paused (O5;
 /// `schedules()` says so, AC4's words, and no job row is written while it holds: LK.S1): its round a job only where something is due,
 /// the one scheduled Discogs job's records (CRED.11 (g), T-CRED-28) and classical's links (0.10).
-pub fn start(served: &std::sync::Arc<cratarr_served::serve::Serve>) {
-    // Its server held, not looked up (G2.2); `Weak`: the runner is the process's until G2.1, and a server gone (a stop, a test's end)
-    // is due nothing.
-    let (d, w) = (std::sync::Arc::downgrade(served), std::sync::Arc::downgrade(served));
-    let outside = served.outside();
-    let due = move || {
-        let d = d.clone();
-        async move {
-            let served = d.upgrade()?;
-            let records = super::discogs_facts::pass_due(served.clone(), cratarr_store::app::moment::now_secs()).await.ok()?;
-            (!records.0.is_empty() || super::works::discogs_due(&served).await).then(|| (super::discogs_facts::PASS_KIND.to_string(), records))
-        }
+pub fn start(reader: &super::reader::RecordReader) {
+    let due = |reader: super::reader::RecordReader| async move {
+        let records = super::discogs_facts::pass_due(reader.library.clone(), reader.catalogue.clone(), reader.userdata.clone(), cratarr_core::app::moment::now_secs()).await.ok()?;
+        (!records.0.is_empty() || super::works::discogs_due(&reader.library, &reader.userdata).await).then(|| (super::discogs_facts::PASS_KIND.to_string(), records))
     };
-    let work = move |(due, typed): (Vec<(String, String, String)>, std::collections::HashSet<String>), job: std::sync::Arc<cratarr_runner::Running>| {
-        let w = w.clone();
+    let work = |reader: super::reader::RecordReader, (due, typed): (Vec<(String, String, String)>, std::collections::HashSet<String>), job: std::sync::Arc<cratarr_runner::Running>| {
         // Its questions are its job's (OS2), asked as they were before the gate: for someone, so the pause never stops one midway.
-        let by = cratarr_outside::app::outside::By::job(&outside, job.job());
+        let by = cratarr_outside::app::outside::By::job(&reader.outside, job.job());
         async move {
-            let Some(served) = w.upgrade() else { return Ok(()) };
             if !due.is_empty() {
-                super::discogs_facts::pass_with(served.clone(), due, &typed, &job, by.clone()).await;
+                super::discogs_facts::pass_with(&reader, due, &typed, &job, by.clone()).await;
             }
             // Classical's (0.10): only through MusicBrainz's links.
-            if let Err(e) = super::works::discogs_pass(&served, by).await {
+            if let Err(e) = super::works::discogs_pass(&reader.library, &reader.userdata, by).await {
                 tracing::info!("discogs: the works' genres and names not asked now: {e:#}");
             }
             Ok(())
@@ -485,7 +419,7 @@ pub fn start(served: &std::sync::Arc<cratarr_served::serve::Serve>) {
     };
     // RN2.3: what is due asked again as a round ends, so Activity shows its next round while something is left.
     let when = cratarr_runner::When::every(ROUND_EVERY).spread().first(Duration::from_secs(600)).paused(cratarr_store::app::switches::background_paused).background().asks_again();
-    if let Err(e) = cratarr_runner::runner().every_with(super::discogs_facts::PASS_KIND, when, due, work) {
+    if let Err(e) = reader.every(super::discogs_facts::PASS_KIND, when, due, work) {
         tracing::warn!("discogs: the round not scheduled: {e}");
     }
 }
@@ -500,14 +434,14 @@ pub const TYPING: &str = "discogs:type";
 /// <service> until …" and counts no try; else it runs. The turn is the one limit: the job waits in it, never in a gate of its own.
 pub fn on_turn(job: &cratarr_runner::Handle, turn: &Turn) {
     match turn.paused_until() {
-        Some(until) => job.paused_for(cratarr_store::app::reach::label(turn.source()), until),
+        Some(until) => job.paused_for(cratarr_core::app::reach::label(turn.source()), until),
         None => job.go(),
     }
 }
 
 /// The sources held by a deadline of their own (Bandcamp's bot check's day), as Activity lists them: "Bandcamp · Paused until …".
 fn sources_held(outside: &cratarr_outside::app::outside::Outside) -> Vec<cratarr_runner::Row> {
-    let now = cratarr_store::app::moment::now_secs();
+    let now = cratarr_core::app::moment::now_secs();
     let Some(until) = cratarr_outside::bandcamp::held_until(outside, now) else { return Vec::new() };
     vec![cratarr_runner::Row {
         id: "source:bandcamp".into(),
@@ -545,8 +479,8 @@ pub(super) fn until_paused<T>(albums: Vec<T>, pass: &'static str) -> impl Iterat
 /// (`dc:<album id>`). An album with a MusicBrainz release waits until MusicBrainz was asked about it; one Discogs typed
 /// by an older rule is asked again (`UserData::release_types_asked`).
 /// A MusicBrainz release's release group: from its kept answer where that is fresh and came with it (SCENARIOS-S3 O7), asked else.
-pub async fn release_group_of(served: &cratarr_served::serve::Serve, release: &str, by: cratarr_outside::app::outside::By) -> Result<Option<String>> {
-    if let Some((g, _)) = super::works::kept_group_of(served, release).await? {
+pub async fn release_group_of(userdata: &std::sync::Arc<UserData>, release: &str, by: cratarr_outside::app::outside::By) -> Result<Option<String>> {
+    if let Some((g, _)) = super::works::kept_group_of(userdata, release).await? {
         return Ok(Some(g.id));
     }
     let v: Value = cratarr_outside::app::musicbrainz::get(format!("https://musicbrainz.org/ws/2/release/{release}?inc=release-groups&fmt=json"), by).await?.error_for_status()?.json().await?;
@@ -564,8 +498,8 @@ pub struct MbLabel {
 
 /// A MusicBrainz release's release group and its labels (F9): `release_group_of`'s one question, its labels with it (`+labels`).
 /// From its kept answer where that is fresh and came with them (SCENARIOS-S3 O7).
-pub(super) async fn release_group_and_labels(served: &cratarr_served::serve::Serve, release: &str, by: cratarr_outside::app::outside::By) -> Result<(Option<String>, Vec<MbLabel>)> {
-    if let Some((g, labels)) = super::works::kept_group_of(served, release).await? {
+pub(super) async fn release_group_and_labels(userdata: &std::sync::Arc<UserData>, release: &str, by: cratarr_outside::app::outside::By) -> Result<(Option<String>, Vec<MbLabel>)> {
+    if let Some((g, labels)) = super::works::kept_group_of(userdata, release).await? {
         return Ok((Some(g.id), labels));
     }
     let v: Value = cratarr_outside::app::musicbrainz::get(format!("https://musicbrainz.org/ws/2/release/{release}?inc=release-groups+labels&fmt=json"), by).await?.error_for_status()?.json().await?;
@@ -721,7 +655,6 @@ fn label_of(v: &Value) -> Option<LabelFacts> {
 }
 
 /// A label at Discogs (S11); none where Discogs has no such label or is switched off.
-#[allow(dead_code)] // a label's page (C56)
 pub async fn label(dc: &Discogs, id: u64, by: cratarr_outside::app::outside::By) -> Result<Option<LabelFacts>> {
     Ok(get(dc, &format!("/labels/{id}"), by).await?.as_ref().and_then(label_of))
 }
@@ -944,11 +877,11 @@ mod tests {
     #[tokio::test(start_paused = true)]
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn discogs_follows_its_limit_headers() {
-        use cratarr_outside::{app::turn::class, app::turn::Pinned};
+        use cratarr_outside::app::turn::class_at;
         use cratarr_domain::failures::Failure;
         let _one = cratarr_store::app::switches::TEST_STATE.write().await;
-        let t0 = Pinned::now();
-        let t0 = t0.0;
+        // Its turn on a clock of its own (PRF-1): no pin.
+        let clock = cratarr_core::run::clock::Clock::at(1_800_000_000);
         let per_minute_was = PER_MINUTE.swap(0, Ordering::Relaxed);
         let reading = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BACKGROUND, true);
         let creds = ("AbCdEf1234567890".to_string(), "Secret1234567890".to_string());
@@ -963,7 +896,7 @@ mod tests {
             spent_until: Default::default(),
             violations: Default::default(),
         };
-        let turn = Turn::new(cratarr_outside::app::turn::DISCOGS);
+        let turn = Turn::with_clock(cratarr_outside::app::turn::DISCOGS, clock);
         let master = |n: u32| {
             let (turn, fake, creds) = (&turn, &fake, &creds);
             async move { get_in(turn, Some(creds), &format!("/masters/{n}"), |q| fake.answer(q), cratarr_outside::app::outside::By::for_tests()).await }
@@ -996,8 +929,9 @@ mod tests {
         assert_eq!(at(62).len(), 1, "a person's question asked once");
         assert_eq!(at(62)[0] - first[60], gap(25), "gap(25) once it says 25");
         assert_eq!(gap(25), Duration::from_millis(2450));
-        assert_eq!(class(&paused), Failure::Paused { until: t0 + 60 }, "a bare 429: the pause, a minute");
-        assert_eq!(turn.paused_until(), Some(t0 + 60), "and it holds every caller");
+        let until = clock.epoch_at(at(62)[0]) + 60;
+        assert_eq!(class_at(&paused, clock.now_secs()), Failure::Paused { until }, "a bare 429: the pause, a minute from its answer");
+        assert_eq!(turn.paused_until(), Some(until), "and it holds every caller");
         // The background's: held by it, then each 429 in a row waited out and asked again (O6b): 120 s, then 240 s for one saying
         // 30 (O4: never below what it said), then answered.
         assert!(background(63).await.unwrap().is_some(), "late, never failed");
@@ -1047,54 +981,6 @@ mod tests {
         i.sort_by_key(|i| !i.primary);
         assert_eq!(i.iter().map(|i| i.url.as_str()).collect::<Vec<_>>(), ["https://i.discogs.com/a.jpg", "https://i.discogs.com/b.jpg"]);
         assert_eq!(i[0].width, Some(600));
-    }
-
-    /// A release as Discogs gives it: one track a length ("" for none), and its format descriptions.
-    fn release(lengths: &[&str], descriptions: &[&str]) -> Value {
-        let tracks: Vec<Value> = lengths
-            .iter()
-            .enumerate()
-            .map(|(i, d)| serde_json::json!({ "position": (i + 1).to_string(), "type_": "track", "title": format!("Track {}", i + 1), "duration": d }))
-            .collect();
-        serde_json::json!({ "formats": [{ "name": "CD", "descriptions": descriptions }], "tracklist": tracks })
-    }
-
-    #[test]
-    fn a_tracklist_counts_its_tracks_and_their_length_where_every_one_has_one() {
-        let v = serde_json::json!({ "tracklist": [
-            { "type_": "heading", "title": "Act 1" },
-            { "type_": "index", "title": "Scene 1", "sub_tracks": [{ "type_": "track", "duration": "10:00" }, { "type_": "track", "duration": "5:00" }] },
-            { "type_": "track", "duration": "1:02:03" }
-        ] });
-        assert_eq!(tracklist_size(&v), (3, Some(15 * 60 + 3723)));
-        assert_eq!(tracklist_size(&release(&["4:00", ""], &[])), (2, None), "one without a length: none for all");
-        assert_eq!(tracklist_size(&serde_json::json!({})), (0, None));
-    }
-
-    #[test]
-    fn a_release_fits_the_album_by_length_where_known_else_by_tracks() {
-        assert!(fits((14, None), 12, 3000) && fits((24, None), 20, 3000), "within two, or a fifth");
-        assert!(!fits((16, None), 12, 3000));
-        assert!(fits((13, Some(66 * 60)), 9, 60 * 60), "the length decides where Discogs gives it");
-        assert!(!fits((12, Some(75 * 60)), 12, 60 * 60));
-        assert!(!fits((0, None), 12, 3000), "an empty tracklist never");
-        // Die Walküre, 220 minutes, typed an EP from a four-track release: not the album, with lengths or without.
-        assert!(!fits(tracklist_size(&release(&["6:00"; 4], &["EP"])), 40, 220 * 60));
-        assert!(!fits(tracklist_size(&release(&[""; 4], &["EP"])), 40, 220 * 60));
-    }
-
-    #[tokio::test]
-    async fn a_master_whose_release_does_not_fit_is_passed_over_for_a_later_one_that_does() {
-        // Since I Left You: the title track's single (four tracks, 22 minutes) found first, the album (18, an hour) after.
-        let single = release(&["5:30"; 4], &["Single"]);
-        let album = release(&["3:20"; 18], &["Album"]);
-        let mains: std::collections::HashMap<u64, Value> = [(1, single), (2, album.clone())].into();
-        let ask = |m: u64| {
-            let r = mains.get(&m).cloned();
-            async move { Ok::<_, anyhow::Error>(r) }
-        };
-        assert_eq!(fitting_release(vec![1, 2], 18, 3600, &ask).await.unwrap(), Some(album));
-        assert_eq!(fitting_release(vec![1], 18, 3600, &ask).await.unwrap(), None, "none fits: no type, never the single's");
     }
 }
 
@@ -1296,7 +1182,7 @@ fn placed(tracks: &str, positions: &[(String, (u32, u32))]) -> Option<Vec<(u32, 
 
 /// An artist credit of Discogs' (a release's or a track's `artists`, each with its `join`) as credit rows at `at` (CRED.24 (p11)):
 /// each artist by Discogs' id, its name as Discogs writes it ("(n)" kept: T-CRED-16), its `anv` as credited-as.
-fn dc_artist_rows(artists: &Value, at: &[(u32, u32)], into: &mut Vec<cratarr_store::catalogue::credits::CreditRow>) {
+fn dc_artist_rows(artists: &Value, at: &[(u32, u32)], into: &mut Vec<cratarr_catalogue::catalogue::credits::CreditRow>) {
     let entries: Vec<(String, Option<cratarr_domain::credits::Listed>, String)> = artists
         .as_array()
         .into_iter()
@@ -1309,7 +1195,7 @@ fn dc_artist_rows(artists: &Value, at: &[(u32, u32)], into: &mut Vec<cratarr_sto
         .collect();
     let anv = |name: &str| artists.as_array().into_iter().flatten().find(|a| a["name"].as_str().map(str::trim) == Some(name)).and_then(|a| a["anv"].as_str()).filter(|a| !a.is_empty()).map(str::to_string);
     for e in cratarr_domain::credits::source_list(&entries) {
-        into.push(cratarr_store::catalogue::credits::CreditRow {
+        into.push(cratarr_catalogue::catalogue::credits::CreditRow {
             track: at.to_vec(),
             credited_as: anv(&e.name),
             person: e.person.map(|p| p.id),
@@ -1328,8 +1214,8 @@ fn dc_artist_rows(artists: &Value, at: &[(u32, u32)], into: &mut Vec<cratarr_sto
 /// the tracks they name, each track's `artists` and extra artists on that track; each person by Discogs' artist id, the name as
 /// Discogs writes it with its namesake mark (T-CRED-16), the `anv` as the credited-as (T-CRED-17), the role string whole (the roles
 /// table reads it), the tracks placed on Discogs' list where it names its positions, else kept as written.
-pub fn release_credit_rows(v: &Value) -> Vec<cratarr_store::catalogue::credits::CreditRow> {
-    use cratarr_store::catalogue::credits::CreditRow;
+pub fn release_credit_rows(v: &Value) -> Vec<cratarr_catalogue::catalogue::credits::CreditRow> {
+    use cratarr_catalogue::catalogue::credits::CreditRow;
     let positions = positions_of(v);
     let mut out = Vec::new();
     dc_artist_rows(&v["artists"], &[], &mut out);
@@ -1439,7 +1325,7 @@ pub async fn album_facts(dc: &Discogs, release_group: Option<&str>, artist: &str
 /// counts, never by a name): the master's genres, styles, year and page; the release's (`release`, else the master's main one)
 /// labels, credits (as the page reads them, and as the credits store keeps them: CRED.6) and list. None where Discogs knows
 /// neither.
-pub async fn album_facts_by(dc: &Discogs, master: Option<u64>, release: Option<u64>, by: cratarr_outside::app::outside::By) -> Result<Option<(AlbumFacts, Vec<cratarr_store::catalogue::credits::CreditRow>)>> {
+pub async fn album_facts_by(dc: &Discogs, master: Option<u64>, release: Option<u64>, by: cratarr_outside::app::outside::By) -> Result<Option<(AlbumFacts, Vec<cratarr_catalogue::catalogue::credits::CreditRow>)>> {
     let mut facts = AlbumFacts { release, ..AlbumFacts::default() };
     if let Some(id) = master {
         match get(dc, &format!("/masters/{id}"), by.clone()).await? {
@@ -1552,16 +1438,16 @@ pub async fn artist_found(dc: &Discogs, mbid: Option<&str>, name: &str, by: crat
 /// What an artist's list asks of Discogs (G4's seam): an artist's id and how it was found (`artist_found`), and their list
 /// (`artist_masters`). `Discogs` asks Discogs; a test's fake answers in its place.
 pub trait ArtistAsk: Send + Sync {
-    fn artist_found<'a>(&'a self, mbid: Option<&'a str>, name: &'a str, by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, ArtistFound>;
-    fn artist_masters<'a>(&'a self, artist: u64, by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Vec<Listed>>;
+    fn artist_found<'a>(&'a self, mbid: Option<&'a str>, name: &'a str, by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, ArtistFound>;
+    fn artist_masters<'a>(&'a self, artist: u64, by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Vec<Listed>>;
 }
 
 impl ArtistAsk for Discogs {
-    fn artist_found<'a>(&'a self, mbid: Option<&'a str>, name: &'a str, by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, ArtistFound> {
+    fn artist_found<'a>(&'a self, mbid: Option<&'a str>, name: &'a str, by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, ArtistFound> {
         Box::pin(artist_found(self, mbid, name, by))
     }
 
-    fn artist_masters<'a>(&'a self, artist: u64, by: cratarr_outside::app::outside::By) -> cratarr_store::source::Fut<'a, Vec<Listed>> {
+    fn artist_masters<'a>(&'a self, artist: u64, by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, Vec<Listed>> {
         Box::pin(artist_masters(self, artist, by))
     }
 }
@@ -1869,14 +1755,14 @@ mod facts_tests {
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn discogs_turn_is_the_runners_resource() {
         use cratarr_outside::{app::turn::DISCOGS, app::turn::Paused, app::turn::Turn};
-        let _one = cratarr_store::app::switches::TEST_STATE.write().await;
+        let _one = cratarr_store::app::switches::TEST_STATE.read().await;
+        // The turn and the runner on one clock of the test's own (PRF-1): no pin.
         let t0 = 1_800_000_000;
-        let _pinned = cratarr_outside::app::turn::Pinned(t0);
-        cratarr_store::app::moment::PINNED.store(t0, std::sync::atomic::Ordering::Relaxed);
+        let clock = cratarr_core::run::clock::Clock::at(t0);
         let journal = std::sync::Arc::new(cratarr_store::journal::Journal::open(None).unwrap());
-        let turn = Turn::new(DISCOGS);
+        let turn = Turn::with_clock(DISCOGS, clock);
         turn.keep(journal.clone());
-        let r: &'static cratarr_runner::Runner = Box::leak(Box::new(cratarr_runner::Runner::new()));
+        let r: &'static cratarr_runner::Runner = Box::leak(Box::new(cratarr_runner::Runner::with_clock(clock)));
         let job = r.begin_keyed(super::TYPING, super::TYPING, None).unwrap();
         job.step("Typing records", 30, Some(300));
         let said = turn.heard_answer(reqwest::StatusCode::TOO_MANY_REQUESTS, &cratarr_outside::app::turn::fakes::headers(&[("retry-after", "60".into())]));
@@ -1890,7 +1776,6 @@ mod facts_tests {
         let start = tokio::time::Instant::now();
         turn.take(true).await;
         assert!(start.elapsed() >= std::time::Duration::from_secs(60), "the pass's next question from the turn alone, at its time");
-        cratarr_store::app::moment::PINNED.store(t0 + 60, std::sync::atomic::Ordering::Relaxed);
         super::on_turn(&job, &turn);
         let row = r.rows()[0].clone();
         assert_eq!((row.state, row.done, row.waits.clone()), (cratarr_runner::State::Running, Some(30), None), "runs again: no try counted, never failed");
@@ -1904,11 +1789,11 @@ mod facts_tests {
     async fn activity_shows_the_sources_reading_and_their_holds() {
         let _one = cratarr_store::app::switches::TEST_STATE.write().await;
         let when = |_: i64| "21 Nov".to_string();
-        let now = cratarr_store::app::moment::now_secs();
+        let now = cratarr_core::app::moment::now_secs();
         let shared = cratarr_outside::app::outside::Outside::for_tests();
-        let was = cratarr_outside::bandcamp::hold_for_tests(&shared, now + 3_600);
+        let was = cratarr_outside::bandcamp::testing::hold_for_tests(&shared, now + 3_600);
         let held = super::sources_held(&shared);
-        cratarr_outside::bandcamp::hold_for_tests(&shared, was);
+        cratarr_outside::bandcamp::testing::hold_for_tests(&shared, was);
         assert_eq!(held.iter().map(|r| (r.state, r.words(&when))).collect::<Vec<_>>(), [(cratarr_runner::State::Waiting, "Bandcamp · Paused until 21 Nov".to_string())]);
         let r: &'static cratarr_runner::Runner = Box::leak(Box::new(cratarr_runner::Runner::new()));
         let job = r.begin_keyed(super::TYPING, super::TYPING, None).unwrap();

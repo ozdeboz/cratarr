@@ -21,7 +21,7 @@ use anyhow::Result;
 
 use cratarr_core::run::job::Job;
 
-use cratarr_store::app::reach::{self, Purpose, Sent};
+use cratarr_core::app::reach::{self, Purpose, Sent};
 use cratarr_store::app::switches;
 use super::turn::{Asking, Paused, Turn};
 
@@ -94,7 +94,7 @@ impl Source {
     }
 
     fn label(self) -> &'static str {
-        cratarr_store::app::reach::label(self.name())
+        cratarr_core::app::reach::label(self.name())
     }
 }
 
@@ -226,7 +226,7 @@ impl Services {
 }
 
 /// The outside services of one App (SCENARIOS-S3 G4's seam): the transport every question to them goes out by, the network or the
-/// App's fake. Built once where the App starts and held by its server (`Serve::outside`), carried to every question by who asks it
+/// App's fake. Built once where the App starts and held by its server (`Serve.outside`), carried to every question by who asks it
 /// ([`By`]): never a process static, so two Apps in one process (two tests) never hold or count each other's questions.
 pub struct Outside {
     transport: Transport,
@@ -236,11 +236,16 @@ pub struct Outside {
     clients: Vec<Kept>,
     covers: Kept,
     photos: Kept,
-    /// Where its Bandcamp reads keep each album page's count (CN4, `bandcamp_pages`): its server's catalogue, once it has one.
-    pages: OnceLock<Arc<cratarr_store::catalogue::Catalogue>>,
+    /// Where its Bandcamp reads keep each album page's count (CN4): its server's catalogue, once it has one.
+    pages: OnceLock<Arc<dyn cratarr_core::serve::pages::BandcampPages>>,
+    /// The clock its turns read (PRF-1); none, the store's time.
+    clock: Option<cratarr_core::run::clock::Clock>,
     /// Tests: an App alone's own switches (`faked_alone`), the ones it holds off; none, the process's switches (`switches::is_on`).
     #[cfg(any(test, feature = "test-utils"))]
     own_switches: Option<Vec<&'static str>>,
+    /// Tests: what stands in for a crate above's own way of asking, by its type (`stand_in`).
+    #[cfg(any(test, feature = "test-utils"))]
+    stand_ins: std::sync::Mutex<std::collections::HashMap<std::any::TypeId, Arc<dyn std::any::Any + Send + Sync>>>,
 }
 
 /// How an App's questions go out.
@@ -264,11 +269,30 @@ impl Outside {
         Outside::with(Transport::Fake(fake))
     }
 
+    /// Tests: an App answered by `fake`, its turns on `clock` (PRF-1): their holds' deadlines are that clock's, so its test moves them
+    /// and takes no pin.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn faked_on(fake: Arc<super::fake::Fake>, clock: cratarr_core::run::clock::Clock) -> Arc<Outside> {
+        Arc::new(Outside::built(Transport::Fake(fake), Some(clock)))
+    }
+
+    /// Tests: an App asked over the network (so the process's stand-ins answer it), its turns on `clock` (PRF-1); one of its own,
+    /// never the shared one (`for_tests`).
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn for_tests_on(clock: cratarr_core::run::clock::Clock) -> Arc<Outside> {
+        Arc::new(Outside::built(Transport::Network, Some(clock)))
+    }
+
+    /// The clock its turns read, where it was given one (PRF-1): an App of no server reads its time here.
+    pub fn clock(&self) -> Option<cratarr_core::run::clock::Clock> {
+        self.clock
+    }
+
     /// Tests: an App alone, answered by `fake`, with switches of its own: every one on but those in `off`, never the process's
     /// (another test may switch the process's off mid-run), so its test takes no lock on them.
     #[cfg(any(test, feature = "test-utils"))]
     pub fn faked_alone(fake: Arc<super::fake::Fake>, off: &[&'static str]) -> Arc<Outside> {
-        let mut alone = Outside::built(Transport::Fake(fake));
+        let mut alone = Outside::built(Transport::Fake(fake), None);
         alone.own_switches = Some(off.to_vec());
         Arc::new(alone)
     }
@@ -297,15 +321,25 @@ impl Outside {
         SHARED.get_or_init(Outside::new).clone()
     }
 
-    fn with(transport: Transport) -> Arc<Outside> {
-        Arc::new(Outside::built(transport))
+    /// Tests: where a crate above keeps what stands in for its own way of asking (the References door's, G4), by its type, made at
+    /// its first use: this App's alone, never another's or the process's.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn stand_in<T: Default + Send + Sync + 'static>(&self) -> Arc<T> {
+        let mut kept = self.stand_ins.lock().unwrap_or_else(|p| p.into_inner());
+        let value = kept.entry(std::any::TypeId::of::<T>()).or_insert_with(|| Arc::new(T::default()) as Arc<dyn std::any::Any + Send + Sync>).clone();
+        value.downcast::<T>().expect("kept by its own type")
     }
 
-    fn built(transport: Transport) -> Outside {
+    fn with(transport: Transport) -> Arc<Outside> {
+        Arc::new(Outside::built(transport, None))
+    }
+
+    /// Its turns on `clock` where it is given one (PRF-1), else on the store's time.
+    fn built(transport: Transport, clock: Option<cratarr_core::run::clock::Clock>) -> Outside {
         let mut turns: Vec<Turn> = Vec::new();
         for row in SERVICES.iter() {
             if !turns.iter().any(|t| t.policy().name == row.policy.name) {
-                turns.push(Turn::new(row.policy));
+                turns.push(clock.map_or_else(|| Turn::new(row.policy), |c| Turn::with_clock(row.policy, c)));
             }
         }
         let clients = SERVICES.iter().map(|row| Kept::of(row.client)).collect();
@@ -316,8 +350,11 @@ impl Outside {
             covers: Kept::of(SERVICES.covers),
             photos: Kept::of(SERVICES.photos),
             pages: OnceLock::new(),
+            clock,
             #[cfg(any(test, feature = "test-utils"))]
             own_switches: None,
+            #[cfg(any(test, feature = "test-utils"))]
+            stand_ins: std::sync::Mutex::default(),
         }
     }
 
@@ -335,12 +372,12 @@ impl Outside {
     }
 
     /// The catalogue its Bandcamp reads keep each album page's count in (CN4): its server's; the first given stays.
-    pub fn keep_pages(&self, catalogue: &Arc<cratarr_store::catalogue::Catalogue>) {
-        let _ = self.pages.set(catalogue.clone());
+    pub fn keep_pages(&self, pages: Arc<dyn cratarr_core::serve::pages::BandcampPages>) {
+        let _ = self.pages.set(pages);
     }
 
-    /// Where its Bandcamp reads keep each album page's count; none before its server has a catalogue.
-    pub fn pages(&self) -> Option<&Arc<cratarr_store::catalogue::Catalogue>> {
+    /// Where its Bandcamp reads keep each album page's count; none where no server has them.
+    pub fn pages(&self) -> Option<&Arc<dyn cratarr_core::serve::pages::BandcampPages>> {
         self.pages.get()
     }
 
@@ -485,6 +522,12 @@ impl By {
         By::job(&Outside::faked(fake.clone()), &Job::for_tests())
     }
 
+    /// Tests: a job's work for someone, answered and counted by `fake`, in turns of its own on `clock` (`Outside::faked_on`).
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn faked_on(fake: &Arc<super::fake::Fake>, clock: cratarr_core::run::clock::Clock) -> Self {
+        By::job(&Outside::faked_on(fake.clone(), clock), &Job::for_tests())
+    }
+
     /// Tests: a job's work for someone on an App alone (`Outside::faked_alone`): answered and counted by `fake`, in turns of its
     /// own, every switch its own and on, so its test takes no lock on the process's switches.
     #[cfg(any(test, feature = "test-utils"))]
@@ -522,7 +565,7 @@ pub async fn ask(source: Source, by: By, make: impl FnOnce(&reqwest::Client) -> 
 /// (`Purpose::ArtistPhotos`).
 pub async fn picture(image: Image, by: By, make: impl FnOnce(&reqwest::Client) -> reqwest::RequestBuilder) -> Result<reqwest::Response> {
     if by.why() == Why::Background && switches::background_paused() {
-        anyhow::bail!(switches::PAUSED);
+        anyhow::bail!(cratarr_core::app::switches::PAUSED);
     }
     let kept = match image {
         Image::Cover => &by.outside.covers,
@@ -614,7 +657,7 @@ pub async fn begin<'t>(turn: Option<&'t Turn>, source: Source, by: &By) -> Resul
     let behind = by.why() == Why::Background;
     let paused = || behind && switches::background_paused();
     if paused() {
-        anyhow::bail!(switches::PAUSED);
+        anyhow::bail!(cratarr_core::app::switches::PAUSED);
     }
     let Some(turn) = turn else {
         return Ok(Asking::unpaced());
@@ -627,7 +670,7 @@ pub async fn begin<'t>(turn: Option<&'t Turn>, source: Source, by: &By) -> Resul
     };
     let asking = turn.open(behind, patience).await?;
     if paused() {
-        anyhow::bail!(switches::PAUSED);
+        anyhow::bail!(cratarr_core::app::switches::PAUSED);
     }
     Ok(asking)
 }
@@ -706,15 +749,16 @@ where
 mod tests {
     use std::sync::Arc;
 
-    use cratarr_store::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
+    use cratarr_core::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
     use cratarr_store::{
-        app::switches::BACKGROUND, app::switches::PAUSED, app::switches::set_for_tests, app::switches::TEST_STATE,
+        app::switches::BACKGROUND, app::switches::set_for_tests, app::switches::TEST_STATE,
     };
+    use cratarr_core::app::switches::PAUSED;
     use super::*;
 
     /// G4's seam: an App answered by a fake giving `status` to every question.
     fn app_answering(status: u16) -> Arc<Outside> {
-        Outside::faked(super::super::fake::Fake::new(Arc::new(move |_: &super::super::fake::Asked| Some((status, "{}".to_string())))))
+        Outside::faked(super::super::fake::Fake::new(Arc::new(move |_: &cratarr_core::app::reach::stand_ins::Asked| Some((status, "{}".to_string())))))
     }
 
     const RELEASE: &str = "https://musicbrainz.org/ws/2/release/r1?fmt=json";
@@ -736,7 +780,7 @@ mod tests {
     #[allow(clippy::await_holding_invalid_type, reason = "this test turns the process's switch off to show the App alone never reads it")]
     async fn an_app_alone_holds_its_own_switches_never_the_processes() {
         use cratarr_store::app::switches::MUSICBRAINZ;
-        let fake = super::super::fake::Fake::new(Arc::new(|_: &super::super::fake::Asked| Some((200, "{}".to_string()))));
+        let fake = super::super::fake::Fake::new(Arc::new(|_: &cratarr_core::app::reach::stand_ins::Asked| Some((200, "{}".to_string()))));
         let _one = TEST_STATE.write().await;
         let was = set_for_tests(MUSICBRAINZ, false);
         let alone = super::super::musicbrainz::get(RELEASE, By::faked_alone(&fake)).await;

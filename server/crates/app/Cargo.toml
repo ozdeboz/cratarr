@@ -9,7 +9,7 @@ repository.workspace = true
 
 [features]
 # Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
-test-utils = ["cratarr-health/test-utils", "cratarr-search/test-utils", "dep:ts-rs"]
+test-utils = ["cratarr-core/test-utils", "cratarr-served/test-utils", "cratarr-health/test-utils", "cratarr-incoming/test-utils", "cratarr-search/test-utils", "dep:ts-rs", "tokio/test-util", "cratarr-fetchers/test-utils", "cratarr-index/test-utils", "cratarr-runner/test-utils", "cratarr-domain/test-utils", "cratarr-domain/ts", "cratarr-rules/ts", "cratarr-playlists/test-utils", "cratarr-store/test-utils", "cratarr-requests/test-utils", "cratarr-playing/test-utils", "cratarr-records/test-utils", "cratarr-outside/test-utils", "cratarr-media/test-utils", "cratarr-catalogue/test-utils", "cratarr-file-changes/test-utils", "cratarr-crates/test-utils", "cratarr-base/test-utils", "cratarr-listening/test-utils", "cratarr-discography/test-utils", "cratarr-analyses/test-utils"]
 
 [dependencies]
 cratarr-fetchers.workspace = true
@@ -23,7 +23,6 @@ cratarr-rules.workspace = true
 anyhow.workspace = true
 flate2.workspace = true
 image.workspace = true
-ipnet.workspace = true
 lofty.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
@@ -36,7 +35,7 @@ cratarr-base.workspace = true
 cratarr-outside.workspace = true
 cratarr-core.workspace = true
 cratarr-crates.workspace = true
-cratarr-gate.workspace = true
+cratarr-file-changes.workspace = true
 cratarr-incoming.workspace = true
 cratarr-listening.workspace = true
 cratarr-media.workspace = true
@@ -48,28 +47,56 @@ cratarr-runner.workspace = true
 cratarr-served.workspace = true
 cratarr-store.workspace = true
 cratarr-catalogue.workspace = true
-cratarr-library.workspace = true
+cratarr-index.workspace = true
 # The page's types, for the crates above to name in theirs: test-utils only.
 ts-rs = { workspace = true, optional = true }
+cratarr-discography.workspace = true
+cratarr-analyses.workspace = true
+cratarr-libraries.workspace = true
+cratarr-record-writes.workspace = true
+cratarr-accounts.workspace = true
+cratarr-discover.workspace = true
+axum.workspace = true
+reqwest.workspace = true
+tokio-stream.workspace = true
 
 [dev-dependencies]
-# A turn of the tests' own over the files they change (`Turn::for_tests`).
-cratarr-gate = { workspace = true, features = ["test-utils"] }
-cratarr-test-utils.workspace = true
+cratarr-test-utils = { workspace = true, features = ["ts"] }
 # Radio's modes are among the page's types the tests write, and live in the rules.
 cratarr-rules = { workspace = true, features = ["ts", "made-up", "device"] }
 cratarr-health = { workspace = true, features = ["test-utils"] }
+# Incoming's helpers, and through them the requests' and Play On's: once Health's, now named here, as Health no longer stands on them.
+cratarr-incoming = { workspace = true, features = ["test-utils"] }
 cratarr-search = { workspace = true, features = ["test-utils"] }
 # The catalogue's counts and holds its tests read (`missing_makings_for_tests`, 0.18.1).
 cratarr-store = { workspace = true, features = ["test-utils"] }
-# The App's fake outside (G4): `Fake`, `Outside::faked`, `Serve::attach_outside`.
+# The App's fake outside (G4): `Fake`, `Outside::faked`, handed in `served::serve::Made`.
 cratarr-outside = { workspace = true, features = ["test-utils"] }
 cratarr-served = { workspace = true, features = ["test-utils"] }
+# The device index's test server, for when the facts are first built (`device_index::testing::served`).
+cratarr-playing = { workspace = true, features = ["test-utils"] }
+# The tests' facts watcher builds as the facts job does, with a job's handle (`Job::for_tests`).
+cratarr-core = { workspace = true, features = ["test-utils"] }
+# A Copy to's files copied another way (`ports::CopiedBy`); a turn of the tests' own over the files they change (`Turn::for_tests`).
+cratarr-file-changes = { workspace = true, features = ["test-utils"] }
 # A fetch that passed its check, for the track's Add (`passed_for_tests`).
 cratarr-requests = { workspace = true, features = ["test-utils"] }
-cratarr-domain = { workspace = true, features = ["ts"] }
+# The crate facts' alike layers its facts job tests read (`app::crates::testing::shared_alike`, `layers_of`).
+cratarr-crates = { workspace = true, features = ["test-utils"] }
+cratarr-domain = { workspace = true, features = ["ts", "test-utils"] }
 ts-rs.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+cratarr-discography = { workspace = true, features = ["test-utils"] }
+cratarr-fetchers = { workspace = true, features = ["test-utils"] }
+cratarr-index = { workspace = true, features = ["test-utils"] }
+cratarr-listening = { workspace = true, features = ["test-utils"] }
+cratarr-media = { workspace = true, features = ["test-utils"] }
+cratarr-playlists = { workspace = true, features = ["test-utils"] }
+cratarr-analyses = { workspace = true, features = ["test-utils"] }
+cratarr-discover = { workspace = true, features = ["test-utils"] }
+tracing-subscriber.workspace = true
+sha2.workspace = true
+tower.workspace = true
 
 [lints]
 workspace = true

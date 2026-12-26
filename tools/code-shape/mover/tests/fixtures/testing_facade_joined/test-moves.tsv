@@ -1,0 +1,2 @@
+test	file	how	crate	methods	why
+crates/a/src/hub.rs#hub/tests/doubles().	crates/a/src/hub.rs	move	b	crates/a/src/calc.rs#calc/doubled().	its moved units all go to b

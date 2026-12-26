@@ -1,0 +1,8 @@
+# The routes reached from outside the page and the apps (0.20's gate, the owner 2026-12-12; scripts/gate/routes.mjs): a
+# route, or a prefix ending in *, a tab, and who reaches it. Each line is a decision, never the check's: a route with no
+# caller and no line here is in routes-uncalled.txt, a list that only shrinks, until it is wired in or deleted by hand.
+GET /rest/*	Subsonic clients (OpenSubsonic, the one /rest/{method} route)
+GET /mcp	MCP clients, with an API key (0.13)
+POST /mcp	MCP clients, with an API key (0.13)
+GET /api/auth/check	the reverse proxy's check before it passes a request on (decision 0043)
+GET /api/scrobble/lastfm/callback/{code}	Last.fm sends the browser back here after its sign-in

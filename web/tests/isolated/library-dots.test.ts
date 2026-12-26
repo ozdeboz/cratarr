@@ -4,8 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
 
-const { library, libraryDots } = await import('../../src/lib/albums.svelte.ts');
-const { prefs } = await import('../../src/lib/prefs.svelte.ts');
+const { library, libraryDots } = await import('../../src/lib/library/albums.svelte.ts');
+const { prefs } = await import('../../src/lib/core/prefs.svelte.ts');
 
 const lib = (id: string, kind: string) => ({ id, name: id, kind, colour: `#${id}` });
 const view = (albums: unknown[]) =>

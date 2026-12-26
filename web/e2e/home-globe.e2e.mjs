@@ -4,17 +4,11 @@
 // again; Home leaves the search, opening as Home, and Back from it brings the words and everywhere back. Page tests imitate the
 // history (tests/globe-step, tests/home-leaves-search); here it is the browser's.
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
-import { device, signIn } from './browser.mjs';
+import { test } from 'node:test';
+import { fileDevice, signIn } from './browser.mjs';
 import { libraryFromIndex, standin, until } from './views.mjs';
 
-let d;
-before(async () => (d = await device()));
-after(async () => {
-  await standin(d.page, 'up').catch(() => {});
-  assert.deepEqual(d.errors, [], 'the page threw nothing');
-  await d.browser.close();
-});
+const d = fileDevice((x) => standin(x.page, 'up').catch(() => {}));
 
 /** The search's words in every field shown, and whether everywhere's results show and the globe is on. */
 const said = (page) =>

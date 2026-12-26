@@ -23,6 +23,6 @@ test('before the rule is ready, a Play that keeps drops none of the tracks added
 });
 
 test("the page's Play waits for the rule before it counts what the sheet asks about", () => {
-  const port = readFileSync(new URL('../../src/lib/player/port.svelte.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const port = readFileSync(new URL('../../src/lib/playing/player/port.svelte.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   assert.match(port, /if \(!queueRulesStarted\(\)\) await queueRulesReady;/);
 });

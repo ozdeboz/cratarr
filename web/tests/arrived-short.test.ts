@@ -4,10 +4,10 @@
 // its answer's undo (stateless, as Health's), for the toast: tests/isolated/request-posts.test.ts, where lib/api loads.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { RequestStory } from '../src/lib/api.ts';
+import type { RequestStory } from '../src/lib/generated/RequestStory.ts';
 
-const { standing } = await import('../src/lib/requestState.ts');
-const { requestStory } = await import('../src/lib/requestStory.ts');
+const { standing } = await import('../src/lib/requests/requestState.ts');
+const { requestStory } = await import('../src/lib/requests/requestStory.ts');
 
 const said = () => 'now';
 const ROW = {

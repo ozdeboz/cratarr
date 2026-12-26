@@ -7,8 +7,8 @@ use cratarr_domain::ids::AccountId;
 use std::collections::HashMap;
 
 use super::library::Active;
-use cratarr_store::{serve::copies::Copy, serve::copies::copy_for};
-use cratarr_store::settings::LibraryKind;
+use cratarr_index::{serve::copies::Copy, serve::copies::copy_for};
+use cratarr_domain::settings::LibraryKind;
 
 /// What a Want's copy of a record the library holds came to (T5).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,18 +38,18 @@ pub enum Chosen {
 /// short, in a kept library, not switched off (`off`, catalogue folders): the one that plays for most (`copy_for` for no one: a
 /// main library's, then, where only own music holds it, anyone's first added; a tie by the libraries' order and place). `asker`:
 /// the asker's own music's folder, where it is in use. Pure.
-pub fn want_copy(copies: &[(Copy, cratarr_store::catalogue::identity::Lacks)], asker: Option<i64>, off: &[i64]) -> Chosen {
+pub fn want_copy(copies: &[(Copy, cratarr_catalogue::catalogue::identity::Lacks)], asker: Option<i64>, off: &[i64]) -> Chosen {
     if asker.is_some_and(|a| copies.iter().any(|(c, _)| c.folder == FolderKey::of_row(a))) {
         return Chosen::Theirs;
     }
-    let whole: Vec<Copy> = copies.iter().filter(|(c, l)| c.kind != LibraryKind::Incoming && !off.contains(&c.folder.number()) && l.copies()).map(|(c, _)| c.clone()).collect();
+    let whole: Vec<Copy> = copies.iter().filter(|(c, l)| c.kind != LibraryKind::Incoming && !off.contains(&c.folder.number()) && crate::catalogue::identity::copies(*l)).map(|(c, _)| c.clone()).collect();
     copy_for(&whole, None, &[]).map_or(Chosen::NoneWhole, |c| Chosen::From(c.folder.number(), c.dir.clone()))
 }
 
 /// Who asked for the record an album is (its id names it, C49b), where this copy of it is theirs: it came after they asked (R32,
 /// N14). An Incoming copy that was there before, an upgrade another fetched, is no requester's.
-pub fn requester_of<'a>(asked: &'a HashMap<i64, cratarr_served::serve::requests_kept::Requester>, al: &cratarr_store::source::Album) -> Option<&'a String> {
-    cratarr_library::ids::record_number(&al.id).and_then(|record| asked.get(&record)).filter(|r| r.of_copy(al.added)).map(|r| &r.user)
+pub fn requester_of<'a>(asked: &'a HashMap<i64, cratarr_domain::request::Requester>, al: &cratarr_core::source::Album) -> Option<&'a String> {
+    cratarr_domain::ids::served::record_number(&al.id).and_then(|record| asked.get(&record)).filter(|r| r.of_copy(al.added)).map(|r| &r.user)
 }
 
 /// Whether the viewer may add an Incoming album (0101 point 2): an administrator any; a user their own request's, and only while

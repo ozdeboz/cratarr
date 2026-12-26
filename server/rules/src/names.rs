@@ -329,16 +329,6 @@ pub fn track_title(name: Option<&str>, file: &str) -> String {
     value(Field::Title, stem).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| stem.to_string())
 }
 
-/// A track's second line (OBJ5): its credit (by `credit_text`, NAMES.24), then " · " and its record's title line; either alone where
-/// the other is none. Rows, cards, the player, the queue, the notification and OpenSubsonic say it by this one rule.
-pub fn track_line(credit: &str, record: &str) -> String {
-    match (credit.trim(), record.trim()) {
-        ("", r) => r.to_string(),
-        (c, "") => c.to_string(),
-        (c, r) => format!("{c} · {r}"),
-    }
-}
-
 /// Two spellings of one name, as one credit's names and Health's "maybe one artist" compare them (the owner, 2026-12-08): the text
 /// compatibility-decomposed, its marks off, case folded (`matcher::fold`), a name in sort form turned round (`plain_order`, issue
 /// #4), a leading "The" off, "&" read as "and", and only letters and digits kept. "YĪN YĪN" and "Yin Yin", "Afu-Ra" and "Afu Ra",
@@ -445,6 +435,19 @@ mod tests {
         }
     }
 
+    /// SF4's turn on the text as the files spell it (`turned_round`, SF1's test on the text unfolded): a name the fold puts in sort
+    /// form only through a compatibility comma ("Sun, Moon，The": NFKD's U+FF0C is a comma, so it folds as "sun, moon,the") is
+    /// shown as it is, never turned round at a comma of its own text that no lone article follows ("Moon，The Sun"). Both halves
+    /// pinned: a name before the comma and a lone article after it.
+    #[test]
+    fn a_name_turns_round_only_at_a_comma_of_its_own_before_an_article() {
+        let name = "Sun, Moon\u{ff0c}The";
+        assert!(in_sort_form(name), "folded, it is in sort form: {name}");
+        for (values, shown) in [(&[name][..], Some(name)), (&[name, name][..], Some(name)), (&["Moon, The"][..], Some("The Moon"))] {
+            assert_eq!(shown_spelling(values).as_deref(), shown, "{values:?}");
+        }
+    }
+
     #[test]
     fn a_name_in_sort_form_folds_as_the_plain_one() {
         for (a, b) in [
@@ -479,65 +482,14 @@ mod tests {
         }
     }
 
-    /// OBJ5 (DC1b's OB2, moved): a track's words are one rule, its title (its name, else its file's) and its second line (its
-    /// credit by the one formatter, then its record's title line), written to shared/track-names.json for the page's, the app's and
-    /// the device's tests. Red first: no rule (the title built five ways, "…" for an empty name on one surface, the file's name on
-    /// another; "artist · album" joined in place; the file's ARTIST sent raw).
+    /// OBJ5 (DC1b's OB2, moved): a track's title is one rule, its name, else its file's. Red first: no rule (the title built five
+    /// ways, "…" for an empty name on one surface, the file's name on another).
     #[test]
-    fn a_tracks_words_are_one_rule() {
-        #[derive(serde::Serialize)]
-        struct Case {
-            name: Option<&'static str>,
-            file: &'static str,
-            artists: Vec<&'static str>,
-            record: &'static str,
-            title: String,
-            line: String,
-        }
-        let case = |name: Option<&'static str>, file: &'static str, artists: Vec<&'static str>, record: &'static str| {
-            let title = track_title(name, file);
-            let line = track_line(&credit_text(&artists.iter().map(|a| (*a, None)).collect::<Vec<_>>()), record);
-            Case { name, file, artists, record, title, line }
-        };
-        let cases = vec![
-            case(Some("Pier"), "Glass Harbour/Night Ferry/01 Pier.flac", vec!["Glass Harbour"], "Night Ferry"),
-            case(Some("Hydra"), "Deep Harbour/01 Hydra.flac", vec!["Commodo", "Alfa Mist"], "Deep Harbour"),
-            case(Some("Echo"), "Deep Harbour/03 Echo.flac", vec!["Anz", "Commodo", "Alfa Mist"], "Deep Harbour"),
-            case(None, "Kite Theory/Answered/02 Lamplight.mp3", vec!["Kite Theory"], "Answered"),
-            case(Some("  "), "Kite Theory/Answered/03 Morning.mp3", vec![], "Answered"),
-            case(Some("Interlude"), "loose/Interlude.flac", vec!["Kite Theory"], ""),
-        ];
-        assert_eq!(cases[1].line, "Commodo & Alfa Mist · Deep Harbour", "never the file's raw \"Commodo / Alfa Mist\"");
-        assert_eq!(cases[2].line, "Anz, Commodo & Alfa Mist · Deep Harbour");
-        assert_eq!(cases[3].title, "02 Lamplight", "no name: the file's, never \"…\"");
-        assert_eq!((cases[4].title.as_str(), cases[4].line.as_str()), ("03 Morning", "Answered"), "an empty name is none; no credit, the record alone");
-        assert_eq!(cases[5].line, "Kite Theory", "no record: the credit alone");
-        #[derive(serde::Serialize)]
-        struct Shown {
-            title: &'static str,
-            featured: Vec<&'static str>,
-            shown: String,
-        }
-        #[derive(serde::Serialize)]
-        struct Table {
-            about: &'static str,
-            cases: Vec<Case>,
-            /// CRED.28's rows: a title as shown beside a credit featuring these names (`title_shown`).
-            titles: Vec<Shown>,
-        }
-        let titles = TITLE_ROWS.iter().map(|(title, featured, _)| Shown { title, featured: featured.to_vec(), shown: title_shown(title, featured) }).collect();
-        let table = Table {
-            about: "A track's words (SCENARIOS-DC1 OBJ5), written by the rules crate's tests: its title (its name, else its file's) and its second line (its credit by credit_text, then ' · ' and its record's title line), one rule for the page, the app and the device. `titles`: a title as shown beside a credit naming its featured guests (SCENARIOS-CRED CRED.28, title_shown): only the bracket naming a guest the credit features goes.",
-            cases,
-            titles,
-        };
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared/track-names.json");
-        let json = serde_json::to_string_pretty(&table).unwrap() + "\n";
-        let kept = std::fs::read_to_string(&path).unwrap_or_default().replace('\r', "");
-        if kept != json {
-            std::fs::write(&path, &json).unwrap();
-            panic!("shared/track-names.json was not the table's written form: written now, commit it");
-        }
+    fn a_tracks_title_is_one_rule() {
+        assert_eq!(track_title(Some("Pier"), "Glass Harbour/Night Ferry/01 Pier.flac"), "Pier");
+        assert_eq!(track_title(None, "Kite Theory/Answered/02 Lamplight.mp3"), "02 Lamplight", "no name: the file's, never \"…\"");
+        assert_eq!(track_title(Some("  "), "Kite Theory/Answered/03 Morning.mp3"), "03 Morning", "an empty name is none");
+        assert_eq!(track_title(Some("Interlude"), "loose/Interlude.flac"), "Interlude");
     }
 
     /// The names alone, as a credit with no phrase.
@@ -595,62 +547,31 @@ mod tests {
 
     /// CRED.27: the printed phrase is the hand's, then the files', then a source's (rows (q1)-(q8), and the no-phrase case), and
     /// `credit_text` prints each entry's: the files' real phrase between the same artists first; a separator never printed (MusicBrainz's
-    /// then); the files naming other artists than the credit give none; MATCH.11's hand split keeps its printed phrase. The rows are
-    /// written to shared/credit-texts.json for the page's and the device's tests. Never a separator printed; never a files' phrase where
-    /// the files name other artists; never the hand split's phrase replaced. Red first: `credit_text` took one phrase for the whole
-    /// credit (rules/names.rs:117).
+    /// then); the files naming other artists than the credit give none; MATCH.11's hand split keeps its printed phrase. Never a
+    /// separator printed; never a files' phrase where the files name other artists; never the hand split's phrase replaced. Red
+    /// first: `credit_text` took one phrase for the whole credit (rules/names.rs:117).
     #[test]
     fn the_printed_phrase_is_the_hands_then_the_files_then_a_sources() {
-        #[derive(serde::Serialize)]
-        struct Row {
-            row: &'static str,
-            says: &'static str,
-            names: Vec<&'static str>,
-            hand: Option<&'static str>,
-            files: Option<&'static str>,
-            files_name_the_same: bool,
-            sources: Vec<&'static str>,
-            roles: Vec<&'static str>,
-            text: String,
-        }
-        // Each row: the credit's two names, their roles, the phrase each place offers between them, the text.
-        let rows: Vec<(&'static str, &'static str, [&'static str; 2], [&'static str; 2], Option<&'static str>, Option<&'static str>, bool, Vec<&'static str>, &'static str)> = vec![
-            ("q1", "Night Signals 5: the files' \"&\" (a real phrase, the same artists), MusicBrainz's \"x\", Discogs' \"&\"", ["Rowan Fell", "Oda Brenn"], ["main", "main"], None, Some("&"), true, vec!["x", "&"], "Rowan Fell & Oda Brenn"),
-            ("q2", "Night Signals 3: the files' \"/\" (a separator: none), MusicBrainz's \"&\"", ["Rowan Fell", "Oda Brenn"], ["main", "main"], None, Some("/"), true, vec!["&"], "Rowan Fell & Oda Brenn"),
-            ("q3", "Night Signals 6: the files' \";\" (none), MusicBrainz's \"&\"", ["Rowan Fell", "Oda Brenn"], ["main", "main"], None, Some(";"), true, vec!["&"], "Rowan Fell & Oda Brenn"),
-            ("q4", "Night Signals 4: the files' \"ft.\", MusicBrainz's \"feat.\"", ["Rowan Fell", "Oda Brenn"], ["main", "featuring"], None, Some("ft."), true, vec!["feat."], "Rowan Fell ft. Oda Brenn"),
-            ("q5", "Deep Harbour 1: the files' \"/\" only", ["Commodo", "Alfa Mist"], ["main", "main"], None, Some("/"), true, vec![], "Commodo & Alfa Mist"),
-            ("q6", "the files name fewer artists than the credit (\"Rowan Fell\" for two): no files' phrase; a confirming source's", ["Rowan Fell", "Oda Brenn"], ["main", "main"], None, Some("x"), false, vec!["with"], "Rowan Fell with Oda Brenn"),
-            ("q6b", "as (q6) with no source's phrase: credit_text's own", ["Rowan Fell", "Oda Brenn"], ["main", "main"], None, Some("x"), false, vec![], "Rowan Fell & Oda Brenn"),
-            ("q7", "MATCH.11's split of \"Commodo & Alfa Mist\" by hand: the printed \"&\" it keeps", ["Commodo", "Alfa Mist"], ["main", "main"], Some("&"), Some("/"), true, vec!["x"], "Commodo & Alfa Mist"),
-            ("q8", "Harbour's record: the files' album line's \"feat.\", MusicBrainz's \" feat. \"", ["Rowan Fell", "Tamsin Kell"], ["main", "featuring"], None, Some("feat."), true, vec!["feat."], "Rowan Fell feat. Tamsin Kell"),
-            ("q9", "MusicBrainz's \", \" (kept as \",\"), the files giving none: a comma takes no space before it", ["Rowan Fell", "Oda Brenn"], ["main", "main"], None, None, true, vec![","], "Rowan Fell, Oda Brenn"),
+        // Each row: the credit's two names, the phrase each place offers between them, the text.
+        let rows: Vec<(&'static str, &'static str, [&'static str; 2], Option<&'static str>, Option<&'static str>, bool, Vec<&'static str>, &'static str)> = vec![
+            ("q1", "Night Signals 5: the files' \"&\" (a real phrase, the same artists), MusicBrainz's \"x\", Discogs' \"&\"", ["Rowan Fell", "Oda Brenn"], None, Some("&"), true, vec!["x", "&"], "Rowan Fell & Oda Brenn"),
+            ("q2", "Night Signals 3: the files' \"/\" (a separator: none), MusicBrainz's \"&\"", ["Rowan Fell", "Oda Brenn"], None, Some("/"), true, vec!["&"], "Rowan Fell & Oda Brenn"),
+            ("q3", "Night Signals 6: the files' \";\" (none), MusicBrainz's \"&\"", ["Rowan Fell", "Oda Brenn"], None, Some(";"), true, vec!["&"], "Rowan Fell & Oda Brenn"),
+            ("q4", "Night Signals 4: the files' \"ft.\", MusicBrainz's \"feat.\"", ["Rowan Fell", "Oda Brenn"], None, Some("ft."), true, vec!["feat."], "Rowan Fell ft. Oda Brenn"),
+            ("q5", "Deep Harbour 1: the files' \"/\" only", ["Commodo", "Alfa Mist"], None, Some("/"), true, vec![], "Commodo & Alfa Mist"),
+            ("q6", "the files name fewer artists than the credit (\"Rowan Fell\" for two): no files' phrase; a confirming source's", ["Rowan Fell", "Oda Brenn"], None, Some("x"), false, vec!["with"], "Rowan Fell with Oda Brenn"),
+            ("q6b", "as (q6) with no source's phrase: credit_text's own", ["Rowan Fell", "Oda Brenn"], None, Some("x"), false, vec![], "Rowan Fell & Oda Brenn"),
+            ("q7", "MATCH.11's split of \"Commodo & Alfa Mist\" by hand: the printed \"&\" it keeps", ["Commodo", "Alfa Mist"], Some("&"), Some("/"), true, vec!["x"], "Commodo & Alfa Mist"),
+            ("q8", "Harbour's record: the files' album line's \"feat.\", MusicBrainz's \" feat. \"", ["Rowan Fell", "Tamsin Kell"], None, Some("feat."), true, vec!["feat."], "Rowan Fell feat. Tamsin Kell"),
+            ("q9", "MusicBrainz's \", \" (kept as \",\"), the files giving none: a comma takes no space before it", ["Rowan Fell", "Oda Brenn"], None, None, true, vec![","], "Rowan Fell, Oda Brenn"),
         ];
-        let mut written = Vec::new();
-        for (row, says, names, roles, hand, files, same, sources, text) in rows {
+        for (row, says, names, hand, files, same, sources, text) in rows {
             let phrase = phrase_of(hand, files, same, &sources);
             let got = credit_text(&[(names[0], phrase), (names[1], None)]);
             assert_eq!(got, text, "({row}) {says}");
-            written.push(Row { row, says, names: names.to_vec(), hand, files, files_name_the_same: same, sources, roles: roles.to_vec(), text: got });
         }
         assert_eq!(credit_text(&[("Anz", None), ("Commodo", None), ("Alfa Mist", None)]), "Anz, Commodo & Alfa Mist", "no phrase: its own join");
         assert_eq!(credit_text(&[("Rowan Fell", Some("/")), ("Oda Brenn", None)]), "Rowan Fell & Oda Brenn", "a separator never printed");
-        #[derive(serde::Serialize)]
-        struct Table {
-            about: &'static str,
-            rows: Vec<Row>,
-        }
-        let table = Table {
-            about: "A credit's printed phrases (SCENARIOS-CRED CRED.27), written by the rules crate's tests: the phrase between two entries is the hand's, then the files' (the same artists, a real phrase, never a separator), then the first confirming source's, else credit_text's own join; the text credit_text prints.",
-            rows: written,
-        };
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared/credit-texts.json");
-        let json = serde_json::to_string_pretty(&table).unwrap() + "\n";
-        let kept = std::fs::read_to_string(&path).unwrap_or_default().replace('\r', "");
-        if kept != json {
-            std::fs::write(&path, &json).unwrap();
-            panic!("shared/credit-texts.json was not the table's written form: written now, commit it");
-        }
     }
 
     /// CRED.28: a title shows trimmed where its credit names its guest, and stays whole otherwise: "Harbour (feat. Tamsin Kell)" by
@@ -665,7 +586,7 @@ mod tests {
         }
     }
 
-    /// CRED.28's rows (title, the credit's featured names, as shown), written to shared/track-names.json's `titles` by OBJ5's test.
+    /// CRED.28's rows: a title, the credit's featured names, the title as shown.
     const TITLE_ROWS: &[(&str, &[&str], &str)] = &[
         ("Harbour (feat. Tamsin Kell)", &["Tamsin Kell"], "Harbour"),
         ("Sloth (feat. Oda Brenn) [Live]", &["Oda Brenn"], "Sloth [Live]"),

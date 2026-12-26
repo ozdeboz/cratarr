@@ -1,0 +1,18 @@
+# A fixture of the mover's tests: a type written in an attribute's string, as ts-rs reads `ts(as = "...")`, names a
+# module that moves; the string changes as the field's own type does.
+[workspace]
+members = ["crates/*"]
+exclude = ["vendor"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+fix-a = { path = "crates/a" }
+fix-b = { path = "crates/b" }
+shape-derive = { path = "vendor/shape" }
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"

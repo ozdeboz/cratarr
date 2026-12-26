@@ -317,3 +317,26 @@ fn a_sources_answers_for_every_id_land_together() {
     assert_eq!(none, vec![candidate("theaudiodb", "adb-261.jpg", 1000, false)], "every id none: asked, none");
     assert_eq!(landed_from(&first, "commons", &[("wm-1.jpg", None)], 5000)[1], candidate("commons", "wm-1.jpg", 5000, true), "another source beside it");
 }
+
+/// MATCH.11: a part with namesakes here asks the administrator to pick, naming the part.
+#[test]
+fn a_part_with_namesakes_asks_which() {
+    assert_eq!(pick_which("Salamanda"), "Pick which Salamanda.");
+}
+
+/// NAMES.1's sources: a library whose files name the artist otherwise, none of them by this name, is no source of it.
+#[test]
+fn a_library_with_no_file_naming_it_is_no_source() {
+    let files = [FilesName { name: "Nirvana".into(), main: vec![("music".into(), 3), ("vinyl".into(), 0)], own: Vec::new() }];
+    let name = resolve_name(None, &files, &[], &[]).expect("a name");
+    assert_eq!(name.shown.by, ["files@music"]);
+    assert_eq!(name.sources[0].by, ["files@music"]);
+}
+
+/// PIC.5: a picture's version is FNV-1a over its source, a zero byte and its file, so the same picture keeps its address across
+/// releases (a cache holds it for good).
+#[test]
+fn a_pictures_version_is_fnv1a_of_its_source_and_file() {
+    let picture = picture_of("ar-1", None, &[candidate("wikimedia", "a.jpg", 1, true)]);
+    assert_eq!(picture.version(), Some("e86a54c42fe939e9"));
+}

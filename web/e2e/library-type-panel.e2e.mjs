@@ -3,7 +3,7 @@
 // Library back on Records). A type picked is a step of the history (lib/listFilter filterStep); picked while a panel is open, that
 // step is taken over the panel's own (lib/panel's guard), and the panel closing took its step back, the pick's with it. Each way
 // a panel closes keeps the type: its ✕, its Back where it is the panel's first level, the browser's Back. The Library's one record
-// is the test's, a Classical one (context.route; service workers blocked); its type is asked as a tap on the picker (lib/RecordsPicker's
+// is the test's, a Classical one (context.route; service workers blocked); its type is asked as a tap on the picker (lib/library/RecordsPicker's
 // onchoose).
 import assert from 'node:assert/strict';
 import { after, afterEach, before, test } from 'node:test';
@@ -44,7 +44,7 @@ after(async () => {
 
 // Each test leaves the Library on Records, saved: the account's prefs, which the next page reads, are shared by the tests.
 afterEach(async () => {
-  await inModule(page, '/src/lib/recordTypes.svelte.ts', (m) => m.chooseType(m.ALL, false));
+  await inModule(page, '/src/lib/library/recordTypes.svelte.ts', (m) => m.chooseType(m.ALL, false));
   await page.waitForTimeout(1500);
 });
 
@@ -54,11 +54,11 @@ async function library() {
   page = await context.newPage();
   page.on('pageerror', (e) => d.errors.push(String(e)));
   await page.goto(`${PAGE}/#/library`);
-  await inModule(page, '/src/lib/recordTypes.svelte.ts', (m) => m.chooseType(m.ALL, false));
+  await inModule(page, '/src/lib/library/recordTypes.svelte.ts', (m) => m.chooseType(m.ALL, false));
   await page.locator('li[data-subject] button[aria-label^="View "]').first().waitFor({ state: 'visible', timeout: 20_000 });
 }
 const pick = async (type) => {
-  await inModule(page, '/src/lib/recordTypes.svelte.ts', (m, t) => m.typeGestured(t, 'tap'), type);
+  await inModule(page, '/src/lib/library/recordTypes.svelte.ts', (m, t) => m.typeGestured(t, 'tap'), type);
   await page.waitForTimeout(500);
 };
 const openRecord = async () => {
@@ -69,9 +69,9 @@ const openRecord = async () => {
 };
 /** The Library's type, the address, and whether a panel shows. */
 const now = async () => ({
-  type: await inModule(page, '/src/lib/recordTypes.svelte.ts', (m) => m.typeNow()),
+  type: await inModule(page, '/src/lib/library/recordTypes.svelte.ts', (m) => m.typeNow()),
   hash: await page.evaluate(() => location.hash),
-  panel: await inModule(page, '/src/lib/panel.svelte.ts', (m) => m.panel.viewed),
+  panel: await inModule(page, '/src/lib/core/panel.svelte.ts', (m) => m.panel.viewed),
 });
 const closed = async (how) => {
   await page.waitForFunction(() => !/view=/.test(location.hash), null, { timeout: 10_000 }).catch(() => {});
@@ -80,7 +80,7 @@ const closed = async (how) => {
 };
 const CLOSES = {
   "its ✕": () => page.locator('button[title="Close"]').first().click(),
-  "its Back, at its first level": () => inModule(page, '/src/lib/panel.svelte.ts', (m) => m.backOne()),
+  "its Back, at its first level": () => inModule(page, '/src/lib/core/panel.svelte.ts', (m) => m.backOne()),
   "the browser's Back": () => page.goBack(),
 };
 

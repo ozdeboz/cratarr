@@ -1,0 +1,35 @@
+#!/bin/sh
+# The privacy check over everything a push would publish (0.20, server/crates/privacy/README.md): the last guard. The
+# checker reads git's lines itself (cratarr-privacy --pre-push): each ref's commits that no ref of the remote reaches, so a
+# tag on a published commit publishes nothing; main and the version tags, one snapshot a release, by names only (the owner,
+# 2026-12-14, by question); a deletion publishes nothing. Findings refuse the push, and so does no check made: a push is
+# never taken for clean unchecked.
+#
+# Before it, nothing lands untested (scripts/hooks/landing-run.sh): a push updating a protected branch of the remote to a
+# commit whose tree may not land is refused. git's lines are read once, for both.
+top=$(git rev-parse --show-toplevel) || exit 1
+. "$top/scripts/hooks/privacy-run.sh"
+. "$top/scripts/hooks/landing-run.sh"
+lines=$(cat)
+refused=0
+while read -r _ local_sha remote_ref _; do
+  landing_check "$remote_ref" "$local_sha" || refused=1
+done <<EOF
+$lines
+EOF
+if [ "$refused" = 1 ]; then
+  echo "landing: push refused by the above" >&2
+  exit 1
+fi
+{ [ -z "$lines" ] || printf '%s\n' "$lines"; } | privacy_run --pre-push "$1"
+case $? in
+  0) exit 0 ;;
+  1)
+    echo "privacy: push refused by the findings above" >&2
+    exit 1
+    ;;
+  *)
+    echo "privacy: push refused: no check made (configure it, server/crates/privacy/README.md)" >&2
+    exit 1
+    ;;
+esac

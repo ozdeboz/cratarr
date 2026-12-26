@@ -3,17 +3,6 @@
 // from one part to another. What it saves goes through the Save bar; Authentication's accounts and Import act at once.
 import {
   ApiError,
-  changeSubsonicPassword,
-  checkNaming,
-  createSubsonicAccount,
-  getImport,
-  getImportSources,
-  getSettings,
-  getSubsonicAccounts,
-  previewLidarr,
-  previewSource,
-  saveSettings,
-  startImport,
   type CatalogueStatus,
   type Choice,
   type Field,
@@ -22,7 +11,6 @@ import {
   type ImportWhat,
   type KindView,
   type LibrarySetting,
-  type LibraryUse,
   type LidarrView,
   type NamingView,
   type Quality,
@@ -32,12 +20,14 @@ import {
   type TagAlias,
   type TagEncoding,
   type TagRules,
-} from '../api';
-import { settingsRead, settingsSaved } from '../settingsSections.svelte';
-import { toast } from '../toast.svelte';
+} from '../core/api';
+import { changeSubsonicPassword, checkNaming, createSubsonicAccount, getImport, getImportSources, getSettings, getSubsonicAccounts, previewLidarr, previewSource, saveSettings, startImport } from './calls';
+import { type LibraryUse } from '../lists/calls';
+import { settingsRead, settingsSaved } from './settingsSections.svelte';
+import { toast } from '../core/toast.svelte';
 import { encodingOf, textOf } from './tagRules';
 import { libraryOf, openedWith } from './libraryIds';
-import { errorWords } from '../said';
+import { errorWords } from '../core/said';
 
 /** A server (a source, in the code) as the page edits it. Secrets typed here are kept apart: the server never sends saved ones. */
 export type Draft = SourceConfig & { secrets: Record<string, string>; view: SourceView | null; busy: boolean };

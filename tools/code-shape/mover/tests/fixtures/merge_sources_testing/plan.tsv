@@ -1,0 +1,8 @@
+unit	from	to	lines	why
+crates/store/src/userdata.rs#userdata/impl#[UserData]weight().	store	listening	4	owner Listening
+crates/store/src/userdata.rs#userdata/impl#[UserData]doubled().	store	listening	4	owner Listening
+crates/store/src/userdata/words.rs#userdata/words/impl#[UserData]shouted().	store	listening	4	owner Listening
+crates/store/src/userdata.rs#userdata/MARK.	store	listening	1	used by Listening's methods alone
+crates/store/src/userdata.rs#userdata/tidy().	store	listening	4	used by Listening's methods alone
+crates/store/src/userdata/words.rs#userdata/words/tidy().	store	listening	4	used by Listening's methods alone
+crates/store/src/userdata.rs#userdata/testing/tidied().	store	listening	4	used by Listening's tests alone

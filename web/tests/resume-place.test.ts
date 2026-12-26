@@ -1,10 +1,10 @@
-// Where a track asked from at or past its end plays from (lib/player/resumePlace): the next track, the same one again
+// Where a track asked from at or past its end plays from (lib/playing/player/resumePlace): the next track, the same one again
 // under repeat one, round to the first under repeat all, the queue's last standing at its start; a place inside the
 // track as asked.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { resumePlace, PAST_END_S } = await import('../src/lib/player/resumePlace.ts');
+const { resumePlace, PAST_END_S } = await import('../src/lib/playing/player/resumePlace.ts');
 
 test('a place inside the track plays as asked', () => {
   assert.deepEqual(resumePlace(1, 120, 264, 3, 'off', true), { index: 1, from: 120, play: true });

@@ -368,8 +368,6 @@ pub fn make_layout(dir: &Path) -> Result<Vec<PathBuf>> {
     Ok(made)
 }
 
-/// A data folder as 0.16.2 left it (FX01): in `catalogue::records`, below the app, for its tests too (SPLIT-PLAN 3.2).
-
 /// Writes an album under `root`, `n` choosing its tones and cover. Its folder.
 fn write_album(root: &Path, n: u32, a: &Album) -> Result<PathBuf> {
     let folder = root.join(a.artist).join(format!("{} ({})", a.title, a.year.unwrap_or("no year")));
@@ -385,7 +383,7 @@ fn write_album(root: &Path, n: u32, a: &Album) -> Result<PathBuf> {
         let tone = folder.join(format!(".{stem}.wav"));
         wav(&tone, n * 16 + i as u32, a.lengths.get(i).copied().unwrap_or(SECONDS))?;
         let flac = folder.join(format!("{stem}.flac"));
-        cratarr_media::convert::to_flac_told(&tone, &flac, cratarr_media::convert::CD, |_| {})?;
+        cratarr_media::convert::to_flac_told(&tone, &flac, cratarr_domain::convert::CD, |_| {})?;
         std::fs::remove_file(&tone)?;
         // The tags, each as the field is spelt in a FLAC.
         let mut file = lofty::flac::FlacFile::read_from(&mut std::fs::File::open(&flac)?, ParseOptions::new())?;
@@ -408,7 +406,7 @@ fn write_album(root: &Path, n: u32, a: &Album) -> Result<PathBuf> {
         file.save_to_path(&flac, WriteOptions::default())?;
         if form != Form::Flac {
             let mp3 = folder.join(format!("{stem}.mp3"));
-            cratarr_base::stream_forms_base::mp3_file(&flac, &mp3, cratarr_base::stream_forms_base::Mp3Kind::Cbr320, None)?;
+            cratarr_media::stream_forms_base::mp3_file(&flac, &mp3, cratarr_media::stream_forms_base::Mp3Kind::Cbr320, None)?;
             std::fs::remove_file(&flac)?;
             if form == Form::Mp3Old {
                 let mut file = lofty::mpeg::MpegFile::read_from(&mut std::fs::File::open(&mp3)?, ParseOptions::new())?;
@@ -427,7 +425,28 @@ fn write_album(root: &Path, n: u32, a: &Album) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-        use cratarr_store::catalogue::records::data_0_16;
+    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_base::app::base_data::BaseData;
+    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
+    use crate::app::app_catalogue::AppCatalogue;
+
+    /// FX18, a data folder as 0.18.12 leaves it, is one 0.20 opens as an upgrade (SRV-9): every 0.18 mark there, its stores
+    /// open with today's code, its records read.
+    #[test]
+    fn the_0_18_data_opens_as_an_upgrade() {
+        use cratarr_domain::upgrade::opening::{Opening, opening};
+        use cratarr_store::userdata::UserData;
+        let d = std::env::temp_dir().join(format!("cratarr-data-0-18-{}", std::process::id()));
+        std::fs::remove_dir_all(&d).ok();
+        cratarr_discography::discography_catalogue::records::data_0_18(&d).unwrap();
+        assert_eq!(opening(&cratarr_store::opening::found(&d).unwrap()), Opening::Upgrade);
+        let cat = cratarr_catalogue::catalogue::testing::open_with_folders(Some(&d.join("catalogue.sqlite")), vec![PathBuf::from("/music")]).unwrap();
+        let ud = UserData::open(Some(&d.join("userdata.sqlite"))).unwrap();
+        assert!(cat.record(1).unwrap().is_some_and(|r| r.title == "Tide Tables"), "its records read");
+        assert!(ud.migration_report().unwrap().contains_key("018:artists"), "its user data's parts read");
+        std::fs::remove_dir_all(&d).ok();
+    }
 
     #[test]
     #[ignore = "slow (encodes every track): the Dockerfile's e2e stage"]
@@ -466,95 +485,13 @@ mod tests {
         std::fs::remove_dir_all(&d).ok();
     }
 
-    /// What 0.17's step carries, as 0.16.2 left it, opened by today's catalogue and user data and read by the readers 0.16.2 had:
-    /// each table holds every shape of row the step meets, and none of it fails to read.
-    #[test]
-    fn the_0_16_data_opens() {
-        use std::collections::BTreeSet;
-
-        use cratarr_store::catalogue::Catalogue;
-        use cratarr_store::userdata::UserData;
-        let d = std::env::temp_dir().join(format!("cratarr-data-0-16-{}", std::process::id()));
-        std::fs::remove_dir_all(&d).ok();
-        data_0_16(&d).unwrap();
-        let cat = Catalogue::open(Some(&d.join("catalogue.sqlite")), Vec::new()).unwrap();
-        let ud = UserData::open(Some(&d.join("userdata.sqlite"))).unwrap();
-        assert!(cat.first_records_given().unwrap() && ud.first_start_done().unwrap(), "0.16's first start is over in both");
-        let count = |file: &str, sql: &str| -> i64 { rusqlite::Connection::open(d.join(file)).unwrap().query_row(sql, [], |r| r.get(0)).unwrap() };
-        let column = |file: &str, sql: &str| -> Vec<String> {
-            let db = rusqlite::Connection::open(d.join(file)).unwrap();
-            let mut st = db.prepare(sql).unwrap();
-            st.query_map([], |r| r.get::<_, String>(0)).unwrap().map(Result::unwrap).collect()
-        };
-        let had = count("catalogue.sqlite", "SELECT count(*) FROM records r WHERE retired_at IS NULL AND EXISTS (SELECT 1 FROM tracks t WHERE t.record = r.id AND t.retired_at IS NULL)");
-        let retired = count("catalogue.sqlite", "SELECT count(*) FROM records r WHERE retired_at IS NOT NULL AND EXISTS (SELECT 1 FROM tracks t WHERE t.record = r.id)");
-        assert!(had >= 5 && retired >= 1, "{had} had, {retired} retired");
-        let records: BTreeSet<String> = column("catalogue.sqlite", "SELECT 'al-' || id FROM records").into_iter().collect();
-
-        let albums = column("userdata.sqlite", "SELECT album FROM record_references");
-        let chosen: Vec<(String, cratarr_records::app::references::Chosen)> =
-            albums.iter().filter_map(|a| Some((a.clone(), serde_json::from_str(&ud.record_references(a).unwrap().unwrap()).ok()?))).collect();
-        assert!(chosen.len() >= 4 && chosen.iter().all(|(a, _)| records.contains(a)), "each on a record of the catalogue: {chosen:?}");
-        assert_eq!(albums.len(), chosen.len() + 1, "one whose JSON cannot be read");
-        assert!(chosen.iter().any(|(_, c)| c.by_hand && !c.links.is_empty()), "a link pasted, checked by hand");
-        assert!(chosen.iter().any(|(_, c)| c.counting.as_deref() == Some("acoustid")), "AcoustID counting, which has no list");
-        assert!(chosen.iter().any(|(_, c)| c.counting.is_none() && !c.confirmed.is_empty()), "a guess confirmed, nothing chosen");
-
-        let groups: Vec<serde_json::Value> = column("userdata.sqlite", "SELECT groups FROM discography").iter().flat_map(|g| serde_json::from_str::<Vec<serde_json::Value>>(g).unwrap()).collect();
-        assert!(count("userdata.sqlite", "SELECT count(*) FROM discography") >= 3);
-        assert!(groups.iter().all(|g| g["id"].is_string() && g["title"].is_string() && g["genres"].is_array()), "{groups:?}");
-        assert!(groups.iter().any(|g| g.get("date").is_none()) && groups.iter().any(|g| g["date"].is_string()), "read before dates were kept, and after");
-
-        let requests = ud.requests(None, None, 100).unwrap();
-        let (grouped, named): (Vec<_>, Vec<_>) = requests.iter().partition(|r| r.release_group.is_some());
-        assert!(!grouped.is_empty(), "with a release group");
-        assert!(named.iter().any(|r| r.status == "approved") && named.iter().any(|r| r.status == "cancelled"), "without one, as production's: {named:?}");
-
-        let matched = column("userdata.sqlite", "SELECT album FROM album_matches");
-        let found = ud.album_matches(&matched).unwrap();
-        let read: Vec<cratarr_domain::release_match::Match> = found.values().filter_map(|(_, j)| serde_json::from_str(j.as_deref()?).ok()).collect();
-        assert_eq!(found.values().filter(|(_, j)| j.is_some()).count(), read.len() + 1, "one whose JSON cannot be read");
-        assert!(read.iter().any(|m| m.certain) && read.iter().any(|m| !m.certain), "certain and likely");
-        assert!(found.values().any(|(_, j)| j.is_none()), "one looked for in vain");
-        assert!(matched.iter().any(|a| !records.contains(a)), "one 0.16's first start could not move");
-
-        let facts: Vec<cratarr_records::app::discogs::AlbumFacts> = ud.discogs_facts_of("album:").unwrap().iter().map(|(_, j)| serde_json::from_str(j).unwrap()).collect();
-        assert!(facts.iter().any(|f| f.master.is_some()) && facts.iter().any(|f| f.master.is_none() && f.release.is_some()), "a master, and a release with none");
-        assert!(count("userdata.sqlite", "SELECT count(*) FROM discogs_facts WHERE subject LIKE 'album:%' AND facts IS NULL") > 0, "asked, nothing found");
-        assert!(count("userdata.sqlite", "SELECT count(*) FROM discogs_facts WHERE subject NOT LIKE 'album:%'") > 0, "rows that are no album's");
-
-        let pages = column("userdata.sqlite", "SELECT album FROM bandcamp_found");
-        assert!(pages.iter().any(|k| k.contains('|')) && pages.iter().any(|k| !k.contains('|')), "by names and by release group: {pages:?}");
-        assert!(pages.iter().any(|k| ud.bandcamp_found(&cratarr_domain::ids::AlbumKey::from_raw(k.as_str())).unwrap().unwrap().1.is_none()), "a miss, kept");
-
-        let kept = ud.mb_releases().unwrap();
-        let releases: Vec<cratarr_records::app::works::Stored> = kept.values().filter_map(|j| serde_json::from_str(j).ok()).collect();
-        assert_eq!(kept.len(), releases.len() + 1, "one whose JSON cannot be read");
-        assert!(releases.iter().any(|s| s.discogs.iter().any(|l| l.starts_with("master:"))) && releases.iter().any(|s| s.discogs.iter().all(|l| l.starts_with("release:"))));
-
-        #[derive(serde::Deserialize)]
-        struct Kept {
-            next: u64,
-            items: Vec<cratarr_requests::app::soulseek::Item>,
-            dropped: Vec<i64>,
-        }
-        let kept: Kept = serde_json::from_slice(&std::fs::read(d.join("soulseek.json")).unwrap()).unwrap();
-        let states: BTreeSet<String> = kept.items.iter().map(|i| serde_json::to_value(i.state).unwrap().as_str().unwrap().to_string()).collect();
-        assert_eq!(states.into_iter().collect::<Vec<_>>(), ["fetching", "found", "placed", "stuck", "waiting"]);
-        let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(d.join("soulseek.json")).unwrap()).unwrap();
-        let by_group = |i: &serde_json::Value| grouped.iter().any(|r| Some(r.id) == i["record"]["request"].as_i64() && r.release_group.as_deref() == i["record"]["release_group"].as_str());
-        assert!(raw["items"].as_array().unwrap().iter().all(by_group), "each fetches a request by its group, as 0.16 kept them");
-        assert!(kept.next as usize >= kept.items.len() && !kept.dropped.is_empty());
-        drop((cat, ud));
-        std::fs::remove_dir_all(&d).ok();
-    }
-
     /// "The same record" on real files, read and grouped as the library does: what each case of the layout is there for.
     #[test]
     #[ignore = "slow (encodes every track): the Dockerfile's e2e stage"]
     fn the_whole_layout_holds_each_case_of_the_same_record() {
-        use cratarr_store::{catalogue::Catalogue, catalogue::FolderRules};
-        use cratarr_store::{serve::library::album_copies, serve::library::FolderRows};
+        use cratarr_store::catalogue::FolderRules;
+        use cratarr_discography::serve::served_library::album_copies;
+        use cratarr_discography::serve::served_library::FolderRows;
         let d = std::env::temp_dir().join(format!("cratarr-layout-{}", std::process::id()));
         let albums = make_layout(&d).unwrap();
         assert_eq!(albums.len(), 12 + layout_albums().len());
@@ -564,10 +501,10 @@ mod tests {
         let landing = "Salt Meridian/Both Shores (2018)/01 Landing.flac";
         assert_ne!(std::fs::read(layout.main.join(landing)).unwrap(), std::fs::read(layout.second.join(landing)).unwrap());
 
-        let cat = Catalogue::open(None, vec![layout.main.clone(), layout.second.clone(), layout.incoming.clone(), layout.own.join("ann"), layout.own.join("bob")]).unwrap();
+        let cat = cratarr_catalogue::catalogue::testing::open_with_folders(None, vec![layout.main.clone(), layout.second.clone(), layout.incoming.clone(), layout.own.join("ann"), layout.own.join("bob")]).unwrap();
         cat.walk_all();
         while cat.read_tags_batch(100).unwrap() > 0 {}
-        cat.identify().unwrap();
+        cat.file().write_blocking(|cat_tx| cat.identify(cat_tx)).unwrap();
         let read = || -> Vec<FolderRows> {
             cat.folders().iter().map(|(folder, root)| FolderRows { folder, root: root.display().to_string(), rows: cat.served_rows(folder).unwrap() }).collect()
         };

@@ -1,26 +1,19 @@
-// A playlist's refused operations are said (SCENARIOS-RO; TYPED-CONTRACT-CLIENTS A4): the real lib/api with Cratarr stood in, and
-// lib/playlistOps' words for what it refused.
+// A playlist's refused operations are said (SCENARIOS-RO; TYPED-CONTRACT-CLIENTS A4): the real lib/core/api with Cratarr stood in, and
+// lib/playlists/playlistOps' words for what it refused.
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
 import '../harness/fakeIdb.ts';
-
-const g = globalThis as Record<string, unknown>;
-g.window = globalThis;
-const every = setInterval;
-g.setInterval = (...args: Parameters<typeof setInterval>) => every(...args).unref();
-g.matchMedia = () => ({ matches: false, addEventListener() {} });
-g.screen = { width: 1000, height: 800 };
-g.MediaSource = { isTypeSupported: () => true };
-Object.defineProperty(globalThis, 'navigator', { value: { onLine: true, serviceWorker: { addEventListener() {} } }, configurable: true });
+import '../harness/pageWindow.ts';
+import '../harness/mediaSource.ts';
 
 let answer: () => Promise<Response> = async () => Response.json({ rev: 7, entries: [], refused: [] });
 globalThis.fetch = ((_: string) => answer()) as typeof fetch;
 
-const { accountLearnt } = await import('../../src/lib/account.ts');
+const { accountLearnt } = await import('../../src/lib/core/account.ts');
 accountLearnt('ann');
-const { playlistOps } = await import('../../src/lib/api.ts');
-const { refusedSaid } = await import('../../src/lib/playlistOps.ts');
+const { playlistOps } = await import('../../src/lib/playlists/calls.ts');
+const { refusedSaid } = await import('../../src/lib/playlists/playlistOps.ts');
 
 const remove = { op_id: 'o1', at: 1, op: 'remove' as const, entry: 'e1' };
 

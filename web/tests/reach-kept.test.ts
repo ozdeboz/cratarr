@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { keptMeansAway, KEPT_GRACE_MS } = await import('../src/lib/reach.svelte.ts');
+const { keptMeansAway, KEPT_GRACE_MS } = await import('../src/lib/core/reach.svelte.ts');
 
 test('a slow answer soon after a live one is not out of reach; long after, it is', () => {
   const now = 1_000_000;

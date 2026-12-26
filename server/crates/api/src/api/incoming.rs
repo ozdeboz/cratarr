@@ -8,7 +8,7 @@ use axum::routing::{get, post};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use cratarr_app::app::App;
-use cratarr_store::app::error::ToggleError;
+use cratarr_core::app::error::ToggleError;
 use crate::ctx::Ctx;
 use super::common::{ApiError, Follow, NamedCopy, discoverer, own_album, refused, refused_as_said, want_read};
 
@@ -176,16 +176,16 @@ async fn replace_incoming(ctx: Ctx, Path((source, album)): Path<(String, String)
         (Some(folder), Some(tracks), Some(added), Some(files)) => Some(cratarr_incoming::app::ReplaceSheet { folder, tracks, added, files }),
         _ => None,
     };
-    let ask = cratarr_incoming::app::albums::ReplaceAsk { from: b.from.as_deref(), to: b.to.as_deref(), year: b.year.as_deref(), cover: b.cover.as_deref(), carry: b.carry, sheet, from_dir: b.from_dir.as_deref() };
+    let ask = cratarr_libraries::app::albums::ReplaceAsk { from: b.from.as_deref(), to: b.to.as_deref(), year: b.year.as_deref(), cover: b.cover.as_deref(), carry: b.carry, sheet, from_dir: b.from_dir.as_deref() };
     Ok(Json(app.replace_album(&source, &album, ask, &ctx.acting).await?))
 }
 
 /// Albums waiting for their hi-res files to be converted before Keep or Replace, and those just finished.
-async fn incoming_jobs(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>) -> Json<Vec<cratarr_incoming::app::JobView>> {
+async fn incoming_jobs(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>) -> Json<Vec<cratarr_incoming::app::JobView>> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
-    let account = app.served.as_ref().and_then(|s| s.account_for(acting));
-    Json(cratarr_incoming::app::incoming::shown_jobs(app.incoming.jobs(), account.as_ref().map(AccountId::as_str), cratarr_served::serve::access::administering(app.served.as_deref(), acting)))
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
+    let account = acting.account().cloned();
+    Json(cratarr_incoming::app::incoming::shown_jobs(app.incoming.jobs(), account.as_ref().map(AccountId::as_str), cratarr_accounts::serve::access::administering(app.served.as_deref().map(|s| &*s.accounts), acting)))
 }
 
 async fn cancel_job(State(app): State<Arc<App>>, Path(id): Path<u64>) -> Result<Json<()>, ApiError> {
@@ -217,7 +217,7 @@ async fn undo(ctx: Ctx, Json(req): Json<UndoRequest>) -> Result<Response, ApiErr
     let mut path = None;
     if !ours.is_empty() {
         let serve = ctx.serve()?;
-        let a = app.commands.undo(&cratarr_base::app::requests_base::viewer(&serve, &ctx.acting), &ours, &req.parts).await;
+        let a = app.commands.undo(&cratarr_base::app::requests_base::viewer(&serve.accounts, &ctx.acting), &ours, &req.parts).await;
         if req.tokens.len() == 1
             && req.parts.is_empty()
             && let Some(r) = a.refused.first()
@@ -229,7 +229,7 @@ async fn undo(ctx: Ctx, Json(req): Json<UndoRequest>) -> Result<Response, ApiErr
     }
     // Playlists' and crates' (`c…`) and Discover's (`d…`, the signed-in account's own) are anyone's; Incoming's an administrator's,
     // or the account's own (X5: a user's Add to or Delete of their request, by the account the journal names).
-    if !cratarr_served::serve::access::administering(ctx.served.as_deref(), &ctx.acting) {
+    if !cratarr_accounts::serve::access::administering(ctx.served.as_deref().map(|s| &*s.accounts), &ctx.acting) {
         let me = (&ctx.acting).account().map(ToString::to_string);
         if theirs.iter().filter(|t| !t.starts_with('c') && !t.starts_with('d') && !t.starts_with('q')).any(|t| me.is_none() || app.incoming.done_by(t) != me) {
             return Err(ToggleError::Forbidden("That isn't yours to undo.".into()).into());
@@ -241,17 +241,17 @@ async fn undo(ctx: Ctx, Json(req): Json<UndoRequest>) -> Result<Response, ApiErr
             let (serve, account) = discoverer(&ctx)?;
             let t = token.clone();
             redo.push(
-                cratarr_core::run::spawn_blocking(move || cratarr_records::app::discover::undo(&serve, account.as_str(), &t))
+                cratarr_core::run::spawn_blocking(move || cratarr_discover::app::discover::undo(&serve.catalogue, &serve.userdata, account.as_str(), &t))
                     .await
                     .map_err(|e| ToggleError::Refused(format!("{e:#}")))?
                     .map_err(|e| ToggleError::Refused(format!("{e:#}")))?,
             );
         } else if token.starts_with('q') {
             // Accept as delivered's (K7, P39): its asker's own or one who answers requests', said by its rule.
-            let (serve, account) = discoverer(&ctx)?;
-            redo.push(cratarr_requests::app::requests::undo_accept(&app, &serve, &account, token, &ctx.acting).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?);
+            let (_, account) = discoverer(&ctx)?;
+            redo.push(cratarr_requests::app::requests::undo_accept(&app, ctx.own_stores()?, &account, token, &ctx.acting).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?);
         } else if token.starts_with('c') {
-            redo.extend(app.playlists.undo(token, &ctx.acting).await?);
+            redo.extend(app.undo_change(token, &ctx.acting).await?);
         } else {
             restored.push(app.incoming.undo(token, &ctx.acting).await?);
         }
@@ -271,7 +271,7 @@ struct ChangesQuery {
 }
 
 async fn changes(ctx: Ctx, Query(q): Query<ChangesQuery>) -> Result<Json<cratarr_base::app::changes::Changes>, ApiError> {
-    Ok(Json(cratarr_base::app::changes::read(&ctx.app, ctx.serve()?, q.since, q.kinds.as_deref(), q.index, &ctx.acting).await?))
+    Ok(Json(cratarr_base::app::changes::read(&ctx.app, ctx.serve()?.library.clone(), ctx.serve()?.catalogue.clone(), ctx.serve()?.userdata.clone(), ctx.serve()?.accounts.clone(), ctx.app.pictures(), q.since, q.kinds.as_deref(), q.index, &ctx.acting).await?))
 }
 
 #[derive(Deserialize)]
@@ -299,25 +299,25 @@ struct WantAlbum {
 /// account may.
 async fn want_album(ctx: Ctx, Json(b): Json<WantAlbum>) -> Result<Json<super::common::WantAlbumAnswer>, ApiError> {
     let app = ctx.app.clone();
-    let (serve, account) = discoverer(&ctx)?;
+    let (_, account) = discoverer(&ctx)?;
     let r = match b.record.as_deref() {
         Some(id) => {
-            let record = cratarr_library::ids::record_number(id).ok_or_else(|| ToggleError::Refused("That is not a record's id.".into()))?;
-            cratarr_requests::app::requests::ask_record(&app, &serve, &account, record, &ctx.acting).await
+            let record = cratarr_domain::ids::served::record_number(id).ok_or_else(|| ToggleError::Refused("That is not a record's id.".into()))?;
+            cratarr_requests::app::requests::ask_record(&app, ctx.own_stores()?, &account, record, &ctx.acting).await
         }
         None => {
             // Its page made plain (W1): an album's page on Bandcamp, else refused.
             let page = match b.page.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
-                Some(p) => Some(cratarr_store::bandcamp_ids::album_page(p).ok_or_else(|| ToggleError::Refused("That is not an album's page on Bandcamp.".into()))?),
+                Some(p) => Some(cratarr_outside::bandcamp_ids::album_page(p).ok_or_else(|| ToggleError::Refused("That is not an album's page on Bandcamp.".into()))?),
                 None => None,
             };
-            cratarr_requests::app::requests::ask_album(&app, &serve, &account, b.release_group, b.artist.trim(), b.album.trim(), b.year, b.cover, page, &ctx.acting).await
+            cratarr_requests::app::requests::ask_album(&*app, ctx.own_stores()?, &account, b.release_group, b.artist.trim(), b.album.trim(), b.year, b.cover, page, &ctx.acting).await
         }
     }
     .map_err(refused_as_said)?;
-    let task = want_read(&serve, account.as_str(), r.record).await;
+    let task = want_read(ctx.record_reader()?, &ctx.records()?, account.as_str(), r.record).await;
     // Where it stands with it (G11), as every view reads it; the record's read beside it, where one runs (LK.P3).
-    Ok(Json(super::common::WantAlbumAnswer { request: cratarr_requests::app::requests::as_viewed(&app, &serve, &account, r, &ctx.acting).await, task }))
+    Ok(Json(super::common::WantAlbumAnswer { request: cratarr_requests::app::requests::as_viewed(&app, ctx.own_stores()?, &account, r, &ctx.acting).await, task }))
 }
 
 /// An album's Bandcamp page asked for (its artist's and its title's words the page sends besides are read by nothing: never a search).
@@ -342,11 +342,11 @@ async fn bandcamp_find(ctx: Ctx, Query(q): Query<FindOnBandcamp>) -> Result<Json
     let page = match q.release_group.as_deref().map(str::trim).filter(|g| !g.is_empty()) {
         Some(group) => {
             let (cat, group) = (serve.catalogue().clone(), group.to_string());
-            cratarr_core::run::spawn_blocking(move || cratarr_records::app::discover::bandcamp_page_held(&cat, &group)).await.map_err(anyhow::Error::from).and_then(|r| r).map_err(ToggleError::from)?
+            cratarr_core::run::spawn_blocking(move || cratarr_discover::app::discover::bandcamp_page_held(&cat, &group)).await.map_err(anyhow::Error::from).and_then(|r| r).map_err(ToggleError::from)?
         }
         None => None,
     };
-    let page = cratarr_outside::bandcamp::shown_each(serve.catalogue(), vec![page]).await.pop().flatten();
+    let page = cratarr_outside::bandcamp::shown_each(std::sync::Arc::new(cratarr_discography::discography_catalogue::bandcamp_pages::Pages(serve.catalogue().clone())), vec![page]).await.pop().flatten();
     Ok(Json(FindOnBandcampAnswer { page }))
 }
 
@@ -360,15 +360,15 @@ struct MoreQuery {
 /// More of a Requests list (issue #2): the next requests older than the last one shown.
 async fn requests_more(ctx: Ctx, Query(q): Query<MoreQuery>) -> Result<Json<Vec<cratarr_base::app::requests_base::View>>, ApiError> {
     let app = ctx.app.clone();
-    let (serve, account) = discoverer(&ctx)?;
-    Ok(Json(cratarr_requests::app::requests::more(&app, &serve, account.as_str(), q.list, q.before, &ctx.acting).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?))
+    let (_, account) = discoverer(&ctx)?;
+    Ok(Json(cratarr_requests::app::requests::more(&*app, ctx.own_stores()?, account.as_str(), q.list, q.before, &ctx.acting).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?))
 }
 
 /// The Requests page (decision 0070): the account's requests, everyone's waiting ones for those who answer them.
 pub(crate) async fn requests(ctx: Ctx) -> Result<Json<cratarr_requests::app::requests::Listing>, ApiError> {
     let app = ctx.app.clone();
-    let (serve, account) = discoverer(&ctx)?;
-    Ok(Json(cratarr_requests::app::requests::list(&app, &serve, account.as_str(), &ctx.acting).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?))
+    let (_, account) = discoverer(&ctx)?;
+    Ok(Json(cratarr_requests::app::requests::list(&*app, ctx.own_stores()?, account.as_str(), &ctx.acting).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?))
 }
 
 /// What Lidarr is looking for and fetching now; `null` without Lidarr.
@@ -376,7 +376,7 @@ async fn requests_watching(ctx: Ctx) -> Result<Json<serde_json::Value>, ApiError
     let app = ctx.app.clone();
     discoverer(&ctx)?;
     // Lidarr's queue is an administrator's to read (W6): others read their requests' states.
-    if !cratarr_served::serve::access::administering(ctx.served.as_deref(), &ctx.acting) {
+    if !cratarr_accounts::serve::access::administering(ctx.served.as_deref().map(|s| &*s.accounts), &ctx.acting) {
         return Ok(Json(serde_json::Value::Null));
     }
     let w = cratarr_requests::app::requests::watching(&app).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
@@ -390,8 +390,8 @@ const NO_SUCH_REQUEST: &str = "There is no such request.";
 /// A request's story (RQ01): its asker's and the administrators'; anyone else is answered as for a request that does not exist.
 async fn request_story(ctx: Ctx, Path(id): Path<i64>) -> Result<Response, ApiError> {
     let app = ctx.app.clone();
-    let (serve, account) = discoverer(&ctx)?;
-    let story = cratarr_requests::app::requests::story(&app, &serve, &account, id, &ctx.acting).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
+    let (_, account) = discoverer(&ctx)?;
+    let story = cratarr_requests::app::requests::story(&app, ctx.own_stores()?, &account, id, &ctx.acting).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
     Ok(match story {
         Some(s) => Json(s).into_response(),
         None => refused(StatusCode::NOT_FOUND, NO_SUCH_REQUEST),
@@ -401,8 +401,8 @@ async fn request_story(ctx: Ctx, Path(id): Path<i64>) -> Result<Response, ApiErr
 /// A request taken back.
 async fn requests_cancel(ctx: Ctx, Path(id): Path<i64>) -> Result<StatusCode, ApiError> {
     let app = ctx.app.clone();
-    let (serve, account) = discoverer(&ctx)?;
-    cratarr_requests::app::requests::cancel(&app, &serve, &account, id, &ctx.acting).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
+    let (_, account) = discoverer(&ctx)?;
+    cratarr_requests::app::requests::cancel(cratarr_requests::app::requests::fetcher(&*app).as_deref(), ctx.own_stores()?, &account, id, &ctx.acting).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -410,10 +410,11 @@ async fn requests_cancel(ctx: Ctx, Path(id): Path<i64>) -> Result<StatusCode, Ap
 async fn requests_ask_lidarr(ctx: Ctx, Path(id): Path<i64>) -> Result<Json<cratarr_base::app::requests_base::View>, ApiError> {
     let app = ctx.app.clone();
     let (serve, account) = discoverer(&ctx)?;
-    cratarr_requests::app::requests::ask_lidarr_by_hand(&app, &serve, &account, id, &ctx.acting).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
+    cratarr_requests::app::requests::ask_lidarr_by_hand(cratarr_requests::app::requests::fetcher(&*app).as_deref(), ctx.own_stores()?, &account, id, &ctx.acting).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
     use cratarr_core::run::Blocking as _;
+    use cratarr_requests::app::requests_data::RequestsData as _;
     let r = serve.userdata.blocking(move |ud| ud.request(id)).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?.ok_or_else(|| ToggleError::Refused("That request is gone".into()))?;
-    Ok(Json(cratarr_requests::app::requests::as_viewed(&app, &serve, &account, r, &ctx.acting).await))
+    Ok(Json(cratarr_requests::app::requests::as_viewed(&app, ctx.own_stores()?, &account, r, &ctx.acting).await))
 }
 
 /// What Accept as delivered answers (K7): its undo, the requests' own token (not a Change's, so a string).
@@ -427,8 +428,8 @@ struct AcceptAnswer {
 /// Accept as delivered (K7, P37): a Want whose copy, placed for its record, arrived short, delivered by hand; its undo token.
 async fn requests_accept(ctx: Ctx, Path(id): Path<i64>) -> Result<Json<AcceptAnswer>, ApiError> {
     let app = ctx.app.clone();
-    let (serve, account) = discoverer(&ctx)?;
-    let undo = cratarr_requests::app::requests::accept_short(&app, &serve, &account, id, &ctx.acting).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
+    let (_, account) = discoverer(&ctx)?;
+    let undo = cratarr_requests::app::requests::accept_short(cratarr_requests::app::requests::fetcher(&*app).as_deref(), ctx.own_stores()?, &account, id, &ctx.acting).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
     Ok(Json(AcceptAnswer { undo }))
 }
 
@@ -464,9 +465,9 @@ struct TrackSearchStarted {
 }
 
 /// One slskd search for one of the release's tracks (never bulk).
-async fn start_track_search(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Json(b): Json<TrackSearch>) -> Result<Json<TrackSearchStarted>, ApiError> {
+async fn start_track_search(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Json(b): Json<TrackSearch>) -> Result<Json<TrackSearchStarted>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     own_track(&b)?;
     let id = cratarr_requests::app::track_fetch::search(&app.soulseek, &b.album.id, &b.recording, b.replace.map(|r| r.id), acting).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
     Ok(Json(TrackSearchStarted { id }))
@@ -490,9 +491,9 @@ struct TrackFetchStarted {
 }
 
 /// One of a search's files fetched and checked.
-async fn start_track_fetch(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(id): Path<String>, Json(b): Json<FetchOne>) -> Result<Json<TrackFetchStarted>, ApiError> {
+async fn start_track_fetch(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(id): Path<String>, Json(b): Json<FetchOne>) -> Result<Json<TrackFetchStarted>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     let fetch = cratarr_requests::app::track_fetch::fetch(&app.soulseek, &id, b.candidate, acting, cratarr_outside::app::outside::By::listed_page(&app.outside())).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
     Ok(Json(TrackFetchStarted { id: fetch }))
 }
@@ -535,17 +536,17 @@ async fn start_file_fetch(State(app): State<Arc<App>>, Json(b): Json<FileFetch>)
 }
 
 /// A checked track into its album; Undo takes it out again (and puts back the one it replaced).
-async fn add_fetched_track(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(id): Path<String>) -> Result<Json<cratarr_base::app::file_runs_base::Status>, ApiError> {
+async fn add_fetched_track(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(id): Path<String>) -> Result<Json<cratarr_base::app::file_runs_base::Status>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     // A run on the one path (0.14): the copy chosen is the yes, Undo the run's.
     Ok(Json(cratarr_requests::app::track_fetch::add(&app, &id, acting).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?))
 }
 
 /// The bulk intake's queue (0.13, decision 0080 amended): each missing track, its state, its candidates (best first) and
 /// the one preselected; `running` while it searches or fetches.
-async fn track_intake(State(app): State<Arc<App>>) -> Json<cratarr_incoming::app::track_intake::View> {
-    Json(cratarr_incoming::app::track_intake::view(&app.bulk_queue))
+async fn track_intake(State(app): State<Arc<App>>) -> Json<cratarr_requests::app::track_intake::View> {
+    Json(cratarr_requests::app::track_intake::view(&app.bulk_queue))
 }
 
 #[derive(Deserialize)]
@@ -554,13 +555,13 @@ struct IntakeAlbums {
 }
 
 /// These albums' missing tracks queued, searched in turn (paced); the queue.
-async fn track_intake_add(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Json(b): Json<IntakeAlbums>) -> Result<Json<cratarr_incoming::app::track_intake::View>, ApiError> {
+async fn track_intake_add(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Json(b): Json<IntakeAlbums>) -> Result<Json<cratarr_requests::app::track_intake::View>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     if b.albums.is_empty() || b.albums.iter().any(|a| a.trim().is_empty()) {
         return Err(ToggleError::BadSettings("Name the albums.".into()).into());
     }
-    let view = cratarr_incoming::app::track_intake::add_albums(&app, &b.albums, acting).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
+    let view = cratarr_requests::app::track_intake::add_albums(&app.bulk_queue, &app, &b.albums, acting).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
     Ok(Json(view))
 }
 
@@ -577,19 +578,19 @@ struct IntakeApprove {
 }
 
 /// Found items approved (a candidate given, else the one preselected): fetched, gated and added in turn; the queue.
-async fn track_intake_approve(State(app): State<Arc<App>>, Json(b): Json<IntakeApprove>) -> Json<cratarr_incoming::app::track_intake::View> {
+async fn track_intake_approve(State(app): State<Arc<App>>, Json(b): Json<IntakeApprove>) -> Json<cratarr_requests::app::track_intake::View> {
     let picked: Vec<(String, Option<usize>)> = b.items.into_iter().map(|p| (p.id, p.candidate)).collect();
-    Json(cratarr_incoming::app::track_intake::approve(&app, &picked))
+    Json(cratarr_requests::app::track_intake::approve(&app.bulk_queue, &app, &picked))
 }
 
 /// A track searched now, whatever its wait (0.15: one not found is searched again later on its own).
-async fn track_intake_now(State(app): State<Arc<App>>, Path(id): Path<String>) -> Json<cratarr_incoming::app::track_intake::View> {
-    Json(cratarr_incoming::app::track_intake::search_now(&app, &id))
+async fn track_intake_now(State(app): State<Arc<App>>, Path(id): Path<String>) -> Json<cratarr_requests::app::track_intake::View> {
+    Json(cratarr_requests::app::track_intake::search_now(&app.bulk_queue, &app, &id))
 }
 
 /// One item dropped, its staged file with it.
 async fn track_intake_drop(State(app): State<Arc<App>>, Path(id): Path<String>) -> StatusCode {
-    cratarr_incoming::app::track_intake::drop_item(&app.bulk_queue, &id);
+    cratarr_requests::app::track_intake::drop_item(&app.bulk_queue, &id);
     StatusCode::NO_CONTENT
 }
 
@@ -641,14 +642,14 @@ async fn soulseek_clear(State(app): State<Arc<App>>) -> Json<cratarr_requests::a
 
 /// The finished items cleared.
 async fn track_intake_clear(State(app): State<Arc<App>>) -> StatusCode {
-    cratarr_incoming::app::track_intake::clear_finished(&app.bulk_queue);
+    cratarr_requests::app::track_intake::clear_finished(&app.bulk_queue);
     StatusCode::NO_CONTENT
 }
 
 /// Every record waiting in an Incoming library (0.14, the owner: Health's "Records waiting for you"), each opening its
 /// card (`intake_card`).
-async fn intake_waiting(State(app): State<Arc<App>>) -> Json<Vec<cratarr_requests::app::intake_card::Waiting>> {
-    Json(cratarr_requests::app::intake_card::waiting(&app).await)
+async fn intake_waiting(State(app): State<Arc<App>>) -> Json<Vec<cratarr_incoming::app::intake_card::Waiting>> {
+    Json(app.intake_waiting().await)
 }
 
 #[derive(Deserialize)]
@@ -674,7 +675,7 @@ struct Ticked {
     stamps: Option<std::collections::HashMap<String, String>>,
     /// A fix plan's choices: the fields ticked of each record, a genre's words chosen.
     #[serde(default, flatten)]
-    chosen: cratarr_incoming::app::fix_plans::Chosen,
+    chosen: cratarr_app::app::fix_plans::Chosen,
 }
 
 #[derive(Deserialize)]
@@ -688,36 +689,36 @@ fn file_change_refused(e: anyhow::Error) -> ApiError {
 
 /// A kind's review sheet (`types`; Health's fixes and Renumber as they move onto the path): per record its fields old
 /// → new and where the new comes from.
-async fn file_change_plan(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(kind): Path<String>, Query(q): Query<PlanOf>) -> Result<Json<cratarr_base::app::file_runs_base::PlanView>, ApiError> {
+async fn file_change_plan(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(kind): Path<String>, Query(q): Query<PlanOf>) -> Result<Json<cratarr_base::app::file_runs_base::PlanView>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     let albums = q.albums.map(|a| a.split(',').filter(|x| !x.is_empty()).map(str::to_string).collect());
     match kind.as_str() {
-        cratarr_incoming::app::file_facts::KIND => Ok(Json(cratarr_incoming::app::file_facts::plan(app.served.clone(), albums).await.map_err(file_change_refused)?)),
+        cratarr_record_writes::app::file_facts::KIND => Ok(Json(cratarr_record_writes::app::file_facts::plan(app.served.as_ref().map(|s| s.library.clone()), app.served.as_ref().map(|s| s.catalogue.clone()), app.served.as_ref().map(|s| s.userdata.clone()), app.differ.clone(), albums).await.map_err(file_change_refused)?)),
         // A kind of word the Catalogue sheet writes (`fix:words:<kind>`, 0.15): before Health's other fixes.
-        k if cratarr_base::app::file_words::owns(k) => Ok(Json(cratarr_base::app::file_words::plan(app.served.clone(), k, albums).await.map_err(file_change_refused)?)),
+        k if cratarr_record_writes::app::file_words::owns(k) => Ok(Json(cratarr_record_writes::app::file_words::plan(app.served.as_ref().map(|s| s.library.clone()), app.served.as_ref().map(|s| s.catalogue.clone()), k, albums).await.map_err(file_change_refused)?)),
         // Health's fixes (`fix:<finding>`) and an arrival's (`intake:<album>`): decision 0092's writers' map.
-        k if cratarr_incoming::app::fix_plans::owns(k) => Ok(Json(cratarr_incoming::app::fix_plans::plan(&app, k, q.from.as_deref(), acting, cratarr_outside::app::outside::By::listed_page(&app.outside())).await.map_err(file_change_refused)?)),
+        k if cratarr_app::app::fix_plans::owns(k) => Ok(Json(cratarr_app::app::fix_plans::plan(&app, k, q.from.as_deref(), acting, cratarr_outside::app::outside::By::listed_page(&app.outside())).await.map_err(file_change_refused)?)),
         k if k.starts_with("renumber:") => {
             let account = (acting).account().map(ToString::to_string).ok_or_else(|| ToggleError::Refused("No one is signed in.".into()))?;
-            Ok(Json(cratarr_incoming::app::renumber::plan(app.served.clone(), &account, &k["renumber:".len()..]).await.map_err(file_change_refused)?))
+            Ok(Json(cratarr_record_writes::app::renumber::plan(app.record_reader.as_ref(), &account, &k["renumber:".len()..]).await.map_err(file_change_refused)?))
         }
         _ => Err(ToggleError::Refused(format!("No such change: {kind}")).into()),
     }
 }
 
 /// The ticked records of a kind's sheet written (an administrator's yes): the run's first status.
-async fn file_change_apply(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(kind): Path<String>, Query(q): Query<PlanOfCopy>, Json(b): Json<Ticked>) -> Result<Json<cratarr_base::app::file_runs_base::Status>, ApiError> {
+async fn file_change_apply(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(kind): Path<String>, Query(q): Query<PlanOfCopy>, Json(b): Json<Ticked>) -> Result<Json<cratarr_base::app::file_runs_base::Status>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     let albums = b.albums.unwrap_or_default();
     match kind.as_str() {
-        cratarr_incoming::app::file_facts::KIND => Ok(Json(cratarr_incoming::app::file_facts::apply(&app, albums, b.stamps, acting).await.map_err(file_change_refused)?)),
-        k if cratarr_base::app::file_words::owns(k) => Ok(Json(cratarr_base::app::file_words::apply(&app, k, albums, b.stamps, acting).await.map_err(file_change_refused)?)),
-        k if cratarr_incoming::app::fix_plans::owns(k) => Ok(Json(cratarr_incoming::app::fix_plans::apply(&app, k, q.from.as_deref(), albums, b.stamps, b.chosen, acting, cratarr_outside::app::outside::By::listed_page(&app.outside())).await.map_err(file_change_refused)?)),
+        cratarr_record_writes::app::file_facts::KIND => Ok(Json(cratarr_record_writes::app::file_facts::apply(&app, albums, b.stamps, acting).await.map_err(file_change_refused)?)),
+        k if cratarr_record_writes::app::file_words::owns(k) => Ok(Json(cratarr_record_writes::app::file_words::apply(&app, k, albums, b.stamps, acting).await.map_err(file_change_refused)?)),
+        k if cratarr_app::app::fix_plans::owns(k) => Ok(Json(cratarr_app::app::fix_plans::apply(&app, k, q.from.as_deref(), albums, b.stamps, b.chosen, acting, cratarr_outside::app::outside::By::listed_page(&app.outside())).await.map_err(file_change_refused)?)),
         k if k.starts_with("renumber:") => {
             let account = (acting).account().map(ToString::to_string).ok_or_else(|| ToggleError::Refused("No one is signed in.".into()))?;
-            Ok(Json(cratarr_incoming::app::renumber::apply_plan(&app, &account, &k["renumber:".len()..], b.stamps, acting).await.map_err(file_change_refused)?))
+            Ok(Json(cratarr_record_writes::app::renumber::apply_plan(&app, &account, &k["renumber:".len()..], b.stamps, acting).await.map_err(file_change_refused)?))
         }
         _ => Err(ToggleError::Refused(format!("No such change: {kind}")).into()),
     }
@@ -725,8 +726,8 @@ async fn file_change_apply(State(app): State<Arc<App>>, who: Option<axum::Extens
 
 /// Every run since `since` (epoch seconds; default the last 30 days): waiting or writing first, then kept, newest first.
 async fn file_change_runs(State(app): State<Arc<App>>, Query(q): Query<RunsSince>) -> Result<Json<Vec<cratarr_base::app::file_runs_base::Status>>, ApiError> {
-    let since = q.since.unwrap_or_else(|| cratarr_store::app::moment::now_secs() - 30 * 86_400);
-    Ok(Json(cratarr_incoming::app::file_runs::runs(&app, since).map_err(file_change_refused)?))
+    let since = q.since.unwrap_or_else(|| cratarr_core::app::moment::now_secs() - 30 * 86_400);
+    Ok(Json(cratarr_file_changes::app::file_runs::runs(&app, since).map_err(file_change_refused)?))
 }
 
 /// What `GET /api/file-changes/runs/{id}` answers: the run, and its sheet's kind, title and records (SCENARIOS-S3 T1: a named answer, from which its TypeScript is generated).
@@ -742,17 +743,17 @@ struct FileRunAnswer {
 
 /// A kept run, its records as written.
 async fn file_change_run(State(app): State<Arc<App>>, Path(id): Path<String>) -> Result<Json<FileRunAnswer>, ApiError> {
-    let (status, sheet) = cratarr_incoming::app::file_runs::run(&app, &id).await.map_err(file_change_refused)?;
+    let (status, sheet) = cratarr_file_changes::app::file_runs::run(&app, &id).await.map_err(file_change_refused)?;
     Ok(Json(FileRunAnswer { run: status, kind: sheet.kind, title: sheet.title, records: sheet.records }))
 }
 
 /// A run's Undo, or its records `albums`': each file put back where it still holds what the run wrote.
-async fn file_change_undo(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(id): Path<String>, body: axum::body::Bytes) -> Result<Json<cratarr_base::app::file_runs_base::Status>, ApiError> {
+async fn file_change_undo(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(id): Path<String>, body: axum::body::Bytes) -> Result<Json<cratarr_base::app::file_runs_base::Status>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     // `{albums}` or nothing: the whole run.
     let albums = serde_json::from_slice::<Ticked>(&body).ok().and_then(|b| b.albums);
-    Ok(Json(cratarr_incoming::app::file_runs::undo(&app, &id, albums, acting).await.map_err(file_change_refused)?))
+    Ok(Json(cratarr_file_changes::app::file_runs::undo(&app, &id, albums, acting).await.map_err(file_change_refused)?))
 }
 
 /// SE1b, Health's stuck changes (administrators'): its stuck step tried again now; failing again, its cause (409).
@@ -769,7 +770,7 @@ async fn change_drop(ctx: Ctx, Path(token): Path<String>) -> Result<Response, Ap
 async fn take_hand(ctx: Ctx, token: &str, hand: cratarr_domain::steps::Hand) -> Result<Response, ApiError> {
     use cratarr_base::app::commands::NotTaken;
     let serve = ctx.serve()?;
-    match ctx.app.commands.take(&cratarr_base::app::requests_base::viewer(&serve, &ctx.acting), token, hand).await {
+    match ctx.app.commands.take(&cratarr_base::app::requests_base::viewer(&serve.accounts, &ctx.acting), token, hand).await {
         Ok(()) => Ok(Json(json!({})).into_response()),
         Err(NotTaken::Refused(r)) => Ok(refused(StatusCode::from_u16(r.status()).unwrap_or(StatusCode::CONFLICT), r.words())),
         Err(NotTaken::FailedAgain(cause)) => Ok(refused(StatusCode::CONFLICT, cause)),

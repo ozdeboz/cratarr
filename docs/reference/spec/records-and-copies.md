@@ -56,7 +56,7 @@ MusicBrainz or Discogs knows the album, its reference joins the same record, and
 Cratarr's artists only as an offered guess
 ([BC-13](outside-sources.md#bc-13-a-record-names-the-bandcamp-account-its-on)), until a MusicBrainz reference brings the id.
 
-Planned: 0.20.
+Planned: later (Discover and Want).
 
 - **Never:** a record made from names alone; a second record for a page a record already holds; a Bandcamp page ranked above or
   below another reference for making a record: it's one door among four.
@@ -74,7 +74,7 @@ queue play its Bandcamp preview (BC-5). Its row has Want or Requested
 ([WNT-1](requests.md#wnt-1-requested-takes-wants-place-and-does-one-thing)); its ⋮ is the record's sheet. Bandcamp stays a source
 of preview tracks (in the player, the queue and Now playing's facts), and "Open on Bandcamp" a link on the record.
 
-Planned: 0.20.
+Planned: later (Discover and Want).
 
 - **Given:** a suggestion in Discover's Fresh known only by its Bandcamp page.
 - **When:** it's tapped.
@@ -95,7 +95,7 @@ with Want or Requested in its Play row. A row with no record yet gets one first,
 record is the account's current Discover suggestion, its sheet also holds Discover's answers: Not interested, Hide, and "Not
 interested in {artist}" for a new artist. The Discover card's menu is that same sheet.
 
-Planned: 0.20.
+Planned: later (Discover and Want).
 
 - **Never:** a record not had without a menu, or with a menu of its own kind; Not interested in an action row, or on a record
   that isn't a suggestion.
@@ -114,7 +114,7 @@ alike by name only are offered, never joined.
 Why: on 2026-12-03, ten albums were two records each, eight of them sharing a release, a release group or a Discogs master by id;
 most were a second library's copy made a record of its own (MTC-7).
 
-Planned: 0.20.
+Planned: 0.22.
 
 - **Given:** Covert Coup, held as two records naming one MusicBrainz release; Jamie xx's "In Waves" as two records of one
   release group, of 17 tracks and 12.
@@ -144,7 +144,7 @@ duplicates shows as a rising number. The check only finds: REC-9, ART-1 and ART-
 Why: on 2026-12-03, Health saw none of the duplicates. Its one duplicate finding lists the copies of one record, and two records
 that should be one aren't copies.
 
-Planned: 0.20.
+Planned: 0.22.
 
 - **Never:** a breach found only by looking at a card; a breach fixed by the check itself.
 
@@ -168,7 +168,7 @@ through their turns (SRC-2), and this job asks each at most once every two secon
 Why: on 2026-12-03, 317 of 3,538 held records (9%) had no link by id, and so none of what comes by id: works and composers,
 credits and performers, the Cover Art Archive's covers, artists' pictures, related artists and Discover.
 
-Planned: 0.20.
+Planned: 0.22.
 
 - **Given:** Blomstedt's "Symphonies 5 & 6", "Tabula Rasa" and Pichon's "Matthäus-Passion", none linked.
 - **When:** the job reaches them.
@@ -187,7 +187,7 @@ A record with no link that AcoustID knows nothing of is looked for in MusicBrain
 job; the names only find candidates. A candidate is offered only where its tracklist pairs every file by title and length (the
 pairing MTC-1 uses), with the pairing shown. Otherwise nothing is offered, and Health keeps "References missing".
 
-Planned: 0.20.
+Planned: 0.22.
 
 - **Never:** a candidate offered on names alone; a guess counted as a link before it's confirmed.
 
@@ -195,6 +195,98 @@ From: [decision 0110](../../decisions/0110-linked-by-id-is-named-by-it.md); the 
 offer".
 
 Also: BR.2.
+
+### REC-13 An outside album the house has by its names opens as that record
+
+A row of a source's list (Beyond, an artist's or a label's list, Discover) that no reference ties to a record is one album with a
+record the house has when:
+- the artist's key is the same (ART-4: every Various Artists spelling is one key);
+- the title is the same, folded (case, punctuation and spacing aside);
+- the record holds no reference that contradicts the row's;
+- the name is one album's among the artist's own (two albums of one name stay two).
+
+Such a row says it's in the library, and opening it joins that record rather than making one. A record not had is never joined so.
+A row of the house's names whose artist the house holds under no such key stays a row of its own (REC-14).
+
+An upgrade step joins each record not had that this rule would have joined at its opening into the held record, keeping the held
+record's id (REC-3), its references following.
+
+Why: this rule is built, but it keys the artist by spelling alone, so a source's "Various" missed the house's "Various
+Artists". The upgrade step mends the records that miss made: on 2026-12-11, "Outro Tempo" was two records, 902 held and 19192
+made by an open.
+
+Planned: 0.21 (the Various Artists key and the step; the rest is built).
+
+- **Given:** "Outro Tempo" as record 902, held, and record 19192, not had, made from Discogs' master under "Various".
+- **When:** the upgrade step runs.
+- **Then:** one record, 902, holding Discogs' master; 19192 answers by 902.
+- **Given:** "III" held by Moderat; Lindstrøm & Prins Thomas's "III" in a source's list.
+- **Then:** two albums: the artists differ.
+- **Never:** a held record joined into a record not had; a join by title alone; a join across a contradicting reference.
+
+From: [decision 0100](../../decisions/0100-cratarrs-own-records-artists-labels.md); the owner, 2026-12-11: duplicates merged by a
+data step.
+
+Also: F11.2, F2.8, Z6, Y1, RG4.
+
+### REC-14 An outside album credited to part of a held record's credit
+
+A source can credit an album to one of its artists, or a compilation to its headline act, where
+the house's files name the whole credit. Such a row is one album with the held record of the same title when any of the row's
+artists is on the record's credit (as [LBL-1](artists-and-labels.md#lbl-1-a-labels-page-shows-an-album-once) reads a
+credit as a set of artists), or the record is Various Artists' and its tracks credit the row's artist; nothing contradicts it by
+reference; and the name is one album's among that artist's. It's offered in Health ("Looks like one album"), never joined by
+itself, as names only ever are (REC-9).
+
+Why: on 2026-12-11, four albums the house has were also records not had under part of their credit, none of them sharing an id
+with the held one.
+
+Planned: later.
+
+- **Given:** "Fair Exchange No Robbery" held by "Boldy James and Nicholas Craven"; a record not had of it by "Nicholas Craven".
+- **Then:** offered as one album.
+- **Given:** "Perspeeks" held by "Various Artists"; a record not had of it by "Kettel".
+- **Then:** offered as one album where the held record's tracks credit Kettel; two albums otherwise.
+- **Given:** "Lagniappe Sessions" held by Dungen; Sven Wunder's "Lagniappe Sessions" in a source's list.
+- **Then:** two albums: no artist in common.
+- **Never:** a join applied by itself; a join by a shared artist across different titles.
+- **Given:** "Saul Williams meets Carlos Niño & Friends at TreePeople" held, and a record not had of it holding the same Discogs
+  master.
+- **Then:** REC-9's offer, by the id; not this rule's.
+
+From: the owner, 2026-12-11, by question: any artist of the credit, offered only.
+
+### REC-15 Every list shows a record as one row, which plays its Bandcamp preview
+
+Every list of records (the Library, an artist's and a label's lists, search's rows Beyond included, Discover, Spotify's
+missing, Requests, Health) shows each record as the one record row the server builds. A row carries the record's values,
+its state line and its links. It carries no actions or sections: those are the record's sheet's (REC-8). Its first link is
+the Bandcamp album page it plays as a preview (BC-5), for a record not had. That is a page Cratarr already holds (its own
+reference, BC-2's links, a web search's checked hit, BC-8), shown through the one Bandcamp gate. The gate shows none while
+Bandcamp is switched off (BC-4), and none for a page of which no track could be heard. The gate reads a whole list's pages
+at once. A list never looks a page up: a record with none has no preview on its row.
+
+Why: on 2026-12-11, a label page's rows played no Bandcamp preview: 41 records not had on 35 labels had a known page.
+Search's Beyond rows had none either. Each list had grown its own row type, and the one row the server could build was used
+by none in production. Its rule said a row carries no links, citing a finding about something else; the owner's rule was
+"links in the rows".
+
+Planned: 0.22.
+
+- **Given:** a label's "Not in your library", one of its records holding a Bandcamp album page whose tracks play.
+- **When:** the label's page opens.
+- **Then:** that row shows the play mark and plays the preview, as the artist's list and Discover's cards do.
+- **Given:** the same, with Bandcamp switched off.
+- **Then:** no play mark on the row.
+- **Given:** a record had, holding a Bandcamp page.
+- **Then:** it plays the house's files (its own files first); the page is the record's, not its preview.
+- **Never:** a list's own record row; a row's actions or sections; a page shown past the gate; a Bandcamp page looked up
+  to fill a list.
+
+From: the owner, 2026-12-11, by question: rows may carry links, the Bandcamp preview first, through its one gate; every
+list onto the one row, the lists missing it first; for 0.20.
+
+Also: RV5.
 
 ## Copies
 
@@ -249,6 +341,60 @@ A record goes by a main library where it's in one, and a person's own copy never
 library or Incoming is the administrators' to edit; one only in people's own music is its first copy's owner's.
 
 From: [decision 0101](../../decisions/0101-own-music-one-track-id-library-on-the-device.md) (amended 2026-11-07).
+
+### CPY-7 Find a better copy for a record
+
+Find a better copy is in the record's menu, beside the track's own. Where the flaw check has flagged tracks of the record
+(HLT-1), it looks for those tracks alone; otherwise for the whole record, lossless first. It fetches through Soulseek only the
+tracks it looks for, as a request fetches only a record's missing or refused tracks.
+
+Each file it finds passes the gate, as any file coming in does, or is not placed. A placed file takes the old track's id, as
+Replace does (INC-4), so plays, stars and playlist lines follow; the file it replaces goes to the trash, and Undo puts it back.
+Tracks it found nothing for keep their files.
+
+Who may ask it is who may change the copy (CPY-6): an administrator for a copy in a main library or Incoming, a person for
+a copy in their own music.
+
+Planned: later (0.18's polish and outside services), with the Soulseek fetching of only the missing or refused tracks it uses.
+
+- **Never:** a file placed that the gate refused; an unflagged track replaced while the record has flagged ones; a track's id
+  lost to a new file; a copy left short of a track it had.
+
+From: [0.20](../../versions/0.20.md) (the owner, 2026-12-06, moved from 0.19 on 2026-12-07): a held MP3 record whose 7 of 14
+tracks end in a pop, which the flaw check names exactly; [decision 0101](../../decisions/0101-own-music-one-track-id-library-on-the-device.md)
+(a single track's better copy hands its id over); [decision 0013](../../decisions/0013-keep-and-replace.md).
+
+### CPY-8 Adding or moving a copy never interrupts it
+
+Adding a record to a library, moving its copy (Keep, Move) or replacing a copy never interrupts it. What plays from it goes on:
+the same track, from where it was, from its new file. Its tracks keep their ids (CPY-1), so the player and every Play On
+device go on by the same id and are never stopped for it. The served library is told the moved files at once, the old and the
+new, and reads them in the same step; it never waits for the next folder pass. The record's page and its panel stay open on
+the record: an added or moved copy is not a record gone. A track whose stream breaks because its file moved reopens at its
+position from the new file.
+
+Why: on 2026-12-11, adding "Earth Is Begging" to Music while it played stopped the player for over two minutes, and the panel
+showed nothing playing. The move stopped the player first and waited, up to three minutes, for the library to know the moved
+files: a step kept from when an outside server gave moved files new ids (decision 0013). The library was told only by the next
+folder pass, and the page took the added record for one gone.
+
+Planned: 0.20.x.
+
+- **Given:** "Earth Is Begging" in Incoming, its third track playing at 1:10, its page open in the panel.
+- **When:** it is added to Music.
+- **Then:** the third track plays on without a stop, from the file in Music; the panel stays on the record, now in Music.
+- **Given:** the same record playing on a Play On device.
+- **When:** it is moved to another main library.
+- **Then:** the device plays on; it is never stopped or told a new track.
+- **Given:** a track whose stream breaks as its file moves.
+- **Then:** it reopens from the new file at its position.
+- **Never:** a player stopped for a move of Cratarr's own files; the library waiting for a pass to know a move; a panel closed
+  by an add or a move.
+
+From: the owner, 2026-12-11, by question: adding or moving never interrupts a record; the library told the moved files at
+once; the panel stays on the record; the stop-and-wait dropped for Cratarr's own library; 0.20.x, after the move.
+
+Also: CPY-1, INC-3, INC-4.
 
 ## Matching
 
@@ -320,7 +466,7 @@ Health's "in two libraries at once" then lists it, as it lists every second copy
 Why: on 2026-12-03, most of the ten albums held as two records (REC-9) were a copy in a second library, mostly Lidarr's, made a
 record of its own.
 
-Planned: 0.20.
+Planned: 0.22.
 
 - **Given:** Covert Coup held in one library, and the same release arriving in Lidarr's library later.
 - **Then:** one record with two copies.
@@ -346,8 +492,6 @@ Nothing is written.
 
 Why: on 2026-12-18 "[Unknown Album]" held 29 tracks of two records in Soulseek's library, Burgundy Grapes' "Lagero" and a
 recording of Debussy's Préludes on two discs, neither with a tag: every untagged file of a library was one group.
-
-Planned: 0.19.7.
 
 - **Given:** "Band A/Record A/" and "Band B/Record B/CD 1/" and ".../CD 2/", no tags, nothing placed.
 - **Then:** two records: Record A, and Record B's two discs.
@@ -417,8 +561,6 @@ build and no restart, as long as the record is still in Incoming. A source switc
 Why: on 0.18.8 a MusicBrainz pause of one second failed the whole search, Discogs' too, and nothing asked again until the next
 restart, when every unsearched arrival asked at once (the audit of 0.18.8, 2026-12-03).
 
-Planned: 0.18.9.
-
 - **Never:** one source's refusal skipping the other; a refused arrival asked again before its wait; an arrival gone from
   Incoming asked again.
 
@@ -440,7 +582,7 @@ From: [decision 0105](../../decisions/0105-no-source-ranks-above-another.md) (po
 The hand wins, then the files, then the services as equals. A record that's had shows its files' tracklist; no source's list
 counts for it until an administrator picks one.
 
-Planned: 0.20: its order comes from its release linked by id, without a pick, where that release pairs every file (TRL-5).
+Planned: 0.22: its order comes from its release linked by id, without a pick, where that release pairs every file (TRL-5).
 
 From: [decision 0105](../../decisions/0105-no-source-ranks-above-another.md) (point 3).
 
@@ -448,6 +590,8 @@ From: [decision 0105](../../decisions/0105-no-source-ranks-above-another.md) (po
 
 A tracklist is the files' by default, and unmarked. Any other list names its sources, every agreeing one. So a record not had is
 always marked, and a record had only after a pick.
+
+Planned: 0.20.1 (today one agreeing source is marked, and none on a record had).
 
 From: [decision 0105](../../decisions/0105-no-source-ranks-above-another.md) (point 4).
 
@@ -460,7 +604,7 @@ yet gets it as one, and is read too. TRL-5's pairing needs the list where record
 Why: on 2026-12-03, 2,625 of 3,520 held records named a release in their files, and only 144 had its tracklist kept: the
 scheduled read took only records not had, and a held record's list was read only when someone opened it.
 
-Planned: 0.20.
+Planned: 0.22.
 
 - **Never:** a page's read that asks MusicBrainz; a list read by name.
 
@@ -483,7 +627,7 @@ Renumber, which writes numbers into the files on an administrator's yes (WRT-1),
 Why: on 2026-12-03, 38 records had two different songs on one number, all without disc tags, their numbering starting again on
 each disc or each side of the vinyl.
 
-Planned: 0.20.
+Planned: 0.22.
 
 - **Given:** The Doors' "Strange Days", a vinyl rip numbered 1 to 5 on each side, one disc on MusicBrainz; a two-CD set of two
   35-minute discs; a two-CD set of two 60-minute discs; Cypress Hill's "IV", whose Discogs list reads its vinyl sides as four
@@ -509,7 +653,7 @@ it has no reference for included ("Discogs: no reference"), and for a source tha
 Why: Leaf's Rob Ellis "Music for the Home" said only "MusicBrainz didn't answer": nothing of Discogs, nor that MusicBrainz is
 asked again, nor when.
 
-Planned: 0.20.
+Planned: 0.22.
 
 - **Never:** a counting source left unnamed; "didn't answer" without its next ask.
 

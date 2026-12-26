@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
 import type { ActionView } from '../../src/lib/generated/ActionView.ts';
-import type { LibraryInfo } from '../../src/lib/api.ts';
+import type { LibraryInfo } from '../../src/lib/core/api.ts';
 
 const asked: string[][] = [];
 globalThis.fetch = (async (input: string, init?: RequestInit) => {
@@ -22,8 +22,8 @@ globalThis.fetch = (async (input: string, init?: RequestInit) => {
   return new Response('{}', { status: 404 });
 }) as typeof fetch;
 
-const { recordsSeveral } = await import('../../src/lib/api.ts');
-const { offersFromActions, moveGroups, deleteGroups } = await import('../../src/lib/copiesRule.ts');
+const { recordsSeveral } = await import('../../src/lib/files/calls.ts');
+const { offersFromActions, moveGroups, deleteGroups } = await import('../../src/lib/library/copiesRule.ts');
 
 test('a big selection is asked 500 at a time, its answers merged in the order asked, an unknown id left out', async () => {
   const ids = Array.from({ length: 1201 }, (_, i) => `al-${i + 1}`);

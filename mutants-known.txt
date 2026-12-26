@@ -1,0 +1,340 @@
+# The pure core's missed mutants (scripts/gate/mutants.mjs): a change to the rules or the domain no test notices, by its
+# file and what was changed. A list that only shrinks: a test that catches one takes it off.
+crates/domain/src/albums.rs: replace base_letter -> Option<char> with Some(Default::default())
+crates/domain/src/analysis/mod.rs: delete -
+crates/domain/src/analysis/mod.rs: delete - in Loudness::integrated
+crates/domain/src/analysis/mod.rs: delete - in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace * with + in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace * with + in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace * with + in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace * with + in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace * with / in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace * with / in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace * with / in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace * with / in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace + with * in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace + with * in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace + with * in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace + with * in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace + with * in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace + with * in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace + with * in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace + with - in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace + with - in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace + with - in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace + with - in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace + with - in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace + with - in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace + with - in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace - with +
+crates/domain/src/analysis/mod.rs: replace - with + in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace - with + in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace - with /
+crates/domain/src/analysis/mod.rs: replace - with / in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace - with / in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace / with %
+crates/domain/src/analysis/mod.rs: replace / with % in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace / with % in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace / with % in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace / with *
+crates/domain/src/analysis/mod.rs: replace / with * in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace / with * in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace / with * in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace > with < in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace > with < in Loudness::of
+crates/domain/src/analysis/mod.rs: replace > with == in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace > with == in Loudness::of
+crates/domain/src/analysis/mod.rs: replace > with >= in Loudness::integrated
+crates/domain/src/analysis/mod.rs: replace > with >= in Loudness::of
+crates/domain/src/analysis/mod.rs: replace Loudness::integrated -> Option<f64> with None
+crates/domain/src/analysis/mod.rs: replace Loudness::integrated -> Option<f64> with Some(-1.0)
+crates/domain/src/analysis/mod.rs: replace Loudness::integrated -> Option<f64> with Some(0.0)
+crates/domain/src/analysis/mod.rs: replace Loudness::integrated -> Option<f64> with Some(1.0)
+crates/domain/src/analysis/mod.rs: replace Loudness::of -> Self with Default::default()
+crates/domain/src/app/health_base.rs: delete match arm "changes:stuck" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "files:broken" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "files:cut-short" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "files:damaged_tag" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "files:length-guessed" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "files:length-misread" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "files:no_length" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "files:no_tags" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "files:sound-breaks" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "incoming:arrived" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "incoming:conversions-set-aside" | "incoming:conversions-frozen" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "incoming:duplicates" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "incoming:failed" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "incoming:upgrades" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "library:album-artist" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "library:artist-ids" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "library:cover" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "library:discs" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "library:facts-failing" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "library:genre" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "library:held" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "library:missing" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "library:references" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "library:rules" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "library:track-numbers" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "library:year" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "playlists:missing" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "requests:bulk-set-aside" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "requests:fetcher-down" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "requests:nothing-fetches" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "requests:waiting" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "server:runaway" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "server:settings-file" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "server:short-of-space" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "server:slow" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "servers:lidarr" | "servers:lidarr-refused" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "sign-in:refused" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "sign-in:throttled" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "words:genre" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "words:mood" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "words:style" in name_of
+crates/domain/src/app/health_base.rs: delete match arm "words:tag" in name_of
+crates/domain/src/app/health_base.rs: replace match guard k.ends_with(":check") with false in name_of
+crates/domain/src/app/health_base.rs: replace match guard k.ends_with(":check") with true in name_of
+crates/domain/src/app/health_base.rs: replace match guard k.starts_with("players:away:") with false in name_of
+crates/domain/src/app/health_base.rs: replace match guard k.starts_with("players:away:") with true in name_of
+crates/domain/src/app/health_base.rs: replace match guard k.starts_with("players:held:") with false in name_of
+crates/domain/src/app/health_base.rs: replace match guard k.starts_with("players:held:") with true in name_of
+crates/domain/src/app/health_base.rs: replace match guard k.starts_with("servers:") with false in name_of
+crates/domain/src/app/health_base.rs: replace match guard k.starts_with("servers:") with true in name_of
+crates/domain/src/app/health_findings.rs: delete field line from struct Item expression in queue_set_aside
+crates/domain/src/app/health_findings.rs: delete field since from struct Item expression in queue_set_aside
+crates/domain/src/app/health_findings.rs: delete field title from struct Item expression in queue_set_aside
+crates/domain/src/app/health_findings.rs: delete match arm "analysis:audiomuse" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "files:cut-short" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "files:damaged_tag" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "files:length-guessed" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "files:length-misread" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "files:no_length" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "files:no_tags" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "files:sound-breaks" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "incoming:arrived" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "incoming:conversions-frozen" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "incoming:conversions-set-aside" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "incoming:duplicates" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "incoming:failed" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "incoming:upgrades" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "library:artist-ids" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "library:artists-alike" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "library:cover" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "library:discs" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "library:facts-failing" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "library:genre" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "library:held" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "library:ids-lost" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "library:missing" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "library:references" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "library:rules" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "library:track-numbers" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "library:year" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "playlists:missing" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "requests:bulk-set-aside" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "requests:fetcher-down" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "requests:nothing-fetches" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "requests:waiting" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "server:runaway" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "server:settings-file" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "server:short-of-space" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "server:slow" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "servers:lidarr" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "servers:lidarr-refused" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "sign-in:refused" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "sign-in:throttled" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "words:genre" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "words:mood" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "words:style" in label_of
+crates/domain/src/app/health_findings.rs: delete match arm "words:tag" in label_of
+crates/domain/src/app/health_findings.rs: replace % with + in thousands
+crates/domain/src/app/health_findings.rs: replace % with / in thousands
+crates/domain/src/app/health_findings.rs: replace && with || in thousands
+crates/domain/src/app/health_findings.rs: replace - with + in thousands
+crates/domain/src/app/health_findings.rs: replace - with / in thousands
+crates/domain/src/app/health_findings.rs: replace == with != in thousands
+crates/domain/src/app/health_findings.rs: replace > with < in thousands
+crates/domain/src/app/health_findings.rs: replace > with == in thousands
+crates/domain/src/app/health_findings.rs: replace > with >= in thousands
+crates/domain/src/app/health_findings.rs: replace match guard k.ends_with(":check") with false in label_of
+crates/domain/src/app/health_findings.rs: replace match guard k.ends_with(":check") with true in label_of
+crates/domain/src/app/health_findings.rs: replace match guard k.starts_with("players:away:") with false in label_of
+crates/domain/src/app/health_findings.rs: replace match guard k.starts_with("players:away:") with true in label_of
+crates/domain/src/app/health_findings.rs: replace match guard k.starts_with("players:held:") with false in label_of
+crates/domain/src/app/health_findings.rs: replace match guard k.starts_with("players:held:") with true in label_of
+crates/domain/src/app/health_findings.rs: replace match guard k.starts_with("players:stuck:") with false in label_of
+crates/domain/src/app/health_findings.rs: replace match guard k.starts_with("players:stuck:") with true in label_of
+crates/domain/src/app/health_findings.rs: replace queue_set_aside -> Option<Finding> with None
+crates/domain/src/app/health_findings.rs: replace thousands -> String with "xyzzy".into()
+crates/domain/src/app/health_findings.rs: replace thousands -> String with String::new()
+crates/domain/src/app/radio_base.rs: replace AutoMode::asks -> Mode with Default::default()
+crates/domain/src/app/radio_base.rs: replace AutoplayMode::on -> Option<AutoMode> with None
+crates/domain/src/app/radio_base.rs: replace AutoplayMode::on -> Option<AutoMode> with Some(Default::default())
+crates/domain/src/app/search_base.rs: replace <impl std::fmt::Display for SearchKind>::fmt -> std::fmt::Result with Ok(Default::default())
+crates/domain/src/app/search_base.rs: replace == with != in SearchKind::named
+crates/domain/src/app/search_base.rs: replace SearchKind::as_str -> &'static str with ""
+crates/domain/src/app/search_base.rs: replace SearchKind::as_str -> &'static str with "xyzzy"
+crates/domain/src/app/search_base.rs: replace SearchKind::named -> Option<Self> with None
+crates/domain/src/convert.rs: replace > with < in Limit::exceeded_by
+crates/domain/src/convert.rs: replace > with < in Limit::exceeded_by
+crates/domain/src/convert.rs: replace > with == in Limit::exceeded_by
+crates/domain/src/convert.rs: replace > with == in Limit::exceeded_by
+crates/domain/src/convert.rs: replace > with >= in Limit::exceeded_by
+crates/domain/src/convert.rs: replace > with >= in Limit::exceeded_by
+crates/domain/src/convert.rs: replace Limit::exceeded_by -> bool with false
+crates/domain/src/convert.rs: replace Limit::exceeded_by -> bool with true
+crates/domain/src/convert.rs: replace || with && in Limit::exceeded_by
+crates/domain/src/ids/served.rs: replace && with || in label_number
+crates/domain/src/ids/served.rs: replace == with != in album_at
+crates/domain/src/ids/served.rs: replace artist -> String with "xyzzy".into()
+crates/domain/src/ids/served.rs: replace artist -> String with String::new()
+crates/domain/src/ids/served.rs: replace artist_number -> Option<i64> with None
+crates/domain/src/ids/served.rs: replace artist_number -> Option<i64> with Some(-1)
+crates/domain/src/ids/served.rs: replace artist_number -> Option<i64> with Some(0)
+crates/domain/src/ids/served.rs: replace artist_number -> Option<i64> with Some(1)
+crates/domain/src/ids/served.rs: replace label -> String with "xyzzy".into()
+crates/domain/src/ids/served.rs: replace label -> String with String::new()
+crates/domain/src/ids/served.rs: replace label_number -> Option<i64> with None
+crates/domain/src/ids/served.rs: replace label_number -> Option<i64> with Some(-1)
+crates/domain/src/ids/served.rs: replace label_number -> Option<i64> with Some(0)
+crates/domain/src/ids/served.rs: replace label_number -> Option<i64> with Some(1)
+crates/domain/src/ids/served.rs: replace labels_named -> impl Iterator<Item = i64>+'_ with ::std::iter::empty()
+crates/domain/src/ids/served.rs: replace labels_named -> impl Iterator<Item = i64>+'_ with ::std::iter::once(-1)
+crates/domain/src/ids/served.rs: replace labels_named -> impl Iterator<Item = i64>+'_ with ::std::iter::once(0)
+crates/domain/src/ids/served.rs: replace labels_named -> impl Iterator<Item = i64>+'_ with ::std::iter::once(1)
+crates/domain/src/ids/served.rs: replace record_number -> Option<i64> with None
+crates/domain/src/ids/served.rs: replace record_number -> Option<i64> with Some(-1)
+crates/domain/src/ids/served.rs: replace record_number -> Option<i64> with Some(0)
+crates/domain/src/ids/served.rs: replace record_number -> Option<i64> with Some(1)
+crates/domain/src/ids/served.rs: replace records_named -> impl Iterator<Item = i64>+'_ with ::std::iter::empty()
+crates/domain/src/ids/served.rs: replace records_named -> impl Iterator<Item = i64>+'_ with ::std::iter::once(-1)
+crates/domain/src/ids/served.rs: replace records_named -> impl Iterator<Item = i64>+'_ with ::std::iter::once(0)
+crates/domain/src/ids/served.rs: replace records_named -> impl Iterator<Item = i64>+'_ with ::std::iter::once(1)
+crates/domain/src/incoming.rs: delete ! in plan_keep
+crates/domain/src/incoming.rs: replace && with || in pair
+crates/domain/src/incoming.rs: replace && with || in plan_keep
+crates/domain/src/incoming.rs: replace && with || in plan_keep
+crates/domain/src/incoming.rs: replace > with < in TrackFacts::of
+crates/domain/src/incoming.rs: replace > with == in TrackFacts::of
+crates/domain/src/incoming.rs: replace > with >= in TrackFacts::of
+crates/domain/src/incoming.rs: replace TrackFacts::side -> crate::facts::Present with Default::default()
+crates/domain/src/incoming.rs: replace match guard names.iter().any(|n| n == part) with false in follow_spelling
+crates/domain/src/lib.rs: replace dir_of -> &str with ""
+crates/domain/src/lib.rs: replace dir_of -> &str with "xyzzy"
+crates/domain/src/naming.rs: delete ! in render_file
+crates/domain/src/naming.rs: delete match arm Field::Artist in render_file
+crates/domain/src/naming.rs: delete match arm Field::Disc in render_file
+crates/domain/src/naming.rs: replace && with || in extension
+crates/domain/src/naming.rs: replace && with || in extension
+crates/domain/src/naming.rs: replace && with || in extension
+crates/domain/src/naming.rs: replace && with || in is_device
+crates/domain/src/naming.rs: replace * with + in layout_of
+crates/domain/src/naming.rs: replace += with *= in most
+crates/domain/src/naming.rs: replace - with / in finish
+crates/domain/src/naming.rs: replace -= with += in finish
+crates/domain/src/naming.rs: replace -= with /= in finish
+crates/domain/src/naming.rs: replace < with <= in layout_of
+crates/domain/src/naming.rs: replace <impl From<[(&str, &str); N]> for Tags>::from -> Self with Default::default()
+crates/domain/src/naming.rs: replace == with != in most
+crates/domain/src/naming.rs: replace > with >= in finish
+crates/domain/src/naming.rs: replace > with >= in layout_of
+crates/domain/src/naming.rs: replace Tags::release_year -> Option<String> with None
+crates/domain/src/naming.rs: replace Tags::release_year -> Option<String> with Some("xyzzy".into())
+crates/domain/src/naming.rs: replace Tags::release_year -> Option<String> with Some(String::new())
+crates/domain/src/naming.rs: replace example -> Option<String> with None
+crates/domain/src/naming.rs: replace example -> Option<String> with Some("xyzzy".into())
+crates/domain/src/naming.rs: replace example -> Option<String> with Some(String::new())
+crates/domain/src/naming.rs: replace folder_name -> String with "xyzzy".into()
+crates/domain/src/naming.rs: replace folder_name -> String with String::new()
+crates/domain/src/naming.rs: replace match guard !stem.is_empty() && !ext.is_empty() && ext.len() <= 5 && ext.chars().all(|c| c.is_ascii_alphanumeric()) with true in extension
+crates/domain/src/playlist_merge.rs: replace && with || in merge
+crates/domain/src/playlist_merge.rs: replace + with - in merge
+crates/domain/src/playlist_merge.rs: replace += with *= in keyed
+crates/domain/src/playlist_merge.rs: replace += with *= in merge
+crates/domain/src/playlist_ops.rs: replace && with || in plain_id
+crates/domain/src/playlist_ops.rs: replace Entries::ids -> Vec<String> with vec!["xyzzy".into()]
+crates/domain/src/playlist_ops.rs: replace Entries::ids -> Vec<String> with vec![String::new()]
+crates/domain/src/playlist_ops.rs: replace Entries::ids -> Vec<String> with vec![]
+crates/domain/src/playlist_ops.rs: replace Entries::lines -> Vec<String> with vec!["xyzzy".into()]
+crates/domain/src/playlist_ops.rs: replace Entries::lines -> Vec<String> with vec![String::new()]
+crates/domain/src/playlist_ops.rs: replace Entries::lines -> Vec<String> with vec![]
+crates/domain/src/playlist_ops.rs: replace plain_id -> bool with false
+crates/domain/src/playlist_ops.rs: replace plain_id -> bool with true
+crates/domain/src/playlist_ops.rs: replace || with && in plain_id
+crates/domain/src/playlists.rs: replace - with + in relative_to
+crates/domain/src/playlists.rs: replace - with / in relative_to
+crates/domain/src/playlists.rs: replace == with != in relative_to
+crates/domain/src/playlists.rs: replace == with != in relative_to
+crates/domain/src/playlists.rs: replace relative_to -> Option<String> with None
+crates/domain/src/playlists.rs: replace relative_to -> Option<String> with Some("xyzzy".into())
+crates/domain/src/playlists.rs: replace relative_to -> Option<String> with Some(String::new())
+crates/domain/src/search.rs: replace && with || in matches_name
+crates/domain/src/search.rs: replace && with || in matches_name
+crates/domain/src/search.rs: replace * with + in rank_name
+crates/domain/src/search.rs: replace * with / in rank_name
+crates/domain/src/search.rs: replace * with / in rank_name
+crates/domain/src/search.rs: replace + with * in rank_name
+crates/domain/src/search.rs: replace + with * in rank_name
+crates/domain/src/search.rs: replace + with - in rank_name
+crates/domain/src/search.rs: replace + with - in rank_name
+crates/domain/src/search.rs: replace + with - in rank_name
+crates/domain/src/search.rs: replace - with + in rank_name
+crates/domain/src/search.rs: replace / with % in rank_name
+crates/domain/src/search.rs: replace / with * in rank_name
+crates/domain/src/search.rs: replace < with <= in trigram_query
+crates/domain/src/search.rs: replace genre_name -> matcher::Name with Default::default()
+crates/domain/src/search.rs: replace library_genre_aliases -> BTreeMap<String, Vec<String>> with BTreeMap::from_iter([("xyzzy".into(), vec!["xyzzy".into()])])
+crates/domain/src/search.rs: replace library_genre_aliases -> BTreeMap<String, Vec<String>> with BTreeMap::from_iter([("xyzzy".into(), vec![String::new()])])
+crates/domain/src/search.rs: replace library_genre_aliases -> BTreeMap<String, Vec<String>> with BTreeMap::from_iter([("xyzzy".into(), vec![])])
+crates/domain/src/search.rs: replace library_genre_aliases -> BTreeMap<String, Vec<String>> with BTreeMap::from_iter([(String::new(), vec!["xyzzy".into()])])
+crates/domain/src/search.rs: replace library_genre_aliases -> BTreeMap<String, Vec<String>> with BTreeMap::from_iter([(String::new(), vec![String::new()])])
+crates/domain/src/search.rs: replace library_genre_aliases -> BTreeMap<String, Vec<String>> with BTreeMap::from_iter([(String::new(), vec![])])
+crates/domain/src/search.rs: replace library_genre_aliases -> BTreeMap<String, Vec<String>> with BTreeMap::new()
+crates/domain/src/search.rs: replace typo_budget -> usize with 1
+crates/domain/src/search.rs: replace || with && in rank_name
+crates/domain/src/serve/library.rs: replace && with || in kind_in
+crates/domain/src/serve/library.rs: replace + with * in kind_in
+crates/domain/src/serve/library.rs: replace + with - in kind_in
+crates/domain/src/serve/library.rs: replace == with != in kind_in
+crates/domain/src/serve/library.rs: replace == with != in kind_in
+crates/domain/src/serve/library.rs: replace match guard folder == FolderKey::of_row(0) && kinds.is_empty() with false in kind_in
+crates/domain/src/serve/library.rs: replace match guard folder == FolderKey::of_row(0) && kinds.is_empty() with true in kind_in
+crates/domain/src/serve/users.rs: replace Permissions::all -> Self with Default::default()
+crates/domain/src/serve/who.rs: replace Acting::account -> Option<&crate::ids::AccountId> with None
+crates/domain/src/settings.rs: replace LibraryKind::as_str -> &'static str with ""
+crates/domain/src/settings.rs: replace LibraryKind::as_str -> &'static str with "xyzzy"
+crates/domain/src/settings.rs: replace Quality::limit -> Option<crate::convert::Limit> with None
+crates/domain/src/userdata/playlists.rs: replace && with || in is_id
+crates/domain/src/userdata/playlists.rs: replace == with != in is_id
+crates/domain/src/userdata/playlists.rs: replace is_id -> bool with false
+crates/domain/src/userdata/playlists.rs: replace is_id -> bool with true
+rules/src/analysis/rhythm.rs: replace += with *= in meter
+rules/src/analysis/rhythm.rs: replace += with *= in meter
+rules/src/analysis/rhythm.rs: replace += with -= in meter
+rules/src/analysis/rhythm.rs: replace += with -= in meter
+rules/src/analysis/rhythm.rs: replace - with + in meter
+rules/src/analysis/rhythm.rs: replace - with + in meter
+rules/src/analysis/rhythm.rs: replace - with + in meter
+rules/src/analysis/rhythm.rs: replace - with / in meter
+rules/src/analysis/rhythm.rs: replace - with / in meter
+rules/src/analysis/rhythm.rs: replace - with / in meter
+rules/src/analysis/rhythm.rs: replace / with % in meter
+rules/src/analysis/rhythm.rs: replace / with * in meter
+rules/src/analysis/rhythm.rs: replace < with <= in meter
+rules/src/analysis/rhythm.rs: replace < with <= in meter
+rules/src/analysis/rhythm.rs: replace < with <= in meter
+rules/src/analysis/rhythm.rs: replace < with == in meter
+rules/src/analysis/rhythm.rs: replace < with == in meter
+rules/src/analysis/rhythm.rs: replace < with == in meter
+rules/src/analysis/rhythm.rs: replace < with > in meter
+rules/src/analysis/rhythm.rs: replace < with > in meter
+rules/src/analysis/rhythm.rs: replace < with > in meter
+rules/src/analysis/rhythm.rs: replace >= with < in meter
+rules/src/analysis/rhythm.rs: replace meter -> Option<(u8, f32)> with None
+rules/src/analysis/rhythm.rs: replace meter -> Option<(u8, f32)> with Some((0, -1.0))
+rules/src/analysis/rhythm.rs: replace meter -> Option<(u8, f32)> with Some((0, 0.0))
+rules/src/analysis/rhythm.rs: replace meter -> Option<(u8, f32)> with Some((0, 1.0))
+rules/src/analysis/rhythm.rs: replace meter -> Option<(u8, f32)> with Some((1, -1.0))
+rules/src/analysis/rhythm.rs: replace meter -> Option<(u8, f32)> with Some((1, 0.0))
+rules/src/analysis/rhythm.rs: replace meter -> Option<(u8, f32)> with Some((1, 1.0))

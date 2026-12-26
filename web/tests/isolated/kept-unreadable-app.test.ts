@@ -10,7 +10,7 @@ const bridge: { postMessage(m: string): void; onmessage: ((e: { data: string }) 
 g.CratarrApp = bridge;
 g.window = globalThis;
 
-const { kept, setKept, startKeptAgain } = await import('../../src/lib/kept.svelte.ts');
+const { kept, setKept, startKeptAgain } = await import('../../src/lib/core/kept.svelte.ts');
 const fromApp = (m: Record<string, unknown>) => bridge.onmessage!({ data: JSON.stringify(m) });
 
 test('the app saying its list cannot be read is heard', () => {

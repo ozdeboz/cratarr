@@ -9,7 +9,7 @@ repository.workspace = true
 
 [features]
 # Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
-test-utils = ["cratarr-store/test-utils", "dep:ts-rs"]
+test-utils = ["dep:ts-rs", "cratarr-core/test-utils"]
 
 [dependencies]
 cratarr-store.workspace = true
@@ -31,6 +31,8 @@ cratarr-core.workspace = true
 cratarr-media.workspace = true
 # The page's types: a Soulseek copy as the page is offered it (test-utils only).
 ts-rs = { workspace = true, optional = true }
+cratarr-rules.workspace = true
+md-5.workspace = true
 
 [dev-dependencies]
 ts-rs.workspace = true
@@ -39,6 +41,7 @@ cratarr-store = { workspace = true, features = ["test-utils"] }
 # The log as printed (`diagnostics::printed`): O6's one line per run of refusals.
 cratarr-core = { workspace = true, features = ["test-utils"] }
 tokio = { workspace = true, features = ["test-util"] }
+cratarr-discography = { workspace = true, features = ["test-utils"] }
 
 [lints]
 workspace = true

@@ -7,7 +7,7 @@
 // Only what can be heard as it plays: novelty, sections, bars and harmonic change wait for the server. In the app, its
 // player hears it instead (startAppLive) and the same statistics are kept here.
 
-import { onApp, toApp } from '../app.svelte';
+import { onApp, toApp } from '../core/app.svelte';
 
 /** Each band's edges (Hz; 0 open), as the server's section 0 has them. */
 export const LIVE_EDGES: readonly (readonly [number, number])[] = [

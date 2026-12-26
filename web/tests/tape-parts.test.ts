@@ -1,9 +1,9 @@
-// The rest of the tape's state (lib/player/tapeParts): the tape's own ramp, a Next waiting for its moment, a hold on the
+// The rest of the tape's state (lib/playing/player/tapeParts): the tape's own ramp, a Next waiting for its moment, a hold on the
 // player driven, each through its own transitions, over the sequences the player runs them through.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { ownRamp, NO_OWN_RAMP, pendingNext, NO_PENDING_NEXT, drivenHold, NO_DRIVEN_HOLD } = await import('../src/lib/player/tapeParts.ts');
+const { ownRamp, NO_OWN_RAMP, pendingNext, NO_PENDING_NEXT, drivenHold, NO_DRIVEN_HOLD } = await import('../src/lib/playing/player/tapeParts.ts');
 
 test("the tape's own ramp: a turn (both), a skip (quiet only), a handover's turn without quiet", () => {
   assert.deepEqual(ownRamp(true, { ms: 400 }), { quiet: true, turn: { ms: 400 } });

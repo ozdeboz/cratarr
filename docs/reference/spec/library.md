@@ -38,7 +38,7 @@ Also: MN.1, MN.3, MN.5 (the plan's scenarios).
 A track that isn't a classical record's movement, and a classical medley (a track linked to two works or more), shows the name
 of the MusicBrainz recording it's linked to. Through the same rule and the same stored fact as NM-1: no second rule.
 
-Planned: 0.20. Until then those tracks show their file's title.
+Planned: 0.22. Until then those tracks show their file's title.
 
 From: [decision 0110](../../decisions/0110-linked-by-id-is-named-by-it.md).
 
@@ -83,7 +83,7 @@ row that swallows them. "Based on" (a theme by another composer) is kept as a fa
 Why: on 2026-12-03, Brahms's works list had 134 rows. By MusicBrainz's own links they are 98 families, and Abbado's record of
 the Hungarian Dances and the Haydn Variations sits on 2 rows, not 8.
 
-Planned: 0.20.
+Planned: later (Classical by its works).
 
 - **Given:** Brahms's Haydn Variations, op. 56a and op. 56b, which MusicBrainz links as versions of one work; his two string
   quartets op. 51 nos. 1 and 2, each "part of collection" of "2 String Quartets, op. 51".
@@ -104,7 +104,7 @@ Two families of one composer whose titles carry the same full catalog number, it
 records. Join is one Change, with its Undo; Not the same is remembered for the pair. A join by hand is the owner's, and stays
 below any MusicBrainz link that later says otherwise; Health then says so. "Anh." and "op. posth." are read as catalog numbers.
 
-Planned: 0.20.
+Planned: later (Classical by its works).
 
 - **Given:** Brahms's Piano Trio op. 8 and an id of its 1889 version that MusicBrainz doesn't link to it; two single Hungarian
   Dances that MusicBrainz links to nothing.
@@ -133,7 +133,7 @@ works there. Sections show the music; they never decide what a cleanup keeps (WR
 
 Why: by ids alone, 71 of Brahms's 98 families are placed; the title's words would place most of the other 27.
 
-Planned: 0.20.
+Planned: later (Classical by its works).
 
 - **Never:** headings over a list of 12 families or fewer; a section taken from a genre tag; a record placed whole.
 
@@ -147,7 +147,7 @@ Within a section, works sort by catalog order (opus, then WoO, then Anh.), else 
 per family, never plays, and what it keeps is a plain list of records: there is no mark for one's own recording of a work.
 Most-played lists stay as they are, classical in them like everything else.
 
-Planned: 0.20.
+Planned: later (Classical by its works).
 
 - **Never:** a cleanup that weighs plays; a "my recording" mark or table.
 
@@ -171,13 +171,14 @@ work's menu. It shows:
   ([CRD-3](artists-and-labels.md#crd-3-a-classical-record-names-its-performers-by-id)), year, length and sound format (FLAC
   24/96, FLAC 16/44.1, MP3 320…), sound first: lossless hi-res, then lossless, then lossy, newest first within each.
 
-A tap on a recording plays that recording's movements of this work, in order, replacing the queue as an album's Play does. Its
+A tap on a recording plays that recording's movements of this work, in order, as an album's Play does (at once, what was
+queued kept after it; 0033, amended). Its
 menu (⋮, a long-press, a right-click) is the record's sheet, and its Go to the record opens the record as a step (WRK-6).
 
 A work with no recording held (reached by a version, a set or a link) shows all the rest, and its Recordings says "None in your
 library"; a version or member that is held is one tap away, and a set lists its members with how many recordings each has.
 
-Planned: 0.20.
+Planned: later (Classical by its works).
 
 - **Never:** a sheet for a work; a tap that opens the record instead of playing; the record's other works playing with it; an
   empty page; a Play that plays nothing; recordings ordered by plays; a lookup started by the page's read (a work's facts are
@@ -196,7 +197,7 @@ on Rudy's recording opens Brahms's artist page, the work's page and the record's
 work, artist, list, one step each, and at each step the address holds that subject alone. A composer chip, a version or another
 work opened from a work's page is one step over it too.
 
-Planned: 0.20.
+Planned: later (Classical by its works).
 
 - **Never:** back skipping a step (from the record to the artist); a sheet over a page standing for a step; two subjects in the
   address.

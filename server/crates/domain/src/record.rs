@@ -1,5 +1,5 @@
 //! The record as one object (OBJECT-MAP-2 §2.1; SCENARIOS-DC1 RV1-RV10, CN4, CN6, RS1-RS5, RS14; decision 0104 points 4-6):
-//! its entity, card, row and chip worked out from what the store reads of it ([`RecordFacts`]), for one viewer in one place.
+//! its entity, card and row worked out from what the store reads of it ([`RecordFacts`]), for one viewer in one place.
 //! Pure: the app reads the facts in one read (HD14) after the change log's rev (LV2), and hands them here.
 //!
 //! - **Its state** is the holding (`holding()`, rules) in the place's library set (HD7), said by the one wording table
@@ -15,8 +15,9 @@ use cratarr_rules::holding::{CopyFacts, Holding, Kept, Library, On, holding_of};
 use cratarr_rules::names::credit_text;
 
 use crate::ids::FolderId;
+use crate::percent::encoded;
 use crate::can::{Action, ArrivalFacts, Decision, Record, RecordCopy, Target, Viewer, decide};
-use crate::view::{ActionView, Card, Chip, Entity, FactView, Fields, Link, Method, Named, RecordProperties, Row, Section, Version, VersionKind, What};
+use crate::view::{ActionView, Card, Entity, FactView, Fields, Link, Method, Named, RecordProperties, Row, Section, Version, VersionKind, What};
 use crate::when::{Place, library_set, play_order, sections};
 use crate::words::{Says, entry, from_copy, record_word, shown, titled};
 
@@ -339,11 +340,6 @@ fn candidates(r: &RecordFacts, seen: &Seen) -> Vec<Candidate> {
         out.push(c(Action::MissingTracks, "missing_tracks", String::new(), Section::Go));
     }
     out
-}
-
-/// A value as one segment of a path: every byte but a letter, a digit, `-`, `.`, `_` and `~` percent-encoded.
-fn encoded(value: &str) -> String {
-    value.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
 /// The address of an action on record `id` (RV10): today's handler, as the page calls it, its copy named by its library's id.
@@ -886,11 +882,6 @@ pub fn card(r: &RecordFacts, seen: &Seen) -> Card {
     Card { row: row(r, seen), versions }
 }
 
-/// Its chip: its id, its title and its type's word.
-pub fn chip(r: &RecordFacts) -> Chip {
-    Chip { id: record_id(r.id), title: r.title.clone(), word: r.word().to_string() }
-}
-
 /// A record's classical mark by hand (library-wide, outlasting every pass): classical, or not. One closed set for the store
 /// that keeps it, the classical index that reads it and the page that shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -1251,7 +1242,6 @@ mod tests {
         }
         assert!(e.entities.is_empty(), "no copy, no versions");
         assert_eq!(e.sections, [Section::Head, Section::Play, Section::Go]);
-        assert_eq!(chip(&answered), Chip { id: "al-7".into(), title: "Answered".into(), word: "EP".into() });
     }
 
     /// CN4: a record with a present copy offers no Bandcamp preview, whatever copy plays here: the preview is Play only where no copy

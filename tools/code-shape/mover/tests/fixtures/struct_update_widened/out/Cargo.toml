@@ -1,0 +1,15 @@
+# A fixture of the mover's tests: a moved fn's struct update of a struct with a crate-private field.
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+fix-a = { path = "crates/a" }
+fix-b = { path = "crates/b" }
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"

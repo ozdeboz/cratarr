@@ -1,0 +1,101 @@
+# The page's placements and their reasons (0.20's gate lines, the page's meaning check, scripts/gate/meaning.mjs): one line a
+# placed file (web/src/lib/…) or export (…#name) and its why, tab-separated. By meaning, never by the lowest reader (the
+# owner, 2026-12-16, by question): a why that places by readers begins `readers:` and is a finding until the owner rules; a
+# ruling is written with its date and words, a call's too where it is not its route's owner's. The mover writes its moves'
+# lines from the owner map's why, the split its exports' from its why file, a hand move takes them along
+# (`node scripts/gate/lists.mjs move placements`); by hand, only a ruling's words. The check sees only what is marked
+# `readers:`: any other why is taken at its word.
+# unit	why
+web/src/lib/core/artistCache.ts	ruled 2026-12-15 (B2 (a)): the catalogue's caches beside the one cache (3f44551d4)
+web/src/lib/core/artistIds.ts	readers: no reason stated; lands on its lowest reader (2ec641510)
+web/src/lib/core/artistPicture.ts	readers: "in playing and records they sat above their readers" (fa6184816)
+web/src/lib/core/audioForms.ts	readers: "which offline and the player read alike" (42e4498fc)
+web/src/lib/core/basic.svelte.ts#SettingsSection	readers: "where the code that names them can reach them" (4be2536aa)
+web/src/lib/core/facts.ts	ruled 2026-12-16 (B9, by question): the names of a track's facts, importing nothing; the facts themselves stay the library's
+web/src/lib/core/labelCache.ts	ruled 2026-12-15 (B2 (a)): the catalogue's caches beside the one cache (3f44551d4)
+web/src/lib/core/lastChange.svelte.ts	readers: "to core, its lowest user" (ad99e0564)
+web/src/lib/core/localTrack.ts	readers: "where the code that names them can reach them", for "its many readers" (4be2536aa)
+web/src/lib/core/opensRecord.ts	readers: no reason stated; lands on its lowest reader (99f3b6593)
+web/src/lib/core/output.ts#savedOutput	ruled 2026-12-15 (B1, (1) as recommended): core keeps what core itself reads, the output the preferences read back; kept 2026-12-16 ("Each with its page")
+web/src/lib/core/panel.svelte.ts#Moved	readers: "where the code that names them can reach them" (4be2536aa)
+web/src/lib/core/pollEvery.ts#lookAgainAfter	readers: "which the client's own fetchJson waits on too" (9a0c23821)
+web/src/lib/core/prefs.svelte.ts#hiddenLibraries	readers: "read where core reads them" (f96b6074f)
+web/src/lib/core/quality.ts	readers: "a type and a rule placed below their readers" (754d6eae9)
+web/src/lib/core/recordCache.ts	ruled 2026-12-15 (B2 (a)): the catalogue's caches beside the one cache (3f44551d4)
+web/src/lib/core/recordTypeRules.ts	readers: "to core, its lowest user" (6ff6c31c5)
+web/src/lib/core/reset.svelte.ts	ruled 2026-12-16 ("Core + ui"): the preferences' own reset
+web/src/lib/core/shuffle.ts	readers: "in playing and records they sat above their readers" (fa6184816)
+web/src/lib/core/startStop.ts	readers: no reason stated; lands on its lowest reader (a399ca367)
+web/src/lib/core/tasks.svelte.ts	readers: "in health it sat above most of its readers" (53eda3d87)
+web/src/lib/core/toast.svelte.ts	ruled 2026-12-15 (B4): the toast's state in core, its view in ui (172623b5c)
+web/src/lib/core/viewAsks.ts	readers: no reason stated; lands on its lowest reader (591de18da)
+web/src/lib/crates/CoverPlay.svelte	readers: the triage's move down to its lowest user's owner (61a7d8677)
+web/src/lib/crates/RecordSheet.svelte	readers: the triage's move down to its lowest user's owner (61a7d8677)
+web/src/lib/crates/artistCredits.ts	readers: the triage's move down to its lowest user's owner (61a7d8677)
+web/src/lib/crates/cratePrefs.ts	ruled 2026-12-16 ("Crates' part, arrival = seen"; "Each page's own part"): the crates' drafts and saved order
+web/src/lib/crates/labelActions.ts	readers: the triage's move down to its lowest user's owner (61a7d8677)
+web/src/lib/discover/discoverPrefs.ts	ruled 2026-12-15 (B1, (1)): Discover's mode, its own part of the one store
+web/src/lib/home/CoverFlow.svelte	readers: the triage's move down to its lowest user's owner (61a7d8677)
+web/src/lib/library/CoverBusy.svelte	readers: the triage's move down to its lowest user's owner (61a7d8677)
+web/src/lib/library/albumWidths.ts	ruled 2026-12-16 ("Each with its page"): the library's album widths, handed to the View sheet
+web/src/lib/library/copiesRule.ts	readers: "to library, its lowest user" (754d6eae9)
+web/src/lib/library/coversAway.svelte.ts	readers: placed by what it reads, "beside that hub", the albums (0e6c0008c)
+web/src/lib/library/editions.ts	readers: "with the library's cards" (691c60c9c)
+web/src/lib/library/fileFacts.svelte.ts	readers: the triage's move down to its lowest user's owner (61a7d8677)
+web/src/lib/library/libraryPrefs.ts	ruled 2026-12-15 (B1, (1)) and 2026-12-16 ("Each page's own part"): the library's fields and its lists' saved orders
+web/src/lib/library/openRecord.ts	readers: to "their only users' owners" (371c3b2d6)
+web/src/lib/listening/CoverStatus.svelte	readers: the triage's move down to its lowest user's owner (61a7d8677)
+web/src/lib/listening/ReleaseRow.svelte	readers: the triage's move down to its lowest user's owner (61a7d8677)
+web/src/lib/listening/activityRows.ts	readers: the triage's move down to its lowest user's owner (61a7d8677)
+web/src/lib/listening/missingRows.ts	readers: the missing rows' keys and lines with Discover's list, which reads them (72b558cc0); one of the five the owner sent back to meaning (2026-12-16, by question: "All five, by meaning")
+web/src/lib/listening/scrobbleDevice.ts	readers: the triage's move down to its lowest user's owner (61a7d8677)
+web/src/lib/lists/LibraryChip.svelte	readers: the triage's move down to its lowest user's owner (61a7d8677)
+web/src/lib/lists/LikeCurve.svelte	readers: the triage's move down to its lowest user's owner (61a7d8677)
+web/src/lib/lists/PanelFrame.svelte	ruled 2026-12-16 ("One frame, two panels", by question): the frame of a page's panel, Downloads', Requests', Insights', Settings' and Health's now
+web/src/lib/lists/SettingRow.svelte	readers: the triage's move down to its lowest user's owner (61a7d8677)
+web/src/lib/lists/audioMuseWords.ts	readers: "code moved below its readers" (f97affdae)
+web/src/lib/lists/crateOrders.ts	readers: "where its orders are named", the records rules reading it too (f7897a612)
+web/src/lib/lists/likeCurveAsk.ts	readers: to "their only users' owners" (371c3b2d6)
+web/src/lib/lists/playlistOrder.ts	readers: the triage's move down to its lowest user's owner (61a7d8677)
+web/src/lib/lists/quickCrate.ts	readers: the triage's move down to its lowest user's owner (61a7d8677)
+web/src/lib/lists/searchScope.svelte.ts	readers: search's scope "below the pages that read it" (64b6c7322); one of the five the owner sent back to meaning (2026-12-16, by question: "All five, by meaning")
+web/src/lib/lists/searchStep.ts	readers: search's step to lists, with the scope that reads it (64b6c7322); one of the five the owner sent back to meaning (2026-12-16, by question: "All five, by meaning")
+web/src/lib/playing/BandGlass.svelte	readers: "one user, the player's own view" (659ddb3c7)
+web/src/lib/playing/CoverFacts.svelte	readers: the triage's move down to its lowest user's owner (61a7d8677)
+web/src/lib/playing/DetailsGroup.svelte	ruled 2026-12-15 (B8, (1)): the player's extra details, its settings items the player's
+web/src/lib/playing/HoldGraph.svelte	ruled 2026-12-15 (B8, as recommended): the player's own settings (their move: "the player's levelling and tape rows move to playing")
+web/src/lib/playing/LevelItems.svelte	ruled 2026-12-15 (B8, as recommended): the player's own settings (their move: "the player's levelling and tape rows move to playing")
+web/src/lib/playing/PlayerRowList.svelte	ruled 2026-12-15 (B8, (1)): the facts the full player's row shows, in the user's order, the player's own setting
+web/src/lib/playing/TapeItems.svelte	ruled 2026-12-15 (B8, as recommended): the player's own settings (their move: "the player's levelling and tape rows move to playing")
+web/src/lib/playing/WindGraph.svelte	ruled 2026-12-15 (B8, as recommended): the player's own settings (their move: "the player's levelling and tape rows move to playing")
+web/src/lib/playing/accents.svelte.ts	readers: the triage's move down to its lowest user's owner (61a7d8677)
+web/src/lib/playing/bandTune.svelte.ts	readers: the triage's move down to its lowest user's owner (61a7d8677)
+web/src/lib/playing/bandWaves.svelte.ts	readers: the triage's move down to its lowest user's owner (61a7d8677)
+web/src/lib/playing/beats.ts	readers: the triage's move down to its lowest user's owner (61a7d8677)
+web/src/lib/playing/brake.ts	by meaning: it sets playing's brake (a399ca367)
+web/src/lib/playing/downbeat.ts	readers: "in visuals they sat above the player that uses them" (659ddb3c7)
+web/src/lib/playing/hearts.svelte.ts	readers: a track's hearts asked where the player reads them (129c6322d); one of the five the owner sent back to meaning (2026-12-16, by question: "All five, by meaning")
+web/src/lib/playing/playerPrefs.ts	ruled 2026-12-16 (B1, B9, by question): the player row's choice, the player's own part
+web/src/lib/playing/playingFacts.ts	ruled 2026-12-16 (B9, by question): the hook the player reads a track's facts through, filled by the shell
+web/src/lib/playing/shown.svelte.ts	ruled 2026-12-16 (B9, by question): whether the visuals show, the player's full-screen view, opened from Now playing
+web/src/lib/playing/signal-ids.ts	readers: "in visuals they sat above the player that uses them" (659ddb3c7)
+web/src/lib/playing/signals.ts	readers: "in visuals they sat above the player that uses them" (659ddb3c7)
+web/src/lib/playing/trackPlace.svelte.ts	readers: the triage's move down to its lowest user's owner (61a7d8677)
+web/src/lib/playlists/NavigationControls.svelte	readers: the triage's move down to its lowest user's owner (61a7d8677)
+web/src/lib/playlists/playlistPrefs.ts	ruled 2026-12-16 ("Each page's own part"): the playlists' saved order
+web/src/lib/playlists/playlistWidths.ts	ruled 2026-12-16 ("Each with its page"): the playlists' widths, handed to the View sheet
+web/src/lib/records/CreditChoices.svelte	readers: no reason stated; lands on its lowest reader (f6b79d0e9)
+web/src/lib/records/DownloadEntry.svelte	readers: the triage's move down to its lowest user's owner (61a7d8677)
+web/src/lib/records/PlaylistToggles.svelte	readers: the triage's move down to its lowest user's owner (61a7d8677)
+web/src/lib/records/recordPrefs.ts	ruled 2026-12-16 ("Each page's own part"; "Each with its page"): Add to playlist's saved order, its size and widths
+web/src/lib/requests/room.ts	readers: "with the requests that ask it" (020b41f76)
+web/src/lib/search/SearchCrateCard.svelte	ruled 2026-12-15 (B7): the search's crate card in search (c54762bcf)
+web/src/lib/search/downloadsLists.svelte.ts	readers: the triage's move down to its lowest user's owner (61a7d8677)
+web/src/lib/ui/OrderList.svelte	by meaning (B8, the owner, 2026-12-15): a generic list of switches in the user's order, nothing of settings' in it
+web/src/lib/ui/OrderReset.svelte	ruled 2026-12-16 ("Core + ui"): a section's Reset, a generic view over core's reset
+web/src/lib/ui/PlayingDots.svelte	readers: "in ui with the covers that show it" (0a855de28)
+web/src/lib/ui/ResetSheet.svelte	ruled 2026-12-16 ("Core + ui"): the Reset sheet, a generic view over core's reset
+web/src/lib/ui/accent.ts	readers: "in ui with the menus that take it" (50d0d899c)
+web/src/lib/ui/dot.ts	readers: "which ui's Tile draws" (754d6eae9)
+web/src/lib/ui/subjectSheet.ts	by meaning: an entity's actions and links as the entries of ui's menu table (c5748d172)
+web/src/lib/wasm/brakeRules.ts#BrakeRules	readers: "where the code that names them can reach them" (4be2536aa)

@@ -1,10 +1,10 @@
-// The page's tape head (lib/tape/head.ts, decision 0102 as amended): the app's TapeHead.kt read the same way. A
+// The page's tape head (lib/playing/tape/head.ts, decision 0102 as amended): the app's TapeHead.kt read the same way. A
 // track made up here, at 1000 frames a second so its numbers are easy to follow: its left channel is the frame's own
 // number, its right the same negated (Catmull-Rom on a straight line is the line, so every read is exact).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { ahead, Chunks, cubic, CHUNK, KEPT, ASKED_MOST, Marks, Reader } = await import('../src/lib/tape/head.ts');
+const { ahead, Chunks, cubic, CHUNK, KEPT, ASKED_MOST, Marks, Reader } = await import('../src/lib/playing/tape/head.ts');
 
 const RATE = 1000;
 /** A track of `chunks` chunks, all decoded unless `missing` says which are not. */

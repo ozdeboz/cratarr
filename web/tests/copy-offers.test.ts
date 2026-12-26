@@ -1,16 +1,16 @@
-// What each of a record's copies allows, and how its menu names them (lib/copiesRule, docs/explanation/records-and-copies.md, "On the
+// What each of a record's copies allows, and how its menu names them (lib/library/copiesRule, docs/explanation/records-and-copies.md, "On the
 // page"): an offer per copy, a target already holding a copy is out, Replace from an upgrade into any main library
 // holding a copy, and the entries saying which copy where a record has several.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { readFileSync } from 'node:fs';
-import type { AlbumCopy, AlbumsSource, Against, LibraryInfo } from '../src/lib/api.ts';
+import type { AlbumCopy, AlbumsSource, Against, LibraryInfo } from '../src/lib/core/api.ts';
 
-const { moveSentences, moveWords, withCopyAdded } = await import('../src/lib/copiesRule.ts');
-const { afterReplace, replacedWords, replaceSheet } = await import('../src/lib/copiesRule.ts');
-const { MENUS, offeredAway } = await import('../src/lib/menuTable.ts');
-const { adds, copies, deleteGroups, heardAs, moveGroups, offersOf, withCopyMoved, withoutCopy } = await import('../src/lib/copiesRule.ts');
+const { moveSentences, moveWords, withCopyAdded } = await import('../src/lib/library/copiesRule.ts');
+const { afterReplace, replacedWords, replaceSheet } = await import('../src/lib/library/copiesRule.ts');
+const { MENUS, offeredAway } = await import('../src/lib/ui/menuTable.ts');
+const { adds, copies, deleteGroups, heardAs, moveGroups, offersOf, withCopyMoved, withoutCopy } = await import('../src/lib/library/copiesRule.ts');
 
 const library = (id: string, kind: LibraryInfo['kind'], more: Partial<LibraryInfo> = {}) => ({ id, name: id.toUpperCase(), kind, ...more }) as LibraryInfo;
 const INFO = [library('music', 'main'), library('more', 'main'), library('in', 'incoming'), library('in2', 'incoming'), library('own', 'own', { mine: true }), library('theirs', 'own')];
@@ -57,7 +57,7 @@ test("a leaver's own music into Music reads Move, as the server moves it", () =>
 
 test("the record menu and several albums take their words and icons from one place", () => {
   const read = (f: string) => readFileSync(new URL(`../src/lib/${f}`, import.meta.url), 'utf8');
-  const [menu, several] = [read('sheet/Record.svelte'), read('SeveralAlbums.svelte')];
+  const [menu, several] = [read('records/sheet/Record.svelte'), read('files/SeveralAlbums.svelte')];
   assert.ok(/moveSentences/.test(menu) && /keep\??\.copy/.test(menu) && /copiesAdded\(/.test(menu), 'the record menu: the preview\'s copy, the shared words, copiesAdded');
   assert.ok(!/'Added' : 'Moved'/.test(menu) && !/adding \? 'Add' : 'Move'/.test(menu), 'no words of its own');
   assert.ok(!/const moveWords/.test(several) && /moveWords\(/.test(several) && /copiesAdded\(/.test(several), 'several albums: the shared words, copiesAdded');
@@ -293,7 +293,7 @@ test("PL1: Keep's sheet names the layout a library with none to infer would use,
   const plain = moveSentences({ ...base, layout: null });
   assert.equal(plain.names, null, 'a layout saved or followed: nothing asked');
   assert.equal(plain.ask, 'Add Salt Lines to MUSIC as Low Tide Choir - Salt Lines (2019) (11 files)?');
-  const sheet = readFileSync(new URL('../src/lib/sheet/Record.svelte', import.meta.url), 'utf8');
+  const sheet = readFileSync(new URL('../src/lib/records/sheet/Record.svelte', import.meta.url), 'utf8');
   assert.match(sheet, /layout: k\.layout/, "the sheet's sentences read the preview's layout");
   assert.match(sheet, /sentences\(keep\)\.names/, 'and say it in the ask, before the tap');
 });

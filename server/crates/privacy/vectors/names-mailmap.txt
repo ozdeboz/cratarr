@@ -1,0 +1,4 @@
+# The checker's vectors' identities: invented, as the real mailmap outside the repository holds the real ones.
+Pat Example <pat@example.org> <pat@old.example.org>
+Builder Bot <bot@example.org>
+<ci@example.org> <runner@example.org>

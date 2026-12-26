@@ -7,8 +7,8 @@
   // opens its page (a device: into it); a long press (or right click), its menu.
   import { getContext } from 'svelte';
   import { Handle, Position, useUpdateNodeInternals } from '@xyflow/svelte';
-  import { longpress } from '../../longpress';
-  import Icon from '../../Icon.svelte';
+  import { longpress } from '../../ui/longpress';
+  import Icon from '../../ui/Icon.svelte';
   import Knob from './Knob.svelte';
   import Jack from './Jack.svelte';
   import Face from './Face.svelte';

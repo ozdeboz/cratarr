@@ -1,6 +1,7 @@
 # 0002: Playlists are `.m3u` files; Jellyfin supplies what is playing
 
-- Status: accepted (supersedes the playlist handling in 0001)
+- Status: accepted (supersedes the playlist handling in 0001); where playlists are kept superseded by
+  [0096](0096-libraries-equal.md): playlists live in Cratarr's database, `.m3u` files an export
 - Date: 2026-10-12
 
 ## Context

@@ -23,7 +23,12 @@ use cratarr_domain::when::{Place, library_set};
 use cratarr_domain::words::quality;
 
 use cratarr_served::serve::Serve;
-use cratarr_store::{serve::copies::Copy, serve::copies::copy_opened, serve::copies::Kind};
+use cratarr_index::serve::copies::Copy;
+use cratarr_index::serve::copies::copy_opened;
+use cratarr_domain::settings::LibraryKind as Kind;
+use cratarr_index::index_data::IndexData;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_data::DiscographyData;
 
 /// What a record's view is read with, beside the record: the libraries as the viewer names them, each library's kind in the
 /// libraries' order, the conversions at work (by catalogue folder), and who asked for an arrival (`requests::requesters`).
@@ -32,7 +37,7 @@ pub struct Around {
     pub libraries: Vec<LibraryOf>,
     pub kinds: Vec<(i64, Kind)>,
     pub jobs: HashMap<i64, u64>,
-    pub asked: HashMap<i64, cratarr_served::serve::requests_kept::Requester>,
+    pub asked: HashMap<i64, cratarr_domain::request::Requester>,
     /// The open requests of the record: each asker and the request's number.
     pub requests: Vec<(String, i64)>,
     pub editions: Vec<EditionOf>,
@@ -48,7 +53,7 @@ pub fn read(serve: &Serve, id: i64, around: &Around, viewer: &Viewer, place: &Pl
     // When each copy came, as the library first saw it (the Library list's `added`, which a request's say over an arrival goes by,
     // R32): the built library's, by its catalogue folder; else the earliest file time.
     let mut came: HashMap<i64, i64> = HashMap::new();
-    for c in serve.library.copies_of(&cratarr_library::ids::record(row.id)).unwrap_or_default() {
+    for c in serve.library.copies_of(&cratarr_domain::ids::served::record(row.id)).unwrap_or_default() {
         if let Some(added) = c.added {
             let first = came.entry(c.folder.number()).or_insert(added);
             *first = (*first).min(added);
@@ -82,7 +87,7 @@ pub fn read(serve: &Serve, id: i64, around: &Around, viewer: &Viewer, place: &Pl
         .filter(|c| c.facts.present > 0)
         .map(|c| {
             let q = read.quality.get(&c.facts.folder).cloned().unwrap_or_default();
-            let (kind, order) = cratarr_store::serve::library::kind_in(&around.kinds, FolderKey::of_row(c.facts.folder));
+            let (kind, order) = cratarr_domain::serve::library::kind_in(&around.kinds, FolderKey::of_row(c.facts.folder));
             Copy {
                 folder: FolderKey::of_row(c.facts.folder),
                 dir: String::new(),
@@ -98,14 +103,14 @@ pub fn read(serve: &Serve, id: i64, around: &Around, viewer: &Viewer, place: &Pl
         })
         .collect();
     // CN4: the copy here, else any present copy; the album view reads the same rule, so Play and a track's tap play one copy.
-    let plays = copy_opened(&choosing, Some(&cratarr_store::serve::copies::Viewer::default()), &on.without)
+    let plays = copy_opened(&choosing, Some(&cratarr_index::serve::copies::Viewer::default()), &on.without)
         .map(|c| FolderId::from_raw(c.folder.number()));
     // What Replace in may put in a main library's place (RS4, RS7; the Library's rules, `copies::replace_offers` and `against`):
     // someone's own better copy (RY01), and an arrival better than the copy that plays (RS13's `against`), by folder.
     let mut replacing: Vec<(FolderId, FolderId)> =
-        cratarr_store::serve::copies::replace_offers(&choosing, &on.without).into_iter().map(|(own, main)| (FolderId::from_raw(own.folder.number()), FolderId::from_raw(main.folder.number()))).collect();
+        cratarr_index::serve::copies::replace_offers(&choosing, &on.without).into_iter().map(|(own, main)| (FolderId::from_raw(own.folder.number()), FolderId::from_raw(main.folder.number()))).collect();
     for arrival in choosing.iter().filter(|c| c.kind == Kind::Incoming) {
-        if let Some((true, row)) = cratarr_store::serve::copies::against(&choosing, arrival)
+        if let Some((true, row)) = cratarr_index::serve::copies::against(&choosing, arrival)
             && row.kind == Kind::Main
         {
             replacing.push((FolderId::from_raw(arrival.folder.number()), FolderId::from_raw(row.folder.number())));
@@ -113,8 +118,8 @@ pub fn read(serve: &Serve, id: i64, around: &Around, viewer: &Viewer, place: &Pl
     }
     // A had record's type is the one its copy was built with (the release type rule over its deciding copy, RF1), as the Library
     // list and the device's index serve it: one rule for the Head, the rows and the index (VR39); else the record's own.
-    let album = cratarr_library::ids::record(row.id);
-    let built = if row.had { serve.record_types(std::slice::from_ref(&album)).remove(&album).and_then(|(kind, _)| kind) } else { None };
+    let album = cratarr_domain::ids::served::record(row.id);
+    let built = if row.had { cratarr_discography::facts::record_types(&serve.library, serve.catalogue(), std::slice::from_ref(&album)).remove(&album).and_then(|(kind, _)| kind) } else { None };
     // VR49: its secondaries' sources: the hand's list (final for its kind), each service's per reference (a guess's counting nowhere),
     // and the rule's, as the build heard them for a record you have.
     let set = serve.userdata.overrides_of(&album)?;
@@ -139,7 +144,7 @@ pub fn read(serve: &Serve, id: i64, around: &Around, viewer: &Viewer, place: &Pl
         year: if row.had { serve.library.album_years(&album)?.and_then(|y| y.shown).map(|y| y as i32).or(row.year) } else { row.year },
         // NAMES.10, NAMES.1 (DC3a 3a-2): each credited artist by its id, named by its one name, the name fact's (the hand's, else its
         // files' beside its own id, else a service's), never the record's files' string. Its picture is the route's to add (ENT.12).
-        artists: read.artists.iter().map(|(id, name)| Named { id: cratarr_library::ids::artist(*id), name: name.clone(), catno: None, picture: None }).collect(),
+        artists: read.artists.iter().map(|(id, name)| Named { id: cratarr_domain::ids::served::artist(*id), name: name.clone(), catno: None, picture: None }).collect(),
         labels: labels_of(&read.labels),
         // RLB.3 (a): what its labels are by, each tie's source (the files', a source's answer its open's job read).
         labels_by: labels_by(&read.labels),
@@ -168,7 +173,7 @@ pub fn read(serve: &Serve, id: i64, around: &Around, viewer: &Viewer, place: &Pl
         picked_kind: read.pick.as_ref().and_then(|p| read.lists.iter().find(|l| &l.reference == p)).and_then(|l| {
             let lengths: Vec<Option<u64>> = l.tracks.iter().map(|t| t.length_ms.and_then(|ms| u64::try_from(ms).ok())).collect();
             let titles: Vec<&str> = l.tracks.iter().map(|t| t.title.as_str()).collect();
-            cratarr_store::serve::library::type_by_files(&row.title, &titles, &lengths)
+            cratarr_discography::serve::library::type_by_files(&row.title, &titles, &lengths)
         }),
         plays,
         // The preview's album as the page's Bandcamp album view asks it: its `bc.` id (PAGE3-REPORT), never the page's address.
@@ -197,7 +202,7 @@ pub fn read(serve: &Serve, id: i64, around: &Around, viewer: &Viewer, place: &Pl
         sources: Vec::new(),
         discogs: None,
         placed: read.placed,
-        read_at: cratarr_store::app::moment::now_secs(),
+        read_at: cratarr_core::app::moment::now_secs(),
     };
     let _ = viewer;
     let mut facts = facts;
@@ -207,7 +212,7 @@ pub fn read(serve: &Serve, id: i64, around: &Around, viewer: &Viewer, place: &Pl
         .into_iter()
         .map(|s| cratarr_domain::record::SourceRef { source: s.source.into(), kind: s.kind.into(), url: s.url, tracks: s.tracks })
         .collect();
-    facts.discogs = cratarr_records::app::discogs_facts::album_kept(serve, &album)?.and_then(|f| f.url);
+    facts.discogs = cratarr_records::app::discogs_facts::album_kept(&serve.userdata, &album)?.and_then(|f| f.url);
     Ok(Some((rev, facts)))
 }
 
@@ -226,7 +231,7 @@ fn credits_of(mut c: cratarr_domain::credits::Credits, around: &Around) -> crata
 
 /// Each source's secondary types of a record kept in the facts layer (`secondary`, a JSON list of words), per reference, each a
 /// guess's where its reference is one (VR49, VR8). A value that does not read as a list is none.
-fn secondaries_said(read: &cratarr_store::catalogue::holding::RecordRead) -> Vec<cratarr_domain::facts::Said<Vec<String>>> {
+fn secondaries_said(read: &cratarr_discography::discography_catalogue::holding::RecordRead) -> Vec<cratarr_domain::facts::Said<Vec<String>>> {
     read.said
         .iter()
         .filter(|s| s.fact == "secondary")
@@ -251,9 +256,9 @@ fn labels_by(labels: &[(i64, String, String, String)]) -> Vec<String> {
 /// reference (`POST /api/labels/open`), never by its name. Blocking.
 fn label_refs(serve: &Serve, album: &str, tied: &[(i64, String, String, String)]) -> Result<Vec<(String, String, String)>> {
     let mut named: Vec<(String, String, String)> =
-        cratarr_records::app::discogs_facts::album_labels(serve, album)?.into_iter().filter_map(|l| Some(("discogs".to_string(), l.id?.to_string(), l.name))).collect();
-    named.extend(cratarr_records::app::discogs_facts::musicbrainz_labels(serve, album)?.into_iter().map(|l| ("musicbrainz".to_string(), l.mbid, l.name)));
-    let asked: Vec<(Option<cratarr_store::catalogue::records::Ref>, String)> = named.iter().map(|(s, id, _)| (Some(cratarr_store::catalogue::records::Ref::new(s, "label", id)), String::new())).collect();
+        cratarr_records::app::discogs_facts::album_labels(&serve.userdata, album)?.into_iter().filter_map(|l| Some(("discogs".to_string(), l.id?.to_string(), l.name))).collect();
+    named.extend(cratarr_records::app::discogs_facts::musicbrainz_labels(&serve.userdata, album)?.into_iter().map(|l| ("musicbrainz".to_string(), l.mbid, l.name)));
+    let asked: Vec<(Option<cratarr_catalogue::catalogue::identity::Ref>, String)> = named.iter().map(|(s, id, _)| (Some(cratarr_catalogue::catalogue::identity::Ref::new(s, "label", id)), String::new())).collect();
     let held = serve.catalogue().labels_shown(&asked)?;
     let facts: Vec<cratarr_domain::label::FactLabel> =
         named.into_iter().zip(held).map(|((source, id, name), holder)| cratarr_domain::label::FactLabel { source, id, name, holder }).collect();
@@ -265,7 +270,7 @@ fn label_refs(serve: &Serve, album: &str, tied: &[(i64, String, String, String)]
 fn labels_of(labels: &[(i64, String, String, String)]) -> Vec<Named> {
     let mut out: Vec<Named> = Vec::new();
     for (id, name, catno, _) in labels {
-        let id = cratarr_library::ids::label(*id);
+        let id = cratarr_domain::ids::served::label(*id);
         match out.iter_mut().find(|l| l.id == id) {
             Some(shown) if !catno.is_empty() => {
                 let joined = shown.catno.take().map_or_else(|| catno.clone(), |c| format!("{c}, {catno}"));
@@ -284,16 +289,16 @@ pub fn record_entity(serve: &Serve, id: i64, around: &Around, viewer: &Viewer, p
     Ok(Some(entity(&facts, &Seen { viewer, place, off, rev })))
 }
 
-/// Each library as the viewer names it, by its catalogue folder (`Serve::folder_of_library`): their own music "Your music",
+/// Each library as the viewer names it, by its catalogue folder (`Library::folder_of_library`): their own music "Your music",
 /// another's by its name, the holding's kind of each (an Incoming one with its fetcher).
-pub fn libraries_of(serve: &Serve, used: &[(String, String, cratarr_store::settings::LibraryKind, Option<String>, Option<String>)], viewer: &str) -> Vec<LibraryOf> {
+pub fn libraries_of(serve: &Serve, used: &[(String, String, cratarr_domain::settings::LibraryKind, Option<String>, Option<String>)], viewer: &str) -> Vec<LibraryOf> {
     used.iter()
         .filter_map(|(id, name, kind, owner, fetcher)| {
-            let folder = serve.folder_of_library(id)?;
+            let folder = serve.library.folder_of_library(id)?;
             let mine = owner.as_deref() == Some(viewer) && !viewer.is_empty();
             let library = match kind {
-                cratarr_store::settings::LibraryKind::Main => Library::Main,
-                cratarr_store::settings::LibraryKind::Incoming => Library::Incoming {
+                cratarr_domain::settings::LibraryKind::Main => Library::Main,
+                cratarr_domain::settings::LibraryKind::Incoming => Library::Incoming {
                     fetcher: match fetcher.as_deref() {
                         Some("soulseek") => Fetcher::Soulseek,
                         Some("uploads") => Fetcher::Uploads,
@@ -301,7 +306,7 @@ pub fn libraries_of(serve: &Serve, used: &[(String, String, cratarr_store::setti
                     },
                     uploader: None,
                 },
-                cratarr_store::settings::LibraryKind::Own => Library::Own(owner.clone().unwrap_or_default()),
+                cratarr_domain::settings::LibraryKind::Own => Library::Own(owner.clone().unwrap_or_default()),
             };
             let name = if mine { cratarr_store::settings::YOUR_MUSIC.to_string() } else { name.clone() };
             Some(LibraryOf { folder: FolderId::from_raw(folder), id: id.clone(), name, library })
@@ -312,9 +317,14 @@ pub fn libraries_of(serve: &Serve, used: &[(String, String, cratarr_store::setti
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cratarr_domain::list_values::Rules;
+    use crate::app::app_serve::testing::with_empty_catalogue;
     use cratarr_domain::can::May;
     use cratarr_domain::view::{Is, Section};
+    use cratarr_index::index_data::IndexData;
+    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use crate::app::app_serve::AppServe;
+    use cratarr_discography::discography_data::DiscographyData;
+    use cratarr_records::app::records_catalogue::RecordsCatalogue;
 
     const MUSIC: i64 = 0;
     const IN: i64 = 1;
@@ -359,12 +369,6 @@ mod tests {
         record
     }
 
-    fn served() -> std::sync::Arc<Serve> {
-        let serve = Serve::open(None, Rules::default(), &|_| None).unwrap();
-        serve.attach_catalogue(std::sync::Arc::new(cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap()));
-        serve
-    }
-
     fn answer(serve: &Serve, id: i64, viewer: &Viewer, place: &Place, off: &[i64]) -> Entity<RecordProperties> {
         record_entity(serve, id, &around(&viewer.account), viewer, place, off).unwrap().expect("the record answers")
     }
@@ -379,7 +383,7 @@ mod tests {
     /// state worked out on the page).
     #[test]
     fn a_record_is_one_entity() {
-        let serve = served();
+        let serve = with_empty_catalogue();
         let id = night_ferry(&serve, &[(MUSIC, "MP3", 320), (IN, "FLAC", 900)]);
         let before = serve.userdata.change_rev().unwrap();
         let e = answer(&serve, id, &alice(), &Place::Library, &[]);
@@ -410,10 +414,10 @@ mod tests {
     /// spellings beside the id, where DC1a wrote the served row by hand; the asserts stay.)
     #[test]
     fn a_records_artist_line_reads_its_artists_names() {
-        let serve = served();
+        let serve = with_empty_catalogue();
         let id = night_ferry(&serve, &[(MUSIC, "FLAC", 900)]);
         let cat = serve.catalogue();
-        let (person, group) = (cat.artist_for("Jimi Hendrix").unwrap(), cat.artist_for("Glass Harbour").unwrap());
+        let (person, group) = (cat.file().write_blocking(|cat_tx| cat.artist_for(cat_tx, "Jimi Hendrix")).unwrap(), cat.file().write_blocking(|cat_tx| cat.artist_for(cat_tx, "Glass Harbour")).unwrap());
         cat.db_for_tests().execute("UPDATE records SET artist = 'Jimi Hendrix' WHERE id = ?1", [id]).unwrap();
         for (position, artist) in [group, person].iter().enumerate() {
             cat.db_for_tests().execute("INSERT INTO record_artists (record, artist, position, how) VALUES (?1, ?2, ?3, 'files')", rusqlite::params![id, artist, position as i64]).unwrap();
@@ -423,7 +427,7 @@ mod tests {
             let named: Vec<(String, String)> = e.properties.artists.value.iter().map(|n| (n.id.clone(), n.name.clone())).collect();
             (named, e.properties.credit.clone())
         };
-        let ids = (cratarr_library::ids::artist(group), cratarr_library::ids::artist(person));
+        let ids = (cratarr_domain::ids::served::artist(group), cratarr_domain::ids::served::artist(person));
         assert_eq!(line(&serve), (vec![(ids.0.clone(), "Glass Harbour".into()), (ids.1.clone(), "Jimi Hendrix".into())], "Glass Harbour & Jimi Hendrix".to_string()), "no served row: its own name");
         // The group's id spelled most by its files beside it (a box set's forty files to this record's seventeen), as the record pass
         // keeps each record's spelling of each artist it credits; the names worked out as a pass ends.
@@ -447,10 +451,10 @@ mod tests {
     /// OQ-NAMES-6 (a): writing is 0.19's), whoever opens it, whatever its files say beside its credit.
     #[test]
     fn names_write_nothing_in_018() {
-        let serve = served();
+        let serve = with_empty_catalogue();
         let id = night_ferry(&serve, &[(MUSIC, "FLAC", 900)]);
         let cat = serve.catalogue();
-        let group = cat.artist_for("The Jimi Hendrix Experience").unwrap();
+        let group = cat.file().write_blocking(|cat_tx| cat.artist_for(cat_tx, "The Jimi Hendrix Experience")).unwrap();
         cat.db_for_tests().execute("INSERT INTO record_artists (record, artist, position, how) VALUES (?1, ?2, 0, 'files')", rusqlite::params![id, group]).unwrap();
         for viewer in [root(), alice()] {
             let e = answer(&serve, id, &viewer, &Place::Library, &[]);
@@ -464,7 +468,7 @@ mod tests {
     /// RV2: a record not had has the same shape, its state saying what it is; no action that needs a copy.
     #[test]
     fn a_record_not_had_is_the_same_entity_with_its_own_state() {
-        let serve = served();
+        let serve = with_empty_catalogue();
         let had = night_ferry(&serve, &[(MUSIC, "FLAC", 900)]);
         let answered = serve.catalogue().record_for_tests("Answered", 0);
         let (a, b) = (answer(&serve, had, &alice(), &Place::Search, &[]), answer(&serve, answered, &alice(), &Place::Search, &[]));
@@ -482,7 +486,7 @@ mod tests {
     /// RV3: a merged record answers as the one it went into; its actions act on that one.
     #[test]
     fn a_merged_record_answers_as_the_one_it_went_into() {
-        let serve = served();
+        let serve = with_empty_catalogue();
         let into = night_ferry(&serve, &[(MUSIC, "FLAC", 900)]);
         let merged = serve.catalogue().record_for_tests("Night Ferry", 0);
         serve.catalogue().db_for_tests().execute("UPDATE records SET merged_into = ?2 WHERE id = ?1", [merged, into]).unwrap();
@@ -496,7 +500,7 @@ mod tests {
     /// says "Was in MUSIC until …", with no Play row and no Library section.
     #[test]
     fn a_copy_gone_logs_its_record() {
-        let serve = served();
+        let serve = with_empty_catalogue();
         let id = night_ferry(&serve, &[(MUSIC, "FLAC", 900)]);
         serve.refresh(cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests())).unwrap();
         let shown = answer(&serve, id, &root(), &Place::Library, &[]);
@@ -514,7 +518,7 @@ mod tests {
     /// rev and the rows notwithstanding: the rev is read first, so the rows can only be newer than it says.
     #[test]
     fn a_view_reads_its_copies_once() {
-        let serve = served();
+        let serve = with_empty_catalogue();
         let id = night_ferry(&serve, &[(MUSIC, "FLAC", 900), (MORE, "MP3", 320)]);
         let e = answer(&serve, id, &root(), &Place::Library, &[]);
         assert_eq!(e.entities.len(), 2);
@@ -531,7 +535,7 @@ mod tests {
     /// without, none. The reading key plays too.
     #[test]
     fn the_play_row_is_offered_where_a_copy_plays_or_a_preview() {
-        let serve = served();
+        let serve = with_empty_catalogue();
         let id = night_ferry(&serve, &[(MUSIC, "MP3", 320), (IN, "FLAC", 900)]);
         let (alice, key) = (alice(), Viewer::new("root", true, Some(cratarr_domain::can::Scope::Read), May::default(), None));
         let all = answer(&serve, id, &alice, &Place::Library, &[]);
@@ -546,7 +550,7 @@ mod tests {
         let answered = serve.catalogue().record_for_tests("Answered", 0);
         assert!(!names(&answer(&serve, answered, &alice, &Place::Search, &[])).contains(&"play".to_string()), "no preview, no Play");
         let page = "https://kitetheory.example.org/album/answered";
-        serve.catalogue().set_reference(&format!("al-{answered}"), &cratarr_store::catalogue::identity::Ref::new("bandcamp", "album", page), "hand").unwrap();
+        { let cat = serve.catalogue(); cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &format!("al-{answered}"), &cratarr_catalogue::catalogue::identity::Ref::new("bandcamp", "album", page), "hand")) }.unwrap();
         let previewed = answer(&serve, answered, &alice, &Place::Search, &[]);
         let play = previewed.actions.iter().find(|a| a.name == "play").expect("the preview's Play row");
         assert!(play.href.starts_with("/api/albums/bandcamp/"), "the preview's album view: {}", play.href);
@@ -556,19 +560,19 @@ mod tests {
     /// offers no Play: its preview cannot play. Not read yet, or with a track to hear, its preview's Play stays.
     #[test]
     fn a_bandcamp_page_with_nothing_to_hear_offers_no_play() {
-        let serve = served();
+        let serve = with_empty_catalogue();
         let alice = alice();
         let answered = serve.catalogue().record_for_tests("In A Garden", 0);
         let page = "https://gardens.bandcamp.com/album/in-a-garden";
-        serve.catalogue().set_reference(&format!("al-{answered}"), &cratarr_store::catalogue::identity::Ref::new("bandcamp", "album", page), "hand").unwrap();
+        { let cat = serve.catalogue(); cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &format!("al-{answered}"), &cratarr_catalogue::catalogue::identity::Ref::new("bandcamp", "album", page), "hand")) }.unwrap();
         assert!(names(&answer(&serve, answered, &alice, &Place::Search, &[])).contains(&"play".to_string()), "not read yet: its Play");
-        serve.catalogue().keep_bandcamp_page(page, 0, 1).unwrap();
+        { let cat = serve.catalogue(); cat.file().write_blocking(|cat_tx| cat.keep_bandcamp_page(cat_tx, page, 0, 1)) }.unwrap();
         let none = answer(&serve, answered, &alice, &Place::Search, &[]);
         for never in ["play", "shuffle", "play_next", "add_to_queue"] {
             assert!(!names(&none).iter().any(|n| n == never), "{never}: nothing to hear: {:?}", names(&none));
         }
         assert!(names(&none).contains(&"want".to_string()), "Want stays");
-        serve.catalogue().keep_bandcamp_page(page, 2, 2).unwrap();
+        { let cat = serve.catalogue(); cat.file().write_blocking(|cat_tx| cat.keep_bandcamp_page(cat_tx, page, 2, 2)) }.unwrap();
         assert!(names(&answer(&serve, answered, &alice, &Place::Search, &[])).contains(&"play".to_string()), "a track to hear: its Play");
     }
 
@@ -577,10 +581,10 @@ mod tests {
     /// not; its Bandcamp page is never its Play while a copy is present anywhere.
     #[test]
     fn a_record_with_a_present_copy_never_plays_its_preview() {
-        let serve = served();
+        let serve = with_empty_catalogue();
         let id = night_ferry(&serve, &[(IN, "FLAC", 900)]);
         let page = "https://flashbulb.example.org/album/papillon";
-        serve.catalogue().set_reference(&format!("al-{id}"), &cratarr_store::catalogue::identity::Ref::new("bandcamp", "album", page), "link").unwrap();
+        { let cat = serve.catalogue(); cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &format!("al-{id}"), &cratarr_catalogue::catalogue::identity::Ref::new("bandcamp", "album", page), "link")) }.unwrap();
         let alice = alice();
         for off in [&[][..], &[IN][..]] {
             let e = answer(&serve, id, &alice, &Place::Library, off);
@@ -597,7 +601,7 @@ mod tests {
     /// stale and read again, MUSIC's alone then.
     #[test]
     fn a_view_is_versioned_by_the_log_it_was_read_at() {
-        let serve = served();
+        let serve = with_empty_catalogue();
         let id = night_ferry(&serve, &[(MUSIC, "FLAC", 900), (IN, "MP3", 320)]);
         serve.refresh(cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests())).unwrap();
         let first = answer(&serve, id, &alice(), &Place::Library, &[]);
@@ -618,13 +622,13 @@ mod tests {
 
     fn held(serve: &Serve, record: i64, refs: &[(&str, &str, &str, &str)]) {
         for (source, kind, value, how) in refs {
-            serve.catalogue().set_reference(&cratarr_library::ids::record(record), &cratarr_store::catalogue::records::Ref::new(source, kind, value), how).unwrap();
+            { let cat = serve.catalogue(); cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &cratarr_domain::ids::served::record(record), &cratarr_catalogue::catalogue::identity::Ref::new(source, kind, value), how)) }.unwrap();
         }
     }
 
     fn says(serve: &Serve, record: i64, fact: &str, source: &str, kind: &str, value: &str, said: &str) {
-        let of = cratarr_store::catalogue::facts::of_ref(kind, value);
-        serve.catalogue().said(record, fact, source, &of, Some(said), 1).unwrap();
+        let of = cratarr_discography::discography_catalogue::facts::of_ref(kind, value);
+        { let cat = serve.catalogue(); cat.file().write_blocking(|cat_tx| cat.said(cat_tx, record, fact, source, &of, Some(said), 1)) }.unwrap();
     }
 
     /// VR39 (FA13, M10, OQ-VR-9 (c); the entity's half of the domain's `resolve_year`/`resolve_type`): Salt Lines, not had,
@@ -640,7 +644,7 @@ mod tests {
     /// Compilation [discogs]. Red first: the view carried no secondaries.
     #[test]
     fn a_records_secondaries_name_their_sources_on_its_view() {
-        let serve = served();
+        let serve = with_empty_catalogue();
         let words = |e: &Entity<RecordProperties>| e.properties.secondary.iter().flatten().map(|v| (v.value.clone(), v.by.join(","))).collect::<Vec<_>>();
         let pairs = |p: &[(&str, &str)]| p.iter().map(|(w, by)| (w.to_string(), by.to_string())).collect::<Vec<_>>();
         let salt = serve.catalogue().record_for_tests("Salt Lines", 0);
@@ -656,16 +660,16 @@ mod tests {
         let low = serve.catalogue().record_for_tests("Low Ceiling", 0);
         held(&serve, low, &[("discogs", "release", "D72", "link")]);
         says(&serve, low, "secondary", "discogs", "release", "D72", r#"["compilation"]"#);
-        let album = cratarr_library::ids::record(low);
-        serve.userdata.set_overrides(std::slice::from_ref(&album), &[("secondary".to_string(), Some(serde_json::json!(["live"])))], 1).unwrap();
+        let album = cratarr_domain::ids::served::record(low);
+        serve.userdata.file().write_blocking(|ud_tx| serve.userdata.set_overrides(ud_tx, std::slice::from_ref(&album), &[("secondary".to_string(), Some(serde_json::json!(["live"])))], 1)).unwrap();
         assert_eq!(words(&answer(&serve, low, &root(), &Place::Search, &[])), pairs(&[("live", "hand")]), "(d) the hand's list, final");
-        serve.userdata.set_overrides(std::slice::from_ref(&album), &[("secondary".to_string(), None)], 2).unwrap();
+        serve.userdata.file().write_blocking(|ud_tx| serve.userdata.set_overrides(ud_tx, std::slice::from_ref(&album), &[("secondary".to_string(), None)], 2)).unwrap();
         assert_eq!(words(&answer(&serve, low, &root(), &Place::Search, &[])), pairs(&[("compilation", "discogs")]), "(d) after Reset");
     }
 
     #[test]
     fn a_records_year_and_type_are_resolved_none_chosen() {
-        let serve = served();
+        let serve = with_empty_catalogue();
         let salt = serve.catalogue().record_for_tests("Salt Lines", 0);
         held(&serve, salt, &[("musicbrainz", "release-group", "G70", "link"), ("discogs", "master", "M70", "link"), ("bandcamp", "album", "P70", "link"), ("musicbrainz", "release", "R70s", "search")]);
         says(&serve, salt, "year", "musicbrainz", "release-group", "G70", "2014");
@@ -695,8 +699,8 @@ mod tests {
         let e = answer(&serve, low, &alice(), &Place::Search, &[]);
         assert_eq!((e.properties.kind.value.clone(), e.properties.type_why.as_str()), (None, ""), "one each: no tie broken by a source's name");
         let discogs = cratarr_domain::facts::Reference::new("discogs", "release", "D72");
-        serve.catalogue().keep_list(low, &discogs, &tracks(11, 52 * 60_000 / 11), 1).unwrap();
-        serve.catalogue().pick_list(low, Some(&discogs)).unwrap();
+        { let cat = serve.catalogue(); cat.file().write_blocking(|cat_tx| cat.keep_list(cat_tx, low, &discogs, &tracks(11, 52 * 60_000 / 11), 1)) }.unwrap();
+        { let cat = serve.catalogue(); cat.file().write_blocking(|cat_tx| cat.pick_list(cat_tx, low, Some(&discogs))) }.unwrap();
         let e = answer(&serve, low, &root(), &Place::Search, &[]);
         assert_eq!((e.properties.kind.value.as_deref(), e.properties.type_why.as_str()), (Some("album"), "by the picked list"));
         assert_eq!((e.properties.year.value, e.properties.year.versions.len()), (Some(2016), 2), "the picked release's year, the versions still said");
@@ -717,7 +721,7 @@ mod tests {
     /// because it came first. Red first: no Tracklist lines (part 1: copies and editions alone).
     #[test]
     fn a_later_list_joins_or_splits_the_versions() {
-        let serve = served();
+        let serve = with_empty_catalogue();
         let cat = serve.catalogue().clone();
         let answered = cat.record_for_tests("Answered", 0);
         let (mb, bc, dc) = (
@@ -735,16 +739,16 @@ mod tests {
             now
         };
         let rev = serve.userdata.change_rev().unwrap();
-        cat.keep_list(answered, &mb, &tracks(9, 200_000), 1).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.keep_list(cat_tx, answered, &mb, &tracks(9, 200_000), 1)).unwrap();
         let rev = logged(rev);
         assert!(lines().is_empty(), "one version: no Versions section");
-        cat.keep_list(answered, &bc, &tracks(9, 200_000), 2).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.keep_list(cat_tx, answered, &bc, &tracks(9, 200_000), 2)).unwrap();
         let rev = logged(rev);
         assert!(lines().is_empty(), "(a) Bandcamp's agreeing list joins it: one version");
-        cat.keep_list(answered, &dc, &tracks(11, 200_000), 3).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.keep_list(cat_tx, answered, &dc, &tracks(11, 200_000), 3)).unwrap();
         let rev = logged(rev);
         assert_eq!(lines(), [(Some(9), "MusicBrainz, Bandcamp".to_string(), false), (Some(11), "Discogs".to_string(), false)], "(b) two, none marked");
-        cat.keep_list(answered, &mb, &tracks(10, 200_000), 4).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.keep_list(cat_tx, answered, &mb, &tracks(10, 200_000), 4)).unwrap();
         logged(rev);
         let three = [(Some(9), "Bandcamp".to_string(), false), (Some(10), "MusicBrainz".to_string(), false), (Some(11), "Discogs".to_string(), false)];
         assert_eq!(lines(), three, "(c) the release's row replaced: three");
@@ -761,7 +765,7 @@ mod tests {
     /// not marked; from a playlist the same (it follows the switch since 21:37).
     #[test]
     fn copies_and_editions_are_one_versions_list() {
-        let serve = served();
+        let serve = with_empty_catalogue();
         let id = night_ferry(&serve, &[(MUSIC, "MP3", 320), (IN, "FLAC", 900)]);
         let e = answer(&serve, id, &alice(), &Place::Library, &[]);
         let lines: Vec<(Option<String>, Option<String>, bool)> = e.entities.iter().map(|v| (v.library.clone(), v.quality.clone(), v.plays)).collect();
@@ -774,42 +778,54 @@ mod tests {
 
     /// CHECK-DC1's ruling 6 (the cost): the copy reader reads every file's tags of the records it is asked (34k files, 670k tag rows on
     /// production, under 768 MB), so no list may call it once per row: each caller reads once for a whole list, or one record for one
-    /// view, story or handler. Every caller is named here with its shape; a new one is added only with its own.
+    /// view, story or handler. Every caller is named here with its shape, by the function holding its calls (`<file>::<function>`,
+    /// as `code::enclosing` names it), which the 0.20 move carries to the piece holding it; a new one is added only with its own.
     #[test]
     fn the_copy_reader_is_read_once_per_list() {
         const READERS: [&str; 5] = ["catalogue().copies_of(", "cat.copies_of(", ".copies_held(", ".requested_held(", ".record_read("];
-        // (file, calls): what each reads.
+        // (the function, calls): what each reads.
         let allowed: [(&str, usize, &str); 8] = [
-            ("requests/src/app/intake_card.rs", 1, "one arrival's \"Which release\" row (F53: `which_release_row`)"),
-            ("app/src/app/core/records.rs", 1, "one record: its view, or the handler deciding (`decided`)"),
-            ("store/src/catalogue/adding.rs", 1, "one record: the copy the gate places, named from its facts (COU.15)"),
-            ("incoming/src/app/albums.rs", 1, "one record's copies judged for copying (`judged_copies`: VR28, by the holding's pairs)"),
-            ("playing/src/app/device_index.rs", 1, "every record of the index at once, at its build"),
-            ("requests/src/app/requests.rs", 2, "every open request's record at once (`records_held`); one request's story (`held_for`)"),
-            ("requests/src/app/had_vectors.rs", 1, "the vectors' records at once (a test)"),
-            ("store/src/catalogue/holding.rs", 0, "the readers themselves"),
+            ("incoming/src/app/intake_card.rs::which_release_row", 1, "one arrival's \"Which release\" row (F53)"),
+            ("app/src/app/core/records.rs::read", 1, "one record: its view, or the handler deciding (`decided`)"),
+            ("discography/src/discography_catalogue/mod.rs::record_names", 1, "one record: the copy the gate places, named from its facts (COU.15)"),
+            ("libraries/src/app/albums.rs::judged_copies", 1, "one record's copies judged for copying (VR28, by the holding's pairs)"),
+            ("app/src/app/device_index.rs::whole_tracks", 1, "every record of the index at once, at its build"),
+            ("requests/src/app/requests.rs::records_held", 1, "every open request's record at once"),
+            ("requests/src/app/requests.rs::held_for", 1, "one request's story"),
+            ("discography/src/discography_catalogue/mod.rs::copies_of", 1, "the readers themselves: every record's copies by its own holding"),
         ];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let mut found: Vec<(String, usize)> = Vec::new();
-        // Every crate's production code (`code::walk`: no test's, whatever its file or gate); the readers themselves read as they like.
+        let mut found: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        // Every crate's production code (`code::walk`: no test's, whatever its file or gate).
         for (path, code) in cratarr_test_utils::code::walk(&root).unwrap() {
-            if path.ends_with("store/src/catalogue/holding.rs") {
-                continue;
-            }
-            let calls: usize = READERS.iter().map(|r| code.matches(r).count()).sum::<usize>();
-            if calls > 0 {
-                found.push((path.strip_prefix(&root).unwrap().to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"), calls));
+            let file = path.strip_prefix(&root).unwrap().to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
+            for (n, line) in code.lines().enumerate() {
+                let calls: usize = READERS.iter().map(|r| line.matches(r).count()).sum::<usize>();
+                if calls > 0 {
+                    let at = cratarr_test_utils::code::enclosing(&code, n).map_or_else(|| file.clone(), |item| format!("{file}::{item}"));
+                    *found.entry(at).or_default() += calls;
+                }
             }
         }
-        for (file, calls) in &found {
-            let named = allowed.iter().find(|(f, _, _)| f == file).unwrap_or_else(|| panic!("{file} reads a record's copies ({calls}): name it here, read once per list"));
-            assert!(*calls <= named.1, "{file}: {calls} reads of a record's copies, {} named ({})", named.1, named.2);
+        let mut wrong: Vec<String> = Vec::new();
+        for (at, calls) in &found {
+            match allowed.iter().find(|(a, _, _)| a == at) {
+                None => wrong.push(format!("{at} reads a record's copies ({calls}): name it here, read once per list")),
+                Some((_, named, why)) if calls > named => wrong.push(format!("{at}: {calls} reads of a record's copies, {named} named ({why})")),
+                Some(_) => {}
+            }
         }
+        for (at, _, _) in &allowed {
+            if !found.contains_key(*at) {
+                wrong.push(format!("{at}: named, but reads no record's copies there: take it off"));
+            }
+        }
+        assert!(wrong.is_empty(), "the copy reader's callers and their list disagree:\n{}", wrong.join("\n"));
     }
 
     #[test]
     fn versions_follow_the_places_library_set() {
-        let serve = served();
+        let serve = with_empty_catalogue();
         let id = night_ferry(&serve, &[(MUSIC, "MP3", 320), (IN, "FLAC", 900), (MORE, "FLAC", 900)]);
         let off = answer(&serve, id, &alice(), &Place::Library, &[MUSIC]);
         let libraries: Vec<Option<String>> = off.entities.iter().map(|v| v.library.clone()).collect();
@@ -831,13 +847,13 @@ mod tests {
     /// out on the page. Red first: no "Go to label" anywhere.
     #[test]
     fn every_go_to_label_opens_its_page() {
-        let serve = served();
+        let serve = with_empty_catalogue();
         let cat = serve.catalogue();
-        let warp = cat.open_label(&cratarr_store::catalogue::records::Ref::new("discogs", "label", "23"), "Warp", true).unwrap();
-        let leaving = cat.label_for("Leaving Records").unwrap();
+        let warp = cat.file().write_blocking(|cat_tx| cat.open_label(cat_tx, &cratarr_catalogue::catalogue::identity::Ref::new("discogs", "label", "23"), "Warp", true)).unwrap();
+        let leaving = cat.file().write_blocking(|cat_tx| cat.label_for(cat_tx, "Leaving Records")).unwrap();
         let selected = night_ferry(&serve, &[(MUSIC, "FLAC", 900)]);
-        cat.tie_label(selected, warp, "WARP LP 21").unwrap();
-        cat.tie_label(selected, leaving, "").unwrap();
+        cat.file().write_blocking(|cat_tx| cat.tie_label(cat_tx, selected, warp, "WARP LP 21")).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.tie_label(cat_tx, selected, leaving, "")).unwrap();
         let e = answer(&serve, selected, &alice(), &Place::Library, &[]);
         let labels: Vec<(String, String, Option<String>)> = e.properties.labels.value.iter().map(|l| (l.id.clone(), l.name.clone(), l.catno.clone())).collect();
         assert_eq!(labels, [(format!("la-{warp}"), "Warp".to_string(), Some("WARP LP 21".to_string())), (format!("la-{leaving}"), "Leaving Records".to_string(), None)]);
@@ -845,13 +861,13 @@ mod tests {
         // A label the house's Discogs facts name, no row: through the open, by its reference.
         let mo_wax = night_ferry(&serve, &[(MUSIC, "FLAC", 900)]);
         let facts = serde_json::json!({ "labels": [{ "name": "Mo Wax", "catno": "MW 059", "id": 9 }] });
-        serve.userdata.set_discogs_facts(&format!("album:al-{mo_wax}"), Some(&facts.to_string()), 1).unwrap();
+        serve.userdata.file().write_blocking(|ud_tx| serve.userdata.set_discogs_facts(ud_tx, &format!("album:al-{mo_wax}"), Some(&facts.to_string()), 1)).unwrap();
         let e = answer(&serve, mo_wax, &alice(), &Place::Library, &[]);
         assert_eq!(go_labels(&e), [("Go to Mo Wax".to_string(), "label-open:discogs/9".to_string())], "by its reference, never its name");
         // "Not On Label": no label, no Go to.
         let self_released = night_ferry(&serve, &[(MUSIC, "FLAC", 900)]);
         let facts = serde_json::json!({ "labels": [{ "name": "Not On Label", "catno": "none", "id": 1818 }] });
-        serve.userdata.set_discogs_facts(&format!("album:al-{self_released}"), Some(&facts.to_string()), 1).unwrap();
+        serve.userdata.file().write_blocking(|ud_tx| serve.userdata.set_discogs_facts(ud_tx, &format!("album:al-{self_released}"), Some(&facts.to_string()), 1)).unwrap();
         assert!(go_labels(&answer(&serve, self_released, &alice(), &Place::Library, &[])).is_empty(), "Not On Label: none");
     }
 }

@@ -1,3 +1,13 @@
+# Every text file is checked out with LF, whatever the machine's own setting (the dev cycle's audit, theme 14: a CRLF
+# checkout cost a 122-minute gate, and 18 of 78 worktrees still checked out CRLF). Git judges text from binary itself.
+* text=auto eol=lf
+# Windows' own scripts keep CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
 # A shell breaks on a carriage return, and the app's build runs scripts/rules-android.sh from a Windows checkout too.
 *.sh text eol=lf
 server/rules/tests/vectors/index/*.bin binary
+*.rs diff=rust
+# Generated files (scripts/generated.sh writes them): no one's to simplify, so the complexity ratchet leaves them out.
+web/src/lib/generated/** linguist-generated
+android/app/src/main/java/app/cratarr/rules/cratarr_rules_ffi.kt linguist-generated

@@ -9,8 +9,8 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { device, inModule, PAGE, signIn } from './browser.mjs';
 
-const PLAYER = '/src/lib/localPlayer.svelte.ts';
-const ANNOUNCER = '/src/lib/announcer.svelte.ts';
+const PLAYER = '/src/lib/playing/localPlayer.svelte.ts';
+const ANNOUNCER = '/src/lib/playing/announcer.svelte.ts';
 
 /** Silent MPEG-1 Layer III, 128 kbps, 44.1 kHz, stereo: frames of a header and nothing, which decode as silence. */
 function silentMp3(seconds) {

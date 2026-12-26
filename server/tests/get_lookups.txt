@@ -1,8 +1,6 @@
 # Every GET route for SCENARIOS-LOOKUPS LK.0: ROUTE | PATH | ROOT'S ANSWER | STATE | NOTE
 GET /api/about | /api/about | 200 | - | reads only what is kept
 GET /api/activity | /api/activity | 200 | - | reads only what is kept
-GET /api/admin/migration | /api/admin/migration | 200 | - | reads only what is kept
-GET /api/admin/migration/moved | /api/admin/migration/moved | 200 | - | reads only what is kept
 GET /api/album-uses/{source} | /api/album-uses/cratarr | 200 | - | reads only what is kept
 GET /api/albums | /api/albums | 200 | - | reads only what is kept
 GET /api/albums/duplicates | /api/albums/duplicates | 200 | - | reads only what is kept
@@ -153,7 +151,6 @@ GET /api/players/{name}/connect | /api/players/kitchen/connect | 200 | - | reads
 GET /api/players/{name}/log | /api/players/kitchen/log | 400 | - | reads only what is kept
 GET /api/playlists/by-name | /api/playlists/by-name | 400 | - | reads only what is kept
 GET /api/playlists/favorites | /api/playlists/favorites | 200 | - | reads only what is kept
-GET /api/playlists/moved | /api/playlists/moved | 200 | - | reads only what is kept
 GET /api/playlists/stats | /api/playlists/stats | 200 | - | reads only what is kept
 GET /api/playlists/{id} | /api/playlists/x | 404 | - | PK1: a playlist's entity, as kept (DC1b.2)
 GET /api/playlists/{id}/covers | /api/playlists/x/covers | 404 | - | reads only what is kept

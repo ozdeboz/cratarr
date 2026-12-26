@@ -1,8 +1,7 @@
 // Levelling's one rule (SCENARIOS-TP18): rules::level from rules.wasm, the same function the app calls through rules-ffi and
 // the server's gain answer through the rules crate. The page keeps no copy of it (the duplicates ratchet).
-import type { TrackGain } from '../api';
-import { instantiateRules } from './brakeRules';
-import b64 from './rulesWasm';
+import type { TrackGain } from '../core/api';
+import { onRulesReady } from './rulesReady';
 
 /** rules.wasm's levelling exports: numbers in and out, a dB not known NaN, booleans 0 or 1. */
 export type LevelExports = {
@@ -35,10 +34,4 @@ let rules: LevelExports | null = null;
 /** The rule, once rules.wasm is ready (as the page starts, before any sound); null until then. */
 export const levelRules = () => rules;
 
-if (typeof window !== 'undefined') {
-  const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-  instantiateRules(bytes).then(
-    (x) => (rules = x as unknown as LevelExports),
-    (e) => console.error('[level] rules.wasm did not start: tracks play as they are', e),
-  );
-}
+onRulesReady<LevelExports>((x) => (rules = x), '[level] rules.wasm did not start: tracks play as they are');

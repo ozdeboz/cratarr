@@ -1,6 +1,6 @@
 // 0.18.13 (the owner 2026-12-07): in "Add to / remove from playlists" a ticked playlist's mark showed a stripe, not a tick. The
-// grid's two-line clamp for a playlist's name (lib/PlaylistToggles) reached every span in its toggles, the mark's own span
-// (lib/ChoiceMark) too: made a -webkit-box, its tick (a rotated corner drawn by `::after`) lay flat as a bar. The clamp names the
+// grid's two-line clamp for a playlist's name (lib/records/PlaylistToggles) reached every span in its toggles, the mark's own span
+// (lib/ui/ChoiceMark) too: made a -webkit-box, its tick (a rotated corner drawn by `::after`) lay flat as a bar. The clamp names the
 // label alone; nothing outside ChoiceMark styles every span of a toggle.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,14 +13,16 @@ const read = (f: string) => readFileSync(join(LIB, f), 'utf8');
 const style = (text: string) => text.split('<style>')[1]?.split('</style>')[0] ?? '';
 
 test("no page's style reaches every span of a toggle, the mark's among them", () => {
-  const reaching = readdirSync(LIB)
-    .filter((f) => f.endsWith('.svelte') && f !== 'MenuEntry.svelte')
+  // Every page file under the lib, its owners' folders too (APP-5's moves).
+  const reaching = readdirSync(LIB, { recursive: true })
+    .map((f) => String(f).replaceAll('\\', '/'))
+    .filter((f) => f.endsWith('.svelte') && f !== 'ui/MenuEntry.svelte')
     .filter((f) => /:global\([^)]*\.toggle\s+span\s*\)/.test(style(read(f))));
   assert.deepEqual(reaching, [], 'a span rule outside the entry reaches its mark too');
 });
 
 test("the playlists' clamp names a toggle's label, which the entry marks", () => {
-  assert.match(style(read('PlaylistToggles.svelte')), /:global\(\.toggle \.label\)\s*\{[^}]*line-clamp: 2/);
-  assert.match(read('MenuEntry.svelte'), /<span class="label" class:badged=/);
-  assert.match(read('ChoiceMark.svelte'), /<span class="mark"/, "the mark is a span of its own, never the label");
+  assert.match(style(read('records/PlaylistToggles.svelte')), /:global\(\.toggle \.label\)\s*\{[^}]*line-clamp: 2/);
+  assert.match(read('ui/MenuEntry.svelte'), /<span class="label" class:badged=/);
+  assert.match(read('ui/ChoiceMark.svelte'), /<span class="mark"/, "the mark is a span of its own, never the label");
 });

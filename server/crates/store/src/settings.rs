@@ -4,12 +4,15 @@
 //! same. See decisions 0004, 0005 and 0009.
 
 use cratarr_domain::ids::AccountId;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::source::{self, Values};
+use cratarr_core::source::{self, Values};
+use cratarr_core::settings::ChangeError;
+use cratarr_domain::settings::LibraryKind;
+use cratarr_domain::settings::Quality;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "test-utils"), derive(ts_rs::TS))]
@@ -21,7 +24,7 @@ pub struct SourceConfig {
     pub kind: String,
     #[serde(default = "yes")]
     pub enabled: bool,
-    /// Its libraries in use, in order (0101 point 1; their roles before, decision 0009).
+    /// Its libraries in use, in order (0101 point 1).
     #[serde(default)]
     #[cfg_attr(any(test, feature = "test-utils"), ts(as = "Vec<LibrarySetting>"))]
     pub libraries: Libraries,
@@ -49,7 +52,7 @@ pub const YOUR_MUSIC: &str = "Your music";
 impl SourceConfig {
     /// The own-music folder: Cratarr's own source's, where one is set.
     pub fn own_music(&self) -> Option<std::path::PathBuf> {
-        (self.kind == crate::source::CRATARR).then(|| source::text(&self.values, OWN_MUSIC).map(std::path::PathBuf::from)).flatten()
+        (self.kind == cratarr_core::source::CRATARR).then(|| source::text(&self.values, OWN_MUSIC).map(std::path::PathBuf::from)).flatten()
     }
 
     /// Whether `account` has own music: an own-music folder set, and not switched off for it (`OWN_MUSIC_OFF`).
@@ -96,8 +99,8 @@ pub struct LibrarySetting {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quality: Option<Quality>,
     /// How its files write several values in one tag (GEN-DESIGN §4, OQ-GEN-22: its tag rules, its own since 0.18). Every
-    /// library in a saved file holds one: the upgrade gave each a copy of the install's (`load`), and a save gives a new
-    /// library the default as it stands then (`fill_tag_rules`). None only on the way in, from a page or a 0.17 file.
+    /// library in a saved file holds one: a save gives a new library the default as it stands then (`fill_tag_rules`). None
+    /// only on the way in, from a page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag_rules: Option<cratarr_domain::list_values::Encoding>,
 }
@@ -122,144 +125,13 @@ pub fn fill_tag_rules(sources: &mut [SourceConfig], saved: &[SourceConfig], defa
     }
 }
 
-/// What a library is (0101 point 1). The settings' list holds main and Incoming libraries; each account's own music
-/// comes from the own-music folder (0101 point 9), never from the list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-#[cfg_attr(any(test, feature = "test-utils"), derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
-pub enum LibraryKind {
-    /// The household's music: every main library is equal, the first taking every fallback.
-    Main,
-    /// A fetcher's new music, waiting to be heard and kept.
-    Incoming,
-    /// An account's own music (0084).
-    Own,
-}
-
-impl LibraryKind {
-    /// The quality limit of a library of this kind without one of its own: a main library's and own music's CD
-    /// format (decision 0013's Keep), Incoming's none.
-    pub fn quality(self) -> Quality {
-        match self {
-            LibraryKind::Main | LibraryKind::Own => Quality::Cd,
-            LibraryKind::Incoming => Quality::None,
-        }
-    }
-
-    /// As the page says it.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            LibraryKind::Main => "main",
-            LibraryKind::Incoming => "incoming",
-            LibraryKind::Own => "own",
-        }
-    }
-}
-
-/// A server's libraries in use, in order (0101 point 1). A file from before 0.16 holds their roles instead (decision
-/// 0009: Music's ids, Incoming's, and each library's settings by id), read as the list (`Roles::listed`).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+/// A server's libraries in use, in order (0101 point 1).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Libraries(pub Vec<LibrarySetting>);
 
-impl<'de> Deserialize<'de> for Libraries {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum Kept {
-            List(Vec<LibrarySetting>),
-            Roles(Roles),
-        }
-        Ok(match Kept::deserialize(d)? {
-            Kept::List(list) => Libraries(list),
-            Kept::Roles(roles) => roles.listed(),
-        })
-    }
-}
-
-/// A server's libraries as files before 0.16 kept them: their roles, and each one's settings by id.
-#[derive(Debug, Default, Deserialize)]
-struct Roles {
-    #[serde(default)]
-    music: Vec<String>,
-    /// Version 2 files hold one id or none here.
-    #[serde(default, deserialize_with = "one_or_many")]
-    incoming: Vec<String>,
-    #[serde(default)]
-    policies: std::collections::BTreeMap<String, LibraryPolicy>,
-}
-
-/// A library's settings as files before 0.16 kept them ("format" before the quality limit, 0.14).
-#[derive(Debug, Clone, Default, Deserialize)]
-struct LibraryPolicy {
-    #[serde(default, alias = "format")]
-    quality: Option<Quality>,
-    #[serde(default)]
-    colour: Option<String>,
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    fetcher: Option<String>,
-}
-
-impl Roles {
-    /// As 0.16's list: Music's libraries first, in their order, then Incoming's, each with its settings (a fetcher only
-    /// an Incoming library's). One in both is Music's; one in neither is not used, and its settings go.
-    fn listed(&self) -> Libraries {
-        let mut out: Vec<LibrarySetting> = Vec::new();
-        for (ids, kind) in [(&self.music, LibraryKind::Main), (&self.incoming, LibraryKind::Incoming)] {
-            for id in ids.iter().filter(|id| !id.trim().is_empty()) {
-                if out.iter().any(|l| &l.id == id) {
-                    continue;
-                }
-                let p = self.policies.get(id).cloned().unwrap_or_default();
-                let fetcher = p.fetcher.filter(|_| kind == LibraryKind::Incoming);
-                out.push(LibrarySetting { fetcher, name: p.name, colour: p.colour, quality: p.quality, ..LibrarySetting::new(id.clone(), kind) });
-            }
-        }
-        Libraries(out)
-    }
-
-    /// The libraries with settings of their own but in no role: not used, so left out of the list.
-    fn unused(&self) -> impl Iterator<Item = &str> {
-        self.policies.keys().filter(|l| !self.music.contains(l) && !self.incoming.contains(l)).map(String::as_str)
-    }
-}
-
 /// The fetchers a library may be fetched into by (decision 0099's amendment, the owner 2026-11-03: siblings).
 pub const FETCHERS: [&str; 2] = ["lidarr", "soulseek"];
-
-/// A library's quality limit (decision 0096's amendment, the owner, 2026-11-02: in place of the format): lossless files
-/// above it become FLAC at it as they move in or are kept into it; lossy files and those within it move as they are.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-#[cfg_attr(any(test, feature = "test-utils"), derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
-pub enum Quality {
-    /// No limit: the files move as they are ("as_is", the format before the limit).
-    #[serde(alias = "as_is")]
-    None,
-    /// Up to 24-bit/96 kHz.
-    Hr96,
-    /// Up to 24-bit/48 kHz.
-    Hr48,
-    /// CD format, 16-bit/44.1 kHz (decision 0013's Keep).
-    Cd,
-}
-
-impl Quality {
-    /// The bits and rate files are converted down to; none for no limit.
-    pub fn limit(self) -> Option<cratarr_media::convert::Limit> {
-        use cratarr_media::convert::Limit;
-        match self {
-            Quality::None => None,
-            Quality::Hr96 => Some(Limit { bits: 24, rate: 96_000 }),
-            Quality::Hr48 => Some(Limit { bits: 24, rate: 48_000 }),
-            Quality::Cd => Some(cratarr_media::convert::CD),
-        }
-    }
-}
 
 /// The colours a library other than the primary gets until one is chosen, in turn.
 pub const PALETTE: [&str; 6] = ["#e0a23a", "#5b8def", "#d4567f", "#3fae9a", "#9a6fdc", "#c8743c"];
@@ -320,23 +192,7 @@ pub fn valid_colour(c: &str) -> bool {
     c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|x| x.is_ascii_hexdigit())
 }
 
-fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum OneOrMany {
-        One(String),
-        Many(Vec<String>),
-    }
-    Ok(match Option::<OneOrMany>::deserialize(d)? {
-        None => Vec::new(),
-        Some(OneOrMany::One(id)) => vec![id],
-        Some(OneOrMany::Many(ids)) => ids,
-    })
-}
-
-/// The file as written since 0.18 (version 5: each library its own tag rules, OQ-GEN-22), 0.16's (version 4) before. Version
-/// 2 files may still hold a `folders` list (before decision 0009), which is ignored; before version 4 a source's libraries
-/// are their roles (`Libraries`).
+/// The file as 0.18's start writes it and later versions keep it (`VERSION`); an older one is refused (`load`, SRV-9).
 #[derive(Serialize, Deserialize)]
 struct File {
     version: u32,
@@ -455,117 +311,46 @@ pub enum Origin {
     Env,
 }
 
-/// What was saved; `None` when nothing was saved yet. The first format (a flat map of environment-variable names,
-/// decision 0004) is read as the Jellyfin source it described.
-pub fn load(path: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Option<Saved>> {
+/// What was saved; `None` when nothing was saved yet. A file 0.18 never wrote (one with no version, the first format, or a
+/// version before [`VERSION`]) is refused with what to do (SRV-9): 0.20 opens only what a 0.18.x Cratarr left.
+pub fn load(path: &Path) -> Result<Option<Saved>> {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
     };
     let json: serde_json::Value = serde_json::from_str(&text).with_context(|| format!("{} is not JSON", path.display()))?;
-    if json.get("version").is_some() {
-        let mut f: File = serde_json::from_value(json).with_context(|| format!("{} has an unexpected shape", path.display()))?;
-        // 0.18's step (GEN.62): each library a copy of the install's one set, which stays the default, the aliases with it.
-        // Nothing reads differently by it; read again, there is nothing left to copy.
-        fill_tag_rules(&mut f.sources, &[], &f.tag_rules.encoding);
-        return Ok(Some(Saved {
-            sources: f.sources,
-            music_folder: f.music_folder,
-            tag_rules: f.tag_rules,
-            lidarr: f.lidarr,
-            lidarr_removed: f.lidarr_removed,
-            trash_days: f.trash_days,
-            naming: f.naming,
-        }));
+    let version = json.get("version").and_then(serde_json::Value::as_u64);
+    if version.is_none_or(|v| v < u64::from(VERSION)) {
+        let was = version.map_or("no version".to_string(), |v| format!("version {v}"));
+        anyhow::bail!("{} was written before 0.18 ({was}): start this data folder on 0.18.x once, then on this version (SRV-9)", path.display());
     }
-    let flat: std::collections::BTreeMap<String, String> =
-        serde_json::from_value(json).with_context(|| format!("{} is neither a source list nor the older flat format", path.display()))?;
-    Ok(Some(Saved { sources: from_env(&|k: &str| flat.get(k).cloned().or_else(|| env(k))), ..Saved::default() }))
-}
-
-/// A file from before 0.16 (version 4), its sources' library roles as 0.16's list: the migration report's "libraries"
-/// part (decision 0101, rehearsed on staging, compared with production's copy), what the roles held and the list they
-/// become, and the settings of libraries in no role (left out). None when the file holds the list already, or none of
-/// the roles (the flat format).
-pub fn libraries_migration(path: &Path) -> Result<Option<serde_json::Value>> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
-    };
-    let json: serde_json::Value = serde_json::from_str(&text).with_context(|| format!("{} is not JSON", path.display()))?;
-    if json.get("version").and_then(serde_json::Value::as_u64).is_none_or(|v| v >= 4) {
-        return Ok(None);
-    }
-    let (mut roles, mut settings, mut listed) = (0usize, 0usize, 0usize);
-    let mut left_out: Vec<String> = Vec::new();
-    let mut sources = serde_json::Map::new();
-    for s in json.get("sources").and_then(serde_json::Value::as_array).into_iter().flatten() {
-        let id = s.get("id").and_then(serde_json::Value::as_str).unwrap_or_default();
-        let r: Roles = match s.get("libraries") {
-            Some(l) if !l.is_null() => serde_json::from_value(l.clone()).with_context(|| format!("{id}: its libraries have an unexpected shape"))?,
-            _ => Roles::default(),
-        };
-        roles += r.music.len() + r.incoming.len();
-        settings += r.policies.len();
-        left_out.extend(r.unused().map(|l| format!("{id}/{l}")));
-        let list = r.listed();
-        listed += list.0.len();
-        sources.insert(id.to_string(), serde_json::json!({ "main": list.of(LibraryKind::Main).count(), "incoming": list.of(LibraryKind::Incoming).count() }));
-    }
-    Ok(Some(serde_json::json!({
-        "tables": [
-            { "name": "settings: library roles (Music and Incoming ids)", "before": roles, "after": 0 },
-            { "name": "settings: library settings by id", "before": settings, "after": 0 },
-            { "name": "settings: libraries (the list)", "before": 0, "after": listed },
-        ],
-        "unmatched": [{ "what": "settings of libraries in no role (left out)", "count": left_out.len(), "sample": left_out.iter().take(10).collect::<Vec<_>>() }],
-        "sources": sources,
-    })))
+    let mut f: File = serde_json::from_value(json).with_context(|| format!("{} has an unexpected shape", path.display()))?;
+    // A library a file names without tag rules of its own (written by hand) gets the install's, as a save gives a new one.
+    fill_tag_rules(&mut f.sources, &[], &f.tag_rules.encoding);
+    Ok(Some(Saved {
+        sources: f.sources,
+        music_folder: f.music_folder,
+        tag_rules: f.tag_rules,
+        lidarr: f.lidarr,
+        lidarr_removed: f.lidarr_removed,
+        trash_days: f.trash_days,
+        naming: f.naming,
+    }))
 }
 
 /// The file's version as written now (`File`): 6, each library of Cratarr's own by its folder's id for life with its path (CU17,
-/// R1); 5 was lane C's dev data alone (each library its own tag rules), 4 is 0.17's.
+/// R1), as 0.18's start wrote it.
 pub const VERSION: u32 = 6;
 
-/// The first version whose libraries each hold their own tag rules (GEN.62's copy is for a file older than this, R1).
-pub const OWN_TAG_RULES: u32 = 5;
-
-/// A file from before 0.18 (version 4 and older), its libraries each given a copy of the install's tag rules (OQ-GEN-22,
-/// GEN.62): the migration report's "tag rules" part, how many libraries got one, and the encoding they and the default hold.
-/// None when the file holds them already (version 5 and later, R1: pinned to 5, not to `VERSION`), or no list (the flat format).
-pub fn tag_rules_migration(path: &Path) -> Result<Option<serde_json::Value>> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
-    };
-    let json: serde_json::Value = serde_json::from_str(&text).with_context(|| format!("{} is not JSON", path.display()))?;
-    if json.get("version").and_then(serde_json::Value::as_u64).is_none_or(|v| v >= u64::from(OWN_TAG_RULES)) {
-        return Ok(None);
-    }
-    let f: File = serde_json::from_value(json).with_context(|| format!("{} has an unexpected shape", path.display()))?;
-    let libraries: usize = f.sources.iter().map(|s| s.libraries.0.iter().filter(|l| l.tag_rules.is_none()).count()).sum();
-    Ok(Some(serde_json::json!({
-        "tables": [{ "name": "settings: libraries with tag rules of their own", "before": 0, "after": libraries }],
-        "unmatched": [],
-        "copied": f.tag_rules.encoding,
-    })))
+/// The own-music folder as Settings keeps it in the data folder `data` (0101 point 9).
+pub fn own_music(data: &Path) -> Option<PathBuf> {
+    let saved = load(&data.join("settings.json")).ok().flatten()?;
+    saved.sources.iter().find_map(SourceConfig::own_music)
 }
 
 /// Write atomically (temporary file, then rename), readable by the owner only: it holds secrets.
 pub fn save(path: &Path, saved: &Saved) -> Result<()> {
-    use std::io::Write;
-    let tmp = path.with_extension("json.tmp");
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let mut f = opts.open(&tmp).with_context(|| format!("cannot write {}", tmp.display()))?;
     let body = File {
         version: VERSION,
         sources: saved.sources.clone(),
@@ -576,10 +361,7 @@ pub fn save(path: &Path, saved: &Saved) -> Result<()> {
         trash_days: saved.trash_days,
         naming: saved.naming.clone(),
     };
-    f.write_all(serde_json::to_string_pretty(&body)?.as_bytes())?;
-    f.sync_all()?;
-    drop(f);
-    std::fs::rename(&tmp, path).with_context(|| format!("cannot replace {}", path.display()))
+    cratarr_core::fs::write_private(path, &serde_json::to_string_pretty(&body)?)
 }
 
 /// First run: one Jellyfin source from `JELLYFIN_URL`, `JELLYFIN_API_KEY` and the optional `CRATARR_PLAYER_CLIENT`;
@@ -636,30 +418,44 @@ pub fn merge_lidarr(saved: Option<&LidarrConfig>, draft: LidarrConfig) -> Result
     }
 }
 
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
-pub enum ChangeError {
-    /// Otherwise anyone who can open the page could point a source somewhere new and receive the stored secret.
-    #[error("{name}: a new {field} needs the {secret} entered again")]
-    SecretNeeded { name: String, field: String, secret: String },
-    #[error("{0}")]
-    Invalid(String),
+/// Test helpers, for this module's tests and `merge`'s, moved up to the crates above with it (SPLIT-PLAN P2).
+#[cfg(any(test, feature = "test-utils"))]
+pub mod testing {
+    use super::*;
+    use cratarr_domain::settings::LibraryKind;
+
+    /// The libraries `entries`, each by its id and kind, the rest of each its default.
+    pub fn list(entries: &[(&str, LibraryKind)]) -> Libraries {
+        Libraries(entries.iter().map(|(id, k)| LibrarySetting::new(*id, *k)).collect())
+    }
+
+    /// A Jellyfin source `id` at `url`, playing as Finamp, with the API key `key` where one is given.
+    pub fn jf(id: &str, url: &str, key: Option<&str>) -> SourceConfig {
+        let mut values = Values::new();
+        values.insert("url".into(), url.into());
+        values.insert("player".into(), "Finamp".into());
+        if let Some(k) = key {
+            values.insert("api_key".into(), k.into());
+        }
+        SourceConfig { id: id.into(), kind: "jellyfin".into(), enabled: true, libraries: Libraries::default(), values }
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::testing::{jf, list};
     use super::*;
     use std::collections::HashMap;
+    use cratarr_core::settings::ChangeError;
+    use cratarr_domain::settings::LibraryKind;
+    use cratarr_domain::settings::Quality;
 
     fn env_of(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
         let m: HashMap<String, String> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         move |k| m.get(k).cloned()
     }
 
-    fn list(entries: &[(&str, LibraryKind)]) -> Libraries {
-        Libraries(entries.iter().map(|(id, k)| LibrarySetting::new(*id, *k)).collect())
-    }
-
-    /// As a file read holds them: each library with tag rules of its own (here the default's, as the step copies them).
+    /// As a file read holds them: each library with tag rules of its own (here the default's, as a save gives them).
     fn read_list(entries: &[(&str, LibraryKind)]) -> Libraries {
         Libraries(list(entries).0.into_iter().map(|l| LibrarySetting { tag_rules: Some(Default::default()), ..l }).collect())
     }
@@ -690,28 +486,12 @@ mod tests {
     }
 
     #[test]
-    fn a_format_saved_before_the_quality_limit_reads_as_its_limit() {
-        let read = |v: serde_json::Value| serde_json::from_value::<LibraryPolicy>(v).unwrap().quality;
-        assert_eq!(read(serde_json::json!({ "format": "cd" })), Some(Quality::Cd));
-        assert_eq!(read(serde_json::json!({ "format": "as_is" })), Some(Quality::None));
-        assert_eq!(read(serde_json::json!({ "quality": "hr96" })), Some(Quality::Hr96));
-        assert_eq!(read(serde_json::json!({ "quality": "none" })), Some(Quality::None));
-        // Written only as the limit.
+    fn a_quality_limit_is_written_as_the_limit() {
         let l = LibrarySetting { quality: Some(Quality::None), ..LibrarySetting::new("m", LibraryKind::Main) };
         assert_eq!(serde_json::to_value(&l).unwrap(), serde_json::json!({ "id": "m", "kind": "main", "quality": "none" }));
         assert_eq!(Quality::None.limit(), None);
         assert_eq!(Quality::Hr96.limit().map(|l| (l.bits, l.rate)), Some((24, 96_000)));
-        assert_eq!(Quality::Cd.limit(), Some(cratarr_media::convert::CD));
-    }
-
-    fn jf(id: &str, url: &str, key: Option<&str>) -> SourceConfig {
-        let mut values = Values::new();
-        values.insert("url".into(), url.into());
-        values.insert("player".into(), "Finamp".into());
-        if let Some(k) = key {
-            values.insert("api_key".into(), k.into());
-        }
-        SourceConfig { id: id.into(), kind: "jellyfin".into(), enabled: true, libraries: Libraries::default(), values }
+        assert_eq!(Quality::Cd.limit(), Some(cratarr_domain::convert::CD));
     }
 
     #[test]
@@ -737,7 +517,7 @@ mod tests {
         assert!(lidarr_at_start(&Saved::default(), &env).is_some(), "the environment's, until Settings says");
         let removed = Saved { lidarr_removed: lidarr_removed(None, &env), ..Saved::default() };
         save(&file, &removed).unwrap();
-        let read = load(&file, &env).unwrap().unwrap();
+        let read = load(&file).unwrap().unwrap();
         assert!(read.lidarr_removed && lidarr_at_start(&read, &env).is_none(), "taken out, across a restart");
         let saved = LidarrConfig { url: "http://other:8686".into(), api_key: "k2".into(), enabled: true, ..Default::default() };
         assert!(!lidarr_removed(Some(&saved), &env), "one saved takes the mark away");
@@ -772,8 +552,7 @@ mod tests {
     fn the_file_round_trips_owner_only() {
         let d = dir();
         let path = d.join("settings.json");
-        let none = env_of(&[]);
-        assert_eq!(load(&path, &none).unwrap(), None);
+        assert_eq!(load(&path).unwrap(), None);
         let s = vec![jf("jellyfin", "http://jf:8096", Some("k"))];
         let mut s = s;
         s[0].libraries = read_list(&[("m", LibraryKind::Main), ("i1", LibraryKind::Incoming), ("i2", LibraryKind::Incoming)]);
@@ -785,10 +564,10 @@ mod tests {
             lidarr,
             lidarr_removed: false,
             trash_days: 30,
-            naming: Some(cratarr_core::naming::DEFAULT.into()),
+            naming: Some(cratarr_domain::naming::DEFAULT.into()),
         };
         save(&path, &saved).unwrap();
-        assert_eq!(load(&path, &none).unwrap(), Some(saved));
+        assert_eq!(load(&path).unwrap(), Some(saved));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -798,59 +577,23 @@ mod tests {
         std::fs::remove_dir_all(&d).ok();
     }
 
+    /// SRV-9: a file 0.18 never wrote (the flat format, or a version before 6) is refused with what to do, never read as
+    /// another shape: 0.20 opens only what a 0.18.x Cratarr left.
     #[test]
-    fn a_file_before_0_16_reads_its_roles_as_the_list_and_says_so() {
+    fn a_file_from_before_0_18_is_refused() {
         let d = dir();
         let path = d.join("settings.json");
-        std::fs::write(
-            &path,
-            r##"{"version":3,"sources":[{"id":"cratarr","kind":"cratarr","libraries":{"music":["/b","/a"],"incoming":["/in","/a"],"policies":{"/in":{"format":"cd","fetcher":"lidarr","colour":"#112233"},"/a":{"name":"Vinyl","fetcher":"soulseek"},"/gone":{"name":"Old"}}},"values":{"folders":["/a","/b","/in"]}}]}"##,
-        )
-        .unwrap();
-        let report = libraries_migration(&path).unwrap().expect("a file before 0.16");
-        let s = load(&path, &env_of(&[])).unwrap().unwrap();
-        // Each with the install's tag rules too, read as 0.18's step copies them (GEN.62).
-        let main = |id: &str| LibrarySetting { tag_rules: Some(Default::default()), ..LibrarySetting::new(id, LibraryKind::Main) };
-        assert_eq!(
-            s.sources[0].libraries.0,
-            [
-                main("/b"),
-                // In both: Music's, and a fetcher only an Incoming library's.
-                LibrarySetting { name: Some("Vinyl".into()), ..main("/a") },
-                LibrarySetting { kind: LibraryKind::Incoming, fetcher: Some("lidarr".into()), colour: Some("#112233".into()), quality: Some(Quality::Cd), ..main("/in") },
-            ],
-            "Music's first in their order, then Incoming's"
-        );
-        assert_eq!((report["tables"][0]["before"].as_u64(), report["tables"][1]["before"].as_u64(), report["tables"][2]["after"].as_u64()), (Some(4), Some(3), Some(3)));
-        assert_eq!(report["unmatched"][0]["sample"], serde_json::json!(["cratarr//gone"]), "the settings of a library in no role");
-        assert_eq!(report["sources"]["cratarr"], serde_json::json!({ "main": 2, "incoming": 1 }));
-        // Saved again it is 0.16's: nothing more to report, and it reads back the same.
-        save(&path, &s).unwrap();
-        assert_eq!(libraries_migration(&path).unwrap(), None);
-        assert_eq!(load(&path, &env_of(&[])).unwrap().unwrap(), s);
-        // A version 2 file: one Incoming id or none.
-        std::fs::write(
-            &path,
-            r#"{"version":2,"sources":[{"id":"jellyfin","kind":"jellyfin","libraries":{"music":["a"],"incoming":"b"},"values":{"url":"http://jf"}},{"id":"other","kind":"jellyfin","libraries":{"music":[],"incoming":null}}],"folders":["/x"]}"#,
-        )
-        .unwrap();
-        let s = load(&path, &env_of(&[])).unwrap().unwrap();
-        assert_eq!(s.sources[0].libraries, read_list(&[("a", LibraryKind::Main), ("b", LibraryKind::Incoming)]));
-        assert_eq!(s.sources[1].libraries, Libraries::default());
-        assert_eq!(s.music_folder, None);
-        std::fs::remove_dir_all(&d).ok();
-    }
-
-    #[test]
-    fn the_older_flat_file_still_loads() {
-        let d = dir();
-        let path = d.join("settings.json");
-        std::fs::write(&path, r#"{"CRATARR_PLAYER_CLIENT":"Kodi","CRATARR_MUSIC_PREFIXES":"/x"}"#).unwrap();
-        let env = env_of(&[("JELLYFIN_URL", "http://jf:8096"), ("JELLYFIN_API_KEY", "k")]);
-        let s = load(&path, &env).unwrap().unwrap().sources;
-        assert_eq!(s.len(), 1);
-        assert_eq!(source::text(&s[0].values, "player"), Some("Kodi"));
-        assert_eq!(source::text(&s[0].values, "api_key"), Some("k"));
+        for (old, text) in [
+            ("flat", r#"{"CRATARR_PLAYER_CLIENT":"Kodi"}"#),
+            ("version 3", r#"{"version":3,"sources":[{"id":"cratarr","kind":"cratarr","libraries":{"music":["/m"]}}]}"#),
+            ("version 4", r#"{"version":4,"sources":[{"id":"cratarr","kind":"cratarr","libraries":[{"id":"/m","kind":"main"}]}]}"#),
+        ] {
+            std::fs::write(&path, text).unwrap();
+            let read = load(&path);
+            assert!(read.as_ref().is_err_and(|e| format!("{e:#}").contains("0.18")), "{old}: refused, saying 0.18: {:?}", read.map(|s| s.is_some()));
+        }
+        std::fs::write(&path, r#"{"version":6,"sources":[{"id":"cratarr","kind":"cratarr","libraries":[{"id":"1","path":"/m","kind":"main"}]}]}"#).unwrap();
+        assert_eq!(load(&path).unwrap().unwrap().sources[0].libraries.0[0].path.as_deref(), Some("/m"), "0.18's own reads");
         std::fs::remove_dir_all(&d).ok();
     }
 }

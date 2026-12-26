@@ -1,9 +1,9 @@
-// The deck machine's places as the page reads them (lib/tape/deck.ts): a track's start, its very end, where the knob
+// The deck machine's places as the page reads them (lib/playing/tape/deck.ts): a track's start, its very end, where the knob
 // at L plays it from, and ms in, kept inside the track.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { atMs, FROM_END_MS, signOf } = await import('../src/lib/tape/deck.ts');
+const { atMs, FROM_END_MS, signOf } = await import('../src/lib/playing/tape/deck.ts');
 
 test('each place in a track of known length', () => {
   assert.equal(atMs({ at: 'start' }, 120_000), 0);
@@ -30,7 +30,7 @@ test('a way as the head signs it', () => {
   assert.equal(signOf('backwards'), -1);
 });
 
-const { eventCode, doOf } = await import('../src/lib/tape/deck.ts');
+const { eventCode, doOf } = await import('../src/lib/playing/tape/deck.ts');
 
 test('events in the engine\'s numbers (the rules crate\'s wasm.rs)', () => {
   assert.deepEqual(eventCode({ kind: 'play' }), [0, 0, 0]);

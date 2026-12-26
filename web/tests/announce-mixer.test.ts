@@ -1,10 +1,10 @@
-// The announce mixer's envelope (lib/announceMixer duckEnvelope), the app's AnnouncerMixerTest one for one: a clip loud for a while
+// The announce mixer's envelope (lib/playing/announceMixer duckEnvelope), the app's AnnouncerMixerTest one for one: a clip loud for a while
 // and silent to its end, under steady music, its gain read at the end of each 10 ms block. And its loudness, a block at a time.
 // Red first: the stub never ducks.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { ATTACK_MS, BLOCK_MS, DUCK, HOLD_MS, LOOK_AHEAD_MS, RELEASE_MS, duckEnvelope, loudnessOf, riseCurve } = await import('../src/lib/announceMixer.ts');
+const { ATTACK_MS, BLOCK_MS, DUCK, HOLD_MS, LOOK_AHEAD_MS, RELEASE_MS, duckEnvelope, loudnessOf, riseCurve } = await import('../src/lib/playing/announceMixer.ts');
 
 const rate = 48_000;
 const block = (rate * BLOCK_MS) / 1000;

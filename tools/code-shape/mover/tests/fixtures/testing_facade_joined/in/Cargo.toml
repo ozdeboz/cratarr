@@ -1,0 +1,15 @@
+# A fixture of the mover's tests: tests and their testing module going up into a file of the same path holding its own.
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+fix-a = { path = "crates/a" }
+fix-b = { path = "crates/b" }
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"

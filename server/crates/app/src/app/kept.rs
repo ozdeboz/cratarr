@@ -9,7 +9,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use serde::{Deserialize, Serialize};
 
 use super::App;
-use cratarr_served::serve::playlists_row::PlaylistRow;
+use cratarr_playlists::row::PlaylistRow;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -113,23 +114,23 @@ impl Answer {
 const COPY_BYTES_PER_SEC: f64 = 160_000.0 / 8.0;
 
 /// What each kept item holds now.
-pub async fn ask(app: &App, ask: Ask, acting: &cratarr_core::serve::who::Acting) -> Vec<Answer> {
+pub async fn ask(app: &App, ask: Ask, acting: &cratarr_domain::serve::who::Acting) -> Vec<Answer> {
     let mut out = Vec::with_capacity(ask.items.len());
     for mut item in ask.items {
         let key = item.key();
         // A Bandcamp album is played, never kept on a device (decision 0071).
-        if item.source == cratarr_store::bandcamp_ids::SOURCE {
-            out.push(Answer::refused(key, cratarr_store::bandcamp_ids::NOT_KEPT));
+        if item.source == cratarr_outside::bandcamp_ids::SOURCE {
+            out.push(Answer::refused(key, cratarr_outside::bandcamp_ids::NOT_KEPT));
             continue;
         }
         // Cratarr's own artist kept by a name (0.17's, UPG.6): by the artist the name is (T-NAMES-6), told so the device keeps it by
         // id; a name no artist here has stays kept, syncing nothing, until one does (T-NAMES-8's way).
         let mut resolved = None;
-        if item.kind == Kind::Artist && item.source == cratarr_base::source::cratarr::KIND.id && cratarr_library::ids::artist_number(&item.id).is_none() {
+        if item.kind == Kind::Artist && item.source == cratarr_core::source::cratarr::KIND.id && cratarr_domain::ids::served::artist_number(&item.id).is_none() {
             let (cat, name) = (app.library.catalogue().clone(), item.id.clone());
             match cratarr_core::run::spawn_blocking(move || cat.artist_of(&name)).await {
                 Ok(Ok(Some(artist))) => {
-                    item.id = cratarr_library::ids::artist(artist);
+                    item.id = cratarr_domain::ids::served::artist(artist);
                     resolved = Some(item.key());
                 }
                 Ok(Ok(None)) => {
@@ -143,14 +144,14 @@ pub async fn ask(app: &App, ask: Ask, acting: &cratarr_core::serve::who::Acting)
         }
         // A label's crate kept by its word (0.17's `label:<word>`, UPG.10): by the one label of its bare key (`label::one_label`, X8),
         // told so the device keeps it by id; a word no label, or two, have stays as it is (never one of two guessed).
-        if item.kind == Kind::Crate && item.source == cratarr_base::source::cratarr::KIND.id
-            && let Some(word) = item.id.strip_prefix("label:").filter(|w| cratarr_library::ids::label_number(w).is_none())
+        if item.kind == Kind::Crate && item.source == cratarr_core::source::cratarr::KIND.id
+            && let Some(word) = item.id.strip_prefix("label:").filter(|w| cratarr_domain::ids::served::label_number(w).is_none())
         {
             let (cat, word) = (app.library.catalogue().clone(), word.to_string());
             if let Ok(Ok(of_key)) = cratarr_core::run::spawn_blocking(move || cat.labels_of_key(&word)).await
                 && let Some(label) = cratarr_domain::label::one_label(&of_key)
             {
-                item.id = format!("label:{}", cratarr_library::ids::label(label));
+                item.id = format!("label:{}", cratarr_domain::ids::served::label(label));
                 resolved = Some(item.key());
             }
         }
@@ -171,7 +172,7 @@ pub async fn ask(app: &App, ask: Ask, acting: &cratarr_core::serve::who::Acting)
 /// An item's rows in its own order, the source they are of, and which show (empty: every one). A playlist's rows are every line's,
 /// those of the libraries switched off marked (LC11: its lines never change, and the device keeps what it holds); a crate's and an
 /// artist's are those that show.
-async fn rows_of(app: &App, item: &Item, without: &[String], acting: &cratarr_core::serve::who::Acting) -> Result<(String, Vec<PlaylistRow>, Vec<bool>), String> {
+async fn rows_of(app: &App, item: &Item, without: &[String], acting: &cratarr_domain::serve::who::Acting) -> Result<(String, Vec<PlaylistRow>, Vec<bool>), String> {
     let source = Some(item.source.as_str());
     match item.kind {
         Kind::Album => app.playing.album_view(&item.source, &item.id, acting).await.map(|v| (v.source, of_album(v.rows, &item.id), Vec::new())).map_err(|e| e.to_string()),
@@ -181,7 +182,7 @@ async fn rows_of(app: &App, item: &Item, without: &[String], acting: &cratarr_co
             app.crates.crate_rows(&cratarr_domain::ids::CrateId::from_raw(item.id.as_str()), source, 0, usize::MAX, &look, acting).await.map(|p| (p.source, p.rows, Vec::new())).map_err(|e| e.to_string())
         }
         // Cratarr's own by its id (UPG.6); another server's by its name.
-        Kind::Artist if item.source == cratarr_base::source::cratarr::KIND.id && cratarr_library::ids::artist_number(&item.id).is_some() => {
+        Kind::Artist if item.source == cratarr_core::source::cratarr::KIND.id && cratarr_domain::ids::served::artist_number(&item.id).is_some() => {
             app.playing.artist_view(&item.source, "", Some(&item.id), without, acting).await.map(|v| (v.source, v.rows, Vec::new())).map_err(|e| e.to_string())
         }
         Kind::Artist => app.playing.artist_view(&item.source, &item.id, None, without, acting).await.map(|v| (v.source, v.rows, Vec::new())).map_err(|e| e.to_string()),
@@ -191,7 +192,7 @@ async fn rows_of(app: &App, item: &Item, without: &[String], acting: &cratarr_co
 /// A crate's tracks as a device keeps them (SCENARIOS-DC1b CT2, T-DC1b-24): its own rows, then the switch (`without`), every row,
 /// each track once, the missing left out. Sync (`/api/kept`) and Download… (offline listening, Export as files) take this one list, so
 /// neither stops where the other goes on. The server they are on, and the tracks.
-pub async fn crate_tracks(app: &App, id: &str, source: &str, without: &[String], acting: &cratarr_core::serve::who::Acting) -> Result<(String, Vec<Track>), String> {
+pub async fn crate_tracks(app: &App, id: &str, source: &str, without: &[String], acting: &cratarr_domain::serve::who::Acting) -> Result<(String, Vec<Track>), String> {
     let item = Item { kind: Kind::Crate, source: source.to_string(), id: id.to_string() };
     let (source, rows, shown) = rows_of(app, &item, without, acting).await?;
     let tracks = tracks_of(app.served.as_deref(), &source, &rows, &shown);

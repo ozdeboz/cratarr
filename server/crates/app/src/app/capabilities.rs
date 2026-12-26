@@ -10,7 +10,7 @@ use anyhow::Result;
 use serde::Serialize;
 
 use super::App;
-use cratarr_records::app::discover;
+use cratarr_discover::app::discover;
 use cratarr_store::app::switches;
 use cratarr_requests::app::track_fetch;
 
@@ -125,10 +125,10 @@ pub struct Capabilities {
 /// keys kept in SQLite off the async threads, together.
 pub async fn read(app: &Arc<App>, serve: Option<Arc<cratarr_served::serve::Serve>>) -> Result<Capabilities> {
     let on = Configured {
-        sign_in: serve.as_ref().is_some_and(|s| s.sign_in_required()),
-        directory_sign_in: serve.as_ref().is_some_and(|s| s.directory.config().enabled),
+        sign_in: serve.as_ref().is_some_and(|s| s.accounts.sign_in_required()),
+        directory_sign_in: serve.as_ref().is_some_and(|s| s.accounts.directory.config().enabled),
         guest: cratarr_base::app::runtime_base::now().guest.on,
-        lidarr: discover::lidarr(app).is_some(),
+        lidarr: discover::lidarr(&**app).is_some(),
         sync_play: app.snapcast.get().is_some(),
         jellyfin: app.library.kind_on(cratarr_sources::source::jellyfin::KIND.id),
         subsonic: app.library.kind_on(cratarr_sources::source::subsonic::KIND.id),
@@ -146,7 +146,7 @@ pub async fn read(app: &Arc<App>, serve: Option<Arc<cratarr_served::serve::Serve
             let acoustid = cratarr_records::app::references_door::acoustid_key(ud)?.is_some();
             on.track_search = acoustid && switches::is_on(switches::SLSKD) && track_fetch::slskd_set(ud)?.is_some();
             on.track_intake = acoustid && ud.import_choice(track_fetch::SLSKD_FOLDER)?.is_some_and(|f| !f.trim().is_empty());
-            on.lastfm = discover::server_lastfm_key(ud)?.is_some();
+            on.lastfm = cratarr_outside::app::discover::server_lastfm_key(ud)?.is_some();
         }
         Ok(on)
     })

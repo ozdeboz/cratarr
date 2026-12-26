@@ -1,0 +1,6 @@
+# The routes whose success is a redirect (0.20's gate, the owner 2026-12-13; scripts/gate/routes.mjs): a route, a tab, why. A
+# 3xx covers only a route named here; every other route is covered by a 2xx alone. Each line is a decision, never the check's.
+POST /signin	the sign-in form answers See Other, back where the page was (Post/Redirect/Get)
+POST /signout	the sign-out form answers See Other, to the sign-in page
+GET /api/spotify/callback	Spotify sends the browser back here after its sign-in, and on to Settings
+GET /api/scrobble/lastfm/callback/{code}	Last.fm sends the browser back here after its sign-in, and on to Connections

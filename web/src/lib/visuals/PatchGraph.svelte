@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import { panSafe } from '../panSafe';
+  import { panSafe } from '../ui/panSafe';
   import type { ElkNode as LaidNode } from 'elkjs/lib/elk-api';
   /** ELK's layouts this page made, by the graph's shape: the rack opened again is laid at once. The last few. */
   const laidBefore = new Map<string, { laid: LaidNode; portrait: boolean }>();
@@ -41,11 +41,11 @@
   import { setContext, untrack } from 'svelte';
   import { SvelteFlow, Panel, type Connection, type Edge, type FitViewOptions, type Node } from '@xyflow/svelte';
   import '@xyflow/svelte/dist/base.css';
-  import MenuEntry from '../MenuEntry.svelte';
-  import MenuSheet from '../MenuSheet.svelte';
-  import { longpress } from '../longpress';
-  import SelectBar from '../SelectBar.svelte';
-  import Icon from '../Icon.svelte';
+  import MenuEntry from '../ui/MenuEntry.svelte';
+  import MenuSheet from '../ui/MenuSheet.svelte';
+  import { longpress } from '../ui/longpress';
+  import SelectBar from '../ui/SelectBar.svelte';
+  import Icon from '../ui/Icon.svelte';
   import PatchNode from './PatchNode.svelte';
   import PatchCable from './PatchCable.svelte';
   import PatchWire from './PatchWire.svelte';
@@ -66,7 +66,7 @@
   import { MUSIC_SIGNALS, musicModuleFor, SIGNAL_OUT } from './music-signals';
   import { fits } from './ports';
   import { applyEdit } from './patch-edits';
-  import { wordsFound } from '../search';
+  import { wordsFound } from '../core/search';
   import {
     CABLE_OPACITY_MIN,
     cableOpacity,
@@ -782,7 +782,7 @@
 
   // The module browser: its search; where a module added goes (the view's centre, or right of the one picked).
   let query = $state('');
-  // Found as every search finds (lib/search's wordsFound: one way to match words, plans.md 0.19), each by its label and the
+  // Found as every search finds (lib/core/search's wordsFound: one way to match words, plans.md 0.19), each by its label and the
   // word "Music" as one name, so "music" finds them all.
   const music = $derived.by(() => wordsFound(query, MUSIC_SIGNALS, (sg) => [sg.label, 'Music']));
   let vp = { x: 0, y: 0, zoom: 1 };
@@ -903,7 +903,7 @@
     </Panel>
   </SvelteFlow>
   {#if barShown}
-    <!-- The app's select bar (lib/SelectBar): how many, and what to do with them at once. -->
+    <!-- The app's select bar (lib/ui/SelectBar): how many, and what to do with them at once. -->
     {@const n = picked.length + pickedCables.length}
     <SelectBar label="Selected" count="{n}/{nodes.filter((x) => (x.data as NodeData).kind === 'module').length + edges.filter((e) => e.deletable !== false).length}" onclose={endSelect}>
       <button aria-label={allPinned ? 'Unpin' : 'Pin'} title={allPinned ? 'Unpin' : 'Pin'} disabled={!n} onclick={() => pinPicked(!allPinned)}><Icon name={allPinned ? 'pinOff' : 'pin'} size={24} /></button>

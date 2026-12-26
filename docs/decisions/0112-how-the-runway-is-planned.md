@@ -43,3 +43,18 @@ The owner, by question: point releases only now and then, never one fast release
   many items wait or how long. Then every marked item that is ready goes in it at once, cherry-picked onto the live release
   branch.
 - The runway's point-release list shows the marked items and since when each is ready, so the owner can judge.
+
+## Amendment, 2026-12-14: a design review before each version is built
+
+The owner, by question, asked whether corners were cut: the code is written by Claude sessions and judged by the gate,
+which proves the code does what its tests say but cannot see a wrong design. Before a numbered version's build starts, a
+fresh reviewer reads its version file and the decisions it rests on, without the builder's conclusions; the findings go to
+the owner by question. The code is not reviewed line by line, measured first: 0.18 and 0.19 to 0.19.3 changed some 200,000
+non-test lines in three weeks, about 500 hours at the 400 lines an hour a careful review covers. 0.20's review runs before
+B0.
+
+The owner, the same day, by question: the review reads views generated from the code and the move tables, never drawn
+(one home per fact, for pictures). A pilot outside the repository for 0.20's review, in LikeC4: the owners as they are and
+after the move, B0's owner up close, the leaks the ratchet lists and which owners change together; the owner judges
+whether the views helped. Whether they enter the repository and the gate, and whether a decision names its views, is
+decided after it.

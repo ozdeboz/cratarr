@@ -12,10 +12,14 @@ use axum::http::{Method, Request, StatusCode};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use cratarr_store::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
-use crate::catalogue::records::Ref;
+use cratarr_core::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
+use cratarr_catalogue::catalogue::identity::Ref;
 use crate::credits_dc3a::{File, again, album, artists_of, plant, record, record_files, view};
 use crate::whole_router::Whole;
+use cratarr_search::app::search_catalogue::SearchCatalogue;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_app::app::app_serve::AppServe;
+use cratarr_index::index_data::IndexData;
 
 /// NAMES' fixture: Jimi Hendrix (a person), The Jimi Hendrix Experience (a group), Melanie Charles and Melanie Charles & The Journey,
 /// the two Salamandas.
@@ -43,14 +47,14 @@ pub(crate) fn by_id(dir: &str, title: &str, name: &str, id: Option<&str>, n: usi
 /// The artist holding MusicBrainz id `mbid` here.
 pub(crate) fn holder(w: &Whole, mbid: &str) -> i64 {
     match w.app.library.catalogue().opening_of(&Ref::new("musicbrainz", "artist", mbid), "").unwrap() {
-        crate::catalogue::Opening::Held(a) => a,
+        cratarr_discography::discography_catalogue::artists::Opening::Held(a) => a,
         other => panic!("{mbid} is held by no one: {other:?}"),
     }
 }
 
 /// MusicBrainz's answer for an artist's id kept (`name` none: asked, none) at `at`, as its read keeps it; the library built.
 pub(crate) fn kept(w: &Whole, artist: i64, name: Option<&str>, at: i64) {
-    w.app.library.catalogue().keep_artist_said(ArtistId::from_raw(artist), "musicbrainz", name, at).unwrap();
+    { let cat = w.app.library.catalogue(); cat.file().write_blocking(|cat_tx| cat.keep_artist_said(cat_tx, ArtistId::from_raw(artist), "musicbrainz", name, at)) }.unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
 }
 
@@ -330,27 +334,27 @@ async fn a_services_name_is_kept_and_followed() {
     .await;
     // The same answer read again logs nothing.
     let at = rev(&w);
-    crate::app::core::artists::read_name(w.served.clone(), ArtistId::from_raw(group), crate::run::job::Job::for_tests(), cratarr_outside::app::outside::By::for_tests()).await.unwrap();
+    crate::app::core::artists::read_name(w.served.clone(), w.app.records.as_ref().unwrap().notices().clone(), ArtistId::from_raw(group), crate::run::job::Job::for_tests(), cratarr_outside::app::outside::By::for_tests()).await.unwrap();
     let rows = artist_rows(&w, by, at).await;
     assert!(rows.is_empty(), "the same answer logs nothing: {rows:?}");
     // (c)
     names.lock().unwrap()[0].1 = Some("The Jimi Hendrix Experience (UK)".into());
-    crate::app::core::artists::read_name(w.served.clone(), ArtistId::from_raw(group), crate::run::job::Job::for_tests(), cratarr_outside::app::outside::By::for_tests()).await.unwrap();
+    crate::app::core::artists::read_name(w.served.clone(), w.app.records.as_ref().unwrap().notices().clone(), ArtistId::from_raw(group), crate::run::job::Job::for_tests(), cratarr_outside::app::outside::By::for_tests()).await.unwrap();
     assert_eq!(named(&w, group).0, "The Jimi Hendrix Experience (UK)", "(c) the new name at that read");
     // A busy MusicBrainz is no answer.
     names.lock().unwrap()[0].1 = Some("busy".into());
-    let _ = crate::app::core::artists::read_name(w.served.clone(), ArtistId::from_raw(group), crate::run::job::Job::for_tests(), cratarr_outside::app::outside::By::for_tests()).await;
+    let _ = crate::app::core::artists::read_name(w.served.clone(), w.app.records.as_ref().unwrap().notices().clone(), ArtistId::from_raw(group), crate::run::job::Job::for_tests(), cratarr_outside::app::outside::By::for_tests()).await;
     assert_eq!(named(&w, group).0, "The Jimi Hendrix Experience (UK)", "silence is not none");
     // (d)
     let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::MUSICBRAINZ, false);
     let asked = stand_ins.count("musicbrainz");
     ask(&w, by, Method::POST, "/api/artists/open", open(group)).await;
-    let _ = crate::app::core::artists::read_name(w.served.clone(), ArtistId::from_raw(group), crate::run::job::Job::for_tests(), cratarr_outside::app::outside::By::for_tests()).await;
+    let _ = crate::app::core::artists::read_name(w.served.clone(), w.app.records.as_ref().unwrap().notices().clone(), ArtistId::from_raw(group), crate::run::job::Job::for_tests(), cratarr_outside::app::outside::By::for_tests()).await;
     assert_eq!((named(&w, group).0.as_str(), stand_ins.count("musicbrainz")), ("The Jimi Hendrix Experience (UK)", asked), "(d) the kept answer stays, nothing asked");
     cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::MUSICBRAINZ, was);
     // (e)
     names.lock().unwrap()[0].1 = None;
-    crate::app::core::artists::read_name(w.served.clone(), ArtistId::from_raw(group), crate::run::job::Job::for_tests(), cratarr_outside::app::outside::By::for_tests()).await.unwrap();
+    crate::app::core::artists::read_name(w.served.clone(), w.app.records.as_ref().unwrap().notices().clone(), ArtistId::from_raw(group), crate::run::job::Job::for_tests(), cratarr_outside::app::outside::By::for_tests()).await.unwrap();
     assert_eq!(named(&w, group).0, "Jimi Hendrix", "(e) asked, none: the files' name again");
     let v = entity(&w, by, group).await;
     assert_eq!(fact(&v), ("Jimi Hendrix".to_string(), vec!["files@MUSIC".to_string()]), "{v}");
@@ -386,7 +390,7 @@ pub(crate) async fn undo(w: &Whole, by: (&str, &str), token: &Value) -> Value {
 /// The accounts of NAMES.7: root (the harness's administrator), alice, bob and carol (users), root's reading key.
 pub(crate) fn accounts(w: &Whole) -> Vec<(&'static str, (String, String))> {
     for name in ["alice", "bob", "carol"] {
-        w.served.users.from_directory(name, false, None).unwrap();
+        w.served.accounts.users.from_directory(name, false, None).unwrap();
     }
     vec![
         ("root", ("cookie".into(), w.session("me"))),
@@ -588,7 +592,7 @@ async fn names_write_nothing_in_018() {
 #[tokio::test]
 async fn an_artist_is_one_entity() {
     let w = Whole::open_own("dc3a2-ent-1").await;
-    w.served.users.from_directory("alice", false, None).unwrap();
+    w.served.accounts.users.from_directory("alice", false, None).unwrap();
     let alice = w.session("alice");
     plant(&w, &[by_id("Salamanda/Our Lair", "Our Lair", "Salamanda", Some(SAL_DE), 2), by_id("Salamanda/Allez", "Allez", "Salamanda", Some(SAL_KR), 2)].concat());
     let (de, kr) = (holder(&w, SAL_DE), holder(&w, SAL_KR));
@@ -603,7 +607,7 @@ async fn an_artist_is_one_entity() {
     assert_eq!(v["state"]["is"], "known");
     assert!(v["actions"].as_array().is_some_and(|a| a.iter().all(|x| x["name"] != "rename")), "alice may not rename");
     // The `ar-<n>` form is the entity's alone: no source is named so (one place dispatches it).
-    assert!(crate::source::KINDS.iter().all(|k| cratarr_library::ids::artist_number(k.id).is_none()), "no source's name is an artist's id");
+    assert!(crate::source::KINDS.iter().all(|k| cratarr_domain::ids::served::artist_number(k.id).is_none()), "no source's name is an artist's id");
     let (status, _) = ask(&w, ("cookie", &alice), Method::GET, "/api/artists/ar-999999?from=library", Value::Null).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "an id never given");
 }
@@ -702,14 +706,14 @@ async fn an_artists_state_is_known_forgotten_or_merged() {
     plant(&w, &by_id("Kelpe/Ex Ex", "Ex Ex", "Kelpe", None, 2));
     let cat = w.app.library.catalogue();
     // "Fire", its last credit gone (RT01's own path from a record's files deleted to its credit let go is RT01's to test): bare.
-    let fire = cat.artist_apart("Fire").unwrap();
+    let fire = cat.file().write_blocking(|cat_tx| cat.artist_apart(cat_tx, "Fire")).unwrap();
     assert_eq!(entity(&w, by, fire).await["state"]["is"], "known");
-    let now = cratarr_store::app::moment::now_secs();
-    cat.forget_quiet_artists(now + 3 * 86_400, &Default::default()).unwrap();
+    let now = cratarr_core::app::moment::now_secs();
+    cat.file().write_blocking(|cat_tx| cat.forget_quiet_artists(cat_tx, now + 3 * 86_400, &Default::default())).unwrap();
     let v = entity(&w, by, fire).await;
     assert_eq!((v["state"]["is"].as_str(), v["state"]["words"].as_str()), (Some("forgotten"), Some("That artist is gone")), "{v}");
     assert!(v["state"]["at"].is_i64() && v["sections"].as_array().is_some_and(Vec::is_empty), "since when; no sections: {v}");
-    let next = cat.artist_apart("Fire").unwrap();
+    let next = cat.file().write_blocking(|cat_tx| cat.artist_apart(cat_tx, "Fire")).unwrap();
     assert!(next > fire, "its id never given again");
     // A join's state (the join itself is 3a-3's): ar-262 into ar-261.
     more(&w, &[by_id("Night Ferry Band/One", "One", "Night Ferry Band", None, 2), by_id("The Night Ferry Band/Two", "Two", "The Night Ferry Band", None, 2)].concat());
@@ -743,7 +747,7 @@ async fn a_records_artists_come_with_it() {
     let (status, u) = ask(&w, by, Method::GET, "/api/artists/lookup?name=%C3%9C", Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{u}");
     let id = u["artist"].as_str().unwrap();
-    assert_eq!(fact(&entity(&w, by, cratarr_library::ids::artist_number(id).unwrap()).await).0, "Ü", "opened by id");
+    assert_eq!(fact(&entity(&w, by, cratarr_domain::ids::served::artist_number(id).unwrap()).await).0, "Ü", "opened by id");
 }
 
 /// ENT.13's server half: "Nothing by X here" comes from the server's state. Miguel Atwood-Ferguson, an artist here with no record of
@@ -757,7 +761,7 @@ async fn nothing_by_comes_from_the_artists_state() {
     let by = ("cookie", me.as_str());
     plant(&w, &by_id("Kelpe/Ex Ex", "Ex Ex", "Kelpe", None, 2));
     let cat = w.app.library.catalogue();
-    let maf = cat.artist_apart("Miguel Atwood-Ferguson").unwrap();
+    let maf = cat.file().write_blocking(|cat_tx| cat.artist_apart(cat_tx, "Miguel Atwood-Ferguson")).unwrap();
     let v = entity(&w, by, maf).await;
     assert_eq!(v["state"]["words"], "Nothing by Miguel Atwood-Ferguson here", "{v}");
     assert!(v["sections"].as_array().is_some_and(Vec::is_empty));
@@ -792,7 +796,7 @@ async fn every_change_an_artist_shows_is_logged() {
     let w = Whole::open_own("dc3a2-lva-1").await;
     let _instance = Instance::set(&w).await;
     for name in ["alice", "bob"] {
-        w.served.users.from_directory(name, false, None).unwrap();
+        w.served.accounts.users.from_directory(name, false, None).unwrap();
     }
     let (me, alice, bob) = (w.session("me"), w.session("alice"), w.session("bob"));
     let root = ("cookie", me.as_str());
@@ -818,7 +822,7 @@ async fn every_change_an_artist_shows_is_logged() {
     assert_eq!(artist_rows(&w, root, at).await, one, "a new record credited");
     // A reference kept.
     let at = rev(&w);
-    assert!(cat.set_reference(&ar, &Ref::new("discogs", "artist", "231"), "link").unwrap());
+    assert!(cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &ar, &Ref::new("discogs", "artist", "231"), "link")).unwrap());
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     assert_eq!(artist_rows(&w, root, at).await, one, "a reference kept");
     // alice's heart, hers alone; bob's Out, his alone.
@@ -831,10 +835,10 @@ async fn every_change_an_artist_shows_is_logged() {
     assert_eq!(artist_rows(&w, ("cookie", &bob), at).await, one, "bob's Out, for him");
     assert!(artist_rows(&w, ("cookie", &alice), at).await.is_empty(), "never told to alice");
     // A forget (an artist bare: its last credit gone, RT01's path).
-    let gone = cat.artist_apart("Fire").unwrap();
+    let gone = cat.file().write_blocking(|cat_tx| cat.artist_apart(cat_tx, "Fire")).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     let at = rev(&w);
-    cat.forget_quiet_artists(cratarr_store::app::moment::now_secs() + 3 * 86_400, &Default::default()).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.forget_quiet_artists(cat_tx, cratarr_core::app::moment::now_secs() + 3 * 86_400, &Default::default())).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     assert_eq!(artist_rows(&w, root, at).await, [(format!("ar-{gone}"), "deleted".to_string())], "a forget");
 }

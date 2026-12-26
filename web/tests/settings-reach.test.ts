@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 
 (globalThis as Record<string, unknown>).$state = <T>(v: T) => v;
 (globalThis as Record<string, unknown>).$effect = () => {};
-const { partsFor } = await import('../src/lib/settingsSections.svelte.ts');
+const { partsFor } = await import('../src/lib/settings/settingsSections.svelte.ts');
 
 const source = (file: string) => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const ids = (admin: boolean) => partsFor(admin, false, false).map((p: { id: string }) => p.id);
@@ -18,7 +18,7 @@ test('someone not an administrator reaches Devices, and nothing else of the serv
 });
 
 test('Devices shows them their own devices: what is the server\'s stays the administrators\'', () => {
-  const page = source('lib/PlayersSettings.svelte');
+  const page = source('lib/settings/PlayersSettings.svelte');
   assert.ok(page.includes('{#if me.admin}<KodiSettings'), 'a Kodi is the server\'s');
   assert.ok(page.includes('{#if !thing && me.admin && runtime.value}'), 'so is Playing in step\'s address');
   assert.ok(page.includes('if (me.admin) loadRuntime();'), 'and it is not asked for');
@@ -26,13 +26,13 @@ test('Devices shows them their own devices: what is the server\'s stays the admi
 });
 
 test('every place that says who sees a part lets a part for everyone through: one rule, read by each (CU23)', () => {
-  assert.ok(source('lib/settingsSections.svelte.ts').includes('(!x.admin || admin || x.everyone)'));
-  for (const file of ['App.svelte', 'Settings.svelte', 'lib/SettingsPanel.svelte', 'lib/everywhere.svelte.ts']) {
+  assert.ok(source('lib/settings/settingsSections.svelte.ts').includes('(!x.admin || admin || x.everyone)'));
+  for (const file of ['App.svelte', 'Settings.svelte', 'lib/settings/SettingsPanel.svelte', 'lib/settings/settingsFinder.ts']) {
     assert.ok(source(file).includes('partsShown(me.admin, inApp, installed, '), file);
     assert.ok(!source(file).includes('(!x.admin || me.admin || x.everyone)'), `${file}: no rule of its own`);
   }
   // Opened by its address a part is not narrowed: whether it may show at all stays the permission alone.
-  assert.ok(source('lib/SettingsPanel.svelte').includes('return !x?.admin || me.admin || !!x.everyone;'));
+  assert.ok(source('lib/settings/SettingsPanel.svelte').includes('return !x?.admin || me.admin || !!x.everyone;'));
 });
 
 test('Discover sends one to Tracking, where the listening services are', () => {
@@ -42,7 +42,7 @@ test('Discover sends one to Tracking, where the listening services are', () => {
 });
 
 test('a link into Connections shows to administrators alone: anyone else is told who can', () => {
-  for (const file of ['Discover.svelte', 'lib/RequestsPanel.svelte']) {
+  for (const file of ['Discover.svelte', 'lib/requests/RequestsPanel.svelte']) {
     const page = source(file);
     const links = [...page.matchAll(/.*<a href=\{viewOn\('settings', 'settings:connections[^']*'\)\}>.*/g)].map((m) => m[0]);
     assert.ok(links.length > 0, file);
@@ -64,7 +64,7 @@ test('the guest page can be switched on with no host: the switch asks for one, a
 test('Quality\'s default is one in the page and the app: smaller copies', () => {
   const app = readFileSync(new URL('../../android/app/src/main/java/app/cratarr/Prefs.kt', import.meta.url), 'utf8');
   assert.ok(app.includes('p.getString(DOWNLOAD_QUALITY, QUALITY_SMALLER)'));
-  assert.ok(source('lib/prefs.svelte.ts').includes("offlineQuality: 'smaller',"));
+  assert.ok(source('lib/core/prefs.svelte.ts').includes("offlineQuality: 'smaller',"));
   assert.ok(source('lib/settings/SyncPart.svelte').includes("now: () => appInfo.downloadQuality, def: 'smaller'"), 'Reset puts back what a new install has');
 });
 
@@ -73,6 +73,6 @@ test('Scrobble from\'s default is one in the server, the page and the app: from 
   assert.ok(app.includes('getString(Who.keyed(context, WAY), "device")'));
   assert.ok(source('lib/settings/TrackingPart.svelte').includes("value={scrobbling.way ?? 'device'}"));
   // The page takes the server's way as it answers (ScrobblesAnswer), one of the two: the server's default is the device's.
-  assert.ok(source('lib/scrobbles.svelte.ts').includes('scrobbling.way = (await getScrobbles()).way;'));
+  assert.ok(source('lib/listening/scrobbles.svelte.ts').includes('scrobbling.way = (await getScrobbles()).way;'));
   assert.ok(source('lib/generated/ScrobbleWay.ts').includes('export type ScrobbleWay = "device" | "server";'));
 });

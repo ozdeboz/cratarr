@@ -1,10 +1,10 @@
-//! Bandcamp, read to play from (decision 0071): an album's page, its tracks and each one's stream; an artist's list of
-//! releases; the search box's own answers (Bandcamp's autocomplete, JSON). Played, never downloaded: nothing is kept on
-//! disk. Bandcamp's search page is not read: it answers with a check for browsers (a "Client Challenge"), which Cratarr
-//! does not get around. Nor is an account's `/music` page (O4): one polite request met the check; an account's albums are the
-//! search box's. After the check, or a search answer that is no JSON, Bandcamp is left alone for a day (`held_until`), said once in
-//! the log and on Health; switched off (`switches::BANDCAMP`), it is asked nothing. An album is read from its page alone; a track's
-//! own page only as the track is played.
+//! Bandcamp, read to play from (decision 0071): an album's page, its tracks and each one's stream; an artist's list, an
+//! account's albums as its own home page's music grid lists them (BC-11). Every page is reached by a link Cratarr holds, never
+//! by a search (BC-2, decision 0109): neither Bandcamp's search page nor its search box is asked. Nor is an account's `/music`
+//! page (O4): one polite request met Bandcamp's check for browsers (a "Client Challenge"), which Cratarr does not get around.
+//! Played, never downloaded: nothing is kept on disk. After the check, Bandcamp is left alone for a day (`held_until`), said
+//! once in the log and on Health; switched off (`switches::BANDCAMP`), it is asked nothing. An album is read from its page
+//! alone; a track's own page only as the track is played.
 //!
 //! The page is read as yt-dlp's Bandcamp extractor reads it (`yt_dlp/extractor/bandcamp.py`, the Unlicense: public
 //! domain): the album's data in the page's `data-tralbum` attribute (HTML-escaped JSON), each track's `file` holding
@@ -38,7 +38,7 @@ pub const CHECK_HOLD_SECS: i64 = crate::app::turn::BANDCAMP.longest.as_secs() as
 /// A Bandcamp album page as a view offers it for its preview (G1, CN4): `shown_all` of one. Every view that carries one goes
 /// through here or `shown_all`: a record not had's page, the missing lists and search's rows from them, Discover's cards and
 /// related artists.
-pub fn shown(cat: &cratarr_store::catalogue::Catalogue, page: Option<String>) -> Option<String> {
+pub fn shown(cat: &dyn cratarr_core::serve::pages::BandcampPages, page: Option<String>) -> Option<String> {
     let mut page = page;
     shown_all(cat, [&mut page]);
     page
@@ -46,16 +46,16 @@ pub fn shown(cat: &cratarr_store::catalogue::Catalogue, page: Option<String>) ->
 
 /// `shown` for every page an answer carries, at one read of the catalogue (CN4): none while Bandcamp is switched off (G1), and none
 /// whose last read let none of its tracks be heard; a page never read stays.
-pub fn shown_all<'a>(cat: &cratarr_store::catalogue::Catalogue, pages: impl IntoIterator<Item = &'a mut Option<String>>) {
+pub fn shown_all<'a>(cat: &dyn cratarr_core::serve::pages::BandcampPages, pages: impl IntoIterator<Item = &'a mut Option<String>>) {
     shown_all_if(cat, pages, cratarr_store::app::switches::is_on(cratarr_store::app::switches::BANDCAMP));
 }
 
 /// `shown_all` off the async workers, for an answer's pages in order, each as shown; none at all where the read could not run.
-pub async fn shown_each(cat: &std::sync::Arc<cratarr_store::catalogue::Catalogue>, pages: Vec<Option<String>>) -> Vec<Option<String>> {
-    let (cat, n) = (cat.clone(), pages.len());
+pub async fn shown_each(cat: std::sync::Arc<dyn cratarr_core::serve::pages::BandcampPages>, pages: Vec<Option<String>>) -> Vec<Option<String>> {
+    let n = pages.len();
     let mut pages = pages;
     cratarr_core::run::spawn_blocking(move || {
-        shown_all(&cat, pages.iter_mut());
+        shown_all(&*cat, pages.iter_mut());
         pages
     })
     .await
@@ -63,7 +63,7 @@ pub async fn shown_each(cat: &std::sync::Arc<cratarr_store::catalogue::Catalogue
 }
 
 /// `shown_all`, Bandcamp switched `on` or not.
-fn shown_all_if<'a>(cat: &cratarr_store::catalogue::Catalogue, pages: impl IntoIterator<Item = &'a mut Option<String>>, on: bool) {
+pub fn shown_all_if<'a>(cat: &dyn cratarr_core::serve::pages::BandcampPages, pages: impl IntoIterator<Item = &'a mut Option<String>>, on: bool) {
     let pages: Vec<&mut Option<String>> = pages.into_iter().collect();
     if !on {
         for page in pages {
@@ -71,7 +71,8 @@ fn shown_all_if<'a>(cat: &cratarr_store::catalogue::Catalogue, pages: impl IntoI
         }
         return;
     }
-    let silent = cat.silent_bandcamp_pages(pages.iter().filter_map(|p| p.as_deref())).unwrap_or_else(|e| {
+    let asked: Vec<&str> = pages.iter().filter_map(|p| p.as_deref()).collect();
+    let silent = cat.silent_pages(&asked).unwrap_or_else(|e| {
         tracing::warn!(target: "bandcamp", "the pages' counts were not read: {e:#}");
         Default::default()
     });
@@ -88,7 +89,7 @@ pub fn held_until(outside: &crate::app::outside::Outside, now: i64) -> Option<i6
     turn(outside).own_until(now)
 }
 
-/// Bandcamp left alone for a day after its bot check, or a search answer that is no JSON (O4): said in the log once, a failure for
+/// Bandcamp left alone for a day after its bot check (O4): said in the log once, a failure for
 /// Health's connections, nothing done to get past it. Kept where its turn is, the server's user data (Y8, OQ-T3).
 pub fn hold(outside: &crate::app::outside::Outside) {
     hold_in(outside, None);
@@ -97,12 +98,12 @@ pub fn hold(outside: &crate::app::outside::Outside) {
 /// `hold`, its turn holding every reader for the day, kept in `ud` where given (else where the turn is kept: Y8), so a restart the
 /// evening of a check still leaves Bandcamp alone until the day is out (`Turn::keep`).
 pub fn hold_in(outside: &crate::app::outside::Outside, ud: Option<&cratarr_store::journal::Journal>) {
-    let now = cratarr_store::app::moment::now_secs();
+    let now = cratarr_core::app::moment::now_secs();
     if held_until(outside, now).is_none() {
         tracing::warn!(target: "bandcamp", "Bandcamp asked for a browser check: Cratarr stopped asking it for a day");
     }
     turn(outside).hold_until(now + CHECK_HOLD_SECS, ud);
-    cratarr_store::app::reach::failed("bandcamp", "Bandcamp asked for a browser check".into());
+    cratarr_core::app::reach::failed("bandcamp", "Bandcamp asked for a browser check".into());
 }
 
 /// Tests: the hold kept before a restart taken up again, as the start does (`Turn::keep`, Y8): nothing is asked of Bandcamp until it
@@ -122,30 +123,20 @@ pub fn switched(outside: &crate::app::outside::Outside, ud: Option<&cratarr_stor
     }
 }
 
-/// Tests: Bandcamp held back after its bot check until `until` (0: not), as its own tests hold it (its turn's own hold, nothing
-/// kept); until when it was held so (0: it was not).
-#[cfg(any(test, feature = "test-utils"))]
-pub fn hold_for_tests(outside: &crate::app::outside::Outside, until: i64) -> i64 {
-    let was = held_until(outside, cratarr_store::app::moment::now_secs()).unwrap_or(0);
-    turn(outside).lift(None);
-    turn(outside).hold_until(until, None);
-    was
-}
-
 /// Why nothing is asked of Bandcamp now (O4): switched off (`SwitchedOff`: no pause, TN.12), or left alone after its bot check
 /// (`NotRead`).
 fn refused(outside: &crate::app::outside::Outside) -> Result<()> {
     if !cratarr_store::app::switches::is_on(cratarr_store::app::switches::BANDCAMP) {
         return Err(crate::app::references_turn::SwitchedOff("Bandcamp").into());
     }
-    if held_until(outside, cratarr_store::app::moment::now_secs()).is_some() {
+    if held_until(outside, cratarr_core::app::moment::now_secs()).is_some() {
         return Err(NotRead.into());
     }
     Ok(())
 }
 
-use cratarr_store::{bandcamp_ids::album_page, bandcamp_ids::label_release, bandcamp_ids::Named, bandcamp_ids::page};
-use cratarr_store::bandcamp_ids::ID;
+use crate::{bandcamp_ids::album_page, bandcamp_ids::label_release, bandcamp_ids::Named, bandcamp_ids::page};
+use crate::bandcamp_ids::ID;
 /// Bandcamp's MP3 streams are 128 kb/s throughout: a moment's place in the file, for seeking.
 pub const BYTES_PER_SEC: u64 = 128_000 / 8;
 
@@ -223,7 +214,7 @@ pub struct Bandcamp {
 
 impl Bandcamp {
     pub fn new() -> Result<Self> {
-        use cratarr_store::{app::reach::client, app::reach::Purpose};
+        use cratarr_core::{app::reach::client, app::reach::Purpose};
         // Its streams on its media hosts (O1): a redirect off them is not followed. Its pages on its service's kept client (O5).
         let media = client(Purpose::BandcampMedia).build()?;
         Ok(Self { media, kept: Mutex::new(HashMap::new()) })
@@ -265,7 +256,7 @@ impl Bandcamp {
         let held_by = by.outside().clone();
         let resp = self.send(|c| c.get(url), by).await?;
         let (status, headers) = (resp.status(), resp.headers().clone());
-        let body = String::from_utf8_lossy(&cratarr_store::app::reach::read_capped(resp, PAGE_MOST).await?).into_owned();
+        let body = String::from_utf8_lossy(&cratarr_core::app::reach::read_capped(resp, PAGE_MOST).await?).into_owned();
         // Its bot check in place of the page, whatever the status: not read, nothing is done to get past it, and Bandcamp is left
         // alone for a day (O4).
         if is_check(&body) {
@@ -273,7 +264,7 @@ impl Bandcamp {
             return Err(NotRead.into());
         }
         if !status.is_success() {
-            return Err(refusal(status, &headers, cratarr_store::app::moment::now_secs()));
+            return Err(refusal(status, &headers, cratarr_core::app::moment::now_secs()));
         }
         Ok(body)
     }
@@ -304,12 +295,12 @@ impl Bandcamp {
         Ok(album)
     }
 
-    /// CN4: how many of an album page's tracks can be heard, kept on its page (`bandcamp_pages`) where its App has a catalogue: the
+    /// CN4: how many of an album page's tracks can be heard, kept on its page where its App has a catalogue: the
     /// one writer, once an album is read, not at each of its streams.
     async fn note(&self, url: &str, album: &Album, by: &crate::app::outside::By) {
         let Some(cat) = by.outside().pages().cloned() else { return };
-        let (page, n, at) = (url.to_string(), album.streamable(), cratarr_store::app::moment::now_secs());
-        match cratarr_core::run::spawn_blocking(move || cat.keep_bandcamp_page(&page, n, at)).await {
+        let (page, n, at) = (url.to_string(), album.streamable(), cratarr_core::app::moment::now_secs());
+        match cratarr_core::run::spawn_blocking(move || cat.keep_pages(&[(page, n)], at)).await {
             Ok(Ok(())) => {
                 if let Some(k) = self.kept.lock().unwrap_or_else(|p| p.into_inner()).get_mut(url) {
                     k.2 = true;
@@ -365,7 +356,7 @@ impl Bandcamp {
     /// goes back to the listener whole, or a first hop on Bandcamp's own stream hosts, followed on to its media hosts only (Y10,
     /// `Purpose::starts_at`); none for any other address. Tests: their media hosts' streams answered by the App's fake (G4).
     fn media_for(&self, stream: &str) -> Option<reqwest::Client> {
-        reqwest::Url::parse(stream).is_ok_and(|u| cratarr_store::app::reach::Purpose::BandcampMedia.starts_at(&u)).then(|| self.media.clone())
+        reqwest::Url::parse(stream).is_ok_and(|u| cratarr_core::app::reach::Purpose::BandcampMedia.starts_at(&u)).then(|| self.media.clone())
     }
 
     /// A track's stream from its own page (O4: read as it is played), kept on its album while the album is kept.
@@ -402,7 +393,6 @@ impl Bandcamp {
         Ok(parse_account(&self.text(&home, by).await?, &home))
     }
 
-
 }
 
 /// What an artist's list may ask of Bandcamp (F14, LBA; K6): an account's albums, by the page a link Cratarr holds names, and
@@ -422,7 +412,7 @@ impl Bandcamp {
 /// }
 /// ```
 #[derive(Clone, Copy)]
-pub struct AccountPages(&'static Bandcamp);
+pub struct AccountPages(pub &'static Bandcamp);
 
 impl Bandcamp {
     /// The one reader, narrowed to an artist's list's one question (`AccountPages`).
@@ -476,7 +466,7 @@ pub fn parse_account(html: &str, home: &str) -> Vec<AccountAlbum> {
         let title = title.split("<br").next().unwrap_or_default();
         // A lazy image's own address waits in `data-original`, its `src` a blank.
         let art = attribute(item, "data-original").or_else(|| attribute(item, "src")).map(|a| unescape(a.trim())).filter(|a| a.contains("bcbits.com/img/"));
-        put(unescape(&plain_text(title)), page, art.map(|a| sized(&a, 16)));
+        put(unescape(&crate::html::plain_text(title)), page, art.map(|a| sized(&a, 16)));
     }
     #[derive(Deserialize)]
     struct Item {
@@ -498,22 +488,6 @@ pub fn parse_account(html: &str, home: &str) -> Vec<AccountAlbum> {
     }
     out
 }
-
-/// An item's text as a grid writes it: its tags left out, its spaces made single.
-fn plain_text(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut inside = false;
-    for c in html.chars() {
-        match c {
-            '<' => inside = true,
-            '>' => inside = false,
-            _ if !inside => out.push(c),
-            _ => {}
-        }
-    }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 
 // ---- The pages
 
@@ -708,7 +682,6 @@ impl std::fmt::Display for NotRead {
 impl std::error::Error for NotRead {}
 
 /// Whether a read failed for Bandcamp's bot check (`NotRead`), to show as "not read".
-#[cfg_attr(not(test), allow(dead_code))] // a label's page (C56)
 pub fn not_read(e: &anyhow::Error) -> bool {
     e.is::<NotRead>()
 }
@@ -781,26 +754,26 @@ fn unescape(s: &str) -> String {
     out
 }
 
+/// Test support, for the tests here and the crates' above (SPLIT-PLAN 5.4).
+#[cfg(any(test, feature = "test-utils"))]
+pub mod testing {
+    use super::*;
+
+    /// Tests: Bandcamp held back after its bot check until `until` (0: not), as its own tests hold it (its turn's own hold, nothing
+    /// kept); until when it was held so (0: it was not).
+    pub fn hold_for_tests(outside: &crate::app::outside::Outside, until: i64) -> i64 {
+        let was = held_until(outside, cratarr_core::app::moment::now_secs()).unwrap_or(0);
+        turn(outside).lift(None);
+        turn(outside).hold_until(until, None);
+        was
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    /// CN4: an answer's pages, at one read: a page read with nothing to hear is not shown (its normal form, whatever the answer
-    /// carries); one with a track to hear, or never read, is. G1: none at all while Bandcamp is switched off.
-    #[test]
-    fn a_page_read_with_nothing_to_hear_is_not_shown() {
-        let cat = cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap();
-        let (silent, heard, unread) = ("https://quay.bandcamp.com/album/silent", "https://quay.bandcamp.com/album/heard", "https://quay.bandcamp.com/album/unread");
-        cat.keep_bandcamp_page(silent, 0, 1).unwrap();
-        cat.keep_bandcamp_page(heard, 2, 1).unwrap();
-        let mut pages = [Some(format!("{silent}?from=discover")), Some(heard.to_string()), Some(unread.to_string()), None];
-        super::shown_all_if(&cat, pages.iter_mut(), true);
-        assert_eq!(pages, [None, Some(heard.to_string()), Some(unread.to_string()), None]);
-        let mut off = [Some(heard.to_string())];
-        super::shown_all_if(&cat, off.iter_mut(), false);
-        assert_eq!(off, [None], "switched off");
-    }
 
     use super::*;
-        use cratarr_store::{bandcamp_ids::album_page, bandcamp_ids::is_preview, bandcamp_ids::label_release, bandcamp_ids::page, bandcamp_ids::read_id};
+        use crate::{bandcamp_ids::album_page, bandcamp_ids::is_preview, bandcamp_ids::label_release, bandcamp_ids::page, bandcamp_ids::read_id};
 
     /// RN2.4 (TP7, red first): Bandcamp out of reach (its connection refused, on this machine's closed port 1) is counted as
     /// unreachable at its one send point (`send`): the first two are told as they are, the third in a row holds its turn for its
@@ -1031,7 +1004,7 @@ mod tests {
         let _one = cratarr_store::app::switches::TEST_STATE.write().await;
         let was = crate::app::outside::Outside::for_tests().turn(crate::app::outside::Source::Bandcamp).as_held();
         let ud = cratarr_store::journal::Journal::open(None).unwrap();
-        let now = cratarr_store::app::moment::now_secs();
+        let now = cratarr_core::app::moment::now_secs();
         hold_in(&crate::app::outside::Outside::for_tests(), Some(&ud));
         crate::app::outside::Outside::for_tests().turn(crate::app::outside::Source::Bandcamp).lift(None);
         hold_kept(&crate::app::outside::Outside::for_tests(), &ud);
@@ -1047,8 +1020,8 @@ mod tests {
         let _one = cratarr_store::app::switches::TEST_STATE.write().await;
         let was = crate::app::outside::Outside::for_tests().turn(crate::app::outside::Source::Bandcamp).as_held();
         let ud = cratarr_store::journal::Journal::open(None).unwrap();
-        let now = cratarr_store::app::moment::now_secs();
-        ud.set_pause(&cratarr_store::intake::Pause { source: "bandcamp".into(), until: now + 30 * 86_400, why: None, own: true }).unwrap();
+        let now = cratarr_core::app::moment::now_secs();
+        ud.write_blocking(|tx| ud.set_pause(tx, &cratarr_store::intake::Pause { source: "bandcamp".into(), until: now + 30 * 86_400, why: None, own: true })).unwrap();
         crate::app::outside::Outside::for_tests().turn(crate::app::outside::Source::Bandcamp).lift(None);
         hold_kept(&crate::app::outside::Outside::for_tests(), &ud);
         let until = held_until(&crate::app::outside::Outside::for_tests(), now);
@@ -1065,7 +1038,7 @@ mod tests {
     async fn a_hold_set_while_the_clock_ran_ahead_is_a_day_at_most() {
         let _one = cratarr_store::app::switches::TEST_STATE.write().await;
         let was = crate::app::outside::Outside::for_tests().turn(crate::app::outside::Source::Bandcamp).as_held();
-        let now = cratarr_store::app::moment::now_secs();
+        let now = cratarr_core::app::moment::now_secs();
         crate::app::outside::Outside::for_tests().turn(crate::app::outside::Source::Bandcamp).lift(None);
         crate::app::outside::Outside::for_tests().turn(crate::app::outside::Source::Bandcamp).hold_until(now + 200 * 86_400, None);
         let until = held_until(&crate::app::outside::Outside::for_tests(), now);
@@ -1082,7 +1055,7 @@ mod tests {
         let _one = cratarr_store::app::switches::TEST_STATE.write().await;
         let was = crate::app::outside::Outside::for_tests().turn(crate::app::outside::Source::Bandcamp).as_held();
         let ud = cratarr_store::journal::Journal::open(None).unwrap();
-        let now = cratarr_store::app::moment::now_secs();
+        let now = cratarr_core::app::moment::now_secs();
         hold_in(&crate::app::outside::Outside::for_tests(), Some(&ud));
         switched(&crate::app::outside::Outside::for_tests(), Some(&ud), false);
         let off = held_until(&crate::app::outside::Outside::for_tests(), now);

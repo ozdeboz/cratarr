@@ -1,10 +1,10 @@
-// What a list asks for a cover (lib/coverSize; finding 86): the least of a few sizes that fills its box in the device's pixels, of what
+// What a list asks for a cover (lib/ui/coverSize; finding 86): the least of a few sizes that fills its box in the device's pixels, of what
 // Cratarr makes sizes of, and nothing else.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 
-const { COVER_STEPS, sizable, sizedCover } = await import('../src/lib/coverSize.ts');
+const { COVER_STEPS, sizable, sizedCover } = await import('../src/lib/ui/coverSize.ts');
 
 const RECORD = '/api/albums/cratarr/al-1/cover?v=abc';
 
@@ -43,6 +43,10 @@ test('what Cratarr makes no sizes of is asked as it is', () => {
 });
 
 test("the least size is the small covers' Cratarr makes for a device, which it then hands out as they are", () => {
-  const made = readFileSync(new URL('../../server/crates/playing/src/app/device_covers.rs', import.meta.url), 'utf8').match(/pub const SIDE: u32 = (\d+);/);
+  // The server's file by its name, in whichever crate holds it (0.20 moves files between crates).
+  const crates = new URL('../../server/crates/', import.meta.url);
+  const holding = readdirSync(crates).map((crate) => new URL(`${crate}/src/app/device_covers.rs`, crates)).filter((file) => existsSync(file));
+  assert.equal(holding.length, 1, holding.map(String).join(', '));
+  const made = readFileSync(holding[0], 'utf8').match(/pub const SIDE: u32 = (\d+);/);
   assert.equal(COVER_STEPS[0], Number(made![1]));
 });

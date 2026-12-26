@@ -1,0 +1,2 @@
+unit	trait	crate	file	why
+crates/store/src/journal.rs#journal/impl#[`Rows<'_>`]length().	ListeningRows	listening	crates/listening/src/listening_rows.rs	owner Listening

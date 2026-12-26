@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use cratarr_outside::app::outside::By;
 use cratarr_rules::names::loose;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
 
 /// How an artist was found (BCA.1, BCA.2, BCA.3; BCA.8's pick).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,7 +47,7 @@ pub enum Lookup {
 /// Who a Bandcamp album page's credit is on MusicBrainz (BCA.1–3). An error where MusicBrainz could not be asked at any step (no
 /// answer, an error, busy): never none (BCA.4). A page off Bandcamp, or no album's, asks nothing: none.
 pub async fn look_up(page: &str, credit: &str, by: By) -> Result<Lookup> {
-    let Some(page) = cratarr_store::bandcamp_ids::album_page(page) else { return Ok(Lookup::None) };
+    let Some(page) = cratarr_outside::bandcamp_ids::album_page(page) else { return Ok(Lookup::None) };
     if let Some(root) = artist_root(&page)
         && let [mbid] = linked_ids(&root, "artist", &by).await?.as_slice()
     {
@@ -211,7 +212,7 @@ struct Stored {
 }
 
 fn store(cat: &cratarr_store::catalogue::Catalogue, page: &str, credit: &str, stored: &Stored, at: i64) -> Result<()> {
-    cat.keep_bandcamp_credit(page, credit, &serde_json::to_string(stored)?, at)
+    cat.file().write_blocking(|cat_tx| cat.keep_bandcamp_credit(cat_tx, page, credit, &serde_json::to_string(stored)?, at))
 }
 
 /// `lookup`, asked by `credit`, kept for `page` at `at` (BCA.4), its candidates offered. Never a failed lookup: its asker keeps
@@ -282,9 +283,9 @@ fn failed_pages() -> &'static std::sync::Mutex<std::collections::HashSet<String>
 
 /// A Bandcamp album view's credit (BCA.5): `page`'s kept lookup by `credit`, else whether one is asked (`shown`); none without
 /// Cratarr's own library, or for a page that is no album's.
-pub async fn credit_of(served: Option<std::sync::Arc<cratarr_served::serve::Serve>>, page: &str, credit: &str) -> Option<Credit> {
-    let (served, key) = (served?, cratarr_store::bandcamp_ids::album_page(page)?);
-    let (cat, p) = (served.catalogue().clone(), key.clone());
+pub async fn credit_of(catalogue: Option<std::sync::Arc<cratarr_store::catalogue::Catalogue>>, page: &str, credit: &str) -> Option<Credit> {
+    let (catalogue, key) = (catalogue?, cratarr_outside::bandcamp_ids::album_page(page)?);
+    let (cat, p) = (catalogue.clone(), key.clone());
     let before = cratarr_core::run::spawn_blocking(move || kept(&cat, &p)).await.ok().and_then(Result::ok).flatten();
     let running = cratarr_runner::runner().running(KIND, &key).is_some();
     let failed = failed_pages().lock().unwrap_or_else(|p| p.into_inner()).contains(&key);
@@ -373,7 +374,7 @@ pub enum Given {
 pub fn needs_lookup(given: &[Given], held: &dyn Fn(i64) -> bool) -> bool {
     given.is_empty()
         || !given.iter().all(|g| match g {
-            Given::Id { id } => cratarr_library::ids::artist_number(id).is_some_and(held),
+            Given::Id { id } => cratarr_domain::ids::served::artist_number(id).is_some_and(held),
             Given::Mbid { mbid } => cratarr_store::userdata::is_mbid(mbid),
         })
 }
@@ -383,9 +384,9 @@ pub const KIND: &str = "bandcamp-credit";
 
 /// A Bandcamp album view's open (BCA.6): where a lookup is needed (`needs_lookup`, the artists it was `given` checked here), its
 /// job begun, keyed by the page, once while one runs. Its task, followed by `account` while it runs; none where none runs.
-pub async fn begin(served: std::sync::Arc<cratarr_served::serve::Serve>, page: &str, given: Vec<Given>, account: Option<&str>) -> Option<cratarr_runner::Task> {
-    let page = cratarr_store::bandcamp_ids::album_page(page)?;
-    let cat = served.catalogue().clone();
+pub async fn begin(catalogue: std::sync::Arc<cratarr_store::catalogue::Catalogue>, outside: std::sync::Arc<cratarr_outside::app::outside::Outside>, page: &str, given: Vec<Given>, account: Option<&str>) -> Option<cratarr_runner::Task> {
+    let page = cratarr_outside::bandcamp_ids::album_page(page)?;
+    let cat = catalogue.clone();
     // The catalogue asked off the async workers only (ST1.6): the closure made where it runs.
     let needed = cratarr_core::run::spawn_blocking(move || needs_lookup(&given, &|n: i64| cat.artist_named(cratarr_domain::ids::ArtistId::from_raw(n)).ok().flatten().is_some()))
         .await
@@ -395,16 +396,16 @@ pub async fn begin(served: std::sync::Arc<cratarr_served::serve::Serve>, page: &
     }
     if let Ok(handle) = cratarr_runner::runner().begin_keyed(KIND, &page, None) {
         let p = page.clone();
-        let _ = cratarr_runner::jobs::run(std::sync::Arc::new(handle), move |running| job(served, p, *running.job()));
+        let _ = cratarr_runner::jobs::run(std::sync::Arc::new(handle), move |running| job(catalogue, outside, p, *running.job()));
     }
     cratarr_runner::runner().follow(KIND, &page, account.unwrap_or_default()).filter(|t| t.finished.is_none())
 }
 
 /// The lookup's job: the album page read for its credit (never a name the page sent), then `ask`. Its result: `{ asked }`.
-async fn job(served: std::sync::Arc<cratarr_served::serve::Serve>, page: String, job: cratarr_core::run::job::Job) -> Result<serde_json::Value> {
-    let by = By::job(&served.outside(), &job);
+async fn job(catalogue: std::sync::Arc<cratarr_store::catalogue::Catalogue>, outside: std::sync::Arc<cratarr_outside::app::outside::Outside>, page: String, job: cratarr_core::run::job::Job) -> Result<serde_json::Value> {
+    let by = By::job(&outside, &job);
     let album = cratarr_outside::bandcamp::Bandcamp::get().album(&page, by.clone()).await?;
-    let asked = ask(served.catalogue().clone(), &page, &album.artist, by, cratarr_store::app::moment::now_secs()).await;
+    let asked = ask(catalogue.clone(), &page, &album.artist, by, cratarr_core::app::moment::now_secs()).await;
     let mut failed = failed_pages().lock().unwrap_or_else(|p| p.into_inner());
     if asked.is_err() {
         failed.insert(page.clone());
@@ -449,7 +450,7 @@ mod tests {
     /// A fake MusicBrainz answering a url lookup of a resource (its `inc`), a release's artist credit, and a search by
     /// `artist:"<name>"`: each by the answer given for it, else 404 (MusicBrainz's "no such url"); anything else asked is refused.
     fn fake(answers: Vec<(String, u16, serde_json::Value)>) -> (cratarr_outside::app::outside::By, Arc<cratarr_outside::app::fake::Fake>) {
-        let fake = cratarr_outside::app::fake::Fake::new(Arc::new(move |a: &cratarr_outside::app::fake::Asked| {
+        let fake = cratarr_outside::app::fake::Fake::new(Arc::new(move |a: &cratarr_core::app::reach::stand_ins::Asked| {
             let pairs: Vec<(String, String)> = reqwest::Url::parse(&format!("http://fake/?{}", a.query)).unwrap().query_pairs().into_owned().collect();
             let field = |k: &str| pairs.iter().find(|(p, _)| p == k).map(|(_, v)| v.clone()).unwrap_or_default();
             let key = match a.path.as_str() {
@@ -580,7 +581,7 @@ mod tests {
 
     #[test]
     fn a_found_artist_is_kept_and_the_rest_asked_again_after_thirty_days() {
-        let cat = cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap();
+        let cat = cratarr_store::catalogue::Catalogue::open(None).unwrap();
         let (found, shared, none) = (PAGE, "https://quay.bandcamp.com/album/shared", "https://quay.bandcamp.com/album/none");
         assert!(due(None, "Quay", 0), "nothing kept: asked");
         keep(&cat, found, "Quay", &Lookup::Found { mbid: QUAY.into(), how: How::BandcampLink }, 0).unwrap();
@@ -603,7 +604,7 @@ mod tests {
     /// nothing; one MusicBrainz could not answer keeps nothing, so the next open asks again; a pick is never asked over.
     #[tokio::test]
     async fn an_open_asks_once_while_its_outcome_is_kept() {
-        let cat = Arc::new(cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap());
+        let cat = Arc::new(cratarr_store::catalogue::Catalogue::open(None).unwrap());
         let (by, mb) = fake(vec![(artists_of(ARTIST_PAGE), 200, linked("artist", &[(QUAY, "Quay")]))]);
         assert!(ask(cat.clone(), PAGE, "Quay", by.clone(), 0).await.unwrap(), "nothing kept: asked");
         assert_eq!(kept(&cat, PAGE).unwrap().map(|k| k.lookup), Some(Lookup::Found { mbid: QUAY.into(), how: How::BandcampLink }), "its outcome kept");
@@ -639,7 +640,7 @@ mod tests {
             }
             pages.len()
         };
-        let cat = Arc::new(cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap());
+        let cat = Arc::new(cratarr_store::catalogue::Catalogue::open(None).unwrap());
         let (by, _f) = fake(vec![(searched("Quay"), 200, serde_json::json!({ "artists": [result(QUAY, "Quay", 100, "a"), result(OTHER, "Quay", 100, "b")] }))]);
         assert!(ask(cat.clone(), page, "Quay", by.clone(), 0).await.unwrap());
         assert_eq!(told(), 1, "candidates kept: told");
@@ -673,7 +674,7 @@ mod tests {
     /// asked by; never by another name, never an id no lookup gave (Z8 unchanged).
     #[test]
     fn a_kept_outcome_lets_anyone_open_its_artists_by_the_credits_name() {
-        let cat = cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap();
+        let cat = cratarr_store::catalogue::Catalogue::open(None).unwrap();
         keep(&cat, PAGE, "Quay", &Lookup::Found { mbid: QUAY.into(), how: How::BandcampLink }, 0).unwrap();
         keep(&cat, "https://quay.bandcamp.com/album/shared", "Quay", &Lookup::Candidates { candidates: offered(&[OTHER]) }, 0).unwrap();
         assert_eq!(kept_open(&cat, QUAY, "Quay").unwrap(), Some("Quay".to_string()), "found");
@@ -689,7 +690,7 @@ mod tests {
     /// choose again from (a pick among them too); offered only, or another artist found, says nothing of them.
     #[test]
     fn an_artist_is_told_how_each_bandcamp_album_found_them() {
-        let cat = cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap();
+        let cat = cratarr_store::catalogue::Catalogue::open(None).unwrap();
         let (linked, shared, other) = (PAGE, "https://quay.bandcamp.com/album/shared", "https://quay.bandcamp.com/album/other");
         keep(&cat, linked, "Quay", &Lookup::Found { mbid: QUAY.into(), how: How::BandcampLink }, 0).unwrap();
         keep(&cat, shared, "Quay", &Lookup::Candidates { candidates: offered(&[QUAY, OTHER]) }, 0).unwrap();
@@ -726,7 +727,7 @@ mod tests {
 
     #[test]
     fn a_pick_is_kept_for_the_page_never_asked_again_and_may_be_chosen_again() {
-        let cat = cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap();
+        let cat = cratarr_store::catalogue::Catalogue::open(None).unwrap();
         keep(&cat, PAGE, "Quay", &Lookup::Candidates { candidates: offered(&[QUAY, OTHER]) }, 0).unwrap();
         assert!(!pick(&cat, PAGE, RELEASE, 5).unwrap(), "an id not offered is refused");
         assert!(matches!(kept(&cat, PAGE).unwrap().unwrap().lookup, Lookup::Candidates { .. }), "and changes nothing");

@@ -8,17 +8,18 @@
   // the track's own look again, or everything (ResetMenu). Snapshots: saved patches on the server, every device's.
   import { onMount, untrack } from 'svelte';
   import { fade } from 'svelte/transition';
-  import { getVisualsSnapshots, type VisualsSnapshot } from '../api';
-  import Icon from '../Icon.svelte';
-  import { longpress } from '../longpress';
-  import { sheetDrag } from '../sheetDrag';
-  import { reducedMotion } from '../motion';
-  import { player } from '../live.svelte';
-  import { panel as sidePanel } from '../panel.svelte';
-  import { prefs } from '../prefs.svelte';
-  import { paused, playing, seekBy, send } from '../remote.svelte';
+  import { type VisualsSnapshot } from '../core/api';
+import { getVisualsSnapshots } from '../settings/calls';
+  import Icon from '../ui/Icon.svelte';
+  import { longpress } from '../ui/longpress';
+  import { sheetDrag } from '../ui/sheetDrag';
+  import { reducedMotion } from '../ui/motion';
+  import { player } from '../core/live.svelte';
+  import { panel as sidePanel } from '../core/panel.svelte';
+  import { prefs } from '../core/prefs.svelte';
+  import { paused, playing, seekBy, send } from '../playing/remote.svelte';
   import { stopMusic } from './music.svelte';
-  import { setVisualsSide, visuals } from './shown.svelte';
+  import { setVisualsSide, visuals } from '../playing/shown.svelte';
   import { STANDARD } from './shared.svelte';
   import { held } from './held.svelte';
   import Help from './Help.svelte';
@@ -40,7 +41,7 @@
   import { v2TypeRecord } from './v2-types';
   import { VisualsLoop } from './visuals-loop';
   import { emptyRack, visualsPatch } from './visuals-patch.svelte';
-  import { lockScroll } from '../scrollLock';
+  import { lockScroll } from '../ui/scrollLock';
 
   // `docked`: beside the page, in the panel at the right (App.svelte), rather than over all of it.
   let { onclose, docked = false }: { onclose: () => void; docked?: boolean } = $props();
@@ -376,7 +377,7 @@
       stopMusic();
     };
   });
-  // Full screen, the page behind stays still (lib/scrollLock); docked beside it, it is not in front.
+  // Full screen, the page behind stays still (lib/ui/scrollLock); docked beside it, it is not in front.
   $effect(() => {
     if (!docked) return lockScroll();
   });

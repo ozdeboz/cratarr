@@ -425,7 +425,7 @@ fn the_shipped_links_are_the_approved_genre_set() {
 /// which the key drops already; a first or last "and" or "n" stays a word.
 #[test]
 fn and_n_and_amp_between_two_words_are_one() {
-    // The rows the page's key is held to as well (web/src/lib/search.ts `wordKey`).
+    // The rows the page's key is held to as well (web/src/lib/core/search.ts `wordKey`).
     let rows: serde_json::Value = serde_json::from_str(include_str!("../../../web/tests/fixtures/word-keys.json")).unwrap();
     for row in rows.as_array().unwrap() {
         let (word, key) = (row["word"].as_str().unwrap(), row["key"].as_str().unwrap());

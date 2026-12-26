@@ -1,0 +1,2 @@
+file	line	col	end_line	end_col	text	why
+crates/b/src/lib.rs	6	4	6	9	db	the caller holds b's handle

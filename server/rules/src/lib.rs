@@ -35,15 +35,20 @@
 //! - **Lists per kind** ([`lists`], DOMAIN-CORE §9): each kind's switches, orders and views declared once, the one order rule and
 //!   the one "a record is on" rule; **a playlist's lines as tracks** ([`lines`]): membership by track, and an edit of what shows
 //!   under the libraries' switch.
+//! - **A counted play** ([`plays`], decision 0022, amended): half the track or four minutes actually listened, a seek never
+//!   listening, for the page through WebAssembly and the app through rules-ffi alike.
+//! - **Which page runs** ([`page`], APP-4): an app's own copy of the page or the server's, decided from the server's build,
+//!   and whether a call from a page fits the server's.
 
 use serde::{Deserialize, Serialize};
 
+// Decision 0035's core.
+pub mod analysis;
 pub mod brake;
 pub mod crate_records;
 pub mod crates;
 pub mod excluded_artists;
 pub mod excluded_labels;
-pub mod fresh;
 pub mod genres;
 pub mod holding;
 pub mod hygiene;
@@ -52,13 +57,16 @@ pub mod index;
 pub mod level;
 pub mod lines;
 pub mod lists;
+pub mod page;
+pub mod plays;
 pub mod matcher;
 pub mod names;
 pub mod radio;
 pub mod scrobble;
 pub mod similarity;
-// The page's exports, and their own tests on the host with the device's module turned on (the page's asks through the exports).
-#[cfg(any(target_arch = "wasm32", all(test, feature = "wasm-index")))]
+// The page's exports, and their own tests on the host: the page's asks through the exports with the device's module turned on,
+// and the counted play's always (the mutants run builds no feature).
+#[cfg(any(target_arch = "wasm32", test))]
 mod wasm;
 
 /// The most tracks one play puts in a queue (the owner, 2026-10-23).
@@ -67,7 +75,7 @@ pub const QUEUE_MOST: usize = 500;
 /// A small generator (xorshift64), seeded by the caller: an even draw and a fair shuffle need no better, and the same
 /// seed gives the same numbers on every platform.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Rng(u64);
+pub struct Rng(pub u64);
 
 impl Rng {
     /// Any seed will do, 0 too: it is spread first (SplitMix64), so seeds near each other start far apart.

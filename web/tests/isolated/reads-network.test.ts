@@ -9,8 +9,8 @@ g.window = globalThis;
 g.addEventListener = (name: string, f: () => void) => void (heard[name] = f);
 Object.defineProperty(globalThis, 'navigator', { value: { onLine: false }, configurable: true });
 
-const { reach } = await import('../../src/lib/reach.svelte.ts');
-const { readsNow } = await import('../../src/lib/deviceIndex.svelte.ts');
+const { reach } = await import('../../src/lib/core/reach.svelte.ts');
+const { readsNow } = await import('../../src/lib/core/deviceIndex.svelte.ts');
 
 test('a page opening with no network reads the device at once', () => {
   assert.equal(reach.away, true);

@@ -4,31 +4,33 @@
   // tag splitting (OQ-GEN-22: its own, a page of its own, `tags:<server>:<library>`) and dot (decision 0034); Music's names,
   // how long deleted records are kept, the disk floor (AL03), the catalogue and the tag splitting new libraries and own
   // music start from (its own page, `tags`). Saved as they change (the owner, 2026-11-02: no Unsaved changes bar).
-  import ChoiceRow from './ChoiceRow.svelte';
-  import { loadRuntime, runtime, saveRuntime } from '../serverRuntime.svelte';
-  import { KIND_NAMES, readWords, words } from '../words.svelte';
-  import { folderStatus, getCatalogue, getUsers, type FolderStatus, type CatalogueKind, type LibrarySetting, type PlacedLibrary } from '../api';
+  import ChoiceRow from '../ui/ChoiceRow.svelte';
+  import { loadRuntime, runtime, saveRuntime } from './serverRuntime.svelte';
+  import { KIND_NAMES, readWords, words } from '../library/words.svelte';
+  import { type FolderStatus, type CatalogueKind, type LibrarySetting, type PlacedLibrary } from '../core/api';
+import { folderStatus, getCatalogue, getUsers } from './calls';
   type Fetcher = NonNullable<LibrarySetting['fetcher']>;
-  import { floor, loadFloor, saveFloor } from '../floor.svelte';
-  import { reach } from '../reach.svelte';
-  import { floorRow } from '../room';
-  import { ownMusicOff, withOwnMusic } from '../ownMusic';
-  import MenuSheet from '../MenuSheet.svelte';
-  import { backFromThing, openThing } from '../panel.svelte';
-  import { nameThing } from '../settingsSections.svelte';
-  import ChoiceSheet from './ChoiceSheet.svelte';
-  import ConfirmSheet from './ConfirmSheet.svelte';
+  import { floor, loadFloor, saveFloor } from './floor.svelte';
+  import { reach } from '../core/reach.svelte';
+  import { floorRow } from '../requests/room';
+  import { ownMusicOff, withOwnMusic } from './ownMusic';
+  import MenuSheet from '../ui/MenuSheet.svelte';
+  import { backFromThing, openThing } from '../core/panel.svelte';
+  import { nameThing } from './settingsSections.svelte';
+  import ChoiceSheet from '../ui/ChoiceSheet.svelte';
+  import ConfirmSheet from '../ui/ConfirmSheet.svelte';
   import { count, ed, QUALITIES, USES, type Draft } from './editor.svelte';
   import FolderBrowser from './FolderBrowser.svelte';
   import { folderMoved, libraryOf } from './libraryIds';
-  import Group from './Group.svelte';
-  import Item from './Item.svelte';
-  import ValueSheet from './ValueSheet.svelte';
+  import Group from '../ui/Group.svelte';
+  import Item from '../ui/Item.svelte';
+  import ValueSheet from '../ui/ValueSheet.svelte';
   import WordsPart from './WordsPart.svelte';
   import { artistSeparatorsRefused, encodingOf, genreSeparatorsRefused, splittingLine, textOf, type SplitText } from './tagRules';
   import WrittenSheet from './WrittenSheet.svelte';
-  import { beatThisRow } from '../runtimeRows';
-  import { Said } from '../said';
+  import { writtenLine } from './written';
+  import { beatThisRow } from './runtimeRows';
+  import { Said } from '../core/said';
 
   let { thing = null }: { thing?: string | null } = $props();
 
@@ -58,10 +60,6 @@
   // per kind (lib/settings/WordsPart).
   $effect(() => readWords());
   let writtenOpen = $state(false);
-  const writtenLine = $derived.by(() => {
-    const on = (words.value?.kinds ?? []).filter((k) => k.write && k.kind !== 'year').map((k) => (k.kind === 'type' ? 'Types and years' : KIND_NAMES[k.kind]));
-    return on.length ? on.join(', ') : 'Nothing';
-  });
   const USE_MORE =
     "Main library: the music everyone here shares, every one equal; the first in this list is where music goes when nothing else is said. Incoming: new music waiting to be heard and added.";
   const QUALITY_MORE =
@@ -449,7 +447,7 @@
     {/if}
     <Item name="For new libraries and own music" line={splittingLine(ed.ruleText)} onclick={() => openThing('libraries', 'tags')} />
     {#if words.value}
-      <Item name="Written to files" line={writtenLine} onclick={() => (writtenOpen = true)} />
+      <Item name="Written to files" line={writtenLine(words.value.kinds)} onclick={() => (writtenOpen = true)} />
       <Item name="Sources and spellings" onclick={() => openThing('libraries', 'words')} />
     {/if}
     <!-- The analysis on this server and Beat This! (0.9.8: the environment's until then; lib/serverRuntime). -->
@@ -463,7 +461,7 @@
         value={r.analysis}
         onchange={(v) => void saveRuntime({ analysis: v })}
       />
-      <!-- Off-limits where the server says it never fits (AN1.2), in its words (lib/runtimeRows). -->
+      <!-- Off-limits where the server says it never fits (AN1.2), in its words (lib/settings/runtimeRows). -->
       {@const beat = beatThisRow(r)}
       <Item
         name="Beats with Beat This!"

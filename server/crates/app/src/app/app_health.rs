@@ -1,60 +1,106 @@
-//! Health as the app answers it: its checks are Health's (`health::Checks`), on the app as their host (`health_host::HealthHost`).
+//! Health as the app answers it: its checks are Health's (`health::Checks`), on the app as their host (`health_host::HealthHost`,
+//! over `app_base`'s `BaseHost`).
 
 use std::sync::Arc;
 
 use super::App;
-use cratarr_health::{app::health_host::Asked, app::health_host::HealthHost};
+use cratarr_health::app::health_host::{Arrived, Asked, Copies, Failed, HealthHost, LibraryNamed};
+use cratarr_requests::app::requests_host::RequestsHost;
 use cratarr_health::{app::health::Checks, app::health::RecordHealth, app::health::Report};
-use cratarr_base::app::health_findings::IssuePage;
+use cratarr_domain::app::health_findings::IssuePage;
+use cratarr_discography::discography_data::DiscographyData;
 
 impl App {
     /// Every domain's findings now (decision 0063), worst first, the most recent first among equals.
-    pub async fn health_report(&self, acting: &cratarr_core::serve::who::Acting) -> Report {
+    pub async fn health_report(&self, acting: &cratarr_domain::serve::who::Acting) -> Report {
         Checks(self).health_report(acting).await
     }
 
     /// An issue's own read (`Checks::issue`, RI.3): every subject of the finding `key`, paged and searched; none where the report
     /// holds no such finding now.
-    pub async fn health_issue(&self, key: &str, offset: usize, limit: usize, q: Option<&str>, acting: &cratarr_core::serve::who::Acting) -> Option<IssuePage> {
+    pub async fn health_issue(&self, key: &str, offset: usize, limit: usize, q: Option<&str>, acting: &cratarr_domain::serve::who::Acting) -> Option<IssuePage> {
         Checks(self).issue(key, offset, limit, q, acting).await
     }
 
     /// One record's Health (`Checks::record_health`).
-    pub async fn record_health(&self, source: &str, album: &str, acting: &cratarr_core::serve::who::Acting) -> anyhow::Result<RecordHealth> {
+    pub async fn record_health(&self, source: &str, album: &str, acting: &cratarr_domain::serve::who::Acting) -> anyhow::Result<RecordHealth> {
         Checks(self).record_health(source, album, acting).await
     }
 }
 
 impl HealthHost for App {
-    fn served(&self) -> &Option<Arc<cratarr_served::serve::Serve>> {
-        &self.served
-    }
-
-    fn library(&self) -> &Arc<cratarr_base::app::library::Library> {
-        &self.library
-    }
-
     fn playlists(&self) -> &Arc<cratarr_playlists::app::playlists::PlaylistService> {
         &self.playlists
     }
 
-    fn incoming(&self) -> &Arc<cratarr_incoming::app::incoming::IncomingService> {
-        &self.incoming
-    }
-
-    fn play_on(&self) -> &Arc<cratarr_playing::app::playon::PlayOn> {
-        &self.play_on
-    }
-
-    fn settings(&self) -> &cratarr_base::app::settings::SettingsService {
-        &self.settings
-    }
-
-    fn albums<'a>(&'a self, want: Option<&'a str>, acting: &'a cratarr_core::serve::who::Acting) -> Asked<'a, cratarr_incoming::app::albums::AlbumsView> {
-        Box::pin(App::albums(self, want, acting))
-    }
-
     fn commands(&self) -> &Arc<cratarr_base::app::commands::Commands> {
         &self.commands
+    }
+
+    fn outside(&self) -> &Arc<cratarr_outside::app::outside::Outside> {
+        self.soulseek().outside()
+    }
+
+    fn incoming_copies<'a>(&'a self, acting: &'a cratarr_domain::serve::who::Acting) -> Asked<'a, Vec<Copies>> {
+        Box::pin(async move {
+            let view = App::albums(self, None, acting).await;
+            let named = |l: &cratarr_libraries::app::albums::LibraryView| LibraryNamed { id: l.id.clone(), name: l.name.clone() };
+            view.sources.into_iter().map(|s| Copies { source: s.id.to_string(), libraries: s.library_info.iter().map(named).collect(), albums: s.albums }).collect()
+        })
+    }
+
+    fn conversions_failed(&self) -> Vec<Failed> {
+        let failed = |j: &cratarr_incoming::app::incoming::JobView| serde_json::to_value(j.state).ok().and_then(|v| v.as_str().map(|s| s == "failed")) == Some(true);
+        self.incoming.jobs().into_iter().filter(failed).map(|j| Failed { source: j.source, album: j.album_id, title: j.title, why: j.why }).collect()
+    }
+
+    fn conversion_queue_aside(&self) -> (Vec<(String, Option<i64>)>, bool) {
+        (self.incoming.conversion_queues_set_aside(), self.incoming.conversion_queue_frozen())
+    }
+
+    fn lidarr(&self) -> cratarr_base::app::incoming_base::LidarrPair {
+        self.incoming.lidarr_state()
+    }
+
+    fn players(&self, acting: &cratarr_domain::serve::who::Acting) -> Vec<cratarr_base::app::playon_base::PlayerView> {
+        self.play_on.list(acting)
+    }
+
+    fn requests_findings(&self) -> anyhow::Result<Vec<cratarr_domain::app::health_findings::Finding>> {
+        cratarr_requests::app::health_requests::check_requests(self.soulseek(), self.served.as_ref().map(|s| &s.library), self.served.as_ref().map(|s| &s.catalogue), self.served.as_ref().map(|s| &s.userdata), self.served.as_ref().map(|s| &s.data_dir))
+    }
+
+    fn short_of_space(&self) -> Option<cratarr_domain::app::health_findings::Finding> {
+        self.served.as_deref().and_then(|s| cratarr_requests::app::health_requests::short_of_space(&s.library, &s.catalogue, &s.userdata, &cratarr_requests::app::room::Floor { data_dir: s.data_dir.as_deref(), disks: &cratarr_requests::app::room::TheDisks }))
+    }
+
+    fn fetchers_down(&self, at: i64) -> Vec<(&'static str, i64)> {
+        cratarr_requests::app::requests::fetchers_down(at)
+    }
+
+    fn request_marks<'a>(&'a self, library: &'a cratarr_index::serve::library::Library, catalogue: &'a Arc<cratarr_store::catalogue::Catalogue>, userdata: &'a Arc<cratarr_store::userdata::UserData>) -> Asked<'a, anyhow::Result<Arc<cratarr_base::app::requests_base::Marks>>> {
+        RequestsHost::request_marks(self, library, catalogue, userdata)
+    }
+
+    fn handover_findings<'a>(&'a self, library: &'a cratarr_index::serve::library::Library, catalogue: &'a Arc<cratarr_store::catalogue::Catalogue>, userdata: &'a Arc<cratarr_store::userdata::UserData>) -> Asked<'a, anyhow::Result<Vec<cratarr_domain::app::health_findings::Finding>>> {
+        Box::pin(cratarr_requests::app::requests::handover_findings(self, library, catalogue, userdata))
+    }
+
+    fn arrived(&self) -> Asked<'_, Vec<Arrived>> {
+        Box::pin(async move {
+            let waiting = self.intake_waiting().await;
+            waiting.into_iter().map(|w| Arrived { judged: w.verdict.is_some(), source: w.source, album: w.album, title: w.title, artist: w.artist }).collect()
+        })
+    }
+
+    fn records_still_short<'a>(&'a self, library: &'a Arc<cratarr_index::serve::library::Library>, userdata: &'a Arc<cratarr_store::userdata::UserData>) -> Asked<'a, anyhow::Result<cratarr_health::app::health_host::RecordsShort>> {
+        let library = library.clone();
+        let userdata = userdata.clone();
+        Box::pin(async move { cratarr_core::run::spawn_blocking(move || Ok(cratarr_discography::facts::still_short(&library, &userdata)?.into_iter().collect())).await? })
+    }
+
+    fn records_held_complete<'a>(&'a self, userdata: &'a Arc<cratarr_store::userdata::UserData>) -> Asked<'a, anyhow::Result<std::collections::HashSet<String>>> {
+        let userdata = userdata.clone();
+        Box::pin(async move { cratarr_core::run::spawn_blocking(move || Ok(userdata.album_complete_at()?.into_keys().collect())).await? })
     }
 }

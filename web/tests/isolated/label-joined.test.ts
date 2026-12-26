@@ -4,43 +4,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
+import { visit } from '../harness/pageHistory.ts';
 
-const g = globalThis as Record<string, unknown>;
-const entries: { state: unknown; url: string }[] = [{ state: null, url: 'http://cratarr.test/#/library' }];
-let at = 0;
-const go = (url?: string) => {
-  const href = url ? new URL(url, entries[at].url).href : entries[at].url;
-  g.location = new URL(href);
-  return href;
-};
-go();
-g.history = {
-  get state() {
-    return entries[at].state;
-  },
-  replaceState(state: unknown, _title: string, url?: string) {
-    entries[at] = { state: structuredClone(state), url: go(url) };
-  },
-  pushState(state: unknown, _title: string, url?: string) {
-    entries.splice(at + 1);
-    entries.push({ state: structuredClone(state), url: go(url) });
-    at += 1;
-  },
-  back() {
-    at -= 1;
-    go();
-  },
-};
+// A history that keeps its address, as a browser's, on the Library.
+visit('#/library');
 
 test("LVA.3's label row: the stream's label join re-keys the panel, its history and its address", async () => {
-  const panelMod = (await import('../../src/lib/panel.svelte.ts')) as Record<string, any>;
+  const panelMod = (await import('../../src/lib/core/panel.svelte.ts')) as Record<string, any>;
   const { panel, viewPlaylist, viewOver, backOne } = panelMod;
-  const { emit } = await import('../../src/lib/events.svelte.ts');
+  const { emit } = await import('../../src/lib/core/events.svelte.ts');
   viewPlaylist('label:la-306');
   viewOver('label:la-313');
   viewOver('label:la-306');
   assert.equal(typeof panelMod.labelJoined, 'function', 'panel.labelJoined: every level of the history re-keyed');
-  await import('../../src/lib/cache.svelte.ts');
+  await import('../../src/lib/core/cache.svelte.ts');
   emit('changed', { store: 'catalogue', rev: 160, ids: [{ id: 'la-306', op: 'merged', into: 'la-301' }] });
   assert.equal(panel.viewed, 'label:la-301', 'the open level');
   assert.ok(location.href.includes(encodeURIComponent('label:la-301')), `the address: ${location.href}`);

@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { realNameRow, relationRows } = await import('../src/lib/relationChips.ts');
+const { realNameRow, relationRows } = await import('../src/lib/records/relationChips.ts');
 const fact = (value: Record<string, unknown>) => ({ value: { past: false, had: false, ...value }, by: ['discogs'], versions: [] }) as any;
 
 const vectors: [what: string, realName: string | null, name: string, members: string[], group: boolean, want: string | null][] = [

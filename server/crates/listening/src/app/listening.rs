@@ -10,17 +10,19 @@ use std::sync::{Mutex, OnceLock};
 
 use tokio::sync::broadcast;
 
-use cratarr_base::app::listening_base::Event;
-use cratarr_base::{app::listening_base::bus, app::listening_base::tell};
+use crate::app::listening_base::Event;
+use crate::{app::listening_base::bus, app::listening_base::tell};
+use cratarr_index::index_data::IndexData;
 
 /// What happens from now on.
 pub fn subscribe() -> broadcast::Receiver<Event> {
     bus().subscribe()
 }
 
-/// A track began on `player` for `user`: told once per change of song on that player (players report often).
-pub fn started(served: Option<&cratarr_served::serve::Serve>, user: &str, player: &str, song: &str) {
-    if cratarr_store::bandcamp_ids::is_preview(song) {
+/// A track began on `player` for `user`: told once per change of song on that player (players report often), unless `userdata`
+/// says that their history is off.
+pub fn started(userdata: Option<&cratarr_store::userdata::UserData>, user: &str, player: &str, song: &str) {
+    if cratarr_outside::bandcamp_ids::is_preview(song) {
         return;
     }
     static PLAYING: OnceLock<Mutex<HashMap<(String, String), String>>> = OnceLock::new();
@@ -32,7 +34,7 @@ pub fn started(served: Option<&cratarr_served::serve::Serve>, user: &str, player
     playing.insert(key, song.to_string());
     drop(playing);
     // Its play history off (0.9.5): no "now playing" either.
-    if served.is_some_and(|s| !s.userdata.tracking(&AccountId::from_raw(user) /* I2: listening next */)) {
+    if userdata.is_some_and(|ud| !ud.tracking(&AccountId::from_raw(user) /* I2: listening next */)) {
         return;
     }
     let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
@@ -42,7 +44,7 @@ pub fn started(served: Option<&cratarr_served::serve::Serve>, user: &str, player
 #[cfg(test)]
 mod tests {
     use super::*;
-            use cratarr_base::app::listening_base::Event;
+            use crate::app::listening_base::Event;
 
     #[test]
     fn a_start_is_told_once_per_change_of_song_on_a_player() {

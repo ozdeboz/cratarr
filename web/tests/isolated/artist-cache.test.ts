@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import '../harness/pageGlobals.ts';
+import { visit } from '../harness/pageHistory.ts';
 import type { ArtistEntity } from '../../src/lib/generated/ArtistEntity';
 import type { ArtistIs } from '../../src/lib/generated/ArtistIs';
 
@@ -19,41 +20,16 @@ async function tryImport<T>(path: string): Promise<T | null> {
     return null;
   }
 }
-// A history that keeps its address, as a browser's (the panel's history and address, LVA.3).
-const g = globalThis as Record<string, unknown>;
-const entries: { state: unknown; url: string }[] = [{ state: null, url: 'http://cratarr.test/#/library' }];
-let at = 0;
-const go = (url?: string) => {
-  const href = url ? new URL(url, entries[at].url).href : entries[at].url;
-  g.location = new URL(href);
-  return href;
-};
-go();
-g.history = {
-  get state() {
-    return entries[at].state;
-  },
-  replaceState(state: unknown, _title: string, url?: string) {
-    entries[at] = { state: structuredClone(state), url: go(url) };
-  },
-  pushState(state: unknown, _title: string, url?: string) {
-    entries.splice(at + 1);
-    entries.push({ state: structuredClone(state), url: go(url) });
-    at += 1;
-  },
-  back() {
-    at -= 1;
-    go();
-  },
-};
+// A history that keeps its address, as a browser's (the panel's history and address, LVA.3), on the Library.
+visit('#/library');
 
-const kinds = await tryImport<typeof import('../../src/lib/entityCache.ts')>('../../src/lib/entityCache.ts');
-const artistsMod = await tryImport<typeof import('../../src/lib/artistCache.ts')>('../../src/lib/artistCache.ts');
-const { RecordCache } = await import('../../src/lib/recordCache.ts');
-const { emit } = await import('../../src/lib/events.svelte.ts');
-const favourites = await import('../../src/lib/favourites.svelte.ts');
+const kinds = await tryImport<typeof import('../../src/lib/core/entityCache.ts')>('../../src/lib/core/entityCache.ts');
+const artistsMod = await tryImport<typeof import('../../src/lib/core/artistCache.ts')>('../../src/lib/core/artistCache.ts');
+const { RecordCache } = await import('../../src/lib/core/recordCache.ts');
+const { emit } = await import('../../src/lib/core/events.svelte.ts');
+const favourites = await import('../../src/lib/records/favourites.svelte.ts');
 
-type Place = import('../../src/lib/recordCache.ts').Place;
+type Place = import('../../src/lib/core/recordCache.ts').Place;
 const src = (path: string) => readFileSync(new URL(`../../src/${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 /** An artist's one epoch (artist_entity: the viewer's, the place's library set none). */
@@ -89,7 +65,7 @@ function artist(id: string, f: Facts): ArtistEntity {
 
 /** The stand-in server for artists: what it answers now per id, and every ask, held until answered while held. */
 function server() {
-  assert.ok(artistsMod, 'lib/artistCache.ts: the artist kind of the one cache');
+  assert.ok(artistsMod, 'lib/core/artistCache.ts: the artist kind of the one cache');
   const asks: { id: string; ok: (e: ArtistEntity) => void; no: (e: unknown) => void }[] = [];
   const now = new Map<string, ArtistEntity | { gone: string }>();
   let auto = true;
@@ -136,7 +112,7 @@ function shown(cache: { watch: (id: string, place: Place, f: (s: Seen) => void) 
 // ---- LVA.2
 
 test("LVA.2: one cache per kind, each id's kind told by its prefix", () => {
-  assert.ok(kinds, "lib/entityCache.ts: the page's one cache, per kind");
+  assert.ok(kinds, "lib/core/entityCache.ts: the page's one cache, per kind");
   const rows: [string, string | null][] = [
     ['al-42', 'record'],
     ['al-0f3a9c', 'record'],
@@ -247,17 +223,17 @@ test('LVA.2: the heart is live: an artist told a favourite shows on every heart 
 });
 
 test("LVA.2: the artist's page reads its header, its chips' pictures and its hearts through the one cache", () => {
-  const binding = src('lib/cache.svelte.ts');
+  const binding = src('lib/core/cache.svelte.ts');
   assert.match(binding, /export const artists = new ArtistCache\(/, "the page's one artist cache");
   assert.match(binding, /onChanged\(\{ record: records, artist: artists(?:, label: labels)? \}/, 'told by kind');
   assert.match(binding, /export function artistOf\(/, "an artist as a component reads it, a rune that follows its id");
-  const page = src('lib/PlaylistView.svelte');
-  assert.match(page, /import \{ artistOf as artistEntityOf,(?: \w+,)* artists \} from '\.\/cache\.svelte'/, "the cache's binding, named apart from lib/panel's artistOf");
+  const page = src('lib/playlists/PlaylistView.svelte');
+  assert.match(page, /import \{ artistOf as artistEntityOf,(?: \w+,)* artists \} from '\.\.\/core\/cache\.svelte'/, "the cache's binding, named apart from lib/panel's artistOf");
   assert.match(page, /artistEntityOf\(/, 'the header reads the artist through the cache');
   assert.match(page, /artistHead\(/, 'its title and picture from the entity');
   assert.match(page, /artists\.watch\(/, "a chip's picture from the same entry");
   assert.match(page, /artistHeartOf\(/, 'the hearts as last heard');
-  const changes = src('lib/changes.svelte.ts');
+  const changes = src('lib/core/changes.svelte.ts');
   assert.match(changes, /const ARTIST = 'artist'/, "the change log's artist kind read, as records'");
 });
 
@@ -337,7 +313,7 @@ test("LVA.3: a forget shows the artist's tombstone words where it is open; an id
 });
 
 test("LVA.3: the stream's join re-keys the panel, its history and its address; a forgotten one's page says its tombstone", async () => {
-  const panelMod = await import('../../src/lib/panel.svelte.ts');
+  const panelMod = await import('../../src/lib/core/panel.svelte.ts');
   const { panel, artistSubject, viewPlaylist, viewOver, backOne } = panelMod;
   // alice's panel history holds ar-262 and ar-313; ar-262's tracks are open over them.
   viewPlaylist(artistSubject('cratarr', 'ar-262'));
@@ -345,8 +321,8 @@ test("LVA.3: the stream's join re-keys the panel, its history and its address; a
   viewOver(artistSubject('cratarr', 'ar-262', true));
   assert.equal(panel.viewed, artistSubject('cratarr', 'ar-262', true));
   assert.equal(typeof (panelMod as Record<string, unknown>).artistJoined, 'function', 'panel.artistJoined: every level of the history re-keyed');
-  // The one cache's binding hears the stream (lib/cache.svelte), and re-keys what it holds.
-  await import('../../src/lib/cache.svelte.ts');
+  // The one cache's binding hears the stream (lib/core/cache.svelte), and re-keys what it holds.
+  await import('../../src/lib/core/cache.svelte.ts');
   emit('changed', { store: 'catalogue', rev: 160, ids: [{ id: 'ar-262', op: 'merged', into: 'ar-261' }] });
   assert.equal(panel.viewed, artistSubject('cratarr', 'ar-261', true), 'the open level: ar-261');
   assert.ok(location.href.includes(encodeURIComponent(artistSubject('cratarr', 'ar-261', true))), `the address: ${location.href}`);
@@ -356,17 +332,17 @@ test("LVA.3: the stream's join re-keys the panel, its history and its address; a
   backOne();
   assert.equal(panel.viewed, artistSubject('cratarr', 'ar-261'), 'the history: ar-261');
   // ar-313's page, where it is open, says its tombstone's words in the existing notice (as a record gone, RS4).
-  const page = src('lib/PlaylistView.svelte');
+  const page = src('lib/playlists/PlaylistView.svelte');
   assert.match(page, /\{:else if artist && artistShown\.gone\}\s*<Notice text=\{artistShown\.gone\} \/>/, "the tombstone's words where the artist is open");
 });
 
 // ---- LVA.2's row (page run 7): a search's artist rows and their menu by the artist's id, through the one cache
 
 const { effects } = await import('../harness/pageGlobals.ts');
-const artistIds = (await import('../../src/lib/artistIds.ts')) as Record<string, unknown>;
+const artistIds = (await import('../../src/lib/records/artistIds.ts')) as Record<string, unknown>;
 type Hit = { kind: string; subject: string; id?: string | null };
 type Row = { id: string | null; name: string; number: number | null; cover: string | null };
-type ShownArtist = import('../../src/lib/entityCache.ts').Shown<ArtistEntity>;
+type ShownArtist = import('../../src/lib/core/entityCache.ts').Shown<ArtistEntity>;
 
 test("LVA.2's row: a search's artist row is Cratarr's own artist by their id, where the server gives one", () => {
   const own = artistIds.ownArtistId as ((h: Hit) => string | null) | undefined;
@@ -416,7 +392,7 @@ test("LVA.2's row: a found artist's row reads their one entry: name, number and 
 });
 
 test("LVA.2's row: a list's artists follow the one cache by id: a rename told shows on the row and the page together, one request for both", async () => {
-  const binding = (await import('../../src/lib/cache.svelte.ts')) as Record<string, unknown> & typeof import('../../src/lib/cache.svelte.ts');
+  const binding = (await import('../../src/lib/core/cache.svelte.ts')) as Record<string, unknown> & typeof import('../../src/lib/core/cache.svelte.ts');
   assert.equal(typeof binding.artistsOf, 'function', "cache.artistsOf: a list's artists by id, through the one cache");
   let answer = artist('ar-241', { rev: 100, name: 'Kelpe' });
   const asked: string[] = [];
@@ -442,12 +418,12 @@ test("LVA.2's row: a list's artists follow the one cache by id: a rename told sh
 });
 
 test("LVA.2's row: the search's artist rows and their menu go by the artist's id: their entry, their heart as last heard", () => {
-  const results = src('lib/GlobalResults.svelte');
+  const results = src('lib/search/GlobalResults.svelte');
   assert.match(results, /artistsOf\(/, "the rows' artists through the one cache");
   assert.match(results, /artistRow\(/, 'each row from their entry');
   assert.match(results, /ownArtistId\(/, 'by their id where the server gives one');
   assert.match(results, /<ArtistRowMenu\b[^>]*\bid=\{/, "the row's menu by their id");
-  const menu = src('lib/ArtistRowMenu.svelte');
+  const menu = src('lib/records/ArtistRowMenu.svelte');
   assert.match(menu, /artistView\(source, id \?\? name\b/, 'read by their id');
   assert.match(menu, /artistHeartOf\(/, 'their heart as last heard (LVA.2: live on every device)');
   assert.match(menu, /setArtistHeart\(source, name, on, id\)/, 'set by their id');
@@ -477,7 +453,7 @@ function effectBodies(text: string): string[] {
 const READS = /\b(?:getArtistEntity|getArtistAbout|getArtistMissing|getArtistDiscogs|getRelatedArtists|getLabel|artistView)\(/;
 /** Read by a timer still, and why, until its own run: none but these. */
 const WAITS: Record<string, string> = {
-  'lib/RelatedArtists.svelte': "its look is begun by its GET until the relations run's open (REL.8, batch 6) lands; no live tell of its end on trunk",
+  'lib/records/RelatedArtists.svelte': "its look is begun by its GET until the relations run's open (REL.8, batch 6) lands; no live tell of its end on trunk",
 };
 
 test("LVA.4: no setTimeout or setInterval reads an artist or a label outside the cache (LV8's scan, widened)", () => {
@@ -491,9 +467,9 @@ test("LVA.4: no setTimeout or setInterval reads an artist or a label outside the
 });
 
 test('LVA.4: a change told names an artist by their id, or all artists by a burst', () => {
-  const names = artistsMod?.namesArtist as ((c: import('../../src/lib/entityCache.ts').Changed, id: string) => boolean) | undefined;
+  const names = artistsMod?.namesArtist as ((c: import('../../src/lib/core/entityCache.ts').Changed, id: string) => boolean) | undefined;
   assert.equal(typeof names, 'function', 'artistCache.namesArtist');
-  const rows: [import('../../src/lib/entityCache.ts').Changed, boolean][] = [
+  const rows: [import('../../src/lib/core/entityCache.ts').Changed, boolean][] = [
     [{ store: 'catalogue', rev: 9, ids: [{ id: 'ar-231', op: 'changed' }] }, true],
     [{ store: 'catalogue', rev: 9, ids: [{ id: 'ar-262', op: 'merged', into: 'ar-231' }] }, false],
     [{ store: 'catalogue', rev: 9, ids: [{ id: 'la-301', op: 'changed' }] }, false],
@@ -506,7 +482,7 @@ test('LVA.4: a change told names an artist by their id, or all artists by a burs
 });
 
 test("LVA.4: the artist's Not in your library is read again when the stream tells the artist, never by a timer", () => {
-  const body = src('lib/ArtistBody.svelte');
+  const body = src('lib/records/ArtistBody.svelte');
   assert.match(body, /on<Changed>\('changed', \(c\) => namesArtist\(c, told\) && void ask\(\)\)/);
   assert.doesNotMatch(body, /lookAgainAfter/);
 });

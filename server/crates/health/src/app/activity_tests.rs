@@ -93,7 +93,7 @@ async fn activity_follows_jobs_that_end_or_lose_their_account() {
     assert!(import.stopped(), "asked to stop");
     import.finish(Ok::<_, anyhow::Error>(()));
     assert!(r.rows().is_empty(), "no row stuck running");
-    let now = cratarr_store::app::moment::now_secs();
+    let now = cratarr_core::app::moment::now_secs();
     assert_eq!(journal.jobs().unwrap().len(), 2, "kept their hour");
     r.prune(now + 2 * 3600).unwrap();
     assert!(journal.jobs().unwrap().is_empty(), "the pruner takes both");
@@ -103,8 +103,8 @@ async fn activity_follows_jobs_that_end_or_lose_their_account() {
 /// nothing of its pass. Never that count shown as Cratarr's own analysis.
 #[test]
 fn audiomuses_row_is_audiomuses() {
-    use cratarr_base::app::health_findings::label_of;
-    assert_eq!(cratarr_base::app::health_base::name_of("analysis:audiomuse"), "AudioMuse");
+    use cratarr_domain::app::health_findings::label_of;
+    assert_eq!(cratarr_domain::app::health_base::name_of("analysis:audiomuse"), "AudioMuse");
     assert_eq!(label_of("analysis:audiomuse"), Some(("AudioMuse", "to do")));
     assert!(super::health::AUDIOMUSE.contains("AudioMuse's analysis, imported from the PC"));
     let r = fresh();
@@ -175,7 +175,7 @@ async fn activity_shows_what_waits_and_why() {
     let reads = r.begin_keyed("record:reads", "al-7", None).unwrap();
     cratarr_records::app::discogs::on_turn(&reads, &TURN);
     tokio::time::sleep(Duration::from_millis(10)).await;
-    let (before, rows) = (cratarr_store::app::moment::now_secs(), r.rows());
+    let (before, rows) = (cratarr_core::app::moment::now_secs(), r.rows());
     let discogs = one(&rows, "discogs:records");
     // Changed by the owner's word of 2026-12-08 (a due row says when it last looked too): its first round has looked.
     assert_eq!((discogs.id.as_str(), discogs.state, words(discogs).as_str()), ("schedule:discogs:records", State::Scheduled, "Reading Discogs · Due at 14:05 · Last looked at 14:05"), "records left: its next round, and its last look");
@@ -222,7 +222,7 @@ async fn a_poll_reads_as_one_row_per_kind() {
     let rows = r.rows();
     let row = one(&rows, "sync");
     assert_eq!((row.id.as_str(), row.state, words(row).as_str()), ("schedule:sync", State::Scheduled, "Keeping in step · Last looked at 14:05"), "between its rounds");
-    assert!(row.last.is_some_and(|l| l <= cratarr_store::app::moment::now_secs()), "when it last looked, as held: {row:?}");
+    assert!(row.last.is_some_and(|l| l <= cratarr_core::app::moment::now_secs()), "when it last looked, as held: {row:?}");
     let (mut ids, mut rounds, mut gone) = (std::collections::BTreeSet::new(), 0, false);
     while let Ok(x) = told.try_recv() {
         if x.kind == "sync" {
@@ -245,7 +245,7 @@ async fn a_poll_reads_as_one_row_per_kind() {
 async fn the_pass_shows_what_it_waits_for_and_until_when() {
     use cratarr_domain::pace::{Pace, Why};
 
-    use cratarr_incoming::{app::analysis_pass::held, app::analysis_pass::KIND};
+    use cratarr_analyses::{app::analysis_pass::held, app::analysis_pass::KIND};
     use cratarr_core::{run::pace::Gate, run::pace::Held};
     let r = fresh();
     let job = r.begin_keyed(KIND, KIND, None).unwrap();

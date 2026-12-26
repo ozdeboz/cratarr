@@ -1,45 +1,50 @@
 <script lang="ts">
   // Library (decision 0034): every album of the followed server's used libraries, Music and Incoming, as one list
-  // (lib/AlbumShelf), read at once (GET /api/albums). Which libraries show is the filter's library switches. An album's
+  // (lib/library/AlbumShelf), read at once (GET /api/albums). Which libraries show is the filter's library switches. An album's
   // facts show with it: its library as a dot in that library's colour (none for Music, and only while more than one
   // shows), an Incoming album's conversion, or how it relates to Music (an upgrade, a duplicate). Its menu
   // (lib/LibrarySheet) moves it into another library, replaces the album in Music it upgrades, or deletes it. Its
   // records only (the owner, 2026-10-29: Artists and Tracks went, crates being the way to tracks); which kind beside
-  // back (lib/RecordsPicker).
-  import { lacksLine } from './lib/lacksLine';
-  import type { AlbumsSource, ListedAlbum, ShelfSource } from './lib/api';
-  import AlbumShelf from './lib/AlbumShelf.svelte';
-  import Meter from './lib/Meter.svelte';
-  import AlbumMenu from './lib/AlbumMenu.svelte';
-  import RecordMenu, { opensRecord } from './lib/sheet/Record.svelte';
-  import { library, readLibrary } from './lib/albums.svelte';
-  import { whenReadsMove } from './lib/deviceIndex.svelte';
-  import PageLoading from './lib/PageLoading.svelte';
-  import Notice from './lib/Notice.svelte';
-  import { prefs } from './lib/prefs.svelte';
-  import { toast } from './lib/toast.svelte';
-  import { jobs } from './lib/jobs.svelte';
-  import { on, stream } from './lib/events.svelte';
-  import { pageView } from './lib/pageView.svelte';
-  import { filterBlocked, passing } from './lib/listFilter.svelte';
-  import { recordOn } from './lib/copiesRule';
-  import { shownIn } from './lib/sources.svelte';
+  // back (lib/library/RecordsPicker).
+  import { lacksLine } from './lib/incoming/lacksLine';
+  import type { AlbumsSource, ListedAlbum } from './lib/core/api';
+import { type ShelfSource } from './lib/library/calls';
+  import AlbumShelf from './lib/library/AlbumShelf.svelte';
+  import Meter from './lib/ui/Meter.svelte';
+  import AlbumMenu from './lib/records/AlbumMenu.svelte';
+  import RecordMenu from './lib/records/sheet/Record.svelte';
+  import { opensRecord } from './lib/core/opensRecord';
+  import { library, readLibrary } from './lib/library/albums.svelte';
+  import { whenReadsMove } from './lib/core/deviceIndex.svelte';
+  import PageLoading from './lib/ui/PageLoading.svelte';
+  import Notice from './lib/ui/Notice.svelte';
+  import { prefs } from './lib/core/prefs.svelte';
+  import { libraryPrefs } from './lib/library/libraryPrefs';
+  import { toast } from './lib/core/toast.svelte';
+  import { jobs } from './lib/incoming/jobs.svelte';
+  import { on, stream } from './lib/core/events.svelte';
+  import { pageView, usePageWidths } from './lib/lists/pageView.svelte';
+  import { libraryLayout } from './lib/lists/layouts';
+  import { ALBUM_WIDTHS } from './lib/library/albumWidths';
+  import { filterBlocked, passing } from './lib/lists/listFilter.svelte';
+  import { recordOn } from './lib/library/copiesRule';
+  import { shownIn } from './lib/core/sources.svelte';
   import { onMount, untrack } from 'svelte';
-  import { me } from './lib/me.svelte';
-  import ComposerList from './lib/ComposerList.svelte';
-  import ComposerWorks from './lib/ComposerWorks.svelte';
-  import { can } from './lib/capabilities.svelte';
-  import { classical, followAddress } from './lib/classical.svelte';
-  import { CLASSICAL } from './lib/recordTypeRules';
-  import { classicalListed, typeNow } from './lib/recordTypes.svelte';
-  import { LOADER_AFTER_MS } from './lib/loader';
-  import { errorWords } from './lib/said';
+  import { me } from './lib/core/me.svelte';
+  import ComposerList from './lib/library/ComposerList.svelte';
+  import ComposerWorks from './lib/library/ComposerWorks.svelte';
+  import { can } from './lib/core/capabilities.svelte';
+  import { classical, composersShown, followAddress } from './lib/library/classical.svelte';
+  import { CLASSICAL } from './lib/core/recordTypeRules';
+  import { classicalListed, typeNow } from './lib/library/recordTypes.svelte';
+  import { LOADER_AFTER_MS } from './lib/core/loader';
+  import { errorWords } from './lib/core/said';
 
   let error = $state<string | null>(null);
   const sources = $derived<AlbumsSource[] | null>(library.view?.sources ?? null);
   /** The primary library, by its own name. */
 
-  // An album's menu (lib/AlbumMenu), the same as everywhere.
+  // An album's menu (lib/records/AlbumMenu), the same as everywhere.
   // Closing it hides it and keeps its album: what the menu does after it closes (Play, Share, a chosen cover) still
   // reads it.
   let menu = $state<{ source: string; a: ListedAlbum } | null>(null);
@@ -142,6 +147,8 @@
     if (inClassical) followAddress();
   });
   const composer = $derived(inClassical ? classical.composer : null);
+  // The View sheet's sizes: this page's cards' own (lib/library/albumWidths), the composers' while they show.
+  usePageWidths(() => ALBUM_WIDTHS[libraryLayout(composersShown() ? 'composers' : 'albums')]);
   const shown = $derived.by<ShelfSource[] | null>(() => {
     const keys = pass.keys;
     // What a filter goes by not in yet: loading, not the albums unfiltered or none (the owner, 2026-10-23).
@@ -155,7 +162,7 @@
   // show a loading spinner"): the records of the kind before go in the frame the pick shows in, the page blank; the new
   // ones are made only once that frame is drawn (a whole Library takes a moment to lay out, and the picker showed
   // nothing of the tap until it had, the old records with it), and for a type once the server has said which records
-  // are of it. The loader after LOADER_AFTER_MS (lib/loader), as a page's swap.
+  // are of it. The loader after LOADER_AFTER_MS (lib/core/loader), as a page's swap.
   /** The kind whose records may be made: the one picked, once the frame without the old ones has been drawn. */
   let madeKind = $state(untrack(typeNow));
   /** A pick under way: from it until its records can show. */
@@ -193,7 +200,7 @@
 
 <main>
   {#if error}
-    <!-- The device answering nothing either (no copy of the library here yet): out of reach its one line (lib/noticeAway). -->
+    <!-- The device answering nothing either (no copy of the library here yet): out of reach its one line (lib/core/noticeAway). -->
     <Notice text={error} onretry={() => load(true)} away="The Library needs Cratarr." />
   {:else if switching}
     {#if loaderDue}<PageLoading />{/if}
@@ -213,8 +220,8 @@
       explain={() => filterBlocked('library', { kind: 'library' }, prefs.source || undefined)}
       empty="No records."
       onmenu={openMenu}
-      bind:order={prefs.libraryOrder}
-      bind:down={prefs.libraryDown}
+      bind:order={libraryPrefs.libraryOrder}
+      bind:down={libraryPrefs.libraryDown}
       place="library"
     >
       {#snippet extra(s: ShelfSource, a: ListedAlbum)}
@@ -247,7 +254,7 @@
 <style>
   /* As wide as the page, as Playlists: the albums take as many columns as fit. */
   main {
-    /* Its side gutter, which Flow's covers reach past to the page's edges (lib/AlbumShelf). */
+    /* Its side gutter, which Flow's covers reach past to the page's edges (lib/library/AlbumShelf). */
     --gutter: clamp(12px, 2vw, 32px);
     padding: 6px var(--gutter) 48px;
   }

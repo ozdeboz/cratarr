@@ -10,8 +10,9 @@ use cratarr_rules::{holding::Fetcher, holding::Holding, holding::holding, holdin
 use serde::Serialize;
 
 use cratarr_store::catalogue::Catalogue;
-use cratarr_store::catalogue::records::Requested;
-use cratarr_store::settings::LibraryKind;
+use cratarr_discography::discography_catalogue::records::Requested;
+use cratarr_domain::settings::LibraryKind;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
 
 const MUSIC: i64 = 0;
 const IN: i64 = 1;
@@ -129,7 +130,7 @@ fn file(cat: &Catalogue, record: i64, track: i64, folder: i64, n: u32, title: &s
 
 #[test]
 fn the_record_had_rules_agree_with_holding_but_the_named_rows() {
-    let cat = Catalogue::open(None, Vec::new()).unwrap();
+    let cat = Catalogue::open(None).unwrap();
     let list: Vec<cratarr_domain::facts::RefTrack> = (1..=10)
         .map(|n| cratarr_domain::facts::RefTrack { side: None, disc: 1, position: n, title: format!("Night Ferry {n}"), length_ms: Some(200_000 + i64::from(n) * 7_000), recording: None })
         .collect();
@@ -138,7 +139,7 @@ fn the_record_had_rules_agree_with_holding_but_the_named_rows() {
     let mut make = |name: String, copies: &[(i64, std::ops::RangeInclusive<u32>, u32)], went: Option<&str>, listed: bool, named: Option<&'static str>| {
         let record = cat.record_for_tests(&name, 0);
         if listed {
-            cat.set_reference_tracks(record, "musicbrainz", &list).unwrap();
+            cat.file().write_blocking(|cat_tx| cat.set_reference_tracks(cat_tx, record, "musicbrainz", &list)).unwrap();
         }
         let mut tracks = std::collections::BTreeMap::new();
         for (folder, places, extra) in copies {

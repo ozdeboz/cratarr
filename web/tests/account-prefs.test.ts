@@ -1,10 +1,10 @@
-// The preferences on the account (lib/accountPrefsRule.ts, decision 0101 point 14): per preference the latest change
+// The preferences on the account (lib/core/accountPrefsRule.ts, decision 0101 point 14): per preference the latest change
 // wins, the account's when as late; what changed here goes where the server holds none, a default never; one value reads
 // the same however its keys were put together. Two accounts on one device: tests/isolated/two-accounts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { canon, meet } = await import('../src/lib/accountPrefsRule.ts');
+const { canon, meet } = await import('../src/lib/core/accountPrefsRule.ts');
 
 test('the later change wins, the account\'s when as late', () => {
   assert.equal(meet({ changed: 9 }, 5), 'take');
@@ -30,7 +30,7 @@ test('one value reads the same whatever order its keys came in', () => {
 // LI10 (3) (SCENARIOS-LB.md LI10): a value the server refuses is never sent again; the account's is taken instead. Not reached, it
 // waits for the next compare. The whole path: tests/isolated/refused-preference.test.ts.
 test("after a failed send: refused with words, the account's value is taken; not reached, it waits", async () => {
-  const { afterSend } = await import('../src/lib/accountPrefsRule.ts');
+  const { afterSend } = await import('../src/lib/core/accountPrefsRule.ts');
   const rows: [unknown, 'take' | 'wait'][] = [
     [{ message: 'No library cratarr//media/Archive', generic: false, status: 400 }, 'take'],
     [{ message: 'This key only reads.', generic: false, status: 403 }, 'take'],
@@ -44,7 +44,7 @@ test("after a failed send: refused with words, the account's value is taken; not
 });
 
 test("a send's answer: the server's time taken only for the value still here; changed again meanwhile, nothing of it", async () => {
-  const { afterAnswer } = await import('../src/lib/accountPrefsRule.ts');
+  const { afterAnswer } = await import('../src/lib/core/accountPrefsRule.ts');
   // Held as sent, nothing changed since: its time becomes this device's.
   assert.equal(afterAnswer('"a"', '"a"', '"a"'), 'adopt');
   // A later change of another device's held instead: it becomes this device's.

@@ -1,0 +1,3 @@
+unit	trait	crate	file	why
+crates/store/src/userdata.rs#userdata/impl#[UserData]weight().	ListeningData	listening	crates/listening/src/listening_data.rs	owner Listening
+crates/store/src/userdata.rs#userdata/impl#[UserData]excluded().	CratesData	crates	crates/crates/src/crates_data.rs	owner Crates

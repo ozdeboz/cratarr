@@ -16,7 +16,7 @@ impl NotAsked {
             _ => None,
         };
         let words = match e.chain().find_map(|c| c.downcast_ref::<reqwest::Error>()) {
-            Some(r) => cratarr_store::app::reach::trouble_words("AcoustID", r),
+            Some(r) => cratarr_core::app::reach::trouble_words("AcoustID", r),
             None => super::turn::said(&e),
         };
         // Beneath it only where it says more than these words (an address, the system's error), so `{:#}` never says it twice.

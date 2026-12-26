@@ -11,6 +11,9 @@ export const REAL_SERVER = '// e2e: real server';
 /** A file's first line beginning so: the stand-in's alone (it drives the stand-in, or reads its own data). */
 export const STANDIN = '// e2e: stand-in';
 
+/** A file's first line beginning so: both runs. Every file names its run, one of the three (web/tests/e2e-runs.test.ts). */
+export const BOTH = '// e2e: both';
+
 /** The stand-in's own address (e2e/standin.mjs): a file that calls it drives the stand-in, and is the stand-in's alone. */
 export const STANDIN_ADDRESS = '/api/standin/';
 

@@ -47,7 +47,7 @@ pub struct PlayPart {
     reason: String,
 }
 
-/// Why a play did not start (SCENARIOS-PF's codes), the page's as generated (lib/generated/PlayReason, lib/didNotStart's).
+/// Why a play did not start (SCENARIOS-PF's codes), the page's as generated (lib/generated/PlayReason, lib/playing/didNotStart's).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[cfg_attr(test, ts(export))]
@@ -153,7 +153,7 @@ fn held(asker: &Asker, n: u32) {
 
 /// `POST /api/log/page {words, where, at}`: what a page showed, logged once at WARN with who and the device (LOG.2); nothing kept.
 pub async fn report(Json(s): Json<Shown>) -> StatusCode {
-    let asker = who::asker().unwrap_or_else(|| Asker { who: who::NOT_SIGNED_IN.into(), device: String::new() });
+    let asker = who::asker().unwrap_or_else(|| Asker { who: cratarr_domain::serve::who::NOT_SIGNED_IN.into(), device: String::new() });
     let device = format!("{}\u{1f}{}", asker.who, asker.device);
     let seen = PAGES.seen(&device, Instant::now());
     if seen.held_before > 0 {
@@ -185,7 +185,7 @@ pub async fn report(Json(s): Json<Shown>) -> StatusCode {
 
 #[cfg(test)]
 mod tests {
-    /// SCENARIOS-PF's reason codes, the set the page sends (lib/didNotStart, its type generated from [super::PlayReason]): each
+    /// SCENARIOS-PF's reason codes, the set the page sends (lib/playing/didNotStart, its type generated from [super::PlayReason]): each
     /// logged as itself; a code the server doesn't know logged as `unknown`, its words beside it, cut.
     #[test]
     fn a_play_lines_reason_is_one_of_pfs_codes_or_unknown() {

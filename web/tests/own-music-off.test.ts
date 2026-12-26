@@ -1,9 +1,9 @@
-// Own music per account, on or off (lib/ownMusic, Settings › Libraries; the owner, 2026-11-08): the accounts it is switched off for,
+// Own music per account, on or off (lib/settings/ownMusic, Settings › Libraries; the owner, 2026-11-08): the accounts it is switched off for,
 // as Cratarr's own source keeps them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { ownMusicOff, withOwnMusic } = await import('../src/lib/ownMusic.ts');
+const { ownMusicOff, withOwnMusic } = await import('../src/lib/settings/ownMusic.ts');
 
 test('own music is on for every account until switched off, and back on', () => {
   assert.deepEqual(ownMusicOff({}), [], 'nothing kept: on for everyone');

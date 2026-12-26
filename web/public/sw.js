@@ -4,13 +4,13 @@
 // /api/ is live data and always goes to the network, except the Library's album list: it changes
 // slowly and are large, so the last copy is shown at once while a fresh one is fetched (stale-while-revalidate). The shell is network-first (a new build shows up at once);
 // Vite's fingerprinted assets and the icons never change, so they are cache-first. The covers of the albums downloaded
-// in the app are kept apart, as the page lists them (lib/coversAway.svelte.ts), so they show away from home, where only
+// in the app are kept apart, as the page lists them (lib/library/coversAway.svelte.ts), so they show away from home, where only
 // downloads play (decision 0033, step 4).
 // Every cache here carries a number, raised when what is kept stops being true (0.16: a record's id replaced an album's and
 // `copies` the one `library`, so the first paint would read the old shape, and a read Cratarr is slow to answer an album
 // view under an id gone; 0.17: the page's own files, as records not had, artists by id and labels came, W12). Activation lets
 // go of every other name, as devices start fresh (decision 0101 point 23).
-// lib/offline.svelte.ts names three of them too.
+// lib/core/offline.svelte.ts names three of them too.
 const CACHE = 'cratarr-v6';
 const COVERS = 'cratarr-covers-2';
 // The last copy of what the pages read (the owner, 2026-10-26: with the server down, playlists and the rest showed
@@ -20,7 +20,7 @@ const COVERS = 'cratarr-covers-2';
 // sign-in, sound) are never kept.
 const DATA = 'cratarr-data-2';
 // Whose copies are kept and shown (decision 0101): the data's, the Library's album list and the downloaded albums'
-// covers are each account's apart (`cratarr-data-2@name`; the key as lib/account names it: `@name`, `@` with sign-in off),
+// covers are each account's apart (`cratarr-data-2@name`; the key as lib/core/account names it: `@name`, `@` with sign-in off),
 // hidden while another is signed in and shown again at its next sign-in. Nobody signed in (`-`): none kept, none shown.
 const WHO = 'cratarr-who';
 const NOBODY = '-';
@@ -64,7 +64,7 @@ const OFFLINE = 'cratarr-offline-2';
 const STREAM = /^\/api\/stream\/[^/]+\/[^/]+$/;
 // Every record's small cover, kept with the index (decision 0085: small ones for the index, full ones for what is downloaded), so a
 // list away from Cratarr shows them. They answer under the full cover's address: a page cannot tell, and remembers no failure. In a
-// browser they lie in the account's index, a row each by the record's number (lib/indexStore); the app holds them itself, and
+// browser they lie in the account's index, a row each by the record's number (lib/core/indexStore); the app holds them itself, and
 // answers them at INDEX_COVER (android DeviceIndex).
 const RECORD_COVER = /^\/api\/albums\/cratarr\/al-(\d+)\/cover$/;
 const INDEX_DB = 'cratarr-index';
@@ -282,7 +282,7 @@ self.addEventListener('fetch', (event) => {
       mine.then(async (name) => {
         const hit = name && (await caches.match(req, { cacheName: name }));
         if (!hit) return fresh;
-        // Shown at once, whatever Cratarr would answer: a page must not take this for Cratarr answering (lib/api).
+        // Shown at once, whatever Cratarr would answer: a page must not take this for Cratarr answering (lib/core/api).
         const headers = new Headers(hit.headers);
         headers.set('X-Cratarr-Copy', '1');
         return new Response(hit.body, { status: hit.status, statusText: hit.statusText, headers });

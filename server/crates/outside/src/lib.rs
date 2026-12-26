@@ -4,4 +4,6 @@
 pub mod acoustid;
 pub mod app;
 pub mod bandcamp;
+pub mod bandcamp_ids;
+pub mod html;
 

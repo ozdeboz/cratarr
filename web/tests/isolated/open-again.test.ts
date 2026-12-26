@@ -1,19 +1,14 @@
-// A page opened again as the account it kept (lib/account, lib/scrobbles, lib/accountPrefs, the real ones): no name changes, so
+// A page opened again as the account it kept (lib/core/account, lib/scrobbles, lib/accountPrefs, the real ones): no name changes, so
 // nothing that hears of a change of account hears of it. What must run at every open, once Cratarr has said who it is, runs
 // all the same: a browser's scrobbling goes by the way it reads then, and the preferences are compared then.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
 import '../harness/pageGlobals.ts';
+import '../harness/pageWindow.ts';
 
 const g = globalThis as Record<string, unknown>;
-g.window = globalThis;
-const every = setInterval;
-g.setInterval = (...args: Parameters<typeof setInterval>) => every(...args).unref();
-g.matchMedia = () => ({ matches: false, addEventListener() {} });
-g.screen = { width: 1000, height: 800 };
 Object.assign(g.location as object, { assign() {} });
-Object.defineProperty(globalThis, 'navigator', { value: { onLine: true, serviceWorker: { addEventListener() {} } }, configurable: true });
 
 // Opened as ann: the name kept, a play left to send, and her sign-in here.
 localStorage.setItem('cratarr-who', '"ann"');
@@ -32,11 +27,11 @@ globalThis.fetch = (async (input: string) => {
   return json({});
 }) as typeof fetch;
 
-const { accountKey, accountLearnt, pageGoing, whenAccount } = await import('../../src/lib/account.ts');
-const { toSignIn } = await import('../../src/lib/reach.svelte.ts');
-const { scrobbling } = await import('../../src/lib/scrobbles.svelte.ts');
-const { prefs } = await import('../../src/lib/prefs.svelte.ts');
-await import('../../src/lib/accountPrefs.svelte.ts');
+const { accountKey, accountLearnt, pageGoing, whenAccount } = await import('../../src/lib/core/account.ts');
+const { toSignIn } = await import('../../src/lib/core/reach.svelte.ts');
+const { scrobbling } = await import('../../src/lib/listening/scrobbles.svelte.ts');
+const { prefs } = await import('../../src/lib/core/prefs.svelte.ts');
+await import('../../src/lib/core/accountPrefs.svelte.ts');
 await wait(5);
 
 test('a page opens as the name kept, and Cratarr saying the same is no change of account', async () => {

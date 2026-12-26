@@ -9,7 +9,7 @@ import { heardGain } from '../harness/fakeAudioContext.ts';
 import { audio, fromRest, player, runFor, settle, track } from '../harness/fakeStream.ts';
 
 const { local, playQueue, togglePlay } = player;
-const { prefs } = await import('../../src/lib/prefs.svelte.ts');
+const { prefs } = await import('../../src/lib/core/prefs.svelte.ts');
 
 const g = globalThis as Record<string, unknown>;
 const onTime = globalThis.setTimeout;

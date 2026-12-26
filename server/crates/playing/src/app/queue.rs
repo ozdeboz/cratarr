@@ -10,10 +10,10 @@ use serde::{Deserialize, Serialize};
 
 use cratarr_rules::{ByHand, Lane, QUEUE_MOST};
 
-use cratarr_store::app::error::ToggleError;
+use cratarr_core::app::error::ToggleError;
 use cratarr_base::{app::playon_base::Command, app::playon_base::QueueTrack};
 use super::{radio::Autoplay, radio::from_old, radio::LANE_AUTOPLAY, radio::LANE_RADIO, radio::RADIO_COUNT, radio::RADIO_MAX};
-use cratarr_base::{app::radio_base::AutoplayMode, app::radio_base::Within};
+use cratarr_domain::{app::radio_base::AutoplayMode, app::radio_base::Within};
 use cratarr_rules::radio::RadioBy;
 use cratarr_base::{app::queue_base::PlayedOn, app::queue_base::Repeat};
 
@@ -733,7 +733,7 @@ mod tests {
         assert_eq!((ids(&q), q.version), ("a b p1 p2".to_string(), v), "restart alone keeps the picks");
         q.edit_at(auto(AutoplayMode::Era), Some(1)).unwrap();
         assert_eq!((ids(&q), q.version), ("a b".to_string(), v + 1), "another mode: its old picks make way");
-        assert_eq!(q.autoplay.as_ref().map(|a| (a.mode, a.restart)), Some((cratarr_base::app::radio_base::AutoMode::Era, true)), "what was not given stays");
+        assert_eq!(q.autoplay.as_ref().map(|a| (a.mode, a.restart)), Some((cratarr_domain::app::radio_base::AutoMode::Era, true)), "what was not given stays");
         q.edit_at(Command::Add { from: Default::default(), tracks: vec![in_lane("p3", LANE_AUTOPLAY)], at: None, after: None, how: None, now: false }, Some(1)).unwrap();
         q.edit_at(auto(AutoplayMode::Stop), Some(1)).unwrap();
         assert_eq!((ids(&q), q.autoplay.is_none()), ("a b".to_string(), true), "stop: its tracks to come go");
@@ -805,7 +805,7 @@ mod tests {
 
     #[test]
     fn the_radio_command_from_before_the_amendment_is_autoplay() {
-        use cratarr_base::app::radio_base::AutoMode;
+        use cratarr_domain::app::radio_base::AutoMode;
         use cratarr_rules::radio::Mode;
         let mut q = played(&["a"]);
         let told = q.edit(Command::Radio { on: true, mode: Some(Mode::AlbumMix), seed: Some(vec!["s".into()]), within: None, by: None, count: None }).unwrap();
@@ -828,7 +828,7 @@ mod tests {
         let c: Command = serde_json::from_str(r#"{"command":"autoplay","mode":"taste","within":{"kind":"playlist","id":"Road"}}"#).unwrap();
         q.edit(c).unwrap();
         let road = Some(Within::Playlist { id: "Road".into() });
-        assert_eq!(q.autoplay.as_ref().map(|a| (a.mode, a.within.clone())), Some((cratarr_base::app::radio_base::AutoMode::Taste, road.clone())));
+        assert_eq!(q.autoplay.as_ref().map(|a| (a.mode, a.within.clone())), Some((cratarr_domain::app::radio_base::AutoMode::Taste, road.clone())));
         q.edit(auto(AutoplayMode::Similar)).unwrap();
         assert_eq!(q.autoplay.as_ref().and_then(|a| a.within.clone()), road, "left out: as it was");
         let c: Command = serde_json::from_str(r#"{"command":"autoplay","mode":"similar","within":null}"#).unwrap();

@@ -6,8 +6,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const read = (p: string) => readFileSync(new URL(`../src/${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-const results = read('lib/GlobalResults.svelte');
-const search = read('lib/globalSearch.svelte.ts');
+const results = read('lib/search/GlobalResults.svelte');
+const search = read('lib/search/globalSearch.svelte.ts');
 
 test('SB29: a failed next page of Beyond says so with Try again, and never ends the list as if it were all', () => {
   assert.ok(search.includes("globalSearch.beyondFailed = errorWords(e, 'The search could not be asked');"));

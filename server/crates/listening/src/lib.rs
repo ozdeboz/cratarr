@@ -3,4 +3,5 @@
 
 
 pub mod app;
+pub mod catalogue;
 pub mod serve;

@@ -13,10 +13,10 @@ use cratarr_search::app::search;
 async fn served_app(tag: &str) -> (super::every_copy::Copies, Arc<App>) {
     let c = super::every_copy::two_copies(tag, false);
     let d = cratarr_catalogue::tags::fixtures::dir(&format!("{tag}-app"));
-    std::fs::create_dir_all(d.join(cratarr_store::playlists::PLAYLIST_DIR)).unwrap();
+    std::fs::create_dir_all(d.join(cratarr_playlists::playlists::PLAYLIST_DIR)).unwrap();
     let cfg = cratarr_core::config::Config::from_lookup(|_| None).unwrap();
     let saved = cratarr_store::settings::Saved { music_folder: Some(d.to_string_lossy().into_owned()), ..Default::default() };
-    let app = App::new(cfg, saved, cratarr_store::settings::Origin::Env, Some(c.serve.clone())).await.unwrap();
+    let app = App::new(cfg, saved, cratarr_store::settings::Origin::Env, Some(c.serve.clone()), cratarr_discography::discography_catalogue::open_steps::testing::open_as_top(None), cratarr_store::userdata::open_steps::testing::for_tests()).await.unwrap();
     (c, app)
 }
 
@@ -33,7 +33,7 @@ async fn searches_at_once_after_a_start_make_the_missing_albums_once_and_never_w
     let release = cat.hold_missing_for_tests();
     let first = {
         let app = app.clone();
-        tokio::spawn(async move { search::search(&app, "harbour", &missing(), 10, 0, &[], &cratarr_core::serve::who::Acting::Cratarr).await })
+        tokio::spawn(async move { search::search(&app, "harbour", &missing(), 10, 0, &[], &cratarr_domain::serve::who::Acting::Cratarr).await })
     };
     tokio::time::timeout(Duration::from_secs(60), async {
         while cat.missing_makings_for_tests() == 0 {
@@ -45,7 +45,7 @@ async fn searches_at_once_after_a_start_make_the_missing_albums_once_and_never_w
     let mut others = Vec::new();
     for i in 0..7 {
         let app = app.clone();
-        others.push(tokio::spawn(async move { search::search(&app, &format!("harbour {i}"), &missing(), 10, 0, &[], &cratarr_core::serve::who::Acting::Cratarr).await }));
+        others.push(tokio::spawn(async move { search::search(&app, &format!("harbour {i}"), &missing(), 10, 0, &[], &cratarr_domain::serve::who::Acting::Cratarr).await }));
     }
     for other in others {
         tokio::time::timeout(Duration::from_secs(60), other)
@@ -57,7 +57,7 @@ async fn searches_at_once_after_a_start_make_the_missing_albums_once_and_never_w
     assert_eq!(cat.missing_makings_for_tests(), 1, "eight searches at once: one making, not one each");
     release.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(60), first).await.expect("the first search ends once let go").unwrap().unwrap();
-    search::search(&app, "harbour", &missing(), 10, 0, &[], &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
+    search::search(&app, "harbour", &missing(), 10, 0, &[], &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
     assert_eq!(cat.missing_makings_for_tests(), 1, "made once and kept: the next search serves them");
 }
 
@@ -69,6 +69,6 @@ async fn the_missing_albums_are_made_after_a_start_before_any_search() {
     let cat = app.library.catalogue();
     search::warm_missing(&*app).await;
     assert_eq!(cat.missing_makings_for_tests(), 1, "made after the start, without a search");
-    search::search(&app, "harbour", &missing(), 10, 0, &[], &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
+    search::search(&app, "harbour", &missing(), 10, 0, &[], &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
     assert_eq!(cat.missing_makings_for_tests(), 1, "the first search finds them kept");
 }

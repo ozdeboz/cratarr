@@ -1,9 +1,9 @@
-// The plays not yet told (lib/playsToTell): Cratarr leaves out of `done` a play it cannot count yet, and the page is not to
+// The plays not yet told (lib/playing/playsToTell): Cratarr leaves out of `done` a play it cannot count yet, and the page is not to
 // go straight back with it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { playsToTell, TELL_AGAIN_MS } = await import('../src/lib/playsToTell.ts');
+const { playsToTell, TELL_AGAIN_MS } = await import('../src/lib/playing/playsToTell.ts');
 
 type Play = { id: string; at: number; account?: string };
 const play = (id: string, account?: string): Play => ({ id, at: 1_000_000, ...(account === undefined ? {} : { account }) });

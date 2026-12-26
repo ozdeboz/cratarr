@@ -1,0 +1,19 @@
+# A fixture of the mover's tests: names read bare through re-exports the move takes away, by tests in the module that
+# re-exports them and in its tests' module.
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+fix-a = { path = "crates/a" }
+fix-b = { path = "crates/b" }
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"
+
+[workspace.lints.rust]
+unused_imports = "deny"

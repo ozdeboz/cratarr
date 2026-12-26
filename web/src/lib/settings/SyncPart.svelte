@@ -3,17 +3,17 @@
   // charging, and in which quality. This device's own; it acts at once. Only in the app. Its Reset: all four back to their
   // defaults (lib/settings/reset); what is kept stays. With more than one account's downloads here (decision 0101: one
   // budget for the device, a file two hold stored once), each account's share, and its Remove.
-  import ChoiceRow from './ChoiceRow.svelte';
-  import ConfirmSheet from './ConfirmSheet.svelte';
-  import { appInfo, inApp, setDevice, toApp, type MobileData } from '../app.svelte';
-  import { kept, sharesShow } from '../kept.svelte';
+  import ChoiceRow from '../ui/ChoiceRow.svelte';
+  import ConfirmSheet from '../ui/ConfirmSheet.svelte';
+  import { appInfo, inApp, setDevice, toApp, type MobileData } from '../core/app.svelte';
+  import { kept, sharesShow } from '../core/kept.svelte';
   import { downloadedSize } from './editor.svelte';
-  import Group from './Group.svelte';
-  import Item from './Item.svelte';
-  import { offerReset, pref } from './reset.svelte';
-  import ChoiceSheet from './ChoiceSheet.svelte';
-  import { installed, keptBytes, offline } from '../offline.svelte';
-  import { prefs } from '../prefs.svelte';
+  import Group from '../ui/Group.svelte';
+  import Item from '../ui/Item.svelte';
+  import { offerReset, pref } from '../core/reset.svelte';
+  import ChoiceSheet from '../ui/ChoiceSheet.svelte';
+  import { installed, keptBytes, offline } from '../core/offline.svelte';
+  import { prefs } from '../core/prefs.svelte';
 
   const BUDGETS: { value: string; label: string }[] = [
     { value: '20', label: '20 GB' },

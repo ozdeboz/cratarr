@@ -1,9 +1,9 @@
-// The moment worked out on the device (lib/moment): its name and sky as Cratarr's `app::moment` has them, on that file's own
+// The moment worked out on the device (lib/home/moment): its name and sky as Cratarr's `app::moment` has them, on that file's own
 // cases, and Open-Meteo's words read as Home Assistant's.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { askFor, coarse, conditionOf, momentOf, weatherOf } = await import('../src/lib/moment.ts');
+const { askFor, coarse, conditionOf, momentOf, weatherOf } = await import('../src/lib/home/moment.ts');
 
 test('without the weather it goes by the part of the day alone, on a plain sky', () => {
   assert.equal(momentOf(null, 2).name, 'Music for the Night');

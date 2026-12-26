@@ -67,6 +67,13 @@ RUN --mount=type=cache,id=cratarr-cargo-registry,target=/usr/local/cargo/registr
 # from the server is read nowhere on the page either, AL02.6); the Dockerfile (the image's entrypoint and health check, W4;
 # the runner's stages); the pinned toolchain (rust_pin.rs); and the gate's own files (gate.rs).
 FROM source AS proof
+# The gate's builds at a job limit (the owner, by question, after every core hung a machine's WSL): an ARG is its own
+# stage's, so the source stage's never reached here. scripts/gate.sh passes GATE_JOBS; 8 unless it names another.
+ARG CARGO_BUILD_JOBS=8
+ENV CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS
+# Test builds with line tables only, not full debug info (the dev cycle's audit, theme 7: a test build took 4 m 02 s with it
+# against 2 m 07 s without). A panic's backtrace keeps its files and lines; a debugger's variables are a local build's.
+ENV CARGO_PROFILE_DEV_DEBUG=line-tables-only CARGO_PROFILE_TEST_DEBUG=line-tables-only
 # git: the server tests' cargo-deny fetches the advisory database with it (as the deny stage).
 RUN apk add --no-cache git
 COPY web/tests/fixtures /app/web/tests/fixtures
@@ -82,11 +89,18 @@ COPY .github/workflows/release.yml /app/.github/workflows/release.yml
 # CI's workflow, which supply_chain.rs reads for its deny job (the gate's first full run, 2026-12-07: missing here).
 COPY .github/workflows/ci.yml /app/.github/workflows/ci.yml
 COPY complexity.txt /app/complexity.txt
-COPY web/eslint.config.js /app/web/eslint.config.js
-COPY android/detekt.yml /app/android/detekt.yml
+COPY web/eslint.config.js web/eslint-suppressions.json /app/web/
+COPY android/detekt.yml android/detekt-baseline.xml /app/android/
 # The Android app's sources, which player_copies.rs scans for copies of the player's rules beside the page's (the gate's first
 # full run, 2026-12-07: missing here).
 COPY android/app/src/main /app/android/app/src/main
+# What the domain's gate and crate-edge tests read (0.20's first landing gate, 2026-12-10: missing here, and read as empty,
+# so one test's "does not name" passed on no file at all): the contributing guide, the spec's tiers (OWN-1), the edges' list,
+# the browser suite's script, its contract check and the generated step's script.
+COPY CONTRIBUTING.md crate-edges.txt /app/
+COPY docs/reference/spec/server.md /app/docs/reference/spec/server.md
+COPY scripts/browser-e2e.sh scripts/generated.sh /app/scripts/
+COPY web/e2e/contract.check.mjs /app/web/e2e/contract.check.mjs
 
 # Every server test (scripts/server-tests.sh all: the list and why each step is there), unoptimised (the owner, 2026-10-26:
 # the tests are their own compile whatever is done, and this one is the quicker). Each step runs whatever the one before
@@ -108,23 +122,109 @@ RUN cat /report/steps && test "$(cat /report/status)" = 0
 FROM proof AS pure
 RUN --mount=type=cache,id=cratarr-cargo-registry,target=/usr/local/cargo/registry     --mount=type=cache,id=cratarr-target,target=/app/server/target     --mount=type=cache,id=cratarr-sccache,target=/sccache     sh -c "$FRESH" && sh /app/scripts/server-tests.sh pure
 
-# The commit's red run (scripts/gate.sh full, decision 0114): the test its Red-Test trailer names, as nextest's arguments
-# (RED_ARGS), ignored tests too, its output and status taken out for the gate to read (100: a test ran and failed; 101:
-# nothing built; 4: no test by that name). The gate builds it on the commit and on the one before, with the commit's
-# Dockerfile.
+# The privacy check (0.20, server/crates/privacy/README.md), the gate's fast tier: the range since the shape baseline through
+# cratarr-privacy and through gitleaks (its release's binary, pinned and digest-checked as nextest's). The history is the
+# gate's `repo` build context (the repository's git directory, bind-mounted, never copied); the list, the mailmap and the
+# emails of commits made by hand are BuildKit secrets, never a layer's file. Built by the gate alone (scripts/gate.sh
+# privacy): without the repo context it does not build, and without the secrets it fails (no check made). A secret is no
+# part of BuildKit's cache key, so PRIVACY_NONCE, new each run, keeps a changed list from passing on a cached answer.
+FROM proof AS privacy
+ADD --checksum=sha256:551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz /tmp/gitleaks.tar.gz
+RUN tar -xzf /tmp/gitleaks.tar.gz -C /usr/local/bin gitleaks && rm /tmp/gitleaks.tar.gz
+# Beside its baseline, the shape findings it keeps on commits that landed before their rule (scripts/privacy-known).
+COPY scripts/privacy-baseline scripts/privacy-known scripts/privacy-gate.sh /app/scripts/
+# Its known false positives (.gitleaksignore: invented test values, by fingerprint), and how git heads a Rust hunk, by its function
+# (.gitattributes): what the check knows the test a Red changed by.
+COPY .gitleaksignore .gitattributes /app/
+ARG PRIVACY_RANGE
+ARG PRIVACY_NONCE
+RUN --mount=type=cache,id=cratarr-cargo-registry,target=/usr/local/cargo/registry     --mount=type=cache,id=cratarr-target,target=/app/server/target     --mount=type=cache,id=cratarr-sccache,target=/sccache     --mount=type=bind,from=repo,target=/repo.git     --mount=type=secret,id=privacy-list     --mount=type=secret,id=privacy-mailmap     --mount=type=secret,id=privacy-by-hand     sh -c "$FRESH" && cargo build --locked -p cratarr-privacy && echo "check $PRIVACY_NONCE" && GIT_DIR=/repo.git GIT_WORK_TREE=/app sh /app/scripts/privacy-gate.sh "$PRIVACY_RANGE" /app/server/target/debug/cratarr-privacy
+
+# A tree's red run (scripts/gate.sh's red step, decision 0114): the tests every Red-Test value of the range needs from that
+# tree, as nextest's arguments (RED_ARGS: its packages and filters, scripts/gate/red.mjs), ignored tests too; its output,
+# status and JUnit report taken out for the gate to judge each value from (no report: nothing built; a stale one from the
+# shared target is removed first). The gate builds it once a tree, with the tip's Dockerfile.
 FROM proof AS red-run
 ARG RED_ARGS
-RUN --mount=type=cache,id=cratarr-cargo-registry,target=/usr/local/cargo/registry     --mount=type=cache,id=cratarr-target,target=/app/server/target     --mount=type=cache,id=cratarr-sccache,target=/sccache     sh -c "$FRESH" && mkdir /report && { cargo nextest run --profile ci --locked --no-fail-fast --run-ignored all $RED_ARGS >/report/red.log 2>&1; echo $? >/report/status; }
+RUN --mount=type=cache,id=cratarr-cargo-registry,target=/usr/local/cargo/registry     --mount=type=cache,id=cratarr-target,target=/app/server/target     --mount=type=cache,id=cratarr-sccache,target=/sccache     sh -c "$FRESH" && mkdir /report && rm -f target/nextest/ci/junit.xml && { cargo nextest run --profile ci --locked --no-fail-fast --run-ignored all $RED_ARGS >/report/red.log 2>&1; echo $? >/report/status; } && { cp target/nextest/ci/junit.xml /report/ 2>/dev/null || true; }
 
 FROM scratch AS red-report
 COPY --from=red-run /report /
+
+# The generated files (0.20, the gate by steps): what scripts/generated.sh writes, made here from the commit's own sources and
+# taken out, so no folder of the machine is mounted. The page's types: ts-rs's export_bindings tests, on cargo test, not
+# nextest (ts-rs keeps the types it wrote per process, and nextest gives each test its own), into a fresh folder; the
+# environment's export folder outranks server/.cargo/config.toml's scratch one.
+# From the proof stage: it compiles every test target for the bindings, so it reads every file the tests include (the page's
+# conditions fixture, the Dockerfile, ...), which the proof stage holds in one place (0.20's landing gates 1 and 3,
+# 2026-12-10: a file missing here, one at a time). Its job limit is the proof stage's.
+FROM proof AS generated-types
+RUN --mount=type=cache,id=cratarr-cargo-registry,target=/usr/local/cargo/registry     --mount=type=cache,id=cratarr-sccache,target=/sccache     --mount=type=cache,id=cratarr-target,target=/app/server/target     sh -c "$FRESH" && mkdir -p /made/types && TS_RS_EXPORT_DIR=/made/types cargo test --locked --workspace --quiet export_bindings >/dev/null
+
+# The rules bridge's Kotlin, from the built library's metadata (UniFFI's library mode, as scripts/rules-android.sh makes it for
+# the app): a host build of server/rules-ffi, linked to musl's shared C library, as a cdylib needs (musl's default links
+# statically). Its own target folder, as its flags differ from every other stage's.
+FROM source AS generated-bridge
+WORKDIR /app/server/rules-ffi
+ENV CARGO_TARGET_DIR=/tmp/t RUSTFLAGS="-C target-feature=-crt-static"
+RUN --mount=type=cache,id=cratarr-cargo-registry,target=/usr/local/cargo/registry     --mount=type=cache,id=cratarr-sccache,target=/sccache     --mount=type=cache,id=cratarr-bridge-target,target=/tmp/t     sh -c "$FRESH" && cargo build --locked -q --lib && cargo run --locked -q --bin uniffi-bindgen -- generate --library /tmp/t/debug/libcratarr_rules_ffi.so --language kotlin --no-format --out-dir /tmp/kotlin && mkdir -p /made/bridge && cp /tmp/kotlin/app/cratarr/rules/cratarr_rules_ffi.kt /made/bridge/
+
+# Mutation testing on the pure core (0.20, decision 0114): cargo-mutants, one version, built once on the pinned toolchain
+# and kept apart from the commit's files, so no commit builds it again.
+FROM rust:1.100.1-alpine@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915 AS mutants-tool
+RUN apk add --no-cache musl-dev
+RUN --mount=type=cache,id=cratarr-cargo-registry,target=/usr/local/cargo/registry cargo install --locked --version 27.1.0 cargo-mutants --root /mutants
+
+# The rules' and the domain's code changed one way at a time, each change tested with nextest: one slice of them a week
+# (MUTANTS_SHARDS, the gate's mutants step), its shards side by side in their own copies of the tree
+# (scripts/gate/mutants-run.sh). The misses, the mutants tested, the log and the status taken out (mutants-report) for the
+# gate's weekly mutants step (0: every mutant caught; 2: some missed; 3: some timed out; 4: the tests fail unmutated).
+FROM proof AS mutants-run
+COPY --from=mutants-tool /mutants/bin/cargo-mutants /usr/local/cargo/bin/cargo-mutants
+ARG MUTANTS_SHARDS=0/1
+ARG MUTANTS_ARGS=
+RUN --mount=type=cache,id=cratarr-cargo-registry,target=/usr/local/cargo/registry     --mount=type=cache,id=cratarr-sccache,target=/sccache     --mount=type=bind,from=mutantsdiff,target=/diff     sh -c "$FRESH" && MUTANTS_SHARDS="$MUTANTS_SHARDS" MUTANTS_ARGS="$MUTANTS_ARGS" sh /app/scripts/gate/mutants-run.sh /app /report
+
+FROM scratch AS mutants-report
+COPY --from=mutants-run /report /
+
+# The coverage map (0.20, plans: "Coverage as a map, not a gate"; the weekly set's coverage step): the files no test
+# reaches, never a percentage and never a failure. cargo-llvm-cov, one version, built once on the pinned toolchain and kept
+# apart from the commit's files, as cargo-mutants is.
+FROM rust:1.100.1-alpine@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915 AS coverage-tool
+RUN apk add --no-cache musl-dev
+RUN --mount=type=cache,id=cratarr-cargo-registry,target=/usr/local/cargo/registry cargo install --locked --version 0.9.4 cargo-llvm-cov --root /llvm-cov
+
+# The server's tests under instrumentation (cargo llvm-cov over nextest). An instrumented build is not the tests' own, and
+# took over 21 GB unfinished (2026-12-22): its target is the stage's alone, thrown away with it (a weekly rebuild, no
+# cache evicting the tests' and the mutants'), with no debug info and no incremental state. Under 30 GB free the server
+# is not measured, said in the map (server-skipped.txt, the GB free), never a failure; nothing is trimmed to make room.
+# A test that fails still reports (--ignore-run-fail): the map is not the tests' answer.
+FROM proof AS coverage-server
+COPY --from=coverage-tool /llvm-cov/bin/cargo-llvm-cov /usr/local/cargo/bin/cargo-llvm-cov
+ENV CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0
+RUN rustup component add llvm-tools
+RUN --mount=type=cache,id=cratarr-cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=cratarr-sccache,target=/sccache \
+    mkdir /report && free=$(df -Pk /app/server | awk 'NR==2 {print int($4 / 1048576)}') && \
+    if [ "$free" -lt 30 ]; then echo "$free" >/report/server-skipped.txt; else \
+      cd /app/server && { cargo llvm-cov nextest --locked --workspace --ignore-run-fail --lcov \
+        --output-path /report/server.lcov >/report/server.log 2>&1; echo $? >/report/server-status; } && \
+      rm -rf /app/server/target; fi
+
+FROM scratch AS coverage-report
+COPY --from=coverage-server /report /
+
+FROM scratch AS generated-report
+COPY --from=generated-types /made/types /types
+COPY --from=generated-bridge /made/bridge /bridge
 
 # The one-line edits a landing is timed by (0.19, decision 0114; the owner, 2026-12-06: timing kept as a series): the
 # workspace built, then a line added at four heights of the crates and each built again with its tests
 # (scripts/gate/edits.sh). Its own target, so no other stage's build warms it; incremental and with no compile cache between,
 # a developer's edit loop, as the 2026-12-06 measure was. The stage passes: the gate's full tier takes its report out.
 FROM proof AS edits-run
-RUN --mount=type=cache,id=cratarr-cargo-registry,target=/usr/local/cargo/registry     --mount=type=cache,id=cratarr-edits-target,target=/app/server/target     CARGO_INCREMENTAL=1 RUSTC_WRAPPER= sh /app/scripts/gate/edits.sh
+RUN --mount=type=cache,id=cratarr-cargo-registry,target=/usr/local/cargo/registry     --mount=type=cache,id=cratarr-edits-target,target=/app/server/target     CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 EDITS_SERIES="jobs-$CARGO_BUILD_JOBS-debug-0" CARGO_INCREMENTAL=1 RUSTC_WRAPPER= sh /app/scripts/gate/edits.sh
 
 FROM scratch AS edits-report
 COPY --from=edits-run /report /
@@ -132,17 +232,23 @@ COPY --from=edits-run /report /
 # Cognitive complexity (0.19, decision 0114), scored per function by the tools, limit 15 (Sonar's): the server's by Clippy's
 # cognitive_complexity alone (server/clippy.toml's threshold), which type-checks every target as it goes, the fast tier's
 # type check; its diagnostics as JSON, its status beside them. scripts/gate/complexity.mjs reads them against complexity.txt.
+# Then production's build checked alone, the tests' feature off, so code only tests call warns as dead there: the server's
+# warnings are read from both reports (scripts/gate/lists.mjs; the owner, 2026-12-16). Its own failure is that reader's.
 FROM proof AS complexity-server
-RUN --mount=type=cache,id=cratarr-cargo-registry,target=/usr/local/cargo/registry     --mount=type=cache,id=cratarr-target,target=/app/server/target     --mount=type=cache,id=cratarr-sccache,target=/sccache     sh -c "$FRESH" && mkdir /report && { cargo clippy --locked --workspace --all-targets --message-format=json -- -A clippy::all -W clippy::cognitive_complexity >/report/server.json; echo $? >/report/server-status; }
+RUN --mount=type=cache,id=cratarr-cargo-registry,target=/usr/local/cargo/registry     --mount=type=cache,id=cratarr-target,target=/app/server/target     --mount=type=cache,id=cratarr-sccache,target=/sccache     sh -c "$FRESH" && mkdir /report && { cargo clippy --locked --workspace --all-targets --message-format=json -- -A clippy::all -W clippy::cognitive_complexity >/report/server.json; echo $? >/report/server-status; } && { cargo check --locked --workspace --lib --bins --message-format=json >/report/server-production.json || true; }
 
 # Android's by detekt's CognitiveComplexMethod (android/detekt.yml), its command-line release from Maven Central, pinned
-# and digest-checked, on a pinned Java runtime; its findings as SARIF. Exit 2 is "findings over the limit", an answer.
+# and digest-checked, on a pinned Java runtime; its findings past its baseline (android/detekt-baseline.xml, decision 0117)
+# as SARIF. Exit 2 is "findings past the baseline", an answer. A second run writes a fresh baseline beside the kept one,
+# for scripts/gate/complexity.mjs to fail an entry no longer found.
 FROM eclipse-temurin:21.0.10_7-jre-alpine@sha256:ad0cdd9782db550ca7dde6939a16fd850d04e683d37d3cff79d84a5848ba6a5a AS complexity-android
 ADD --checksum=sha256:3afe89a11120303c73c9bdda3d8fe558dd9070a6937d27819ddc04b275381245 https://repo1.maven.org/maven2/io/gitlab/arturbosch/detekt/detekt-cli/1.23.8/detekt-cli-1.23.8-all.jar /detekt.jar
-COPY android/detekt.yml /app/android/detekt.yml
+COPY android/detekt.yml android/detekt-baseline.xml /app/android/
 COPY android/app/src /app/android/app/src
 WORKDIR /app
-RUN mkdir /report && { java -jar /detekt.jar --config android/detekt.yml --input android/app/src --report sarif:/report/android.sarif; echo $? >/report/android-status; }
+RUN mkdir /report && cp android/detekt-baseline.xml /report/android-baseline.xml && \
+    { java -jar /detekt.jar --config android/detekt.yml --input android/app/src --baseline android/detekt-baseline.xml --report sarif:/report/android.sarif; echo $? >/report/android-status; } && \
+    { java -jar /detekt.jar --config android/detekt.yml --input android/app/src --baseline /report/android-baseline-fresh.xml --create-baseline >/dev/null || true; }
 
 FROM scratch AS complexity-report
 COPY --from=complexity-server /report /

@@ -1,6 +1,6 @@
 //! The record's one credit rule's pure rows (DC3a 3a-1), read from `tests/vectors/credit-rule.json` (written from the scenarios):
 //! SCENARIOS-NAMES NAMES.18, NAMES.20, NAMES.22, NAMES.24; SCENARIOS-DC3 F54.1; SCENARIOS-COUPLING COU.10; SCENARIOS-CRED CRED.19,
-//! CRED.25, CRED.27 (q2), (q3); ALIKE.1 (the owner's fold of 2026-12-08).
+//! CRED.25, CRED.27 (q2), (q3), (q6); ALIKE.1 (the owner's fold of 2026-12-08).
 
 use serde::Deserialize;
 
@@ -162,6 +162,15 @@ fn one_credit_rule_in_order() {
 #[test]
 fn an_artist_every_track_spells_otherwise_is_the_album_artist() {
     check("ALIKE.1");
+}
+
+/// CRED.27 (q6): an artist every track credits as a main artist joins the album's own, rows (q6-a)-(q6-e): with the first id a file
+/// pairs that artist with, never none where a later track gives one, never another artist's (a); an album artist of its own given its
+/// id, never the album's other artist (b); never a placeholder (c); with no phrase of a track's, the credit's own join printing it
+/// (d); and the album's own phrases gone with its line (e). Pins merged 0.19.x code the mutants found unpinned.
+#[test]
+fn an_artist_every_track_credits_joins_with_its_id_and_the_credits_own_join() {
+    check("CRED.27 (q6)");
 }
 
 /// NAMES.18: a Various Artists record of 2 to 4 artists shows them and is no compilation; 5 or more stays Various Artists, a

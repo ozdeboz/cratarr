@@ -1,14 +1,14 @@
 // A network that drops what is sent never fails a request, it only never answers (0.16.0 on the tablet, 2026-11-08: the app opened
 // with Cratarr out of reach and Home loaded for good, as in the app no service worker gives up for it). A request that waits asks
 // whether Cratarr answers at all: no answer, and it fails as out of reach, the page away, never an empty answer ("no results" on a
-// silent network); an answer, and it waits on for a busy Cratarr (lib/api's `watch`, the real one).
+// silent network); an answer, and it waits on for a busy Cratarr (lib/core/api's `watch`, the real one).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
 
-const { getHomeNew, UNREACHED, watch } = await import('../../src/lib/api.ts');
-const { reach, reached } = await import('../../src/lib/reach.svelte.ts');
-const { cratarrBusy, waitingFor } = await import('../../src/lib/waiting.svelte.ts');
+const { getHomeNew, UNREACHED, watch } = await import('../../src/lib/core/api.ts');
+const { reach, reached } = await import('../../src/lib/core/reach.svelte.ts');
+const { cratarrBusy, waitingFor } = await import('../../src/lib/core/waiting.svelte.ts');
 
 watch.afterMs = 30;
 watch.probeMs = 30;

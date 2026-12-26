@@ -1,9 +1,9 @@
-// F25 with SB15: every panel keeps its place on back, by one rule. `placeBack` (lib/placeBack), the one retry App's page and every
-// panel step use, on a fake scroller and node:test's mock timers; and the source's one attachment (lib/keepsPlace) on every panel.
+// F25 with SB15: every panel keeps its place on back, by one rule. `placeBack` (lib/ui/placeBack), the one retry App's page and every
+// panel step use, on a fake scroller and node:test's mock timers; and the source's one attachment (lib/ui/keepsPlace) on every panel.
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { placeBack } from '../src/lib/placeBack.ts';
+import { placeBack } from '../src/lib/ui/placeBack.ts';
 
 /** Time advanced in steps of 10 ms, each try's next one scheduled in turn. */
 function advance(ms: number) {
@@ -122,7 +122,7 @@ test('low 13: a place coming back says whether it still runs: until it lands, th
 });
 
 test("low 13: nothing is written while a place comes back, so a step left mid-way keeps the place, not where it had got to", () => {
-  const keeps = src('lib/keepsPlace.ts');
+  const keeps = src('lib/ui/keepsPlace.ts');
   assert.match(keeps, /const write = \(\) => \{\n      if \(restore\?\.running\(\)\) return;\n      here\.keep\(/);
   assert.match(keeps, /restore = placeBack\(/);
   // Left: no more writes once the step is gone, then the tries stopped.
@@ -131,34 +131,44 @@ test("low 13: nothing is written while a place comes back, so a step left mid-wa
   assert.match(app, /const keep = \(\) => \{\n      clearTimeout\(t\);\n      if \(restoring\?\.running\(\)\) return;/);
   assert.match(app, /restoring = placeBack\(\{ scrollTo: \(to\) => window\.scrollTo\(0, to\)/);
   // Its keys felt on the window by default.
-  assert.match(src('lib/placeBack.ts'), /keys\?\.addEventListener\('keydown', cancel/);
+  assert.match(src('lib/ui/placeBack.ts'), /keys\?\.addEventListener\('keydown', cancel/);
 });
 
 test('F25.2: every panel attaches the one place keeper to its list, and none brings its place back by its own code', () => {
-  for (const f of ['lib/RequestsPanel.svelte', 'lib/HealthPanel.svelte', 'lib/PlaylistView.svelte', 'lib/InsightsPanel.svelte', 'lib/DownloadsPanel.svelte', 'lib/SettingsPanel.svelte']) {
+  // Requests, Downloads, Insights, Settings and Health draw in the one frame (lib/lists/PanelFrame), which attaches it.
+  const framed = [
+    'lib/requests/RequestsPanel.svelte',
+    'lib/downloads/DownloadsPanel.svelte',
+    'lib/listening/InsightsPanel.svelte',
+    'lib/settings/SettingsPanel.svelte',
+    'lib/health/HealthPanel.svelte',
+  ];
+  for (const f of [...framed, 'lib/lists/PanelFrame.svelte', 'lib/playlists/PlaylistView.svelte']) {
     const s = src(f);
-    assert.match(s, /<div class="scroll"[^>]*\{@attach keepsPlace\(/, f);
+    if (framed.includes(f)) assert.match(s, /<PanelFrame\b/, f);
+    else assert.match(s, /<div class="scroll"[^>]*\{@attach keepsPlace\(/, f);
     assert.doesNotMatch(s, /placeBack|history\.state\?*\.scroll/, `${f}: no place of its own`);
     for (const m of s.matchAll(/scrollTop = /g)) {
       const line = s.slice(s.lastIndexOf('\n', m.index) + 1, s.indexOf('\n', m.index));
       assert.match(line, /reachedBy\) !== 'back'/, `${f}: a reset of its own only on a forward step: ${line}`);
     }
   }
-  assert.match(src('lib/HealthPanel.svelte'), /keepsPlace\(\{ open: \(\) => openKey, reopen: \(k\) => \(openKey = k\) \}\)/, "Health's open row rides with its place");
+  assert.match(src('lib/health/HealthPanel.svelte'), /place=\{\{ open: \(\) => openKey, reopen: \(k\) => \(openKey = k\) \}\}/, "Health's open row rides with its place");
+  assert.match(src('lib/lists/PanelFrame.svelte'), /\{@attach keepsPlace\(place\)\}/, 'the frame hands the place keeper what its panel keeps with it');
 });
 
 test('F25.4: App and the panels bring a place back by one function; App has no retry of its own', () => {
   const app = src('App.svelte');
   assert.match(app, /placeBack\(\{ scrollTo: \(to\) => window\.scrollTo\(0, to\)/);
   assert.doesNotMatch(app, /n\+\+ < 40/, "App's own retry gone");
-  assert.match(src('lib/keepsPlace.ts'), /placeBack\(\{ scrollTo: \(y\) => el\.scrollTo\(0, y\)/);
+  assert.match(src('lib/ui/keepsPlace.ts'), /placeBack\(\{ scrollTo: \(y\) => el\.scrollTo\(0, y\)/);
 });
 
 test('F25.3, F25.8: a viewed-again never undoes a restore as the list mounts; Health restores its open row after its own clearing', () => {
-  const view = src('lib/PlaylistView.svelte');
+  const view = src('lib/playlists/PlaylistView.svelte');
   assert.match(view, /let againSeen = untrack\(\(\) => panel\.again\);\n  \$effect\(\(\) => \{\n    const again = panel\.again;\n    if \(again === againSeen\) return;/);
-  const health = src('lib/HealthPanel.svelte');
+  const health = src('lib/health/HealthPanel.svelte');
   assert.match(health, /void problem;\n    openKey = untrack\(\(\) => placeOf\(\)\?\.open \?\? null\);/);
-  const settings = src('lib/SettingsPanel.svelte');
+  const settings = src('lib/settings/SettingsPanel.svelte');
   assert.match(settings, /if \(scrollEl && untrack\(reachedBy\) !== 'back'\) scrollEl\.scrollTop = 0;/, 'a part chosen anew starts at its top; back does not');
 });

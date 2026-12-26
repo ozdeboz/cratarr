@@ -1,3 +1,4 @@
+// e2e: both (the real server's run and the stand-in's)
 // Global search's Show all kept as a panel closes (the Library's type's rule, e2e/library-type-panel): Show all is a step of the
 // history (lib/globalSearch showAll); taken while a panel is open it is over the panel's own step (lib/panel's guard), and the panel
 // closing must close on it, not step back over it (which took Show all back, and left the panel's view in the address). Cratarr's
@@ -33,7 +34,7 @@ before(async () => {
   await context.route(/\/api\/search\/beyond(\?|$)/, (route) => route.fulfill({ json: { albums: [], artists: [] } }));
 });
 afterEach(async () => {
-  await inModule(page, '/src/lib/pageView.svelte.ts', (m) => void (m.pageView.query = ''));
+  await inModule(page, '/src/lib/lists/pageView.svelte.ts', (m) => void (m.pageView.query = ''));
 });
 after(async () => {
   assert.deepEqual(d.errors, [], 'the page threw nothing');
@@ -48,21 +49,21 @@ async function shownAllOverPanel() {
   page.on('pageerror', (e) => d.errors.push(String(e)));
   await page.goto(`${PAGE}/#/home`);
   await page.locator('section, main').first().waitFor({ state: 'visible', timeout: 20_000 });
-  await inModule(page, '/src/lib/panel.svelte.ts', (m, s) => m.viewOver(s), `album:cratarr/${ID}`);
+  await inModule(page, '/src/lib/core/panel.svelte.ts', (m, s) => m.viewOver(s), `album:cratarr/${ID}`);
   await page.waitForFunction(() => /view=/.test(location.hash), null, { timeout: 10_000 });
   await page.waitForTimeout(800);
-  await inModule(page, '/src/lib/pageView.svelte.ts', (m) => void (m.pageView.query = 'orbit'));
+  await inModule(page, '/src/lib/lists/pageView.svelte.ts', (m) => void (m.pageView.query = 'orbit'));
   await page.locator('section.global button.head').first().waitFor({ state: 'visible', timeout: 20_000 });
-  await inModule(page, '/src/lib/globalSearch.svelte.ts', (m) => m.showAll('album'));
+  await inModule(page, '/src/lib/search/globalSearch.svelte.ts', (m) => m.showAll('album'));
   await page.waitForTimeout(800);
   assert.equal(await all(), 'album', 'shown all, the panel still open');
 }
-const all = () => inModule(page, '/src/lib/globalSearch.svelte.ts', (m) => m.globalSearch.all);
-const now = async () => ({ all: await all(), hash: (await page.evaluate(() => location.hash)).split('?')[0], view: await page.evaluate(() => /view=/.test(location.hash)), panel: await inModule(page, '/src/lib/panel.svelte.ts', (m) => m.panel.viewed) });
+const all = () => inModule(page, '/src/lib/search/globalSearch.svelte.ts', (m) => m.globalSearch.all);
+const now = async () => ({ all: await all(), hash: (await page.evaluate(() => location.hash)).split('?')[0], view: await page.evaluate(() => /view=/.test(location.hash)), panel: await inModule(page, '/src/lib/core/panel.svelte.ts', (m) => m.panel.viewed) });
 
 for (const [how, close] of Object.entries({
   "its ✕": () => page.locator('button[title="Close"]').first().click(),
-  "its Back, at its first level": () => inModule(page, '/src/lib/panel.svelte.ts', (m) => m.backOne()),
+  "its Back, at its first level": () => inModule(page, '/src/lib/core/panel.svelte.ts', (m) => m.backOne()),
 })) {
   test(`a record's panel open, then Show all: ${how} keeps Show all`, async () => {
     await shownAllOverPanel();

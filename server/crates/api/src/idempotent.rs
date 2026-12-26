@@ -119,7 +119,7 @@ pub async fn once(State(kept): State<Option<Arc<UserData>>>, request: Request, n
     GAUGED.call_once(|| cratarr_core::memwatch::gauge("replay keys", kept_bytes));
     // Whose replay keys: the account the access check let through (A2: the request's, never the task's). None (an open route, a
     // signed link): no key is kept, each change made (A4: never another's answer under "").
-    let Some(whose) = request.extensions().get::<cratarr_core::serve::who::Who>().map(|w| w.user.clone()) else {
+    let Some(whose) = request.extensions().get::<cratarr_domain::serve::who::Who>().map(|w| w.user.clone()) else {
         return next.run(request).await;
     };
     let asked = format!("{} {}", request.method(), request.uri().path_and_query().map_or("/", |p| p.as_str()));
@@ -187,7 +187,7 @@ pub async fn once(State(kept): State<Option<Arc<UserData>>>, request: Request, n
             kind: kind.as_ref().and_then(|k| k.to_str().ok()).map(str::to_string),
             body: body.to_vec(),
         };
-        match cratarr_core::run::spawn_blocking(move || ud.keep_answer(&AccountId::from_raw(user.clone()) /* I2: api next */, &key, &a)).await {
+        match cratarr_core::run::spawn_blocking(move || ud.file().write_blocking(|ud_tx| ud.keep_answer(ud_tx, &AccountId::from_raw(user.clone()) /* I2: api next */, &key, &a))).await {
             Ok(Ok(())) => {}
             failed => tracing::warn!("a change's answer not kept past a restart: {failed:?}"),
         }
@@ -231,7 +231,7 @@ mod tests {
     /// A change as an account asks it (the access check let it through as "me").
     fn ask(path: &str, key: Option<&str>) -> Request {
         let mut r = ask_as(None, path, key);
-        r.extensions_mut().insert(cratarr_core::serve::who::Who { user: "me".into(), admin: true, scope: cratarr_core::serve::who::Scope::Full, home: true });
+        r.extensions_mut().insert(cratarr_domain::serve::who::Who { user: "me".into(), admin: true, scope: cratarr_domain::serve::who::Scope::Full, home: true });
         r
     }
 

@@ -2,13 +2,13 @@
 // generated ArtistPicture): the photo where it has one, the stand-in where it has none; none asks About for a photo flag, none
 // shows a record's cover for an artist, none draws Cover's record mark for one. PIC.5: the address is the field's (versioned), the
 // stand-in has none, and the page's "no cover" memory never holds an artist. DEL.2: PIC's list of the page's own ways, gone.
-// The scan reads the page's sources (lib/generated left out); the pure part is lib/artistPicture's.
+// The scan reads the page's sources (lib/generated left out); the pure part is lib/core/artistPicture's.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import type { ArtistPicture } from '../src/lib/generated/ArtistPicture';
 
-const { pictureOf, isArtistPicture } = await import('../src/lib/artistPicture.ts');
+const { pictureOf, isArtistPicture } = await import('../src/lib/core/artistPicture.ts');
 
 const SRC = new URL('../src/', import.meta.url);
 const read = (f: string) => readFileSync(new URL(f, SRC), 'utf8').replace(/\r\n/g, '\n');
@@ -45,33 +45,33 @@ test("PIC.5: an artist's picture is told apart from a cover, for the \"no cover\
     ['/api/discover/artist/photo?name=Grouch', false],
   ];
   for (const [src, is] of rows) assert.equal(isArtistPicture(src), is, src);
-  assert.match(read('lib/coverFailures.svelte.ts'), /isArtistPicture\(src\)/, 'coverFailures keeps no "no cover" for an artist');
+  assert.match(read('lib/ui/coverFailures.svelte.ts'), /isArtistPicture\(src\)/, 'coverFailures keeps no "no cover" for an artist');
 });
 
 test('PIC.2, DEL.2: no surface picks an artist\'s picture of its own', () => {
   assert.deepEqual(where(/artistPhotoUrl\b/), [], 'artistPhotoUrl gone: an unversioned address picked by the page');
   // Device mode's search builds the address from the device index, which carries no picture yet (PIC's report: a column in the
   // index, a rules owner's). Named here, so no other place does.
-  assert.deepEqual(where(/\/api\/artists\/\$\{[^}]*\}\/photo/), ['lib/deviceReads.ts'], "an artist's photo address built in the page");
-  const pv = read('lib/PlaylistView.svelte');
+  assert.deepEqual(where(/route\('\/api\/artists\/\{id\}\/photo'/), ['lib/core/deviceReads.ts'], "an artist's photo address built in the page");
+  const pv = read('lib/playlists/PlaylistView.svelte');
   assert.doesNotMatch(pv, /photo \? \[photo\] : covers/, "PV heroArt's artist branch: never the record covers' fallback");
   assert.doesNotMatch(pv, /newest album's cover/, "the artist page's picture is never their newest album's cover");
   assert.doesNotMatch(pv, /\.photo && \w+\.id/, 'none asks About for a photo flag');
-  const home = read('lib/ArtistsToExplore.svelte');
+  const home = read('lib/home/ArtistsToExplore.svelte');
   assert.doesNotMatch(home, /albumCoverUrl\('cratarr', x\.albums\[0\]\)/, "ArtistsToExplore: never the first album's cover for an artist");
   assert.match(home, /pictureOf\(x\.picture\)/, "ArtistsToExplore: Home's row's field");
-  assert.match(read('lib/RelatedArtists.svelte'), /a\.id \? pictureOf\(a\.picture\)/, 'RelatedArtists: a row the library has reads its field, never Discover\'s by name');
+  assert.match(read('lib/records/RelatedArtists.svelte'), /a\.id \? pictureOf\(a\.picture\)/, 'RelatedArtists: a row the library has reads its field, never Discover\'s by name');
   assert.match(read('lib/generated/ExploredArtist.ts'), /export type ExploredArtist = \{[^}]*picture\??: ArtistPicture/, "Home's rows carry the field");
   assert.match(read('lib/generated/Related.ts'), /export type Related = \{[^}]*picture\??: ArtistPicture/, 'related rows carry the field');
-  assert.match(read('lib/composers.ts'), /picture\?: ArtistPicture/, 'a composer carries the field');
+  assert.match(read('lib/library/composers.ts'), /picture\?: ArtistPicture/, 'a composer carries the field');
 });
 
 test("PIC.2: an artist's stand-in is never Cover's record mark, and a chip always has its picture", () => {
-  const cover = read('lib/Cover.svelte');
+  const cover = read('lib/ui/Cover.svelte');
   assert.match(cover, /artist\?: boolean/, "Cover draws an artist's stand-in");
-  const results = read('lib/GlobalResults.svelte');
+  const results = read('lib/search/GlobalResults.svelte');
   assert.match(results, /<Cover src=\{row \? row\.cover : \(it\.cover \?\? null\)\} artist=\{it\.kind === 'artist'\} \/>/, "search's artist rows: the artist's stand-in");
-  const pv = read('lib/PlaylistView.svelte');
+  const pv = read('lib/playlists/PlaylistView.svelte');
   assert.match(pv, /<span class="chip-art"><Cover src=\{by\?\.photo \?\? null\} artist \/><\/span>/, "a record's chips: each its picture, or the stand-in");
   assert.match(pv, /<span class="chip-art"><Cover src=\{heroArt\[0\] \?\? null\} artist \/><\/span>/, "the All-tracks chip: the artist's picture, or the stand-in");
   assert.match(pv, /<Cover src=\{null\} artist=\{!!artist\} \/>/, "an artist's header with no picture: the artist's stand-in");

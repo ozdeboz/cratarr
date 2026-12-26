@@ -1,10 +1,10 @@
-// A record's Edit (lib/recordEdit; 0.13, per-record overrides): what one record or several show (shared or mixed, set
+// A record's Edit (lib/records/recordEdit; 0.13, per-record overrides): what one record or several show (shared or mixed, set
 // by hand or found), and what Save sends: only what changed, null to go back to what Cratarr finds.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { classicalChoiceOf, classicalOfChoice, editableOf, isSecondary, sharedOf, shownOf, toSend, wordsOfView, yearChoices, yearOf } = await import('../src/lib/recordEdit.ts');
+const { classicalChoiceOf, classicalOfChoice, editableOf, isSecondary, sharedOf, shownOf, toSend, wordsOfView, yearChoices, yearOf } = await import('../src/lib/records/recordEdit.ts');
 
 const rec = (o: Partial<ReturnType<typeof editableOf>> = {}) => ({ type: 'album', secondary: [], year: 1994, genres: ['Jazz'], classical: false, styles: [], moods: [], tags: [], set: [], ...o });
 
@@ -101,10 +101,10 @@ test("Edit's Year offers the year's versions while none is chosen", async () => 
   ]);
   assert.deepEqual(yearChoices([]), [], 'no versions, no choice: the year is typed as today');
   const { readFileSync } = await import('node:fs');
-  const edit = readFileSync(new URL('../src/lib/RecordEdit.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const edit = readFileSync(new URL('../src/lib/records/RecordEdit.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   assert.match(edit, /<ChoiceList label="Year" options=\{yearChoices\(yearVersions\)\}/, 'the versions as choices, in the existing ChoiceList');
   assert.match(edit, /onchange=\{\(v\) => \(\(draft\.year = Number\(v\)\), \(step = 'rows'\)\)\}/, "a choice is the hand's year");
-  const sheet = readFileSync(new URL('../src/lib/sheet/Record.svelte', import.meta.url), 'utf8');
+  const sheet = readFileSync(new URL('../src/lib/records/sheet/Record.svelte', import.meta.url), 'utf8');
   assert.ok(sheet.includes('yearVersions={e?.properties.year.value === null ? e.properties.year.versions : []}'), 'RS01 passes the versions while none is chosen');
 });
 
@@ -120,10 +120,10 @@ test("COU.13 (d): a record's title set by hand in its Edit, with Reset; sent onl
   assert.deepEqual(toSend([fixed], { title: 'Night Ferry' } as never), {}, 'set by hand to it already');
   assert.deepEqual(toSend([fixed], { title: null } as never), { title: null }, 'Reset: back to what Cratarr finds');
   assert.deepEqual(toSend([typo], { title: null } as never), {}, 'a reset of what none has set');
-  const { titleOf } = (await import('../src/lib/recordEdit.ts')) as unknown as { titleOf?: (t: string) => string | null };
+  const { titleOf } = (await import('../src/lib/records/recordEdit.ts')) as unknown as { titleOf?: (t: string) => string | null };
   assert.equal(titleOf?.('  Night Ferry '), 'Night Ferry');
   assert.equal(titleOf?.('   '), null, 'no title, nothing to set');
-  const sheet = readFileSync(new URL('../src/lib/RecordEdit.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const sheet = readFileSync(new URL('../src/lib/records/RecordEdit.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(sheet.includes('{#if albums.length === 1}<Item name="Title" line={lineOf(titleShown)}'), "one record's Edit has a Title row");
   assert.ok(sheet.includes("{#if anySet('title')}<MenuEntry icon=\"reset\" label={FOUND} onclick={() => reset('title')} />{/if}"), 'with its Reset');
 });

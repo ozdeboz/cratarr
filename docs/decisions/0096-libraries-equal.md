@@ -6,7 +6,7 @@
   0.13 as bugs.
 - Date: 2026-11-02
 - Builds on: 0009 (library uses), 0013 (Keep and Replace), 0034 (one Library page, moves), 0044 (folders), 0084 (each
-  user's own music); amends 0009, 0034 and 0084
+  user's own music); amends 0002 (where playlists are kept), 0009, 0034 and 0084
 
 ## Context
 

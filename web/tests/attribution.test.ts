@@ -1,7 +1,7 @@
-// The true cause of an empty list (lib/attribution; decision 0095, the owner 2026-11-02): the owner's cases.
+// The true cause of an empty list (lib/lists/attribution; decision 0095, the owner 2026-11-02): the owner's cases.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { answers, pointAt } from '../src/lib/attribution.ts';
+import { answers, pointAt } from '../src/lib/lists/attribution.ts';
 
 // Causes: 0 Favourites only, 1 Year, 2 Search.
 const FAV = 0;

@@ -1,8 +1,9 @@
+// e2e: both (the real server's run and the stand-in's)
 // The service worker's copies per account (decision 0101, point 14; public/sw.js): each account's kept reads, its
 // album list among them, apart from the others'; none kept for nobody.
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
-import { device, signIn, signOut } from './browser.mjs';
+import { test } from 'node:test';
+import { fileDevice, signIn, signOut } from './browser.mjs';
 
 /** The page under the worker's control, and the account's reads made through it. */
 async function readsThroughWorker(page) {
@@ -12,7 +13,7 @@ async function readsThroughWorker(page) {
     await page.waitForFunction(() => navigator.serviceWorker?.controller, null, { timeout: 20_000 });
   }
   await page.evaluate(async () => {
-    for (const p of ['/api/me', '/api/albums', '/api/playlists']) await fetch(p).catch(() => {});
+    for (const p of ['/api/me', '/api/albums', '/api/players']) await fetch(p).catch(() => {});
     await new Promise((r) => setTimeout(r, 1500));
   });
 }
@@ -23,12 +24,7 @@ const keptName = (page, cacheName) =>
     return hit ? (await hit.json()).name : null;
   }, cacheName);
 
-let d;
-before(async () => (d = await device()));
-after(async () => {
-  assert.deepEqual(d.errors, [], 'the page threw nothing');
-  await d.browser.close();
-});
+const d = fileDevice();
 
 test('an account’s reads are kept as its own, the album list among them', async () => {
   await signIn(d.page, 'ann');

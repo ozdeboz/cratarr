@@ -5,10 +5,10 @@
 // Until the module is ready a play waits for it, never sent unfloored.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { rulesWasm } from './harness/rulesWasm.ts';
 import { readFileSync } from 'node:fs';
 
-const { instantiateRules } = await import('../src/lib/wasm/brakeRules.ts');
-const wasm = await instantiateRules(readFileSync(new URL('../src/lib/wasm/rules.wasm', import.meta.url)));
+const wasm = await rulesWasm();
 const { scrobblesWith } = await import('../src/lib/wasm/scrobbleRule.ts');
 
 type Case = { name: string; heard_ms: number; length_ms: number; expected: boolean };

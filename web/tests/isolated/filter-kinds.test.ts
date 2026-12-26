@@ -1,12 +1,12 @@
-// What a Filter sheet offers for each kind of list, and whose filter it is (lib/filterKinds; 0.19.2, the owner 2026-12-07 and 12-10):
+// What a Filter sheet offers for each kind of list, and whose filter it is (lib/lists/filterKinds; 0.19.2, the owner 2026-12-07 and 12-10):
 // every panel list has its own funnel (a record's tracks, a label's records had and not had), the sheet offering what its items
-// can answer: the conditions the server judges them on, its kind's switches (the one table, lib/lists), the device's own left out
+// can answer: the conditions the server judges them on, its kind's switches (the one table, lib/lists/lists), the device's own left out
 // where the list is no Library's. A panel's filter is temporary, a page's remembered.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
 
-const { ARTIST_APPEARS, ARTIST_MISSING, ARTIST_RECORDS, LABEL_HAD, LABEL_NOT_HAD, answerable, panelKind, sheetOf, withoutSent } = await import('../../src/lib/filterKinds.ts');
+const { ARTIST_APPEARS, ARTIST_MISSING, ARTIST_RECORDS, LABEL_HAD, LABEL_NOT_HAD, answerable, panelKind, sheetOf, withoutSent } = await import('../../src/lib/lists/filterKinds.ts');
 const keys = (list: string) => sheetOf(list).switches.map((w) => w.key);
 
 test("a record's panel offers its tracks' conditions and a track list's switches", () => {

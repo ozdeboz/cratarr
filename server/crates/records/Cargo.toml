@@ -9,11 +9,10 @@ repository.workspace = true
 
 [features]
 # Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
-test-utils = ["cratarr-listening/test-utils", "cratarr-domain/ts", "dep:ts-rs"]
+test-utils = ["cratarr-store/test-utils", "cratarr-outside/test-utils", "cratarr-domain/ts", "dep:ts-rs", "tokio/test-util", "cratarr-fetchers/test-utils", "cratarr-index/test-utils", "cratarr-runner/test-utils", "cratarr-domain/test-utils", "cratarr-rules/ts", "cratarr-core/test-utils", "cratarr-media/test-utils", "cratarr-catalogue/test-utils", "cratarr-discography/test-utils", "cratarr-base/test-utils"]
 
 [dependencies]
 cratarr-fetchers.workspace = true
-cratarr-listening.workspace = true
 cratarr-rules.workspace = true
 # MATCH.5, MATCH.6, MATCH.10: identity's one judgement of a Listed artist and labels' one key.
 cratarr-domain.workspace = true
@@ -34,22 +33,29 @@ ts-rs = { workspace = true, optional = true }
 cratarr-base.workspace = true
 cratarr-outside.workspace = true
 cratarr-core.workspace = true
-cratarr-discography.workspace = true
 cratarr-media.workspace = true
 cratarr-runner.workspace = true
-cratarr-served.workspace = true
 cratarr-store.workspace = true
-cratarr-library.workspace = true
+cratarr-index.workspace = true
+cratarr-catalogue.workspace = true
+cratarr-discography.workspace = true
 
 [dev-dependencies]
 cratarr-test-utils.workspace = true
-cratarr-listening = { workspace = true, features = ["test-utils"] }
 # The App's fake outside (G4): `Fake`, `By::faked`, `acoustid::faked`.
 cratarr-outside = { workspace = true, features = ["test-utils"] }
 # An artist's picture is among the page's types a related artist carries.
-cratarr-domain = { workspace = true, features = ["ts"] }
+cratarr-domain = { workspace = true, features = ["ts", "test-utils"] }
+# A world's build put at another's (`Serve::built_at_for_tests`).
+cratarr-served = { workspace = true, features = ["test-utils"] }
+# The stores' shared tests (`db::testing`): SE0's read while the writer is held.
+cratarr-core = { workspace = true, features = ["test-utils"] }
 tokio = { workspace = true, features = ["test-util"] }
 ts-rs.workspace = true
+cratarr-catalogue = { workspace = true, features = ["test-utils"] }
+cratarr-discography = { workspace = true, features = ["test-utils"] }
+cratarr-index = { workspace = true, features = ["test-utils"] }
+cratarr-base = { workspace = true, features = ["test-utils"] }
 
 [lints]
 workspace = true

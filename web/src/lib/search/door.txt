@@ -1,0 +1,6 @@
+# search's door: the files owners above it may import (APP-5; scripts/gate/fronts.mjs wrote it from the imports of the day).
+GlobalResults.svelte
+SearchCrateCard.svelte
+downloadsLists.svelte.ts
+everywhere.svelte.ts
+globalSearch.svelte.ts

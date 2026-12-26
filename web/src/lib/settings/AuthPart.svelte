@@ -5,18 +5,19 @@
   // Home Assistant's under Connections (the owner, 2026-10-24). The accounts are all in Users (0051, amended
   // 2026-10-19: Cratarr's fallback administrator is one of them); each one's own password and sign-ins are under
   // Account, the address apps take too.
-  import { loadRuntime, runtime, saveRuntime } from '../serverRuntime.svelte';
-  import ValueSheet from './ValueSheet.svelte';
-  import { getSignInRequired, setSignInRequired } from '../api';
+  import { loadRuntime, runtime, saveRuntime } from './serverRuntime.svelte';
+  import { route } from '../core/route';
+  import ValueSheet from '../ui/ValueSheet.svelte';
+import { getSignInRequired, setSignInRequired } from './calls';
   import DirectoryPart from './DirectoryPart.svelte';
-  import FormSheet from './FormSheet.svelte';
-  import Group from './Group.svelte';
-  import Item from './Item.svelte';
-  import MenuEntry from '../MenuEntry.svelte';
-  import MenuSheet from '../MenuSheet.svelte';
-  import { me } from '../me.svelte';
-  import { playOn } from '../playOn.svelte';
-  import { errorWords } from '../said';
+  import FormSheet from '../ui/FormSheet.svelte';
+  import Group from '../ui/Group.svelte';
+  import Item from '../ui/Item.svelte';
+  import MenuEntry from '../ui/MenuEntry.svelte';
+  import MenuSheet from '../ui/MenuSheet.svelte';
+  import { me } from '../core/me.svelte';
+  import { playOn } from '../playing/playOn.svelte';
+  import { errorWords } from '../core/said';
 
   const REQUIRED_MORE =
     'On, every page and API request needs a sign-in, an API key or a signed link, on the home network too. Off, Cratarr asks none itself: a proxy in front of it may. Subsonic apps always sign in with their name and password.\n\nSwitching it asks for the password again.';
@@ -110,7 +111,7 @@
       {#if r.guest}
         {@const g = r.guest}
         <!-- The guest page (0.10): /guest on the home network, its tracks asked of the host's player. -->
-        <Item name="Guest page" line={g.on ? `${location.origin}/guest` : null} toggle={{ checked: g.on, onchange: (on) => switchGuests(g, on) }} />
+        <Item name="Guest page" line={g.on ? `${location.origin}${route('/guest')}` : null} toggle={{ checked: g.on, onchange: (on) => switchGuests(g, on) }} />
         <Item name="Guests ask" value={hostName(g.host)} onclick={() => (choosingHost = true)} />
       {/if}
     </Group>

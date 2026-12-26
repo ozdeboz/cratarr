@@ -3,7 +3,7 @@ import type { Against } from "./Against";
 
 /**
  * One copy of a record as the page sees it: one folder's files of it (docs/explanation/records-and-copies.md). `AlbumCopy` in the
- * page's `lib/api.ts` is this shape; `lib/copiesRule.ts` reads it.
+ * page's `lib/core/api.ts` is this shape; `lib/records/copiesRule.ts` reads it.
  */
 export type AlbumCopy = { 
 /**

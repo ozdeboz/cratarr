@@ -1,36 +1,38 @@
 <script lang="ts">
-  import { playlistLayoutShown } from './lib/layouts';
-  import { port } from './lib/player/port.svelte';
-  import { askIfMany } from './lib/many.svelte';
-  import { plural } from './lib/insights.svelte';
-  import ListHead from './lib/ListHead.svelte';
-  import { matchesSearch, PLAYLIST_ORDERS, PLAYLIST_WIDTHS, howMany, pageView, playlistBy, searchNone, usePageAction, usePageMode } from './lib/pageView.svelte';
-  import { passing } from './lib/listFilter.svelte';
-  import type { Playlist, PlayMode } from './lib/api';
-  import { deepMatches } from './lib/deepSearch.svelte';
-  import { prefs } from './lib/prefs.svelte';
-  import { live, queueTap, refresh } from './lib/live.svelte';
-  import Notice from './lib/Notice.svelte';
-  import Asking from './lib/Asking.svelte';
-  import { keepWhile } from './lib/keepWhile.svelte';
-  import { BY_FACTS } from './lib/playlistOrder';
-  import { listShows } from './lib/search';
-  import { toast } from './lib/toast.svelte';
-  import PlaylistMenu from './lib/PlaylistMenu.svelte';
-  import SelectBar from './lib/SelectBar.svelte';
-  import Icon from './lib/Icon.svelte';
-  import Seg from './lib/Seg.svelte';
-  import SizeControl from './lib/SizeControl.svelte';
-  import { setPlayingMember, shownPlaylists, startPlaylists } from './lib/output.svelte';
-  import { pending, playing } from './lib/remote.svelte';
-  import { longpress } from './lib/longpress';
+  import { playlistLayoutShown } from './lib/lists/layouts';
+  import { port } from './lib/playing/player/port.svelte';
+  import { askIfMany } from './lib/ui/many.svelte';
+  import { plural } from './lib/listening/insights.svelte';
+  import ListHead from './lib/lists/ListHead.svelte';
+  import { matchesSearch, PLAYLIST_ORDERS, howMany, pageView, playlistBy, searchNone, usePageAction, usePageMode, usePageWidths } from './lib/lists/pageView.svelte';
+  import { PLAYLIST_WIDTHS } from './lib/playlists/playlistWidths';
+  import { passing } from './lib/lists/listFilter.svelte';
+  import type { Playlist, PlayMode } from './lib/core/api';
+  import { deepMatches } from './lib/search/deepSearch.svelte';
+  import { prefs } from './lib/core/prefs.svelte';
+  import { playlistPrefs } from './lib/playlists/playlistPrefs';
+  import { live, queueTap, refresh } from './lib/core/live.svelte';
+  import Notice from './lib/ui/Notice.svelte';
+  import Asking from './lib/ui/Asking.svelte';
+  import { keepWhile } from './lib/core/keepWhile.svelte';
+  import { BY_FACTS } from './lib/lists/playlistOrder';
+  import { listShows } from './lib/core/search';
+  import { toast } from './lib/core/toast.svelte';
+  import PlaylistMenu from './lib/playlists/PlaylistMenu.svelte';
+  import SelectBar from './lib/ui/SelectBar.svelte';
+  import Icon from './lib/ui/Icon.svelte';
+  import Seg from './lib/ui/Seg.svelte';
+  import SizeControl from './lib/lists/SizeControl.svelte';
+  import { setPlayingMember, shownPlaylists, startPlaylists } from './lib/playing/output.svelte';
+  import { pending, playing } from './lib/playing/remote.svelte';
+  import { longpress } from './lib/ui/longpress';
   import { fromAction } from 'svelte/attachments';
-  import PageLoading from './lib/PageLoading.svelte';
-  import PlaylistItem from './lib/PlaylistItem.svelte';
-  import { NEW_PLAYLIST, serverPlaylistSubject, viewPlaylist, panel } from './lib/panel.svelte';
-  import { createServerPlaylist, serverMode, serverPlaylists, serverSource } from './lib/serverMode.svelte';
-  import ValueSheet from './lib/settings/ValueSheet.svelte';
-  import type { ServerPlaylist } from './lib/servers/server';
+  import PageLoading from './lib/ui/PageLoading.svelte';
+  import PlaylistItem from './lib/playlists/PlaylistItem.svelte';
+  import { NEW_PLAYLIST, serverPlaylistSubject, viewPlaylist, panel } from './lib/core/panel.svelte';
+  import { createServerPlaylist, serverMode, serverPlaylists, serverSource } from './lib/core/serverMode.svelte';
+  import ValueSheet from './lib/ui/ValueSheet.svelte';
+  import type { ServerPlaylist } from './lib/core/servers/server';
 
   // A server's mode (decision 0098): that server's playlists, each viewed in the panel from that server.
   const server = serverMode();
@@ -49,18 +51,19 @@
     await readServer();
     viewPlaylist(serverPlaylistSubject(serverSrc, id));
   }
-  import { isPlaylistFavorite, loadPlaylistFavorites, setPlaylistFavorites } from './lib/favourites.svelte';
-  import { endSelect, pickWhich, viewPicked, select, showsPicked, startSelect, tick } from './lib/select.svelte';
-  import SelectSheet from './lib/SelectSheet.svelte';
-  import Row, { type Cell } from './lib/Row.svelte';
-  import { headCells, headSort, type Order } from './lib/columnHead';
+  import { isPlaylistFavorite } from './lib/core/hearts.svelte';
+  import { loadPlaylistFavorites, setPlaylistFavorites } from './lib/playlists/playlistHearts.svelte';
+  import { endSelect, pickWhich, viewPicked, select, showsPicked, startSelect, tick } from './lib/playlists/select.svelte';
+  import SelectSheet from './lib/ui/SelectSheet.svelte';
+  import Row, { type Cell } from './lib/lists/Row.svelte';
+  import { headCells, headSort, type Order } from './lib/lists/columnHead';
   import type { PlaylistOrderKey } from './lib/generated/PlaylistOrderKey';
-  import { columnOrder, fit } from './lib/columns.svelte';
-  import { playlistStats, type PlaylistStats } from './lib/api';
-  import { addedOn } from './lib/albums.svelte';
-  import { reach } from './lib/reach.svelte';
-  import { clockText } from './lib/remote.svelte';
-  import { errorWords } from './lib/said';
+  import { columnOrder, fit } from './lib/lists/columns.svelte';
+  import { playlistStats, type PlaylistStats } from './lib/core/api';
+  import { addedOn } from './lib/library/albums.svelte';
+  import { reach } from './lib/core/reach.svelte';
+  import { clockText } from './lib/playing/remote.svelte';
+  import { errorWords } from './lib/core/said';
 
   // What is playing and the playlists come from the shell's poll (live.svelte.ts).
   const view = $derived(live.view);
@@ -77,7 +80,7 @@
   let optimistic = $state<Record<string, boolean>>({});
   let busy = $state<Record<string, boolean>>({});
 
-  // The open menu (a sheet, decision 0021): a playlist's (lib/PlaylistMenu), the "New playlist" one, or the ticked
+  // The open menu (a sheet, decision 0021): a playlist's (lib/playlists/PlaylistMenu), the "New playlist" one, or the ticked
   // playlists' (Select's ⋮, decision 0025).
   type Menu = { kind: 'selection' } | { kind: 'one'; id: string };
   let menu = $state<Menu | null>(null);
@@ -95,13 +98,13 @@
   // by one (Length, Last played), again when the playlists change; `statsIn` once answered (or failed: none, by name).
   let stats = $state<Record<string, PlaylistStats>>({});
   let statsIn = $state(false);
-  const byFacts = $derived(BY_FACTS.includes(prefs.playlistOrder));
+  const byFacts = $derived(BY_FACTS.includes(playlistPrefs.playlistOrder));
   const items = $derived.by(() => {
     let list = shownPlaylists().map((p) => {
       const member = optimistic[p.id] ?? p.member;
       return { ...p, member, count: p.count + (member === p.member ? 0 : member ? 1 : -1) };
     });
-    // As every search reads (lib/search, decision 0072), and by its tracks (the server's deep search).
+    // As every search reads (lib/core/search, decision 0072), and by its tracks (the server's deep search).
     list = list.filter((p) => matchesSearch(p.name) || !!deepOf(p.id));
     const keys = pass.keys;
     if (keys) list = list.filter((p) => keys.has(p.id));
@@ -110,7 +113,7 @@
       const i = prefs.pinned.indexOf(id);
       return i < 0 ? Infinity : i;
     };
-    const by = playlistBy<Playlist>(prefs.playlistOrder, prefs.playlistDown, (p) => p.member, (p) => stats[p.id]);
+    const by = playlistBy<Playlist>(playlistPrefs.playlistOrder, playlistPrefs.playlistDown, (p) => p.member, (p) => stats[p.id]);
     return [...list].sort((a, b) => {
       const [pa, pb] = [pin(a.id), pin(b.id)];
       if ((pa === Infinity) !== (pb === Infinity)) return pa === Infinity ? 1 : -1;
@@ -118,14 +121,14 @@
     });
   });
   const shows = $derived(listShows(items.length, pageView.query, deepOf.answeredFor(), deepOf.failedFor()));
-  // None by name and the server's finds not in, or an order by facts not in yet (lib/loader, the one rule): the list as it
+  // None by name and the server's finds not in, or an order by facts not in yet (lib/core/loader, the one rule): the list as it
   // was, then the loader; opened by such an order, nothing to keep: the loader's wait, then it.
   const factsWait = $derived(byFacts && !statsIn);
   const kept = keepWhile(
     () => (factsWait ? { shows: 'asking' as const, list: [] } : { shows, list: items }),
     () => shows === 'asking' || factsWait,
     () => `${pageView.query.trim()}
-${prefs.playlistOrder}`,
+${playlistPrefs.playlistOrder}`,
   );
   const listed = $derived(kept.loader ? { shows: 'asking' as const, list: [] } : kept.value);
   // Its words leave none: the pill says so, from its magnifier (pageView searchNone); never before the playlists are read.
@@ -175,14 +178,14 @@ ${prefs.playlistOrder}`,
 
   // The table (decision 0042): a playlist a line, its facts in columns, as many as the page's width allows in the
   // owner's order (View). The facts are asked for while the table shows, again when the playlists change.
-  /** As chosen in View, as it can be here (lib/layouts: chips on a phone's screen); the table while the page's search
+  /** As chosen in View, as it can be here (lib/lists/layouts: chips on a phone's screen); the table while the page's search
    *  has words, a phone's too. */
   const table = $derived(playlistLayoutShown() === 'table');
   const cols = $derived(table ? fit('playlists', gridWidth) : []);
-  // Its head orders by Name and Tracks on a tap, and by Length, Last played and Missing (lib/playlistOrder), as every
-  // table's (lib/columnHead); Genres, Changed and Unplayed are not orders.
-  const now = $derived<Order<PlaylistOrderKey>>({ key: prefs.playlistOrder, down: prefs.playlistDown });
-  const setOrder = (o: Order<PlaylistOrderKey>) => ((prefs.playlistOrder = o.key), (prefs.playlistDown = o.down));
+  // Its head orders by Name and Tracks on a tap, and by Length, Last played and Missing (lib/lists/playlistOrder), as every
+  // table's (lib/lists/columnHead); Genres, Changed and Unplayed are not orders.
+  const now = $derived<Order<PlaylistOrderKey>>({ key: playlistPrefs.playlistOrder, down: playlistPrefs.playlistDown });
+  const setOrder = (o: Order<PlaylistOrderKey>) => ((playlistPrefs.playlistOrder = o.key), (playlistPrefs.playlistDown = o.down));
   // The table's columns that order it, by the order each stands for (the one table's).
   const orderOfColumn = (id: string) => columnOrder<PlaylistOrderKey>('playlists', id);
   const heads = $derived({ title: headSort<PlaylistOrderKey>('name', now, PLAYLIST_ORDERS, setOrder), count: headSort<PlaylistOrderKey>('tracks', now, PLAYLIST_ORDERS, setOrder) });
@@ -210,7 +213,7 @@ ${prefs.playlistOrder}`,
   }
   const cellsOf = (p: Playlist): Cell[] | undefined => (cols.length ? cols.map((c) => ({ ...c, text: cellText(c.id, p, stats[p.id]) })) : undefined);
 
-  // The pill's last button (lib/ContentControls): New playlist, the panel's edit mode with no playlist yet. What is ticked has
+  // The pill's last button (lib/shell/ContentControls): New playlist, the panel's edit mode with no playlist yet. What is ticked has
   // the select bar.
   // Out of reach none (decision 0085): a new playlist is Cratarr's to make, not an outbox change. Nothing says so while the list shows
   // (0.17, the owner: not "New playlists need Cratarr"): those this device holds are browsed and played as ever.
@@ -222,6 +225,8 @@ ${prefs.playlistOrder}`,
   const quick = $derived(prefs.playlistQuickAdd);
   const toggleQuick = () => (prefs.playlistQuickAdd = !prefs.playlistQuickAdd);
   usePageMode(() => ({ icon: 'checkCheck', label: 'Quick add', on: quick, toggle: toggleQuick }));
+  // The View sheet's sizes: this page's chips' own (lib/playlists/playlistWidths).
+  usePageWidths(() => PLAYLIST_WIDTHS);
 
   // The select bar's actions on the ticked playlists (one after another, each track once), as the panel's on its
   // ticked tracks: Select ends after each.
@@ -271,7 +276,7 @@ ${prefs.playlistOrder}`,
       </ul>
     {/if}
   {:else}
-  <!-- The search, size, favourites-only and New playlist are the pill's (lib/ContentControls), the order the list's header,
+  <!-- The search, size, favourites-only and New playlist are the pill's (lib/shell/ContentControls), the order the list's header,
        what is ticked the select bar's (decided 2026-10-15/16). -->
   <!-- Out of reach the list is this device's (lib/live, through the read door); where it holds none, one line, never "Cannot reach …
        Try again" (0.17, the owner: one offline mode). Reached, a failure says so with Try again, as ever. -->
@@ -284,21 +289,21 @@ ${prefs.playlistOrder}`,
   {:else if !view || waiting}
     <PageLoading />
   {:else if listed.shows === 'asking'}
-    <!-- None by name yet, the server's finds by their tracks not in: nothing said before the answer (lib/search listShows). -->
+    <!-- None by name yet, the server's finds by their tracks not in: nothing said before the answer (lib/core/search listShows). -->
     <Asking now={kept.loader} room="page" />
   {:else if listed.shows === 'failed'}
-    <!-- None by name, the server's search failed: said so, never "No playlists match." (lib/search listShows). -->
+    <!-- None by name, the server's search failed: said so, never "No playlists match." (lib/core/search listShows). -->
     <Notice text={deepOf.error() ?? "The playlists couldn't be searched."} onretry={deepOf.again} away="Searching their tracks needs Cratarr." />
   {:else if listed.shows === 'empty'}
     <!-- None left (the search or the filter): no header over an empty list, as the Library (the owner, 2026-10-25). -->
     {#if !pageView.none}<p class="empty">No playlists match.</p>{/if}
   {:else}
-    <!-- The list's header (lib/ListHead): its order, how many, and Select (decision 0025: on, a chip's name ticks it; the
+    <!-- The list's header (lib/lists/ListHead): its order, how many, and Select (decision 0025: on, a chip's name ticks it; the
          ticked ones are the select bar's: played, favoured, viewed in the panel, their menu). -->
     <ListHead
       fields={PLAYLIST_ORDERS}
-      bind:value={prefs.playlistOrder}
-      bind:down={prefs.playlistDown}
+      bind:value={playlistPrefs.playlistOrder}
+      bind:down={playlistPrefs.playlistDown}
       count={howMany(listed.list.length, 'playlist')}
       selecting={select.on}
       onselect={() => (select.on ? endSelect() : startSelect())}
@@ -337,7 +342,7 @@ ${prefs.playlistOrder}`,
             label={select.on ? `${select.picked.includes(p.id) ? 'Untick' : 'Tick'} ${p.name}` : `View ${p.name}`}
             onclick={() => (select.on ? tick(p.id) : viewPlaylist(p.id))}
             attach={fromAction(longpress, () => () => {
-              // In Select it asks what to tick (lib/SelectSheet); else the playlist's menu (decision 0058).
+              // In Select it asks what to tick (lib/ui/SelectSheet); else the playlist's menu (decision 0058).
               if (select.on) return void (selectSheet = true);
               menu = { kind: 'one', id: p.id };
             })}
@@ -347,7 +352,7 @@ ${prefs.playlistOrder}`,
     </ul>
   {/if}
   {#if select.on}
-    <!-- The panel's select bar (lib/SelectBar): play, put next, queue or favour the ticked playlists, view them in the
+    <!-- The panel's select bar (lib/ui/SelectBar): play, put next, queue or favour the ticked playlists, view them in the
          panel (unless it shows them), their menu. -->
     {@const viewLabel = ticked.length === 1 ? 'View 1 playlist' : `View ${ticked.length} playlists`}
     <SelectBar label="Selected playlists" count="{ticked.length}/{items.length}" onclose={endSelect} place="page" every={{ all: !!items.length && ticked.length === items.length, onall: () => pickWhich(items.map((p) => p.id), 'all'), onnone: () => pickWhich(items.map((p) => p.id), 'none') }}>
@@ -379,12 +384,7 @@ ${prefs.playlistOrder}`,
 {/if}
 
 {#if selectSheet}
-  <SelectSheet
-    onall={() => pickWhich(items.map((p) => p.id), 'all')}
-    onnone={() => pickWhich(items.map((p) => p.id), 'none')}
-    onothers={() => pickWhich(items.map((p) => p.id), 'others')}
-    onclose={() => (selectSheet = false)}
-  />
+  <SelectSheet onpick={(which) => pickWhich(items.map((p) => p.id), which)} onclose={() => (selectSheet = false)} />
 {/if}
 
 <style>
@@ -414,7 +414,7 @@ ${prefs.playlistOrder}`,
     min-height: 48px;
   }
 
-  /* The chips are medium rows (lib/Row.svelte, Finamp's add-to-playlist tile); what is the page's own is how adding
+  /* The chips are medium rows (lib/lists/Row.svelte, Finamp's add-to-playlist tile); what is the page's own is how adding
      the playing track stands. Nothing playing: the chips only view, so they look quieter. */
   .grid :global(.chip.idle) {
     opacity: 0.6;

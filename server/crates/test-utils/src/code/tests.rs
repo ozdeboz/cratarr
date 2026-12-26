@@ -296,3 +296,94 @@ fn a_bare_test_block_ends_at_its_brace_and_the_next_statement_stays() {
 }
 ");
 }
+
+/// A function found by its head, wherever it stands (0.20's one landing: a move changes a file's path, never the function): its
+/// text from `fn ` through its body's `}`, a method's and a free function's alike. A trait's declaration (no body), a head in a
+/// comment or a string, and a longer name are none; the signature after the name tells namesakes apart.
+#[test]
+fn a_function_is_found_by_its_head_with_its_body() {
+    let src = "pub trait T {
+    fn short_kept(&self) -> bool;
+}
+impl T for U {
+    // fn short_kept(&self) -> bool { no }
+    fn short_kept(&self) -> bool {
+        let s = \"fn short_kept(&self) -> bool { no }\";
+        if s.is_empty() { self.short.load() } else { false }
+    }
+    fn short_kept_too(&self) -> bool {
+        true
+    }
+}
+fn keep(tx: &Transaction<'_>, id: &PlaylistId) -> Result<()> {
+    Ok(())
+}
+pub fn keep(cat: &Catalogue, record: i64) {
+    cat.keep(record);
+}
+";
+    assert_eq!(
+        functions_in(src, "fn short_kept("),
+        ["fn short_kept(&self) -> bool {\n        let s = \"fn short_kept(&self) -> bool { no }\";\n        if s.is_empty() { self.short.load() } else { false }\n    }"]
+    );
+    assert_eq!(functions_in(src, "fn keep(tx: &Transaction"), ["fn keep(tx: &Transaction<'_>, id: &PlaylistId) -> Result<()> {\n    Ok(())\n}"]);
+    assert_eq!(functions_in(src, "fn keep(").len(), 2, "both namesakes, by the name alone");
+}
+
+/// The server's functions are found across its crates, each with its file: this one's own, by its head.
+#[test]
+fn the_servers_functions_are_found_with_their_files() {
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let found = functions(&crates, "fn functions_in(").unwrap_or_default();
+    let found: Vec<String> = found.iter().map(|(f, text)| format!("{} {}", f.display(), text.lines().next().unwrap_or(""))).collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].replace('\\', "/").ends_with("test-utils/src/code.rs fn functions_in(code: &str, head: &str) -> Vec<String> {"), "{found:?}");
+}
+
+/// A site is named by the item holding it: the innermost function (a method, a function inside another), else the `static`
+/// or `const` whose value holds it; none outside both. A `fn` in a comment or a literal is no function.
+#[test]
+fn a_line_is_named_by_the_function_or_the_static_holding_it() {
+    let code = r#"use std::sync::Mutex;
+static ONE: Mutex<()> = Mutex::new(());
+impl Pace {
+    pub(crate) async fn new(at: usize) -> Self {
+        // fn not_this() {}
+        let s = "fn nor_this() {";
+        fn inner() -> u8 {
+            1
+        }
+        Self { one: Semaphore::const_new(1) }
+    }
+}
+const fn two() -> usize {
+    2
+}
+pub static mut WIDE: Lazy<u8> = Lazy::new(|| {
+    3
+});
+"#;
+    let named: Vec<Option<String>> = (0..19).map(|n| enclosing(code, n)).collect();
+    let want = [
+        None,
+        Some("ONE"),
+        None,
+        Some("new"),
+        Some("new"),
+        Some("new"),
+        Some("inner"),
+        Some("inner"),
+        Some("inner"),
+        Some("new"),
+        Some("new"),
+        None,
+        Some("two"),
+        Some("two"),
+        Some("two"),
+        Some("WIDE"),
+        Some("WIDE"),
+        Some("WIDE"),
+        None,
+    ];
+    assert_eq!(named.iter().map(Option::as_deref).collect::<Vec<_>>(), want);
+}

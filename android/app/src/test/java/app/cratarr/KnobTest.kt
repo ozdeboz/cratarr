@@ -6,7 +6,7 @@ import org.junit.Test
 
 /**
  * The direction knob and the holds against it ([Knob]), over the cases the page's web/tests/tape-knob.test.ts holds its
- * lib/player/knob to (0.12.4: pure directions, the owner 2026-10-31): the same answers on both.
+ * lib/playing/player/knob to (0.12.4: pure directions, the owner 2026-10-31): the same answers on both.
  */
 class KnobTest {
     @Test

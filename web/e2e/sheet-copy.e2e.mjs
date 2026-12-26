@@ -3,17 +3,11 @@
 // for a record, said by its button and put on the browser's own clipboard, which page tests can only imitate. A record's menu in
 // the Library (what the device keeps, e2e/views) and a Discover card's (answered here) each copy their own.
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
-import { device, inModule, PAGE, signIn } from './browser.mjs';
+import { test } from 'node:test';
+import { fileDevice, inModule, PAGE, signedInPage } from './browser.mjs';
 import { discoverAlike, libraryFromIndex, standin, until } from './views.mjs';
 
-let d;
-before(async () => (d = await device()));
-after(async () => {
-  await standin(d.page, 'up').catch(() => {});
-  assert.deepEqual(d.errors, [], 'the page threw nothing');
-  await d.browser.close();
-});
+const d = fileDevice((x) => standin(x.page, 'up').catch(() => {}));
 
 /** The sheet in front's head: its copy button, what it says it copies, and what the clipboard holds once it is tapped. */
 async function headCopies(page) {
@@ -30,13 +24,10 @@ async function headCopies(page) {
 
 test("a record's sheet and a Discover card's each copy their item as \"Artist – Title\"", async () => {
   // 127.0.0.1 is a secure place: the Clipboard API is there, granted here as a person's tap grants it.
-  const context = await d.browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block', permissions: ['clipboard-read', 'clipboard-write'] });
-  const page = await context.newPage();
-  page.on('pageerror', (e) => d.errors.push(String(e)));
-  await signIn(page, 'ann');
+  const { context, page } = await signedInPage(d, { viewport: { width: 1280, height: 900 }, serviceWorkers: 'block', permissions: ['clipboard-read', 'clipboard-write'] }, 'ann');
 
   await libraryFromIndex(page);
-  await inModule(page, '/src/lib/prefs.svelte.ts', (m) => void (m.prefs.albumLayout = 'rows'));
+  await inModule(page, '/src/lib/core/prefs.svelte.ts', (m) => void (m.prefs.albumLayout = 'rows'));
   const menu = page.locator('li[data-subject] button[aria-label^="Menu of "]').first();
   await menu.waitFor({ state: 'visible', timeout: 20_000 });
   const title = (await menu.getAttribute('aria-label')).replace(/^Menu of /, '');

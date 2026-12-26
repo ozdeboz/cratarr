@@ -3,12 +3,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { apiSource } from './api-source.ts';
 
 const read = (f: string) => readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-const rows = await import('../src/lib/crateRows.ts').catch(() => null);
+const rows = await import('../src/lib/crates/crateRows.ts').catch(() => null);
 
 test('CU20.1: the crate editor has library rows (SCENARIOS-DC1b CU20.1)', () => {
-  assert.ok(rows, "lib/crateRows.ts: a crate's library rows, pure");
+  assert.ok(rows, "lib/crates/crateRows.ts: a crate's library rows, pure");
   const { libraryRows, turned } = rows!;
   const view = {
     sources: [
@@ -38,48 +39,48 @@ test('CU20.1: the crate editor has library rows (SCENARIOS-DC1b CU20.1)', () => 
   assert.deepEqual(turned(['cratarr/IN'], 'cratarr/IN', true), []);
   assert.deepEqual(turned(['cratarr/IN'], 'cratarr/IN', false), ['cratarr/IN'], 'once');
 
-  const api = read('lib/api.ts');
-  assert.match(api, /export const createCrate = \(name: string, conditions: Condition\[\], off: readonly string\[\]\) => post<[^>]*>\('\/api\/crates', \{ name, conditions, off \}\)/, 'POST saves its rows');
+  const api = apiSource();
+  assert.match(api, /export const createCrate = \(name: string, conditions: Condition\[\], off: readonly string\[\]\) => post<[^>]*>\(route\('\/api\/crates'\), \{ name, conditions, off \}\)/, 'POST saves its rows');
   assert.match(api, /body: JSON\.stringify\(\{ name, conditions, off, rev \}\)/, 'PUT saves its rows, with the rev its editor read (SCENARIOS-CS CS1)');
   assert.match(api, /export const getCrateAxes = \(source\?: string, without\?: string\[\], off: readonly string\[\] = \[\],/, 'the axes send off');
   assert.match(api, /for \(const k of off\) q\.append\('off', k\)/, '?without=…&off=…');
   assert.match(api, /JSON\.stringify\(\{ conditions, without: look\.without \?\? \[\], off: look\.off \?\? \[\]/, 'the preview sends {conditions, without, off}');
-  assert.match(read('lib/crates.svelte.ts'), /export type CrateDraft = \{[^]*?\n  off: string\[\];\n[^]*?\n  rev\?: number;\n\};/, 'a draft keeps its rows, and the rev its editor read (SCENARIOS-CS CS3)');
+  assert.match(read('lib/crates/crates.svelte.ts'), /export type CrateDraft = \{[^]*?\n  off: string\[\];\n[^]*?\n  rev\?: number;\n\};/, 'a draft keeps its rows, and the rev its editor read (SCENARIOS-CS CS3)');
 
-  const editor = read('lib/CrateEditor.svelte');
+  const editor = read('lib/crates/CrateEditor.svelte');
   assert.match(editor, /off = \$bindable\(\[\]\)/);
   assert.match(editor, /<LibraryChip\b/, "the control's chips, the same component");
   assert.match(editor, /\[counted, hiddenLibraries\(\), off, prefs\.source \|\| undefined, \+\+asked\][\s\S]*getCrateAxes\(source, without, rowsOff, /);
   assert.match(editor, /\[profileOpen, JSON\.stringify\(conditions\), off, [^\]]*\][\s\S]*\{ without, off: rows, profile: true \}/);
-  assert.match(read('lib/FilterSheet.svelte'), /<LibraryChip\b/, "the switch's chips are the same component");
-  const results = read('lib/CrateResults.svelte');
+  assert.match(read('lib/lists/FilterSheet.svelte'), /<LibraryChip\b/, "the switch's chips are the same component");
+  const results = read('lib/crates/CrateResults.svelte');
   for (const call of results.match(/previewCrate\([^;]*?\{ without: [^}]*\}/g) ?? []) assert.match(call, /off/, `the preview counts the crate's rows: ${call}`);
-  const pv = read('lib/PlaylistView.svelte');
+  const pv = read('lib/playlists/PlaylistView.svelte');
   assert.match(pv, /saveOwnCrate\(b\.id, name, d\.conditions, d\.off, d\.rev\)/, 'saved with its rows and its rev (0.18.12: through lib/crates, the list reading it at once)');
-  assert.match(read('lib/crates.svelte.ts'), /conditions: c\.conditions,\n  off: c\.off \?\? \[\],/, 'an edit opens on its saved rows');
+  assert.match(read('lib/crates/crates.svelte.ts'), /conditions: c\.conditions,\n  off: c\.off \?\? \[\],/, 'an edit opens on its saved rows');
   assert.match(pv, /crateDraft = draftOf\(c\)/, 'the draft from the crate as its editor read it (SCENARIOS-CS CS1)');
   assert.match(pv, /const kept = resumable\(b\.id, keptDraft\(b\.id\)\);/, 'a kept draft only with its rev (CS3)');
   assert.match(pv, /bind:off=\{crateDraft\.off\}/);
 });
 
 test("CU20.3: Home's two are ordinary crates on the page (SCENARIOS-DC1b CU20.3, T-DC1b-25)", () => {
-  const crates = read('lib/crates.svelte.ts');
+  const crates = read('lib/crates/crates.svelte.ts');
   assert.match(crates, /export const withoutFor = \(_id\?: string \| null\) => hiddenLibraries\(\);/, 'every crate narrowed by the switch');
   assert.doesNotMatch(crates, /homeCrate\(id \?\? null\) \? undefined/);
 });
 
 test("CT2: Download… takes the crate's list the server gives, no cap of the page's (SCENARIOS-DC1b CT2, T-DC1b-24)", () => {
-  const api = read('lib/api.ts');
+  const api = apiSource();
   assert.match(api, /export const offlineCrate = \(id: string, source\?: string, without\?: readonly string\[\]\) =>/);
-  assert.match(api, /`\/api\/offline\/crates\/\$\{encodeURIComponent\(id\)\}/);
-  const menu = read('lib/CrateMenu.svelte');
+  assert.match(api, /route\('\/api\/offline\/crates\/\{id\}', id\)/);
+  const menu = read('lib/crates/CrateMenu.svelte');
   assert.doesNotMatch(menu, /\bMOST\b|10_000|10000/, 'no cap of the page\'s own');
   assert.match(menu, /offlineCrate\(/);
   assert.match(menu, /kind: 'crate'/, "Export posts what: {kind: 'crate', …}");
 });
 
 test("LC8: an artist's profile asks with the switch (SCENARIOS-DC1b LC8)", () => {
-  const pv = read('lib/PlaylistView.svelte');
+  const pv = read('lib/playlists/PlaylistView.svelte');
   const profile = pv.match(/filterList\(at\.list, \[\], at\.source[^\n]*/)?.[0] ?? '';
   assert.ok(profile, "the profile's ask");
   assert.doesNotMatch(profile, /at\.list\.kind === 'crate' \? [^:]*: undefined/, 'never without the switch for an artist');

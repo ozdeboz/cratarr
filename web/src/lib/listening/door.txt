@@ -1,0 +1,12 @@
+# listening's door: the files owners above it may import (APP-5; scripts/gate/fronts.mjs wrote it from the imports of the day).
+CoverStatus.svelte
+DiscoveryList.svelte
+ReleaseRow.svelte
+activityRows.ts
+calls.ts
+insights.svelte.ts
+insightsControls.svelte.ts
+insightsViews.ts
+missingRows.ts
+scrobbleDevice.ts
+scrobbles.svelte.ts

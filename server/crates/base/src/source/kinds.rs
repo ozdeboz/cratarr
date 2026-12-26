@@ -1,8 +1,8 @@
 //! The plugins, listed (decision 0005): every kind of source compiled in, and one found by its id. Apart from `source`'s
 //! types, which the stores below the plugins read (SPLIT-PLAN P2).
 
-use cratarr_store::source::Kind;
-use super::cratarr;
+use cratarr_core::source::Kind;
+use cratarr_core::source::cratarr;
 use cratarr_sources::{source::jellyfin, source::subsonic};
 
 pub static KINDS: &[Kind] = &[cratarr::KIND, jellyfin::KIND, subsonic::KIND];
@@ -14,7 +14,7 @@ pub fn kind(id: &str) -> Option<&'static Kind> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cratarr_store::{source::FieldKind, source::Values};
+    use cratarr_core::{source::FieldKind, source::Values};
 
     /// The contract every plugin must keep; a new plugin gets these checks for free.
     #[test]
@@ -42,6 +42,11 @@ mod tests {
                 assert!((k.connect)(&Values::new(), false).is_err());
                 assert!((k.connect)(&Values::new(), true).is_err());
             }
+        }
+        // Cratarr's own kind has no fields, and is never connected by its kind: the app connects it (`connect_handed`'s `own`).
+        assert!((cratarr::KIND.fields)().is_empty());
+        for partial in [false, true] {
+            assert!((cratarr::KIND.connect)(&Values::new(), partial).is_err(), "Cratarr's own source is the app's to connect");
         }
     }
 }

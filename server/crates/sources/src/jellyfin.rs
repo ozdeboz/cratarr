@@ -21,11 +21,9 @@ pub struct Session {
     /// The account the player is signed in with.
     pub user_id: Option<String>,
     /// Jellyfin sends these two; nothing reads them now (the tests build sessions with them), kept as its API has them.
-    #[allow(dead_code)]
     pub supports_remote_control: Option<bool>,
     /// Remote commands the client says it takes. Finamp reports `SupportsRemoteControl: false` yet lists commands
     /// here and does play what it is sent (observed on 10.11), so a non-empty list counts as controllable too.
-    #[allow(dead_code)]
     pub supported_commands: Option<Vec<String>>,
     pub last_activity_date: Option<String>,
     /// When the player last reported playback (start, progress or stop); `0001-01-01…` when it never did.
@@ -326,23 +324,6 @@ pub fn pick_now_playing(sessions: &[Session], prefers: impl Fn(&Session) -> bool
         .and_then(|s| s.now_playing_item.clone())
 }
 
-/// Epoch seconds as the UTC date-time Jellyfin's query parameters take.
-fn iso(t: i64) -> String {
-    let days = t.div_euclid(86_400);
-    let secs = t.rem_euclid(86_400);
-    // civil from days (Howard Hinnant's algorithm)
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", secs / 3600, secs % 3600 / 60, secs % 60)
-}
-
 /// At most this many requests to Jellyfin at a time; the rest wait their turn. Jellyfin slows down from many heavy
 /// queries at once, and on 2026-10-14 a page asking in a loop went straight through to it (hours at 200-300 % CPU).
 const MAX_IN_FLIGHT: usize = 4;
@@ -370,7 +351,7 @@ impl Jellyfin {
         token.set_sensitive(true);
         headers.insert("X-Emby-Token", token);
         // Never a redirect (O1): its token stays on the host given.
-        let http = cratarr_store::app::reach::lan_client()
+        let http = cratarr_core::app::reach::lan_client()
             .default_headers(headers)
             .timeout(std::time::Duration::from_secs(20))
             .build()?;
@@ -501,7 +482,7 @@ impl Jellyfin {
 
     /// The whole-server library scan ("Scan Media Library"): its progress (percent) while it runs, and when it last
     /// finished (epoch seconds).
-    pub async fn library_scan(&self) -> Result<cratarr_store::source::LibraryScan> {
+    pub async fn library_scan(&self) -> Result<cratarr_core::source::LibraryScan> {
         #[derive(Deserialize)]
         #[serde(rename_all = "PascalCase")]
         struct Task {
@@ -518,8 +499,8 @@ impl Jellyfin {
         let tasks: Vec<Task> = self.get("/ScheduledTasks").await?;
         let scan = tasks.into_iter().find(|t| t.key.as_deref() == Some("RefreshLibrary"));
         Ok(match scan {
-            None => cratarr_store::source::LibraryScan::default(),
-            Some(t) => cratarr_store::source::LibraryScan {
+            None => cratarr_core::source::LibraryScan::default(),
+            Some(t) => cratarr_core::source::LibraryScan {
                 running: (t.state.as_deref() == Some("Running")).then(|| t.current_progress_percentage.unwrap_or(0.0)),
                 last_end: t.last_execution_result.and_then(|r| r.end_time_utc).as_deref().and_then(cratarr_domain::timestamp::parse_iso_epoch),
             },
@@ -691,7 +672,7 @@ impl Jellyfin {
             "/Items?ParentId={library_id}&IncludeItemTypes=Audio&Recursive=true&Fields=Path&SortBy=SortName&EnableImages=false&EnableUserData=false&StartIndex={start}&Limit={limit}"
         );
         if let Some(t) = since {
-            q.push_str(&format!("&MinDateLastSaved={}", iso(t)));
+            q.push_str(&format!("&MinDateLastSaved={}", cratarr_domain::timestamp::iso(t)));
         }
         let page: Page = self.get_long(&q).await?;
         let total = page.total_record_count.unwrap_or(start + page.items.len());
@@ -725,7 +706,7 @@ impl Jellyfin {
 
     /// Albums in a library, newest first, without their tracks (one cheap request, under a second for a hundred
     /// albums), each with the stamp that changes when Jellyfin saves it again.
-    pub async fn album_heads(&self, library_id: &str, limit: usize) -> Result<Vec<(cratarr_store::source::Album, Option<String>)>> {
+    pub async fn album_heads(&self, library_id: &str, limit: usize) -> Result<Vec<(cratarr_core::source::Album, Option<String>)>> {
         // In pages, one after the other: a whole Music library at once (2,231 albums) took Jellyfin 25 s on 2026-10-15,
         // past the 20 s a request may take, while a page of 250 comes back in about 3 s. Newest first, then by name, so
         // the pages neither overlap nor skip an album added the same moment.
@@ -836,7 +817,7 @@ impl Jellyfin {
     /// What Jellyfin knows about the tracks of the album folder named `folder` (its last path segment): runtime,
     /// bitrate, plays and favourite, keyed by file name. Empty when Jellyfin has no such album. `search` is a
     /// title fragment to find it with; the folder name is what picks the right match.
-    pub async fn album_tracks(&self, search: &str, folder: &str) -> Result<std::collections::BTreeMap<String, cratarr_store::albums::Known>> {
+    pub async fn album_tracks(&self, search: &str, folder: &str) -> Result<std::collections::BTreeMap<String, cratarr_domain::albums::Known>> {
         let url = format!("{}/Items", self.base);
         let found: ItemsPage<ListedAlbum> = self
             .send(self.http.get(&url).query(&[("IncludeItemTypes", "MusicAlbum"), ("Recursive", "true"), ("Fields", "Path"), ("Limit", "200"), ("SearchTerm", search)]))
@@ -861,7 +842,7 @@ impl Jellyfin {
             let Some(path) = t.path.as_deref() else { continue };
             out.insert(
                 leaf(path),
-                cratarr_store::albums::Known {
+                cratarr_domain::albums::Known {
                     seconds: t.run_time_ticks.map(|x| x as f64 / 10_000_000.0),
                     kbps: t.media_sources.as_ref().and_then(|m| m.first()).and_then(|s| s.bitrate).map(|b| (b / 1000) as u32),
                     plays: t.user_data.as_ref().and_then(|u| u.play_count).unwrap_or(0),
@@ -955,7 +936,7 @@ impl Jellyfin {
     /// and 4,789 favourite tracks: 250 per page took 9 to 12 s whatever the order or fields, 100 took 4.5 s (Jellyfin
     /// builds each item slowly); an hour later 200 took 4.4 to 5.8 s, and the count alone 0.3 s.
     /// Read with the long wait (`LONG_READ`): a busy Jellyfin took 40 s for a page on 2026-10-15, past the usual 20 s.
-    pub async fn user_track_data(&self, user: &str, filter: &str, start: usize, limit: usize) -> Result<(Vec<cratarr_store::source::TrackData>, usize)> {
+    pub async fn user_track_data(&self, user: &str, filter: &str, start: usize, limit: usize) -> Result<(Vec<cratarr_core::source::TrackData>, usize)> {
         anyhow::ensure!(cratarr_media::covers::valid_item_id(user), "not a user id");
         anyhow::ensure!(matches!(filter, "IsPlayed" | "IsFavorite"), "not a filter");
         let page: Counted<DataItem> = self
@@ -978,7 +959,7 @@ impl Jellyfin {
 
     /// Every album and artist `user` made a favourite: albums with their folders (Jellyfin keeps no date for a favourite).
     /// Measured 2026-10-15: 356 albums in two pages of 5 to 8 s, 118 artists in 0.2 s.
-    pub async fn favorite_groups(&self, user: &str) -> Result<cratarr_store::source::FavoriteGroups> {
+    pub async fn favorite_groups(&self, user: &str) -> Result<cratarr_core::source::FavoriteGroups> {
         #[derive(Deserialize)]
         #[serde(rename_all = "PascalCase")]
         struct Item {
@@ -988,7 +969,7 @@ impl Jellyfin {
         }
         anyhow::ensure!(cratarr_media::covers::valid_item_id(user), "not a user id");
         const PAGE: usize = 250;
-        let mut groups = cratarr_store::source::FavoriteGroups::default();
+        let mut groups = cratarr_core::source::FavoriteGroups::default();
         for kind in ["MusicAlbum", "MusicArtist"] {
             let mut start = 0;
             loop {
@@ -1000,9 +981,9 @@ impl Jellyfin {
                 let n = page.items.len();
                 for i in page.items {
                     if kind == "MusicAlbum" {
-                        groups.albums.push((cratarr_store::source::AlbumRef { id: i.id, track: None, path: i.path, ..Default::default() }, None));
+                        groups.albums.push((cratarr_core::source::AlbumRef { id: i.id, track: None, path: i.path, ..Default::default() }, None));
                     } else if let Some(name) = i.name.filter(|n| !n.trim().is_empty()) {
-                        groups.artists.push((cratarr_store::source::ArtistRef { id: i.id, name }, None));
+                        groups.artists.push((cratarr_core::source::ArtistRef { id: i.id, name }, None));
                     }
                 }
                 start += n;
@@ -1016,7 +997,7 @@ impl Jellyfin {
 
     /// A page of every album with its folder and when Jellyfin added it (`DateCreated`), by name, and how many there are.
     /// Measured 2026-10-15: 250 albums in 5 to 7 s, of 2,738.
-    pub async fn albums_added(&self, start: usize, limit: usize) -> Result<(Vec<(cratarr_store::source::AlbumRef, i64)>, usize)> {
+    pub async fn albums_added(&self, start: usize, limit: usize) -> Result<(Vec<(cratarr_core::source::AlbumRef, i64)>, usize)> {
         #[derive(Deserialize)]
         #[serde(rename_all = "PascalCase")]
         struct Item {
@@ -1036,7 +1017,7 @@ impl Jellyfin {
             .filter_map(|i| {
                 // Jellyfin writes 0001-01-01 for "never".
                 let at = i.date_created.as_deref().and_then(cratarr_domain::timestamp::parse_iso_epoch).filter(|t| *t > 0)?;
-                Some((cratarr_store::source::AlbumRef { id: i.id, track: None, path: i.path, ..Default::default() }, at))
+                Some((cratarr_core::source::AlbumRef { id: i.id, track: None, path: i.path, ..Default::default() }, at))
             })
             .collect();
         Ok((items, total))
@@ -1048,7 +1029,7 @@ impl Jellyfin {
         let data = self.user_item_data(item, user).await?;
         let count = data.get("PlayCount").and_then(serde_json::Value::as_u64).unwrap_or(0);
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-        self.set_user_item_data(item, user, &json!({ "PlayCount": count + 1, "LastPlayedDate": iso(now), "Played": true })).await
+        self.set_user_item_data(item, user, &json!({ "PlayCount": count + 1, "LastPlayedDate": cratarr_domain::timestamp::iso(now), "Played": true })).await
     }
 
     /// A user's data on an item: plays, last played, favourite, rating, resume position (Jellyfin 10.9+).
@@ -1142,10 +1123,10 @@ struct ItemUserData {
     rating: Option<f64>,
 }
 
-fn track_data(i: DataItem) -> cratarr_store::source::TrackData {
+fn track_data(i: DataItem) -> cratarr_core::source::TrackData {
     let d = i.user_data;
     let d = d.as_ref();
-    cratarr_store::source::TrackData {
+    cratarr_core::source::TrackData {
         id: i.id,
         plays: d.and_then(|d| d.play_count).unwrap_or(0),
         last_played: d.and_then(|d| d.last_played_date.as_deref()).and_then(cratarr_domain::timestamp::parse_iso_epoch).filter(|t| *t > 0),
@@ -1166,14 +1147,14 @@ fn stars(rating: Option<f64>) -> u8 {
     }
 }
 
-fn album_head(a: ListedAlbumItem) -> (cratarr_store::source::Album, Option<String>) {
+fn album_head(a: ListedAlbumItem) -> (cratarr_core::source::Album, Option<String>) {
     // Its artists by Jellyfin's own ids (MORE.1); its one album artist by name where it lists none apart.
-    let artists: Vec<cratarr_store::source::AlbumArtist> = if a.album_artists.is_empty() {
-        a.album_artist.iter().map(|name| cratarr_store::source::AlbumArtist { id: None, name: name.clone() }).collect()
+    let artists: Vec<cratarr_core::source::AlbumArtist> = if a.album_artists.is_empty() {
+        a.album_artist.iter().map(|name| cratarr_core::source::AlbumArtist { id: None, name: name.clone() }).collect()
     } else {
-        a.album_artists.iter().map(|x| cratarr_store::source::AlbumArtist { id: x.id.clone(), name: x.name.clone() }).collect()
+        a.album_artists.iter().map(|x| cratarr_core::source::AlbumArtist { id: x.id.clone(), name: x.name.clone() }).collect()
     };
-    let album = cratarr_store::source::Album {
+    let album = cratarr_core::source::Album {
         added: a.date_created.as_deref().and_then(cratarr_domain::timestamp::parse_iso_epoch),
         title: a.name.unwrap_or_default(),
         artist: a.album_artist,
@@ -1206,7 +1187,7 @@ fn summarize(tracks: &[ListedAudio]) -> AlbumSummary {
         tracks: tracks.len() as u32,
         format: (formats.len() == 1).then(|| formats.into_iter().next().unwrap_or_default()),
         bitrate_kbps,
-        duration_secs: cratarr_store::source::total_secs(tracks.iter().map(|t| t.run_time_ticks.map(ticks_to_secs))),
+        duration_secs: cratarr_core::source::total_secs(tracks.iter().map(|t| t.run_time_ticks.map(ticks_to_secs))),
     }
 }
 
@@ -1361,21 +1342,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(page.total_record_count, Some(5203));
-        let d: Vec<cratarr_store::source::TrackData> = page.items.into_iter().map(track_data).collect();
+        let d: Vec<cratarr_core::source::TrackData> = page.items.into_iter().map(track_data).collect();
         assert_eq!((d[0].plays, d[0].last_played, d[0].favorite, d[0].rating), (5, Some(1_789_563_633), false, 0));
         assert_eq!((d[1].plays, d[1].last_played, d[1].favorite, d[1].rating), (0, None, true, 4), "7 of 10 is 4 of 5 stars, rounded");
-        assert_eq!(d[2], cratarr_store::source::TrackData { id: "a".into(), ..Default::default() });
+        assert_eq!(d[2], cratarr_core::source::TrackData { id: "a".into(), ..Default::default() });
         assert_eq!((stars(Some(10.0)), stars(Some(0.4)), stars(Some(0.0)), stars(None)), (5, 1, 0, 0));
     }
 
     const SESSIONS: &str = include_str!("../../../tests/fixtures/sessions.json");
-
-    #[test]
-    fn epoch_seconds_become_utc_dates() {
-        assert_eq!(iso(0), "1970-01-01T00:00:00Z");
-        assert_eq!(iso(1_791_811_680), "2026-10-12T13:28:00Z");
-        assert_eq!(cratarr_domain::timestamp::parse_iso_epoch(&iso(951_868_800)), Some(951_868_800));
-    }
 
     #[test]
     fn sessions_fixture_parses() {

@@ -1,28 +1,21 @@
+// e2e: real server (the stand-in answers none of Bandcamp's routes)
 // A Bandcamp album's Want and Requested as one state (0.19.4; the owner, 2026-12-11, from the tablet: "There is a desync between
 // the context menu saying requested and the action row not having replaced the plus symbol with the requested symbol."): a Want
 // through the album's sheet turns its page's action row to Requested too, from what Cratarr says, never assumed. The page test
 // mounts both with the server faked; here they are the real page's, in a browser. Cratarr's answers are given here (page.route;
 // service workers blocked): the stand-in has no Bandcamp and no requests.
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
-import { device, PAGE, signIn } from './browser.mjs';
+import { test } from 'node:test';
+import { fileDevice, PAGE, signedInPage } from './browser.mjs';
 import { until } from './views.mjs';
 
 const PAGE_URL = 'https://quay.bandcamp.com/album/tidewater';
 const ID = `bc.${Buffer.from(`0|${PAGE_URL}`).toString('base64url')}`;
 
-let d;
-before(async () => (d = await device()));
-after(async () => {
-  assert.deepEqual(d.errors, [], 'the page threw nothing');
-  await d.browser.close();
-});
+const d = fileDevice();
 
 test("a Want through the album's sheet turns its page's row to Requested, from what Cratarr says", async () => {
-  const context = await d.browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' });
-  const page = await context.newPage();
-  page.on('pageerror', (e) => d.errors.push(String(e)));
-  await signIn(page, 'ann');
+  const { context, page } = await signedInPage(d, { viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' }, 'ann');
   const server = { asked: false, wants: 0 };
   const rows = ['Low Water', 'Slack Tide'].map((t, k) => ({ entry: `e-${k}`, file: `${t}.mp3`, id: `${ID}-${k}`, name: t, artist: 'Quay', album: 'Tidewater', duration_secs: 200, missing: false }));
   await page.route(new RegExp(`/api/albums/bandcamp/${ID}(\\?|$)`), (route) =>

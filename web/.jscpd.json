@@ -1,0 +1,35 @@
+{
+  "path": [
+    ".."
+  ],
+  "format": [
+    "rust",
+    "typescript",
+    "javascript",
+    "kotlin",
+    "svelte"
+  ],
+  "ignore": [
+    "**/node_modules/**",
+    "**/generated/**",
+    "**/vendor/**",
+    "**/target/**",
+    "**/dist/**",
+    "**/build/**",
+    "**/.gate/**",
+    "**/tools/code-shape/mover/tests/fixtures/**"
+  ],
+  "ignorePattern": [
+    "(?m)^[ \\t]*#!?\\[.*\\][ \\t]*$",
+    "(?m)^[ \\t]*@[A-Za-z_][A-Za-z0-9_.]*(\\(.*\\))?[ \\t]*$",
+    "(?m)^[ \\t]*<(script|style)\\b[^>]*>[ \\t]*$",
+    "(?m)^[ \\t]*</(script|style)>[ \\t]*$",
+    "(?m)^(pub(\\([^)]*\\))?[ \\t]+)?use[ \\t][^;]*;[ \\t]*$",
+    "(?m)^package[ \\t]+[A-Za-z_][A-Za-z0-9_.]*[ \\t]*$",
+    "(?m)^import[ \\t]+[A-Za-z_][A-Za-z0-9_.]*(\\.\\*)?([ \\t]+as[ \\t]+[A-Za-z_][A-Za-z0-9_]*)?[ \\t]*$"
+  ],
+  "reporters": [
+    "json"
+  ],
+  "output": "../.gate/clones"
+}

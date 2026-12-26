@@ -8,11 +8,12 @@ import type { ActionView } from '../src/lib/generated/ActionView';
 import type { LinkView } from '../src/lib/generated/LinkView';
 import type { Section } from '../src/lib/generated/Section';
 import type { Version } from '../src/lib/generated/Version';
+import { apiSource } from './api-source.ts';
 
-const { askAt, deviceItems, headChips, openerOf, PLACES, playRow, sectionsOf, stateLine, typeLine, versionLines } = await import('../src/lib/sheet/record.ts');
-const { namesRecord } = await import('../src/lib/recordCache.ts');
-const { when } = await import('../src/lib/settings/when.ts');
-type Entity = import('../src/lib/recordCache.ts').RecordEntity;
+const { askAt, deviceItems, headChips, openerOf, PLACES, playRow, sectionsOf, stateLine, typeLine, versionLines } = await import('../src/lib/records/sheet/record.ts');
+const { namesRecord } = await import('../src/lib/core/recordCache.ts');
+const { when } = await import('../src/lib/ui/when.ts');
+type Entity = import('../src/lib/core/recordCache.ts').RecordEntity;
 
 const SRC = new URL('../src/', import.meta.url);
 const read = (f: string) => readFileSync(new URL(f, SRC), 'utf8').replace(/\r\n/g, '\n');
@@ -71,7 +72,7 @@ test('the Head draws the state as sent', () => {
   // No state word is written in the sheet: they come with the entity.
   for (const s of shared('record-states.json').states as { words: string }[]) {
     const words = s.words.split('{')[0];
-    for (const [path, text] of sources) if (path.startsWith('lib/sheet/')) assert.ok(!text.includes(`'${words}`) && !text.includes(`>${words}`), `${path} writes "${words}"`);
+    for (const [path, text] of sources) if (path.startsWith('lib/records/sheet/')) assert.ok(!text.includes(`'${words}`) && !text.includes(`>${words}`), `${path} writes "${words}"`);
   }
 });
 
@@ -162,11 +163,11 @@ test("the record page's opener: the stack-to-place table", () => {
   for (const [below, page, searching, want] of table) assert.equal(openerOf(below, page, searching), want, `${below} over ${page}${searching ? ', searching' : ''}`);
   for (const p of table.map((t) => t[3]).filter(Boolean)) assert.ok((PLACES as readonly string[]).includes(p!), `${p} is a when-table place`);
   // The prefixes are the panel's own.
-  const panel = read('lib/panel.svelte.ts');
+  const panel = read('lib/core/panel.svelte.ts');
   for (const prefix of ["const ARTIST = 'artist:'", "const ARTIST_TRACKS = 'artist-tracks:'", "const SERVER_PLAYLIST = 'server-playlist:'"]) assert.ok(panel.includes(prefix), prefix);
-  assert.ok(read('lib/crates.svelte.ts').includes("export const CRATE = 'crate:'") && read('lib/labelPage.ts').includes("export const LABEL = 'label:'"));
+  assert.ok(panel.includes("export const CRATE = 'crate:'") && read('lib/core/addresses.ts').includes("export const LABEL = 'label:'"));
   // The record page's ⋮ sends it.
-  assert.match(read('lib/PlaylistView.svelte'), /<RecordMenu id=\{album\.id\} from="page" opener=\{openerOf\(viewedBelow\(\), pageHere\(\), pageView\.query\.trim\(\) !== ''\)\}/);
+  assert.match(read('lib/playlists/PlaylistView.svelte'), /<RecordMenu id=\{album\.id\} from="page" opener=\{openerOf\(viewedBelow\(\), pageHere\(\), pageView\.query\.trim\(\) !== ''\)\}/);
 });
 
 // VR39, OQ-VR-9 (c): while a not-had record's year has versions and none is chosen, the Head shows no year until a hand picks.
@@ -184,7 +185,7 @@ test("the References sheet says the record's type and what it is by", () => {
   assert.equal(typeLine(p('album', 'by the picked list')), 'Album · by the picked list');
   assert.equal(typeLine(p('album', 'by the release type rule')), 'Album · by the release type rule');
   assert.equal(typeLine(p(null, '')), null, 'none until a hand picks: no Item');
-  const sheet = read('lib/RecordReferences.svelte');
+  const sheet = read('lib/records/RecordReferences.svelte');
   assert.match(sheet, /\{#if typeSaid\}<Item name="Type" line=\{typeSaid\} \/>\{\/if\}/);
 });
 
@@ -194,7 +195,7 @@ test('the References sheet reads again when its record changes', () => {
   assert.ok(namesRecord({ rev: 3, ids: [{ id: 'al-42', op: 'changed' }] }, 'al-42'));
   assert.ok(!namesRecord({ rev: 3, ids: [{ id: 'al-43', op: 'changed' }] }, 'al-42'));
   assert.ok(!namesRecord({ rev: 3 }, 'al-42'));
-  const sheet = read('lib/RecordReferences.svelte');
+  const sheet = read('lib/records/RecordReferences.svelte');
   assert.match(sheet, /on<Changed>\('changed', \(c\) => namesRecord\(c, album\) && again\+\+\)/);
 });
 
@@ -206,7 +207,7 @@ test('main library: two asks, then one send', () => {
   assert.deepEqual([askAt(main, 0), askAt(main, 1), askAt(main, 2)], ['Delete from MUSIC?', 'MUSIC is your main library. Delete it anyway?', null], 'two asks, then nothing left: sent');
   assert.deepEqual([askAt(other, 0), askAt(other, 1)], ['Delete from IN?', null], 'one ask for a library that is not the main one');
   assert.equal(askAt(act('play', 'play'), 0), null, 'no yes asked: sent at once');
-  const sheet = read('lib/sheet/Record.svelte');
+  const sheet = read('lib/records/sheet/Record.svelte');
   // Each step's words are the server's; the action is sent only once no step is left, and Cancel at any step sends nothing.
   assert.ok(sheet.includes('askAt(a, askStep)'), 'the ask shows the step it is at');
   assert.match(sheet, /askAt\(a, askStep \+ 1\) \? askStep\+\+ : void runs\.once\(/, 'a further step asks again; the last one sends');
@@ -217,7 +218,7 @@ test('main library: two asks, then one send', () => {
 test('View is the server\'s link alone: none on the record\'s own page', () => {
   const page = entity({ links: [link('go_artist', 'go', 'artist:cratarr/ar-1')], sections: ['head', 'go'] });
   assert.ok(!sectionsOf(page).flatMap((p) => p.cards.flatMap((c) => c.items)).some((i) => i.name === 'view'));
-  const sheet = read('lib/sheet/Record.svelte');
+  const sheet = read('lib/records/sheet/Record.svelte');
   assert.doesNotMatch(sheet, /viewName\(|ENTRY_WORDS\.view/, 'the sheet names no View of its own');
 });
 
@@ -247,13 +248,13 @@ test('every record opener opens the one sheet with its place', () => {
     if (/<AlbumMenu\b/.test(text)) assert.ok(/\{[#:](?:else )?if [^}\n]*\bopensRecord\(/.test(text), `${path}: a Cratarr record opened on the old sheet`);
   }
   assert.ok(mounts >= 10, `the openers moved: ${mounts}`);
-  for (const f of ['lib/HealthPanel.svelte', 'lib/RecordProblemSheet.svelte', 'lib/HealthIncoming.svelte']) assert.doesNotMatch(read(f), /<AlbumMenu\b/, `${f}: only Cratarr's records`);
+  for (const f of ['lib/health/HealthPanel.svelte', 'lib/health/RecordProblemSheet.svelte', 'lib/health/HealthIncoming.svelte']) assert.doesNotMatch(read(f), /<AlbumMenu\b/, `${f}: only Cratarr's records`);
 });
 
 test('the sheet and the cache take the generated types; api.ts declares none of them', () => {
-  for (const f of ['lib/sheet/record.ts', 'lib/sheet/Record.svelte', 'lib/recordCache.ts']) assert.match(read(f), /from '\.\.?\/(?:\.\.\/)?(?:lib\/)?generated\//, `${f} imports from generated/`);
-  const api = read('lib/api.ts');
-  for (const t of ['Entity', 'RecordProperties', 'ActionView', 'LinkView', 'Version', 'Shown', 'RecordRow', 'RecordCard', 'RecordChip', 'Section', 'FactView']) {
+  for (const f of ['lib/records/sheet/record.ts', 'lib/records/sheet/Record.svelte', 'lib/core/recordCache.ts']) assert.match(read(f), /from '\.\.?\/(?:\.\.\/)?(?:lib\/)?generated\//, `${f} imports from generated/`);
+  const api = apiSource();
+  for (const t of ['Entity', 'RecordProperties', 'ActionView', 'LinkView', 'Version', 'Shown', 'RecordRow', 'RecordCard', 'Section', 'FactView']) {
     assert.doesNotMatch(api, new RegExp(`export (?:type|interface) ${t}\\b`), `api.ts declares ${t}`);
   }
 });
@@ -261,9 +262,9 @@ test('the sheet and the cache take the generated types; api.ts declares none of 
 /** What decides a record's rights on the page; each left only where its own run removes it (named). */
 const RIGHTS = /\.deletable\b|\.keepable\b|\.keep_to\b|\.replace_into\b|\bmayEdit\b|\boffersOf\b|\boffersIn\b|\bmay_request\b/g;
 const WAITING: Record<string, string> = {
-  'lib/copiesRule.ts': "offersOf: no page caller since RS15 (SCENARIOS-SR); it goes with its tests, then CN12 drops AlbumCopy's rights",
+  'lib/library/copiesRule.ts': "offersOf: no page caller since RS15 (SCENARIOS-SR); it goes with its tests, then CN12 drops AlbumCopy's rights",
   'Discover.svelte': "RV7: Discover's sheet, on the server's /api/listed",
-  'lib/bandcampWant.svelte.ts': "RV7: DiscoverEntries' reading, moved as it was so the sheet and the bar share one Want",
+  'lib/requests/bandcampWant.svelte.ts': "RV7: DiscoverEntries' reading, moved as it was so the sheet and the bar share one Want",
 };
 test('the page reads no right for a record', () => {
   const found = new Map<string, number>();
@@ -276,13 +277,13 @@ test('the page reads no right for a record', () => {
   for (const [path] of found) assert.ok(path in WAITING, `${path} decides a record's right on the page`);
   for (const path of Object.keys(WAITING)) assert.ok(found.has(path), `${path} reads no right any more: take it off the waiting list`);
   // The record's sheet, its cache and the sheet other servers' albums keep read no role or permission at all (CN8).
-  for (const f of ['lib/sheet/Record.svelte', 'lib/sheet/record.ts', 'lib/recordCache.ts', 'lib/cache.svelte.ts', 'lib/AlbumMenu.svelte', 'lib/HealthIncoming.svelte']) {
+  for (const f of ['lib/records/sheet/Record.svelte', 'lib/records/sheet/record.ts', 'lib/core/recordCache.ts', 'lib/core/cache.svelte.ts', 'lib/records/AlbumMenu.svelte', 'lib/health/HealthIncoming.svelte']) {
     assert.doesNotMatch(read(f), /\bme\.admin\b|\bpermissions\.request\b|\b(?:copyPlaying|copyLines|playFromEntries|moveEntries|replaceEntries|deleteEntries|adds)\(/, `${f} reads a right`);
   }
 });
 
 test("no record entry's words or icon are written in the sheet: they are the server's table", () => {
-  const sheet = read('lib/sheet/Record.svelte') + read('lib/sheet/record.ts');
+  const sheet = read('lib/records/sheet/Record.svelte') + read('lib/records/sheet/record.ts');
   for (const e of shared('entries.json').entries as { name: string; title: string; icon: string }[]) {
     // A title with a blank by its words before it ("Move to "), one that starts with its blank by its words after it (" not in
     // this crate", SCENARIOS-DC1b's track entries), any other whole.
@@ -300,8 +301,8 @@ test("no record entry's words or icon are written in the sheet: they are the ser
 });
 
 test('out of reach a record opens the sheet it opens today, until the server marks what works away (RS8, RS17: held)', () => {
-  const sheet = read('lib/sheet/Record.svelte');
-  assert.match(sheet, /export const opensRecord = \(source: string\) => source === OWN && !reach\.away;/);
+  const opener = read('lib/core/opensRecord.ts');
+  assert.match(opener, /export const opensRecord = \(source: string\) => source === OWN && !reach\.away;/);
 });
 
 test('times are said by one when(), with the year when not this year', () => {
@@ -314,27 +315,27 @@ test('times are said by one when(), with the year when not this year', () => {
   const lastYear = new Date(now.getFullYear() - 1, 2, 3, 12).getTime() / 1000;
   assert.match(when(lastYear), new RegExp(String(now.getFullYear() - 1)), 'last year: with its year');
   // Every caller takes the year rule with it (L14): named here, so a new one is seen.
-  const callers = [...sources].filter(([, t]) => /import \{[^}]*\b(?:when|lastSeen)\b[^}]*\} from '(?:\.\/|\.\.\/)*(?:lib\/)?(?:settings\/)?when'/.test(t)).map(([p]) => p).sort();
+  const callers = [...sources].filter(([, t]) => /import \{[^}]*\b(?:when|lastSeen)\b[^}]*\} from '(?:\.\/|\.\.\/)*(?:lib\/)?(?:ui\/)?when'/.test(t)).map(([p]) => p).sort();
   assert.deepEqual(callers, [
     'Discover.svelte',
     'Health.svelte',
-    'lib/PlayersSettings.svelte',
-    'lib/QueuesSheet.svelte',
-    'lib/RecordReferences.svelte',
-    'lib/RequestsPanel.svelte',
-    'lib/recordPage.ts',
-    'lib/requestStory.ts',
+    'lib/playing/QueuesSheet.svelte',
+    'lib/records/RecordReferences.svelte',
+    'lib/records/recordPage.ts',
+    'lib/records/sheet/Record.svelte',
+    'lib/records/sheet/record.ts',
+    'lib/requests/RequestsPanel.svelte',
+    'lib/requests/requestStory.ts',
     'lib/settings/AccountPart.svelte',
     'lib/settings/ConnectionsPart.svelte',
     'lib/settings/DiagnosticsPart.svelte',
     'lib/settings/HomeAssistantPart.svelte',
     'lib/settings/KeyGroup.svelte',
     'lib/settings/McpPart.svelte',
+    'lib/settings/PlayersSettings.svelte',
     'lib/settings/SpotifyPart.svelte',
     'lib/settings/TastePart.svelte',
     'lib/settings/UsersPart.svelte',
-    'lib/sheet/Record.svelte',
-    'lib/sheet/record.ts',
   ]);
 });
 
@@ -342,7 +343,7 @@ test('times are said by one when(), with the year when not this year', () => {
 // server sends them; "References' Type item names each word's sources". Never: a secondary shown without its sources where sources
 // are shown; any rank. The server's `RecordProperties.secondary` (DC1a.3b); none: no secondaries.
 test("VR49: References names each secondary type with the sources that say it, in the order sent", async () => {
-  const { secondaryLines } = (await import('../src/lib/sheet/record.ts')) as unknown as {
+  const { secondaryLines } = (await import('../src/lib/records/sheet/record.ts')) as unknown as {
     secondaryLines?: (p: Entity['properties']) => { name: string; line: string }[];
   };
   assert.equal(typeof secondaryLines, 'function', 'sheet/record secondaryLines');
@@ -357,7 +358,7 @@ test("VR49: References names each secondary type with the sources that say it, i
   ]);
   assert.deepEqual(secondaryLines!(p([{ value: 'live', by: ['hand'] }])), [{ name: 'Live', line: 'set by hand' }]);
   assert.deepEqual(secondaryLines!(p()), [], 'none sent: none shown');
-  const sheet = read('lib/RecordReferences.svelte');
+  const sheet = read('lib/records/RecordReferences.svelte');
   assert.match(sheet, /\{#if typeSaid\}<Item name="Type" line=\{typeSaid\} \/>\{\/if\}\n\s*\{#each secondaries as s \(s\.name\)\}<Item name=\{s\.name\} line=\{s\.line\} \/>\{\/each\}/);
 });
 
@@ -367,7 +368,7 @@ test("VR49: References names each secondary type with the sources that say it, i
 // knows a record not had before the entity comes, its rows never "Missing file" meanwhile. CN13: its record health is the
 // server's to give or refuse, never `me.admin`'s.
 test("the record's page draws its head from the record's one entity, and reads no right for it (RV9, CN13)", () => {
-  const view = read('lib/PlaylistView.svelte');
+  const view = read('lib/playlists/PlaylistView.svelte');
   assert.match(view, /\brecordOf\(/, 'the head reads the cache');
   assert.match(view, /\bplayRow\(/, "its header's actions are the entity's");
   for (const f of ['was_until', 'have', 'request', 'sources', 'editions']) {

@@ -1,9 +1,9 @@
-// F28: a record's health line opens a sheet in place. What can be done for an item is one when-table (lib/healthTools), drawn by
-// Health's row and the record's sheet alike (lib/HealthItemTools); the sheet is mounted on the record's page, never a step.
+// F28: a record's health line opens a sheet in place. What can be done for an item is one when-table (lib/health/healthTools), drawn by
+// Health's row and the record's sheet alike (lib/health/HealthItemTools); the sheet is mounted on the record's page, never a step.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { itemTools, LEVEL, sheetFor } from '../src/lib/healthTools.ts';
+import { itemTools, LEVEL, sheetFor } from '../src/lib/health/healthTools.ts';
 
 const src = (f: string) => readFileSync(new URL(`../src/lib/${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const item = (o: object) => ({ title: 'Night Ferry', ...o }) as never;
@@ -42,13 +42,13 @@ test("F28.5, F28.6: the sheet's finding is the tapped line's, as the health read
 });
 
 test('F28.1, F28.4, F28.6: the line opens the sheet over the page; a tool that opens its own sheet takes its place', () => {
-  const view = src('PlaylistView.svelte');
+  const view = src('playlists/PlaylistView.svelte');
   assert.match(view, /onclick=\{\(\) => openRecordProblem\(l\)\}/);
   assert.match(view, /const openRecordProblem = \(l: ReturnType<typeof recordProblem>\) => album && \(problemOpen \?\?= \{/, 'the first tap wins; no step');
   assert.doesNotMatch(view, /viewOver\(`\$\{HEALTH\}/, 'never a health: step');
   assert.match(view, /<RecordProblemSheet\n    finding=\{problemFinding\}/);
   assert.match(view, /if \(problemOpen && !problemFinding\) untrack\(\(\) => \(problemOpen = null\)\);/, 'a finding gone closes it');
-  const sheet = src('RecordProblemSheet.svelte');
+  const sheet = src('health/RecordProblemSheet.svelte');
   assert.match(sheet, /\{#if searchOf\}[\s\S]*\{:else if betterOf\}[\s\S]*\{:else if coverOf\}[\s\S]*\{:else if !elsewhere\}\n  <MenuSheet/, 'never two sheets stacked');
   assert.match(sheet, /if \(review\.thing\) onclose\(\);/, 'Review the fixes: the one review sheet, in its place');
   assert.match(sheet, /LEVEL\[finding\.level\]/);
@@ -57,10 +57,10 @@ test('F28.1, F28.4, F28.6: the line opens the sheet over the page; a tool that o
 });
 
 test('F28.2: Health and the sheet draw one piece; Health keeps no tools of its own', () => {
-  const health = src('HealthPanel.svelte');
+  const health = src('health/HealthPanel.svelte');
   assert.match(health, /<HealthItemTools\n    \{problem\}/);
-  assert.match(src('RecordProblemSheet.svelte'), /<HealthItemTools\n          \{problem\}/);
+  assert.match(src('health/RecordProblemSheet.svelte'), /<HealthItemTools\n          \{problem\}/);
   assert.doesNotMatch(health, /HealthMissing|HealthReconnect|HealthIncoming|HealthRenumber|HealthEvents|RecordReferences/);
   assert.match(health, /import \{ LEVEL, allGone, fullOf, goneTracks \} from '\.\/healthTools';/, 'the level words from one map (LS05: and All gone by its rule)');
-  assert.match(src('HealthItemTools.svelte'), /itemTools\(problem, x, \{/);
+  assert.match(src('health/HealthItemTools.svelte'), /itemTools\(problem, x, \{/);
 });

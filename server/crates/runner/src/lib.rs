@@ -12,6 +12,7 @@
 //!   bound gets the next turn.
 //! - **Activity** (`Runner::rows`): every job that runs, what it does now, how far, and whose; the live channel follows it.
 
+pub mod app;
 pub mod jobs;
 pub mod kinds;
 pub mod resource;

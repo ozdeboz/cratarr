@@ -1,4 +1,4 @@
-//! What's New, the server's half (UC02; the page's is UC03, `web/src/lib/whatsNewRule.ts`): the running release's notes, read from
+//! What's New, the server's half (UC02; the page's is UC03, `web/src/lib/settings/whatsNewRule.ts`): the running release's notes, read from
 //! its What's New page (`docs/whats-new-<minor>.md`, RELEASING.md step 1) into parts, each a heading and its lines, and whether an
 //! account has seen them (UC-Q2 (a), UC-Q3 (a)). Pure: the page's text and what the account saw come in, the answer goes out.
 //!

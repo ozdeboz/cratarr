@@ -1,0 +1,2 @@
+test	file	how	crate	methods	why
+crates/store/src/userdata_more_tests.rs#userdata/more_tests/doubles().	crates/store/src/userdata_more_tests.rs	move	listening		B1a: goes with the items it uses that the move places out of its crate's reach: listening

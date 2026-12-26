@@ -1,0 +1,23 @@
+# A fixture of the mover's tests: a moving file's outside crates and its feature follow it, as its library, its tests
+# and its test helpers name them; the crate it leaves keeps only what is still named there.
+[workspace]
+members = ["crates/*"]
+exclude = ["vendor"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+fix-a = { path = "crates/a" }
+fix-b = { path = "crates/b" }
+fix-c = { path = "crates/c" }
+fix-d = { path = "crates/d" }
+outside-thing = { path = "vendor/thing" }
+outside-wrap = { path = "vendor/wrap" }
+outside-probe = { path = "vendor/probe" }
+outside-sample = { path = "vendor/sample" }
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"

@@ -7,9 +7,10 @@ use std::sync::Arc;
 use serde::Serialize;
 use tokio::sync::Mutex;
 
-use super::library::{Active, Library, epoch_now, label_of};
+use super::library::{Active, Library, label_of};
+use cratarr_core::app::library::epoch_now;
 use super::shelf::{Shelf, ShelfRead, Shelves};
-use cratarr_store::source::Source;
+use cratarr_core::source::Source;
 
 /// More than any music library here holds; the page shows them all.
 const COLLECTION_LIMIT: usize = 100_000;
@@ -28,7 +29,7 @@ pub struct CollectionSourceView {
     pub label: String,
     /// False when the server cannot list albums at all.
     pub supported: bool,
-    pub albums: Vec<cratarr_store::source::Album>,
+    pub albums: Vec<cratarr_core::source::Album>,
     pub error: Option<String>,
     /// When this list was read from the server, epoch seconds.
     pub as_of: i64,

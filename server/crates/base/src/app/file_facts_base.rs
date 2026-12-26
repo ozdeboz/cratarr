@@ -7,10 +7,10 @@ use anyhow::Result;
 pub const CHOICE: &str = "write:file-facts";
 
 /// On unless switched off: type and year write by default (decision 0097, the Catalogue sheet's Write).
-pub fn is_on(serve: &cratarr_served::serve::Serve) -> bool {
-    serve.userdata.import_choice(CHOICE).ok().flatten().is_none_or(|c| c == "1")
+pub fn is_on(userdata: &cratarr_store::userdata::UserData) -> bool {
+    userdata.import_choice(CHOICE).ok().flatten().is_none_or(|c| c == "1")
 }
 
-pub fn set_on(serve: &cratarr_served::serve::Serve, on: bool) -> Result<()> {
-    serve.userdata.set_import_choice(CHOICE, if on { "1" } else { "0" })
+pub fn set_on(userdata: &cratarr_store::userdata::UserData, on: bool) -> Result<()> {
+    userdata.file().write_blocking(|ud_tx| userdata.set_import_choice(ud_tx, CHOICE, if on { "1" } else { "0" }))
 }

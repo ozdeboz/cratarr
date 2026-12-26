@@ -17,8 +17,8 @@ async function tryImport<T>(path: string): Promise<T | null> {
     return null;
   }
 }
-const kinds = await import('../../src/lib/entityCache.ts');
-const labelsMod = await tryImport<Record<string, any>>('../../src/lib/labelCache.ts');
+const kinds = await import('../../src/lib/core/entityCache.ts');
+const labelsMod = await tryImport<Record<string, any>>('../../src/lib/core/labelCache.ts');
 const src = (path: string) => readFileSync(new URL(`../../src/${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const settle = async () => {
   for (let i = 0; i < 20; i++) await new Promise((go) => setImmediate(go));
@@ -45,7 +45,7 @@ function label(id: string, f: { rev: number; title?: string; is?: LabelIs; into?
 }
 /** The stand-in server for labels: what it answers now per id, and every ask with its place. */
 function server() {
-  assert.ok(labelsMod?.LabelCache, 'lib/labelCache.ts: the label kind of the one cache');
+  assert.ok(labelsMod?.LabelCache, 'lib/core/labelCache.ts: the label kind of the one cache');
   const asks: { id: string; from: string }[] = [];
   const now = new Map<string, LabelEntity>();
   const cache = new labelsMod.LabelCache(
@@ -122,18 +122,18 @@ test('D1, LVA.3: a merged label names the one it went into, never shown as curre
 });
 
 test("D1: the page's binding: one label cache read by GET /api/labels/la-<n>, told by kind, a label as a component reads it", () => {
-  const binding = src('lib/cache.svelte.ts');
+  const binding = src('lib/core/cache.svelte.ts');
   assert.match(binding, /export const labels = new LabelCache\(getLabel, goneOf\);/);
   assert.match(binding, /onChanged\(\{ record: records, artist: artists, label: labels \}/, 'told by kind');
   assert.match(binding, /export function labelEntityOf\(/);
-  assert.match(src('lib/entityCache.ts'), /\['la-', 'label'\]/);
-  assert.match(src('lib/labelCache.ts'), /import type \{ LabelEntity \} from '\.\/generated\/LabelEntity';/);
+  assert.match(src('lib/core/entityCache.ts'), /\['la-', 'label'\]/);
+  assert.match(src('lib/core/labelCache.ts'), /import type \{ LabelEntity \} from '\.\.\/generated\/LabelEntity';/);
 });
 
 test("D1: search's label rows are the label's by its id, through the one cache; the record sheet's Go to label opens its page, by its reference first where it has no id", () => {
-  const results = src('lib/GlobalResults.svelte');
+  const results = src('lib/search/GlobalResults.svelte');
   assert.match(results, /const foundLabels = labelsOf\(\(\) => shownItems\.flatMap\(\(x\) => labelOf\(x\.subject\) \?\? \[\]\)\);/);
-  const sheet = src('lib/sheet/Record.svelte');
+  const sheet = src('lib/records/sheet/Record.svelte');
   assert.match(sheet, /const byRef = labelOpenLink\(l\);/, "a label's link by its reference (`label-open:<source>/<id>`)");
   assert.match(sheet, /if \(byRef\) return void openLabelByRef\(byRef\)\.then\(\(\{ id \}\) => viewOver\(labelSubject\(id\)\)/);
 });

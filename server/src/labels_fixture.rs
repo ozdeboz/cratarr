@@ -8,6 +8,7 @@ use serde_json::Value;
 use crate::artists_dc3a2::ask;
 use crate::credits_dc3a::{File, album, record, record_files};
 use crate::whole_router::Whole;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
 
 /// A record's files in Music: `n` tracks by `artist`, its label tag `label` (several in one value are several, "Warp; Leaving").
 pub(crate) fn labelled(dir: &str, title: &str, artist: &str, label: &str, n: usize) -> Vec<File> {

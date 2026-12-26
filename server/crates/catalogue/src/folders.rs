@@ -9,7 +9,8 @@ use cratarr_core::db::owned::acting;
 use cratarr_domain::ids::{FolderId, FolderKey};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::{Mark, now, walk};
+use crate::walk;
+use cratarr_core::now;
 
 /// A folder's earlier paths, each with the moment it stopped being the folder's (epoch seconds), oldest first: `meta`
 /// `folder_was:<its id for life>` (CU17: an Undo of a run written before a Change folder finds its files, LI5).
@@ -37,7 +38,7 @@ pub fn held_back(missing: u64, present: u64) -> bool {
 /// The folders moved to their new paths, as one set (`Catalogue::move_folders` says how): `Break` where none moves; else the
 /// folders in use as they are now.
 pub fn moved(tx: &Connection, moves: &[(FolderId, String)]) -> Result<std::ops::ControlFlow<(), BTreeMap<FolderId, PathBuf>>> {
-    let _catalogue = acting::<Mark>();
+    let _catalogue = acting::<cratarr_core::db::marks::Catalogue>();
     let mut rows: Vec<(i64, String, Option<i64>)> =
         tx.prepare("SELECT id, path, home FROM folders")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
     // In use first: a folder's own row before a parked one naming the same id.
@@ -85,7 +86,7 @@ pub fn moved(tx: &Connection, moves: &[(FolderId, String)]) -> Result<std::ops::
 pub fn walk_recorded(tx: &Connection, folder: FolderId, found: &[walk::Found], unread: &[String], guarded: bool) -> Result<(Option<u64>, u64, bool)> {
     // A folder walked is in use: its rows lie under its id, and its hold, guard and let-through are by that id (SCENARIOS-S3 I4).
     let folder = FolderKey::in_use(folder).number();
-    let _catalogue = acting::<Mark>();
+    let _catalogue = acting::<cratarr_core::db::marks::Catalogue>();
     // rel -> (size, mtime, gone); trashed rows are not walked (the trash is a hidden folder) and stay as they are.
     let known: HashMap<String, (i64, i64, bool)> = {
         let mut st = tx.prepare("SELECT rel, size, mtime, gone_at IS NOT NULL FROM files WHERE folder = ?1 AND trashed IS NULL")?;
@@ -139,7 +140,7 @@ pub fn walk_recorded(tx: &Connection, folder: FolderId, found: &[walk::Found], u
 
 /// Each of `paths` an id for life (`Catalogue::give_ids` says how), in one transaction.
 pub fn ids_given(tx: &Connection, paths: &[String]) -> Result<()> {
-    let _catalogue = acting::<Mark>();
+    let _catalogue = acting::<cratarr_core::db::marks::Catalogue>();
     let rows: Vec<(i64, String, Option<i64>)> =
         tx.prepare("SELECT id, path, home FROM folders")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
     let given: Option<i64> = tx.query_row("SELECT value FROM meta WHERE key = ?1", [FOLDER_TOP], |r| r.get::<_, String>(0)).optional()?.and_then(|v| v.parse().ok());

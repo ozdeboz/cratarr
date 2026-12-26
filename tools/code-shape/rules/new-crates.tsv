@@ -1,0 +1,6 @@
+# a crate the move makes	what it holds (its manifest's description, its library's first line), from the plan's reasons
+accounts	Cratarr's accounts: sign-in, access, LDAP, users and their signed-in devices
+analyses	Cratarr's analyses of the library's audio (AudioMuse, Beat this!, band waves): the analysis code and its passes; decoding stays in media
+discover	Cratarr's Discover: its answers, exclusions and finds, and Around, which Playing hosts through an interface
+libraries	Cratarr's libraries: the Library page's one list across libraries and the moves between them
+record-writes	Cratarr's writes into a record's files: its numbers, its types, years and Classical, its words and its cover

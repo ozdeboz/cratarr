@@ -178,7 +178,7 @@ const LIST_BY_MBID: &str = "https://api.acoustid.org/v2/track/list_by_mbid";
 /// its wait), asked by the `By` given back, in that App's own turn for AcoustID. The fake counts every ask.
 #[cfg(any(test, feature = "test-utils"))]
 pub fn faked(answer: impl Fn(Vec<(String, String)>) -> (u16, String) + Send + Sync + 'static) -> (crate::app::outside::By, std::sync::Arc<crate::app::fake::Fake>) {
-    let fake = crate::app::fake::Fake::new(std::sync::Arc::new(move |a: &crate::app::fake::Asked| Some(answer(a.form()))));
+    let fake = crate::app::fake::Fake::new(std::sync::Arc::new(move |a: &cratarr_core::app::reach::stand_ins::Asked| Some(answer(a.form()))));
     (crate::app::outside::By::faked(&fake), fake)
 }
 
@@ -251,7 +251,7 @@ where
     let answer: Option<Answer> = serde_json::from_str(&heard.body).ok();
     let code = answer.as_ref().and_then(|a| a.error.as_ref()).map(|p| p.code);
     if heard.status == reqwest::StatusCode::TOO_MANY_REQUESTS || code == Some(LIMIT) {
-        return Err(crate::app::outside::HeldByItsAnswer(turn.limited(crate::app::turn::retry_after(&heard.headers, cratarr_store::app::moment::now_secs(), turn.policy().longest))).into());
+        return Err(crate::app::outside::HeldByItsAnswer(turn.limited(crate::app::turn::retry_after(&heard.headers, cratarr_core::app::moment::now_secs(), turn.policy().longest))).into());
     }
     if heard.status.is_server_error() {
         // A 5xx that is no limit answer: unreachable, never an answer that ends a run (RN2.4).
@@ -317,7 +317,7 @@ where
     let answer: Option<Listed> = serde_json::from_str(&heard.body).ok();
     let code = answer.as_ref().and_then(|a| a.error.as_ref()).map(|p| p.code);
     if heard.status == reqwest::StatusCode::TOO_MANY_REQUESTS || code == Some(LIMIT) {
-        return Err(crate::app::outside::HeldByItsAnswer(turn.limited(crate::app::turn::retry_after(&heard.headers, cratarr_store::app::moment::now_secs(), turn.policy().longest))).into());
+        return Err(crate::app::outside::HeldByItsAnswer(turn.limited(crate::app::turn::retry_after(&heard.headers, cratarr_core::app::moment::now_secs(), turn.policy().longest))).into());
     }
     if heard.status.is_server_error() {
         if let Some(paused) = turn.heard_unreachable() {
@@ -368,7 +368,7 @@ mod tests {
             {"id":"rec-bare"}]}]}"#;
         let (by, fake) = faked(move |_| (200, body.to_string()));
         let found = lookup("key", &a_print(), by).await.unwrap();
-        let form: Vec<Vec<(String, String)>> = fake.asked().iter().map(crate::app::fake::Asked::form).collect();
+        let form: Vec<Vec<(String, String)>> = fake.asked().iter().map(cratarr_core::app::reach::stand_ins::Asked::form).collect();
         assert_eq!(form.len(), 1, "one lookup per file");
         assert!(form[0].contains(&("meta".to_string(), "recordings releasegroups".to_string())), "{:?}", form[0]);
         let twin = &found[0].recordings[0];
@@ -394,21 +394,20 @@ mod tests {
 
     /// TN.1: AcoustID over its limit (its code 14, whatever the HTTP status; the body a stand-in until a real one is seen) is a pause
     /// until its Retry-After, else its default, and holds its turn: never AcoustID away, nor the file's. Its key goes in the form
-    /// alone, and only the lookup is asked.
+    /// alone, and only the lookup is asked. Each answer's App on a clock of its own at t0 (PRF-1): no pin.
     #[tokio::test]
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn acoustid_over_its_limit_is_a_pause() {
-        use crate::app::turn::{Pinned, class};
+        use crate::app::turn::class_at;
         use cratarr_domain::failures::Failure;
-        let _one = cratarr_store::app::switches::TEST_STATE.write().await;
-        let pinned = Pinned::now();
-        let t0 = pinned.0;
+        let _one = cratarr_store::app::switches::TEST_STATE.read().await;
+        let t0 = 1_800_000_000;
         let limit = r#"{"status":"error","error":{"code":14,"message":"rate limit exceeded"}}"#;
         for (status, said, until) in [(429, None, t0 + 60), (200, None, t0 + 60), (429, Some("120"), t0 + 120), (400, Some("30"), t0 + 30)] {
             let violations = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
             let wrong = violations.clone();
             // The App's fake (G4): the limit answer, its Retry-After where said; anything but the lookup with the key and the meta noted.
-            let fake = crate::app::fake::Fake::new(std::sync::Arc::new(move |a: &crate::app::fake::Asked| {
+            let fake = crate::app::fake::Fake::new(std::sync::Arc::new(move |a: &cratarr_core::app::reach::stand_ins::Asked| {
                 let form = a.form();
                 let field = |k: &str| form.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
                 if a.path != "/v2/lookup" || !a.query.is_empty() || field("client").as_deref() != Some("key") || field("meta").as_deref() != Some("recordings releasegroups") {
@@ -416,9 +415,10 @@ mod tests {
                 }
                 Some((status, said.map_or_else(|| limit.to_string(), |s| format!("Retry-After: {s}\n{limit}"))))
             }));
-            let by = crate::app::outside::By::faked(&fake);
+            let clock = cratarr_core::run::clock::Clock::at(t0);
+            let by = crate::app::outside::By::faked_on(&fake, clock);
             let e = lookup("key", &a_print(), by.clone()).await.unwrap_err();
-            assert_eq!(class(&e), Failure::Paused { until }, "{status} {said:?}: {e:#}");
+            assert_eq!(class_at(&e, clock.now_secs()), Failure::Paused { until }, "{status} {said:?}: {e:#}");
             assert!(!e.is::<Problem>(), "never its own error answer");
             let held = by.outside().turn(crate::app::outside::Source::AcoustId).paused_until();
             assert_eq!(held, Some(until), "its App's turn held until then");

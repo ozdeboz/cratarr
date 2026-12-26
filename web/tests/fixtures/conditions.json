@@ -1,5 +1,5 @@
 {
-  "about": "Whether a filter row asks anything yet: the page's lib/filterRow complete() and the server's crates.rs Condition::complete() both read this. A row that is not complete filters nothing (it is skipped, not sent, not counted). Any of none asks nothing, but a playlist's (in any playlist); a range open at both ends asks nothing; a like with no seeds asks nothing. Not and Any or All change nothing about it.",
+  "about": "Whether a filter row asks anything yet: the page's lib/lists/filterRow complete() and the server's crates.rs Condition::complete() both read this. A row that is not complete filters nothing (it is skipped, not sent, not counted). Any of none asks nothing, but a playlist's (in any playlist); a range open at both ends asks nothing; a like with no seeds asks nothing. Not and Any or All change nothing about it.",
   "complete": [
     { "condition": { "axis": "type", "not": false, "value": { "kind": "any_of", "values": [] } }, "complete": false },
     { "condition": { "axis": "type", "not": true, "value": { "kind": "any_of", "values": [] } }, "complete": false },

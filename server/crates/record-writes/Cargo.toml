@@ -1,0 +1,41 @@
+[package]
+name = "cratarr-record-writes"
+description = "Cratarr's writes into a record's files: its numbers, its types, years and Classical, its words and its cover"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
+test-utils = ["cratarr-records/test-utils", "cratarr-outside/test-utils", "cratarr-core/test-utils", "cratarr-media/test-utils", "cratarr-catalogue/test-utils", "cratarr-domain/ts", "cratarr-file-changes/test-utils", "cratarr-base/test-utils"]
+
+[dependencies]
+cratarr-base.workspace = true
+cratarr-catalogue.workspace = true
+cratarr-core.workspace = true
+cratarr-discography.workspace = true
+cratarr-domain.workspace = true
+cratarr-file-changes.workspace = true
+cratarr-index.workspace = true
+cratarr-media.workspace = true
+cratarr-outside.workspace = true
+cratarr-records.workspace = true
+cratarr-rules.workspace = true
+cratarr-runner.workspace = true
+cratarr-store.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+cratarr-base = { workspace = true, features = ["test-utils"] }
+cratarr-catalogue = { workspace = true, features = ["test-utils"] }
+cratarr-file-changes = { workspace = true, features = ["test-utils"] }
+# The page's types: a record's sheet's answers (ts-rs, test only).
+ts-rs.workspace = true
+
+[lints]
+workspace = true

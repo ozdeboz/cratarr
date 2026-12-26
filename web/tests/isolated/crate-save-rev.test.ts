@@ -1,18 +1,11 @@
-// Saving an edited crate says the rev its editor read (SCENARIOS-CS; SCENARIOS-DC1b CT6, T-DC1b-19): the real lib/api and lib/crates,
+// Saving an edited crate says the rev its editor read (SCENARIOS-CS; SCENARIOS-DC1b CT6, T-DC1b-19): the real lib/core/api and lib/crates,
 // Cratarr stood in by what it was asked and what it answers.
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
 import '../harness/fakeIdb.ts';
-
-const g = globalThis as Record<string, unknown>;
-g.window = globalThis;
-const every = setInterval;
-g.setInterval = (...args: Parameters<typeof setInterval>) => every(...args).unref();
-g.matchMedia = () => ({ matches: false, addEventListener() {} });
-g.screen = { width: 1000, height: 800 };
-g.MediaSource = { isTypeSupported: () => true };
-Object.defineProperty(globalThis, 'navigator', { value: { onLine: true, serviceWorker: { addEventListener() {} } }, configurable: true });
+import '../harness/pageWindow.ts';
+import '../harness/mediaSource.ts';
 
 let asked: { url: string; method: string; body: Record<string, unknown> }[] = [];
 let answer: () => Response = () => Response.json({ id: 'cr-1', undo: 'u1', rev: 42 });
@@ -21,8 +14,9 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
   return answer();
 }) as typeof fetch;
 
-const { createCrate, updateCrate, ApiError } = await import('../../src/lib/api.ts');
-const { draftOf, resumable } = await import('../../src/lib/crates.svelte.ts');
+const { ApiError } = await import('../../src/lib/core/api.ts');
+const { createCrate, updateCrate } = await import('../../src/lib/crates/calls.ts');
+const { draftOf, resumable } = await import('../../src/lib/crates/crates.svelte.ts');
 
 beforeEach(() => {
   asked = [];
@@ -66,7 +60,7 @@ test('CS4: a new crate posts no rev', async () => {
 // passed, the other refused) left its editor on the refused draft's rev, and that draft, kept and resumed (CS3), was refused at
 // every save after. Now one save of a crate at a time; after a refusal the crate is read again: where it already is what the
 // draft says (the double save), it is saved; else the editor takes the crate as it now is, its own changes said unsaved.
-const { saveOwnCrate, sameDefinition, afterRefused, staleKept } = await import('../../src/lib/crates.svelte.ts');
+const { saveOwnCrate, sameDefinition, afterRefused, staleKept } = await import('../../src/lib/crates/crates.svelte.ts');
 
 test('CS5: one save of a crate at a time: saved twice at once, it is asked once', async () => {
   let release!: () => void;

@@ -1,13 +1,14 @@
 <script lang="ts">
   // Add folder (decision 0044): a browser of what Cratarr can see, its mounts at the top, each folder with how much
   // audio is in it; the music folders Cratarr found by itself come first there, as suggestions. Choosing one adds it.
-  import { browseFolders, suggestedFolders, type FolderEntry, type FolderListing } from '../api';
-  import Asking from '../Asking.svelte';
-  import { keepWhile } from '../keepWhile.svelte';
-  import MenuEntry from '../MenuEntry.svelte';
-  import MenuSheet from '../MenuSheet.svelte';
-  import { errorWords } from '../said';
-  import { shownLine } from '../pageLog';
+  import { type FolderEntry, type FolderListing } from '../core/api';
+import { browseFolders, suggestedFolders } from './calls';
+  import Asking from '../ui/Asking.svelte';
+  import { keepWhile } from '../core/keepWhile.svelte';
+  import MenuEntry from '../ui/MenuEntry.svelte';
+  import MenuSheet from '../ui/MenuSheet.svelte';
+  import { errorWords } from '../core/said';
+  import { shownLine } from '../core/pageLog';
 
   let { chosen, choose = 'Add this folder', onadd, onclose }: { chosen: string[]; choose?: string; onadd: (path: string) => void; onclose: () => void } = $props();
 
@@ -19,7 +20,7 @@
   let asked = 0;
   /** The one waited for, 0 with none. */
   let waiting = $state(0);
-  // The folder shown stays while the next one opens; a slow one finds the loader in its place (lib/loader, the one rule).
+  // The folder shown stays while the next one opens; a slow one finds the loader in its place (lib/core/loader, the one rule).
   const wait = keepWhile(
     () => null,
     () => waiting !== 0,

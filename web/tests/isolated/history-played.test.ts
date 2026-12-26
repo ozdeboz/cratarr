@@ -3,13 +3,10 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fromRest, player, settle, track } from '../harness/fakeStream.ts';
+import { album, ids, playing } from '../harness/queueView.ts';
 
 const { jump, local, move, playQueue, tapQueue } = player;
 beforeEach(fromRest);
-
-const ids = () => local.queue.map((t) => t.id);
-const playing = () => local.queue[local.index]?.id;
-const album = (name: string, n: number) => Array.from({ length: n }, (_, i) => track(`${name}${i + 1}`, 100));
 
 test('HP1: played from its fourth track with nothing playing, the album goes in from there on', async () => {
   playQueue(album('t', 6), 3, 'A');

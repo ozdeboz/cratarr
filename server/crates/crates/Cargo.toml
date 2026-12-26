@@ -9,9 +9,11 @@ repository.workspace = true
 
 [features]
 # Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
-test-utils = ["cratarr-playlists/test-utils", "cratarr-rules/ts", "dep:ts-rs"]
+# The facts job's helpers (`facts_job::testing`) read the catalogue's test helpers (store).
+test-utils = ["cratarr-playlists/test-utils", "cratarr-store/test-utils", "cratarr-rules/ts", "dep:ts-rs", "cratarr-core/test-utils", "cratarr-media/test-utils", "cratarr-catalogue/test-utils", "cratarr-index/test-utils", "cratarr-discography/test-utils", "cratarr-domain/ts", "cratarr-records/test-utils", "cratarr-listening/test-utils"]
 
 [dependencies]
+cratarr-accounts.workspace = true
 cratarr-playlists.workspace = true
 cratarr-rules.workspace = true
 # The one path's Change and who may undo it (artist Out's kind, GF).
@@ -30,10 +32,11 @@ cratarr-outside.workspace = true
 cratarr-core.workspace = true
 cratarr-media.workspace = true
 cratarr-records.workspace = true
-cratarr-runner.workspace = true
-cratarr-served.workspace = true
 cratarr-store.workspace = true
-cratarr-library.workspace = true
+cratarr-index.workspace = true
+cratarr-catalogue.workspace = true
+cratarr-discography.workspace = true
+cratarr-listening.workspace = true
 
 [dev-dependencies]
 cratarr-test-utils.workspace = true
@@ -48,6 +51,9 @@ cratarr-store = { workspace = true, features = ["test-utils"] }
 # The lower crates' test helpers move time on (`tokio::time::advance`).
 tokio = { workspace = true, features = ["test-util"] }
 ts-rs.workspace = true
+cratarr-discography = { workspace = true, features = ["test-utils"] }
+cratarr-records = { workspace = true, features = ["test-utils"] }
+cratarr-listening = { workspace = true, features = ["test-utils"] }
 
 [lints]
 workspace = true

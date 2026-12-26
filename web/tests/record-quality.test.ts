@@ -1,10 +1,10 @@
-// One quality rule and wording, the server's and the page's (shared/quality.json; lib/copiesRule's `isLossless` and `quality`,
+// One quality rule and wording, the server's and the page's (shared/quality.json; lib/core/quality's `isLossless` and `quality`,
 // the server's `cratarr_domain::words`).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { isLossless, quality } = await import('../src/lib/copiesRule.ts');
+const { isLossless, quality } = await import('../src/lib/core/quality.ts');
 
 type Case = { format: string | null; kbps: number | null; lossless: boolean; quality: string };
 const { cases } = JSON.parse(readFileSync(new URL('../../shared/quality.json', import.meta.url), 'utf8')) as { cases: Case[] };

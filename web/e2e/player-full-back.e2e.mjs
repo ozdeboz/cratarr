@@ -1,3 +1,4 @@
+// e2e: both (the real server's run and the stand-in's)
 // Leaving the player's full window or full screen puts back exactly what was there (0.19.1, the owner, 2026-12-08; 12-04: "the
 // panel never inherits the player's"): the panel beside the page, its width, its view, and the browser's (or the window's) full
 // screen as it was before the player took it. Seen on the desktop app on 0.19.0: the player made full screen, then minimised, left
@@ -60,13 +61,13 @@ async function playerBeside() {
     await page.evaluate(() => document.exitFullscreen());
     await page.waitForTimeout(500);
   }
-  await inModule(page, '/src/lib/panel.svelte.ts', (m, s) => m.viewOver(s), `album:cratarr/${ID}`);
+  await inModule(page, '/src/lib/core/panel.svelte.ts', (m, s) => m.viewOver(s), `album:cratarr/${ID}`);
   await page.waitForFunction(() => [...document.querySelectorAll('aside.player-side li')].some((li) => li.textContent?.includes('Noon')), null, { timeout: 20_000 });
   await page.evaluate(() => (window.__row = [...document.querySelectorAll('aside.player-side li')].find((li) => li.textContent?.includes('Noon'))));
   const was = await where();
   if (!was.playerBeside) await page.locator('.mini-dock [aria-label^="Open the player"]').first().click();
   await page.locator('aside.player-side .player.in-sidebar').waitFor({ state: 'visible', timeout: 10_000 });
-  // The mini-player's tap eats the click that follows it for half a second (lib/MiniPlayer).
+  // The mini-player's tap eats the click that follows it for half a second (lib/playing/MiniPlayer).
   await page.waitForTimeout(700);
   return was;
 }

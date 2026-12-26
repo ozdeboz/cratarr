@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The saved looks (decision 0046, amended), from the visuals' bookmark: the app's standard sheet (lib/MenuSheet), a
+  // The saved looks (decision 0046, amended), from the visuals' bookmark: the app's standard sheet (lib/ui/MenuSheet), a
   // gallery of small pictures. Save first (every slider, and a picture of the visuals now, named after the track and the time, its name
   // then ready to change), Standard second (Cratarr's own, not to be renamed or deleted: shared.svelte.ts), then the
   // saved ones, newest first. A tap brings one back (the visuals' `recall`); one held is renamed, saved over with the
@@ -8,12 +8,14 @@
   // them, under their heading, the example racks: the one library the panel's Presets read too (library.ts; the owner,
   // 2026-10-29: "This is where snapshots should be"). An example is Cratarr's own, as Standard: a tap brings it, it is
   // not renamed or deleted.
-  import { deleteVisualsSnapshot, getVisualsSnapshots, renameVisualsSnapshot, saveOverVisualsSnapshot, saveVisualsSnapshot, type VisualsSnapshot } from '../api';
-  import Asking from '../Asking.svelte';
-  import Cover from '../Cover.svelte';
-  import Icon from '../Icon.svelte';
-  import MenuSheet from '../MenuSheet.svelte';
-  import { toast } from '../toast.svelte';
+  import { type VisualsSnapshot } from '../core/api';
+import { deleteVisualsSnapshot, renameVisualsSnapshot, saveOverVisualsSnapshot, saveVisualsSnapshot } from './calls';
+import { getVisualsSnapshots } from '../settings/calls';
+  import Asking from '../ui/Asking.svelte';
+  import Cover from '../ui/Cover.svelte';
+  import Icon from '../ui/Icon.svelte';
+  import MenuSheet from '../ui/MenuSheet.svelte';
+  import { toast } from '../core/toast.svelte';
   import { held } from './held.svelte';
   import { libraryGroups, libraryOf } from './library';
   import { longPress } from './longPress';
@@ -221,7 +223,7 @@
     border-radius: 8px;
     background: rgb(255 255 255 / 0.06);
     color: rgb(255 255 255 / 0.7);
-    /* A snapshot without a picture: lib/Cover's stand-in, in the sheet's own white. */
+    /* A snapshot without a picture: lib/ui/Cover's stand-in, in the sheet's own white. */
     --cover-tile: transparent;
     --cover-mark: rgb(255 255 255 / 0.28);
   }

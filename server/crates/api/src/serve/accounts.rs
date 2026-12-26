@@ -16,13 +16,20 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, put};
+use cratarr_playing::app::playon::PlayOn;
 use cratarr_requests::app::room::Room;
 
-use cratarr_served::serve::signin::session_of;
-use cratarr_served::{serve::users::Permissions, serve::users::Refusal, serve::users::User};
-use cratarr_served::{serve::now, serve::Serve};
+use cratarr_accounts::serve::signin::session_of;
+use cratarr_domain::serve::users::Permissions;
+use cratarr_accounts::serve::users::Refusal;
+use cratarr_accounts::serve::users::User;
+use cratarr_served::serve::Serve;
+use super::parts::Parts;
+use cratarr_core::serve::now;
+use cratarr_app::app::app_data::AppData;
+use cratarr_index::index_data::IndexData;
 
-pub fn router(serve: Arc<Serve>) -> Router {
+pub fn router(parts: Parts) -> Router {
     Router::new()
         .route("/api/me", get(me))
         .route("/api/me/password", put(change_own_password))
@@ -41,9 +48,9 @@ pub fn router(serve: Arc<Serve>) -> Router {
                 .route("/api/users/{name}/room", put(set_room))
                 .route("/api/users/{name}/sessions/{id}", delete(end_session))
                 .route("/api/users/{name}/devices/{id}", delete(forget_device))
-                .layer(axum::middleware::from_fn_with_state(Some(serve.clone()), cratarr_served::serve::access::admin)),
+                .layer(axum::middleware::from_fn_with_state(Some(parts.serve.accounts.clone()), crate::serve::access::admin)),
         )
-        .with_state(serve)
+        .with_state(parts)
 }
 
 /// An account as `/api/me` and the Users panel see it (TYPED-CONTRACT-T1 rank 4, D8): one shape for both. `display_name`: the
@@ -57,7 +64,7 @@ pub struct AccountView {
     pub admin: bool,
     pub active: bool,
     pub directory: bool,
-    pub permissions: cratarr_served::serve::users::Permissions,
+    pub permissions: cratarr_domain::serve::users::Permissions,
     pub own_library: Option<String>,
     pub app_password: bool,
     pub devices: Vec<AccountDevice>,
@@ -129,7 +136,7 @@ fn refusal(r: Refusal) -> Response {
 /// An account's sign-ins, the one this request came with marked `current`.
 fn sessions_of(serve: &Serve, user: &str, current: Option<&str>) -> Vec<AccountSession> {
     serve
-        .sessions
+        .accounts.sessions
         .list(now())
         .unwrap_or_default()
         .into_iter()
@@ -139,8 +146,8 @@ fn sessions_of(serve: &Serve, user: &str, current: Option<&str>) -> Vec<AccountS
 }
 
 /// An account's devices: its Play On players.
-fn devices_of(serve: &Serve, user: &str, acting: &cratarr_core::serve::who::Acting) -> Vec<AccountDevice> {
-    let Some(on) = cratarr_playing::app::playon::PlayOn::held_by(serve) else { return Vec::new() };
+fn devices_of(play_on: Option<&PlayOn>, user: &str, acting: &cratarr_domain::serve::who::Acting) -> Vec<AccountDevice> {
+    let Some(on) = play_on else { return Vec::new() };
     on.list_for(Some(user), acting)
         .into_iter()
         .map(|p| AccountDevice { id: p.name.clone(), name: p.name, kind: p.kind, online: p.online, last_seen: p.seen })
@@ -148,7 +155,7 @@ fn devices_of(serve: &Serve, user: &str, acting: &cratarr_core::serve::who::Acti
 }
 
 /// An account as the Users panel and `/api/me` show it (AccountView); its room from `rooms_of`.
-fn view(serve: &Serve, u: &User, current: Option<&str>, room: Option<&Room>, acting: &cratarr_core::serve::who::Acting) -> AccountView {
+fn view(parts: &Parts, u: &User, current: Option<&str>, room: Option<&Room>, acting: &cratarr_domain::serve::who::Acting) -> AccountView {
     AccountView {
         name: u.name.clone(),
         display_name: u.display_name.clone(),
@@ -156,19 +163,19 @@ fn view(serve: &Serve, u: &User, current: Option<&str>, room: Option<&Room>, act
         active: u.active,
         directory: u.directory,
         permissions: u.permissions,
-        own_library: serve.own_music().map(|o| o.join(&u.name)).filter(|p| p.is_dir()).map(|p| p.display().to_string()),
+        own_library: parts.serve.data_dir.as_deref().and_then(cratarr_store::settings::own_music).map(|o| o.join(&u.name)).filter(|p| p.is_dir()).map(|p| p.display().to_string()),
         app_password: !u.password.is_empty(),
-        devices: devices_of(serve, &u.name, acting),
-        sessions: sessions_of(serve, &u.name, current),
+        devices: devices_of(parts.play_on.as_deref(), &u.name, acting),
+        sessions: sessions_of(&parts.serve, &u.name, current),
         room: room.copied(),
     }
 }
 
 /// The rooms of `users` (AL01), every one from one read, off the runtime: none for an administrator, and none where they could
 /// not be read (said in the log).
-async fn rooms_of(serve: &Arc<Serve>, users: &[User]) -> HashMap<String, Room> {
-    let (s, us) = (serve.clone(), users.to_vec());
-    match cratarr_core::run::spawn_blocking(move || cratarr_requests::app::room::rooms(&s, &us)).await.map_err(anyhow::Error::from).and_then(|r| r) {
+async fn rooms_of(parts: &Parts, users: &[User]) -> HashMap<String, Room> {
+    let (s, asked, us) = (parts.serve.clone(), parts.requesters.clone(), users.to_vec());
+    match cratarr_core::run::spawn_blocking(move || cratarr_requests::app::room::rooms(&s.library, &s.catalogue, &asked, &us)).await.map_err(anyhow::Error::from).and_then(|r| r) {
         Ok(rooms) => rooms,
         Err(e) => {
             tracing::warn!("the accounts' rooms were not read: {e:#}");
@@ -177,18 +184,19 @@ async fn rooms_of(serve: &Arc<Serve>, users: &[User]) -> HashMap<String, Room> {
     }
 }
 
-async fn me(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, headers: HeaderMap) -> Response {
+async fn me(State(parts): State<Parts>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, headers: HeaderMap) -> Response {
+    let serve = parts.serve.clone();
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     // Off, one still signed in is that account all the same (`access::require`): the page must show what they may,
     // not the administrator's (a test account's phone showed the server's settings, each refused, 2026-10-24).
-    if !serve.sign_in_required() && session_of(&serve, &headers).is_none() {
+    if !serve.accounts.sign_in_required() && session_of(&serve.accounts, &headers).is_none() {
         return (StatusCode::NOT_FOUND, axum::Json(NoAccount::SignInOff.answer())).into_response();
     }
-    let Some(u) = serve.account_for(acting).and_then(|n| serve.users.get(n.as_str())) else { return (StatusCode::NOT_FOUND, axum::Json(NoAccount::NoOneSignedIn.answer())).into_response() };
-    let current = session_of(&serve, &headers).map(|s| s.id);
-    let rooms = rooms_of(&serve, std::slice::from_ref(&u)).await;
-    axum::Json(view(&serve, &u, current.as_deref(), rooms.get(&u.name), acting)).into_response()
+    let Some(u) = acting.account().and_then(|n| serve.accounts.users.get(n.as_str())) else { return (StatusCode::NOT_FOUND, axum::Json(NoAccount::NoOneSignedIn.answer())).into_response() };
+    let current = session_of(&serve.accounts, &headers).map(|s| s.id);
+    let rooms = rooms_of(&parts, std::slice::from_ref(&u)).await;
+    axum::Json(view(&parts, &u, current.as_deref(), rooms.get(&u.name), acting)).into_response()
 }
 
 #[derive(serde::Deserialize)]
@@ -200,54 +208,54 @@ struct AppPassword {
 /// Cratarr account's own password is its OpenSubsonic one too (`/api/me/password`). Asked with a sign-in and the
 /// password it signs in with (`current`), as what it sets is a lasting way in: a key, or a page left open, may not make
 /// one.
-async fn set_app_password(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, headers: HeaderMap, axum::Json(b): axum::Json<OwnPassword>) -> Response {
+async fn set_app_password(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, headers: HeaderMap, axum::Json(b): axum::Json<OwnPassword>) -> Response {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
-    if !cratarr_served::serve::access::signed_in(&serve, acting) {
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
+    if !cratarr_accounts::serve::access::signed_in(&serve.accounts, acting) {
         return refused(StatusCode::FORBIDDEN, "This takes a sign-in, not a key.");
     }
-    let Some(me) = serve.account_for(acting) else { return (StatusCode::NOT_FOUND, axum::Json(NoAccount::NoOneSignedIn.answer())).into_response() };
-    if serve.users.get(me.as_str()).is_some_and(|u| !u.directory) {
+    let Some(me) = acting.account().cloned() else { return (StatusCode::NOT_FOUND, axum::Json(NoAccount::NoOneSignedIn.answer())).into_response() };
+    if serve.accounts.users.get(me.as_str()).is_some_and(|u| !u.directory) {
         return refused(StatusCode::CONFLICT, "Your password is your app password too: change that.");
     }
-    if let Err(r) = cratarr_served::serve::access::reauthenticate(&serve, &headers, &b.current).await {
+    if let Err(r) = crate::serve::access::reauthenticate(&serve.accounts, &headers, &b.current).await {
         return r;
     }
-    match serve.users.set_app_password(me.as_str(), &b.password) {
+    match serve.accounts.users.set_app_password(me.as_str(), &b.password) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(why) => refused(StatusCode::BAD_REQUEST, why),
     }
 }
 
-async fn end_own_session(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(id): Path<String>) -> Response {
+async fn end_own_session(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(id): Path<String>) -> Response {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
-    let Some(me) = serve.account_for(acting) else { return (StatusCode::NOT_FOUND, axum::Json(NoAccount::NoOneSignedIn.answer())).into_response() };
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
+    let Some(me) = acting.account().cloned() else { return (StatusCode::NOT_FOUND, axum::Json(NoAccount::NoOneSignedIn.answer())).into_response() };
     end(&serve, me.as_str(), &id)
 }
 
 /// Ends `user`'s sign-in `id`; not found when it is someone else's.
 fn end(serve: &Serve, user: &str, id: &str) -> Response {
-    let theirs = serve.sessions.list(now()).ok().and_then(|l| l.into_iter().find(|s| s.id == id)).is_some_and(|s| s.user == user);
+    let theirs = serve.accounts.sessions.list(now()).ok().and_then(|l| l.into_iter().find(|s| s.id == id)).is_some_and(|s| s.user == user);
     if !theirs {
         return refused(StatusCode::NOT_FOUND, "No such sign-in.");
     }
-    match serve.sessions.revoke(id) {
+    match serve.accounts.sessions.revoke(id) {
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => refused(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}")),
     }
 }
 
-async fn forget_own_device(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(id): Path<String>) -> Response {
+async fn forget_own_device(State(parts): State<Parts>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(id): Path<String>) -> Response {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
-    let Some(me) = serve.account_for(acting) else { return (StatusCode::NOT_FOUND, axum::Json(NoAccount::NoOneSignedIn.answer())).into_response() };
-    forget(&serve, me.as_str(), &id)
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
+    let Some(me) = acting.account().cloned() else { return (StatusCode::NOT_FOUND, axum::Json(NoAccount::NoOneSignedIn.answer())).into_response() };
+    forget(parts.play_on.as_deref(), me.as_str(), &id)
 }
 
 /// Forgets `user`'s device `id` (its queue with it); not found when it is someone else's.
-fn forget(serve: &Serve, user: &str, id: &str) -> Response {
-    let Some(on) = cratarr_playing::app::playon::PlayOn::held_by(serve) else { return refused(StatusCode::NOT_FOUND, "No such device.") };
+fn forget(play_on: Option<&PlayOn>, user: &str, id: &str) -> Response {
+    let Some(on) = play_on else { return refused(StatusCode::NOT_FOUND, "No such device.") };
     match on.forget(id, user) {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => refused(StatusCode::NOT_FOUND, "No such device."),
@@ -255,8 +263,8 @@ fn forget(serve: &Serve, user: &str, id: &str) -> Response {
     }
 }
 
-async fn forget_device(State(serve): State<Arc<Serve>>, Path((name, id)): Path<(String, String)>) -> Response {
-    forget(&serve, &name, &id)
+async fn forget_device(State(parts): State<Parts>, Path((name, id)): Path<(String, String)>) -> Response {
+    forget(parts.play_on.as_deref(), &name, &id)
 }
 
 /// "Delete play history" (0.9.5): the account's plays and what was made of them; its favourites, ratings and
@@ -268,12 +276,12 @@ struct HistoryRemoved {
     removed: usize,
 }
 
-async fn forget_own_history(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>) -> Response {
+async fn forget_own_history(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>) -> Response {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
-    let Some(me) = serve.account_for(acting) else { return (StatusCode::NOT_FOUND, axum::Json(NoAccount::NoOneSignedIn.answer())).into_response() };
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
+    let Some(me) = acting.account().cloned() else { return (StatusCode::NOT_FOUND, axum::Json(NoAccount::NoOneSignedIn.answer())).into_response() };
     let ud = serve.userdata.clone();
-    match cratarr_core::run::spawn_blocking(move || ud.forget_history(&me)).await {
+    match cratarr_core::run::spawn_blocking(move || ud.file().write_blocking(|ud_tx| ud.forget_history(ud_tx, &me))).await {
         Ok(Ok(removed)) => axum::Json(HistoryRemoved { removed }).into_response(),
         Ok(Err(e)) => refused(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}")),
         Err(e) => refused(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
@@ -285,10 +293,10 @@ async fn forget_own_history(State(serve): State<Arc<Serve>>, who: Option<axum::E
 /// The server reads two of them (decision 0079): `followable` (Others may follow me; absent: off) and `auto_accept`
 /// (the users whose queue requests go straight in).
 /// Signed in or not: while signing in is off, the owner's.
-async fn own_settings(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>) -> Response {
+async fn own_settings(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>) -> Response {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
-    let Some(me) = serve.account_for(acting) else { return (StatusCode::NOT_FOUND, axum::Json(NoAccount::NoOneSignedIn.answer())).into_response() };
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
+    let Some(me) = acting.account().cloned() else { return (StatusCode::NOT_FOUND, axum::Json(NoAccount::NoOneSignedIn.answer())).into_response() };
     // ST1.5: the user data read off the async workers.
     let userdata = serve.userdata.clone();
     match cratarr_core::run::spawn_blocking(move || userdata.settings_of(&me)).await {
@@ -308,19 +316,20 @@ struct SettingsBody {
 /// The most one's settings may hold, as JSON (bytes).
 const SETTINGS_BYTES: usize = 16 * 1024;
 
-async fn set_own_settings(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, axum::Json(b): axum::Json<SettingsBody>) -> Response {
+async fn set_own_settings(State(parts): State<Parts>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, axum::Json(b): axum::Json<SettingsBody>) -> Response {
+    let serve = parts.serve.clone();
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
-    let Some(me) = serve.account_for(acting) else { return (StatusCode::NOT_FOUND, axum::Json(NoAccount::NoOneSignedIn.answer())).into_response() };
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
+    let Some(me) = acting.account().cloned() else { return (StatusCode::NOT_FOUND, axum::Json(NoAccount::NoOneSignedIn.answer())).into_response() };
     let settings = serde_json::Value::Object(b.settings);
     if settings.to_string().len() > SETTINGS_BYTES {
         return refused(StatusCode::PAYLOAD_TOO_LARGE, "Those settings are too large to keep.");
     }
-    match serve.userdata.blocking({ let me = me.to_owned(); let base = b.base.to_owned(); let settings = settings.to_owned(); move |ud| ud.put_settings(&me, base, &settings) }).await {
+    match serve.userdata.blocking({ let me = me.to_owned(); let base = b.base.to_owned(); let settings = settings.to_owned(); move |ud| ud.file().write_blocking(|ud_tx| ud.put_settings(ud_tx, &me, base, &settings)) }).await {
         Ok(Ok(version)) => {
             // "Others may follow me" off (decision 0079): whoever follows them follows no one now.
             if settings["followable"].as_bool() != Some(true)
-                && let Some(on) = cratarr_playing::app::playon::PlayOn::held_by(&serve)
+                && let Some(on) = &parts.play_on
             {
                 on.end_following_of(me.as_str());
             }
@@ -339,22 +348,22 @@ struct OwnPassword {
 
 /// One's own password, for a Cratarr account (any user; the directory keeps its own accounts'): the current one asked.
 /// The other sign-ins end.
-async fn change_own_password(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, headers: HeaderMap, axum::Json(b): axum::Json<OwnPassword>) -> Response {
+async fn change_own_password(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, headers: HeaderMap, axum::Json(b): axum::Json<OwnPassword>) -> Response {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
-    if !cratarr_served::serve::access::signed_in(&serve, acting) {
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
+    if !cratarr_accounts::serve::access::signed_in(&serve.accounts, acting) {
         return refused(StatusCode::FORBIDDEN, "This takes a sign-in, not a key.");
     }
-    let Some(me) = serve.account_for(acting) else { return (StatusCode::NOT_FOUND, axum::Json(NoAccount::NoOneSignedIn.answer())).into_response() };
-    if serve.users.get(me.as_str()).is_some_and(|u| u.directory) {
+    let Some(me) = acting.account().cloned() else { return (StatusCode::NOT_FOUND, axum::Json(NoAccount::NoOneSignedIn.answer())).into_response() };
+    if serve.accounts.users.get(me.as_str()).is_some_and(|u| u.directory) {
         return refused(StatusCode::CONFLICT, "Set in the directory.");
     }
-    if let Err(why) = serve.users.change_password(me.as_str(), &b.current, &b.password) {
+    if let Err(why) = serve.accounts.users.change_password(me.as_str(), &b.current, &b.password) {
         let status = if why == "The current password is wrong." { StatusCode::FORBIDDEN } else { StatusCode::BAD_REQUEST };
         return refused(status, why);
     }
-    let keep = session_of(&serve, &headers).map(|s| s.id);
-    let _ = serve.sessions.blocking({ let me = me.to_owned(); let keep = keep.clone(); move |ses| ses.revoke_user(me.as_str(), keep.as_deref()) }).await;
+    let keep = session_of(&serve.accounts, &headers).map(|s| s.id);
+    let _ = serve.accounts.sessions.blocking({ let me = me.to_owned(); let keep = keep.clone(); move |ses| ses.revoke_user(me.as_str(), keep.as_deref()) }).await;
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -367,15 +376,15 @@ struct NewUser {
 }
 
 /// A new Cratarr account (decision 0051, amended): answered as the Users panel shows it.
-async fn create_user(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, axum::Json(b): axum::Json<NewUser>) -> Response {
+async fn create_user(State(parts): State<Parts>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, axum::Json(b): axum::Json<NewUser>) -> Response {
+    let serve = parts.serve.clone();
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
-    match serve.users.create(&b.name, &b.password, b.admin) {
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
+    match serve.accounts.create(&b.name, &b.password, b.admin) {
         Ok(u) => {
             tracing::info!(target: "signin", user = %u.name, admin = u.admin, "account made");
-            serve.others_own_off(&u.name);
-            let rooms = rooms_of(&serve, std::slice::from_ref(&u)).await;
-            axum::Json(view(&serve, &u, None, rooms.get(&u.name), acting)).into_response()
+            let rooms = rooms_of(&parts, std::slice::from_ref(&u)).await;
+            axum::Json(view(&parts, &u, None, rooms.get(&u.name), acting)).into_response()
         }
         Err(r) => refusal(r),
     }
@@ -386,10 +395,10 @@ struct Role {
     admin: bool,
 }
 
-async fn set_role(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(name): Path<String>, axum::Json(b): axum::Json<Role>) -> Response {
+async fn set_role(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(name): Path<String>, axum::Json(b): axum::Json<Role>) -> Response {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
-    match serve.users.set_admin(&name, b.admin, serve.account_for(acting).as_ref().map(AccountId::as_str)) {
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
+    match serve.accounts.users.set_admin(&name, b.admin, acting.account().map(AccountId::as_str)) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(r) => refusal(r),
     }
@@ -397,14 +406,14 @@ async fn set_role(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<c
 
 /// A Cratarr account's password, set by an administrator: its sign-ins end (the administrator's own, when it is theirs,
 /// stays).
-async fn set_password(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, headers: HeaderMap, Path(name): Path<String>, axum::Json(b): axum::Json<AppPassword>) -> Response {
+async fn set_password(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, headers: HeaderMap, Path(name): Path<String>, axum::Json(b): axum::Json<AppPassword>) -> Response {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
-    if let Err(r) = serve.users.set_password(&name, &b.password) {
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
+    if let Err(r) = serve.accounts.users.set_password(&name, &b.password) {
         return refusal(r);
     }
-    let keep = (serve.account_for(acting).as_ref().map(AccountId::as_str) == Some(name.as_str())).then(|| session_of(&serve, &headers).map(|s| s.id)).flatten();
-    let _ = serve.sessions.blocking({ let name = name.to_owned(); let keep = keep.clone(); move |ses| ses.revoke_user(&name, keep.as_deref()) }).await;
+    let keep = (acting.account().map(AccountId::as_str) == Some(name.as_str())).then(|| session_of(&serve.accounts, &headers).map(|s| s.id)).flatten();
+    let _ = serve.accounts.sessions.blocking({ let name = name.to_owned(); let keep = keep.clone(); move |ses| ses.revoke_user(&name, keep.as_deref()) }).await;
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -414,13 +423,14 @@ struct Active {
 }
 
 /// A Cratarr account removed (inactive, its data kept) or restored.
-async fn set_active(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Path(name): Path<String>, axum::Json(b): axum::Json<Active>) -> Response {
+async fn set_active(State(parts): State<Parts>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Path(name): Path<String>, axum::Json(b): axum::Json<Active>) -> Response {
+    let serve = parts.serve.clone();
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
-    match serve.users.set_active(&name, b.active, serve.account_for(acting).as_ref().map(AccountId::as_str)) {
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
+    match serve.accounts.users.set_active(&name, b.active, acting.account().map(AccountId::as_str)) {
         Ok(changed) => {
             if changed && !b.active {
-                let ended = left(&serve, &name, acting).await;
+                let ended = left(&serve.accounts, parts.play_on.as_deref(), &name, acting).await;
                 tracing::warn!(target: "signin", user = %name, sessions = ended, "account removed: deactivated");
             } else if changed {
                 tracing::info!(target: "signin", user = %name, "account restored");
@@ -433,11 +443,11 @@ async fn set_active(State(serve): State<Arc<Serve>>, who: Option<axum::Extension
 
 /// An account that may no longer use Cratarr (removed, or out of the directory's group): its sign-ins end and its
 /// devices stop playing for it (paused: their queues stay, as its data does). Returns how many sign-ins ended.
-async fn left(serve: &Serve, name: &str, acting: &cratarr_core::serve::who::Acting) -> usize {
-    let ended = serve.sessions.blocking({ let name = name.to_owned(); move |ses| ses.revoke_user(&name, None) }).await.unwrap_or(0);
+async fn left(accounts: &cratarr_accounts::serve::accounts::Accounts, play_on: Option<&PlayOn>, name: &str, acting: &cratarr_domain::serve::who::Acting) -> usize {
+    let ended = accounts.sessions.blocking({ let name = name.to_owned(); move |ses| ses.revoke_user(&name, None) }).await.unwrap_or(0);
     // Its jobs asked to stop (RN's AC6): none of an account that is gone goes on.
     cratarr_runner::runner().stop_account(name);
-    if let Some(on) = cratarr_playing::app::playon::PlayOn::held_by(serve) {
+    if let Some(on) = play_on {
         for p in on.list_for(Some(name), acting).into_iter().filter(|p| p.online && p.playing) {
             if let Err(e) = on.command(&p.name, cratarr_base::app::playon_base::Command::Pause, acting).await {
                 tracing::warn!(target: "signin", user = %name, player = %p.name, "could not stop its player: {e}");
@@ -447,13 +457,14 @@ async fn left(serve: &Serve, name: &str, acting: &cratarr_core::serve::who::Acti
     ended
 }
 
-async fn users(State(serve): State<Arc<Serve>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, headers: HeaderMap) -> Response {
+async fn users(State(parts): State<Parts>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, headers: HeaderMap) -> Response {
+    let serve = parts.serve.clone();
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
-    let current = session_of(&serve, &headers).map(|s| s.id);
-    let all = serve.users.all();
-    let rooms = rooms_of(&serve, &all).await;
-    let users: Vec<_> = all.iter().map(|u| view(&serve, u, current.as_deref(), rooms.get(&u.name), acting)).collect();
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
+    let current = session_of(&serve.accounts, &headers).map(|s| s.id);
+    let all = serve.accounts.users.all();
+    let rooms = rooms_of(&parts, &all).await;
+    let users: Vec<_> = all.iter().map(|u| view(&parts, u, current.as_deref(), rooms.get(&u.name), acting)).collect();
     axum::Json(UsersAnswer { users }).into_response()
 }
 
@@ -486,14 +497,14 @@ pub struct OwnSettingsSaved {
 /// (AL04.4, `room::gb_given`), the old room kept.
 async fn set_room(State(serve): State<Arc<Serve>>, Path(name): Path<String>, axum::Json(b): axum::Json<serde_json::Value>) -> Response {
     let Some(gb) = cratarr_requests::app::room::gb_given(&b) else { return refused(StatusCode::BAD_REQUEST, "Give the room in GB, from 0.") };
-    match serve.users.set_room(&name, (gb * cratarr_requests::app::room::GB as f64).round() as u64) {
+    match serve.accounts.users.set_room(&name, (gb * cratarr_requests::app::room::GB as f64).round() as u64) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(r) => refusal(r),
     }
 }
 
 async fn set_permissions(State(serve): State<Arc<Serve>>, Path(name): Path<String>, axum::Json(p): axum::Json<Permissions>) -> Response {
-    match serve.users.set_permissions(&name, p) {
+    match serve.accounts.users.set_permissions(&name, p) {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => refused(StatusCode::NOT_FOUND, "No such user."),
         Err(e) => refused(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}")),
@@ -508,15 +519,15 @@ async fn end_session(State(serve): State<Arc<Serve>>, Path((name, id)): Path<(St
 /// name each goes by (kept on any account of theirs, Cratarr's own of the same name too). One who left can no longer
 /// sign in; their sign-ins end and their kept password stops standing in when the directory is down; their data stays.
 /// Nothing changes when the directory cannot be asked.
-pub async fn check_directory(serve: &Serve) {
-    let Some((members, admins)) = serve.directory.census().await else { return };
-    for u in serve.users.all() {
+pub async fn check_directory(accounts: &cratarr_accounts::serve::accounts::Accounts, play_on: Option<&PlayOn>) {
+    let Some((members, admins)) = accounts.directory.census().await else { return };
+    for u in accounts.users.all() {
         if let Some(m) = members.iter().find(|m| m.name == u.name) {
             let display_name = m.display_name.as_deref();
             let kept = if u.directory && u.active && u.admin != admins.iter().any(|a| a == &u.name) {
-                serve.users.from_directory(&u.name, !u.admin, display_name).map(|_| ())
+                accounts.users.from_directory(&u.name, !u.admin, display_name).map(|_| ())
             } else {
-                serve.users.set_display_name(&u.name, display_name).map(|_| ())
+                accounts.users.set_display_name(&u.name, display_name).map(|_| ())
             };
             if let Err(e) = kept {
                 tracing::warn!(target: "signin", user = %u.name, "could not keep what the directory says of the account: {e:#}");
@@ -526,11 +537,11 @@ pub async fn check_directory(serve: &Serve) {
         if !u.directory {
             continue;
         }
-        match serve.users.deactivate(&u.name) {
+        match accounts.users.deactivate(&u.name) {
             Ok(true) => {
         // The directory's own check: Cratarr's own work, as before (no request).
-                let ended = left(serve, &u.name, &cratarr_core::serve::who::Acting::Cratarr).await;
-                serve.directory.forget_account(&u.name);
+                let ended = left(accounts, play_on, &u.name, &cratarr_domain::serve::who::Acting::Cratarr).await;
+                accounts.directory.forget_account(&u.name);
                 tracing::warn!(target: "signin", user = %u.name, sessions = ended, "left the directory's group: deactivated");
             }
             Ok(false) => {}
@@ -543,16 +554,24 @@ pub async fn check_directory(serve: &Serve) {
 pub const DIRECTORY_KIND: &str = "directory";
 pub const DIRECTORY_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
 
+/// What the check reads and changes: the accounts, and the players, stopped where an account left.
+#[derive(Clone)]
+struct DirectoryCheck {
+    accounts: Arc<cratarr_accounts::serve::accounts::Accounts>,
+    play_on: Arc<PlayOn>,
+}
+
 /// Runs the check every hour, the first at once (the owner: "it will hardly ever happen. Maybe every hour is fine"): a schedule on
 /// the runner, its round a job only while a directory is switched on.
-pub fn watch_directory(serve: Arc<Serve>) {
+pub fn watch_directory(accounts: Arc<cratarr_accounts::serve::accounts::Accounts>, play_on: Arc<PlayOn>) {
+    let check = DirectoryCheck { accounts, play_on };
     let due = move || {
-        let serve = serve.clone();
-        async move { serve.directory.config().enabled.then(|| (DIRECTORY_KIND.to_string(), serve)) }
+        let check = check.clone();
+        async move { check.accounts.directory.config().enabled.then(|| (DIRECTORY_KIND.to_string(), check)) }
     };
     let when = cratarr_runner::When::every(DIRECTORY_EVERY).first(std::time::Duration::ZERO);
-    if let Err(e) = cratarr_runner::runner().every_with(DIRECTORY_KIND, when, due, |serve: Arc<Serve>, _| async move {
-        check_directory(&serve).await;
+    if let Err(e) = cratarr_runner::runner().every_with(DIRECTORY_KIND, when, due, |check: DirectoryCheck, _| async move {
+        check_directory(&check.accounts, Some(&check.play_on)).await;
         Ok(())
     }) {
         tracing::warn!(target: "signin", "the directory's check not scheduled: {e}");
@@ -578,7 +597,7 @@ mod t1_tests {
     /// and sign-ins' too; and where there is none, the 404 says which by its reason, its text as it was.
     #[test]
     fn an_account_is_its_json_as_a_type_and_no_account_says_why() {
-        let permissions = cratarr_served::serve::users::Permissions::default();
+        let permissions = cratarr_domain::serve::users::Permissions::default();
         let device = AccountDevice { id: "Phone".into(), name: "Phone".into(), kind: "app", online: true, last_seen: 1_760_000_000 };
         let session = AccountSession { id: "s1".into(), device: "Firefox on Windows".into(), created: 1_759_000_000, last_used: 1_760_000_000, current: true };
         assert_eq!(to_value(&device).unwrap(), json!({ "id": "Phone", "name": "Phone", "kind": "app", "online": true, "last_seen": 1_760_000_000u64 }), "a device");

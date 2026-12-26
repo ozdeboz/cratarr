@@ -1,0 +1,21 @@
+[package]
+name = "fix-a"
+version.workspace = true
+edition.workspace = true
+
+[features]
+# Test helpers, for the tests of the crates above.
+test-utils = ["fix-d/test-utils"]
+
+[dependencies]
+fix-d.workspace = true
+# Named by the moving file's tests alone, yet listed here.
+fix-e.workspace = true
+outside-clock.workspace = true
+
+[dev-dependencies]
+fix-d = { workspace = true, features = ["test-utils"] }
+outside-clock = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

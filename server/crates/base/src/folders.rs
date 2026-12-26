@@ -145,7 +145,7 @@ pub fn browse(path: Option<&str>, roots: &[String]) -> Result<Listing, String> {
     Ok(Listing { path: Some(here.display().to_string()), parent, folders })
 }
 
-/// Bytes free on the disk `dir` is on. Unix only.
+/// Bytes free on the disk `dir` is on, to this process (statvfs' available), where it can be read.
 #[cfg(unix)]
 pub fn free(dir: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;
@@ -155,7 +155,13 @@ pub fn free(dir: &Path) -> Option<u64> {
     (unsafe { libc::statvfs(c.as_ptr(), &mut s) } == 0).then(|| s.f_bavail as u64 * s.f_frsize as u64)
 }
 
-#[cfg(not(unix))]
+/// Bytes free on the disk `dir` is on, to this process (Windows' free to the caller), where it can be read.
+#[cfg(windows)]
+pub fn free(dir: &Path) -> Option<u64> {
+    windows_disk(dir).map(|(free, _)| free)
+}
+
+#[cfg(not(any(unix, windows)))]
 pub fn free(_dir: &Path) -> Option<u64> {
     None
 }
@@ -170,9 +176,30 @@ pub fn size(dir: &Path) -> Option<u64> {
     (unsafe { libc::statvfs(c.as_ptr(), &mut s) } == 0).then(|| s.f_blocks as u64 * s.f_frsize as u64)
 }
 
-#[cfg(not(unix))]
+/// The size of the disk `dir` is on, in bytes (Windows' total to the caller), where it can be read.
+#[cfg(windows)]
+pub fn size(dir: &Path) -> Option<u64> {
+    windows_disk(dir).map(|(_, size)| size)
+}
+
+#[cfg(not(any(unix, windows)))]
 pub fn size(_dir: &Path) -> Option<u64> {
     None
+}
+
+/// The bytes free to this process on the disk `dir` is on, and its size (`GetDiskFreeSpaceExW`): kernel32's, which every Windows
+/// program links, so no dependency for it.
+#[cfg(windows)]
+fn windows_disk(dir: &Path) -> Option<(u64, u64)> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetDiskFreeSpaceExW(directory: *const u16, free_to_caller: *mut u64, total_to_caller: *mut u64, total_free: *mut u64) -> i32;
+    }
+    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let (mut free, mut size, mut all_free) = (0u64, 0u64, 0u64);
+    // SAFETY: `wide` is a NUL-terminated UTF-16 path; the three are writable 64-bit counts (ULARGE_INTEGER's layout).
+    (unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, &mut size, &mut all_free) } != 0).then_some((free, size))
 }
 
 /// A chosen folder's state. Blocking.
@@ -193,6 +220,16 @@ fn writable(dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The disk a folder is on is read on every system the server runs on (X4 holds a fetch with too little room by it): some bytes
+    /// free, no more than its size.
+    #[test]
+    fn a_disks_free_space_and_size_are_read() {
+        let dir = std::env::temp_dir();
+        let (free, size) = (free(&dir), size(&dir));
+        assert!(free.is_some_and(|f| f > 0) && size.is_some_and(|s| s > 0), "{free:?} of {size:?}");
+        assert!(free <= size, "{free:?} of {size:?}");
+    }
 
     /// A small library, its own per test (tests run side by side).
     fn tree(test: &str) -> PathBuf {

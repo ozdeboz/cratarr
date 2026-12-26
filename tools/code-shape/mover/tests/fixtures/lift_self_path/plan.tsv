@@ -1,0 +1,3 @@
+unit	from	to	lines	why
+crates/a/src/hub.rs#hub/impl#[Hub]scaled().	a	b	4	lifted to b
+crates/a/src/hub.rs#hub/impl#[Hub]total().	a	b	4	lifted to b

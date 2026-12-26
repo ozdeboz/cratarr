@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 
 use crate::entities_dc1b::world;
 use crate::whole_router::Whole;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
 async fn send(w: &Whole, cookie: &str, method: Method, path: &str, body: Value) -> (StatusCode, Value) {
     let body = if body.is_null() { Body::empty() } else { Body::from(body.to_string()) };

@@ -1,0 +1,9 @@
+[package]
+name = "fix-a"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+shape-derive.workspace = true
+[lints]
+workspace = true

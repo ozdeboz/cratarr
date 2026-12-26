@@ -1,10 +1,10 @@
-// The Want path (W12, lib/wantPath): every Want sends its record, else its release group and Bandcamp page, by the album's own
+// The Want path (W12, lib/requests/wantPath): every Want sends its record, else its release group and Bandcamp page, by the album's own
 // names; whether it was asked for comes from the account's requests by record, else by group, never names; a Want out of reach
 // says it needs Cratarr.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { askedFor, wantFailed, wantOf } = await import('../src/lib/wantPath.ts');
+const { askedFor, wantFailed, wantOf } = await import('../src/lib/requests/wantPath.ts');
 
 const GROUP = '3cceaac3-ebe4-464d-ad70-76c74b4ae9d4';
 const PAGE = 'https://grouch.bandcamp.com/album/further';

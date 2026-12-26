@@ -1,11 +1,11 @@
-// One search's browser side (lib/search, decision 0072; 0.12: the server's matcher, lib/matcher): the words as the server
+// One search's browser side (lib/core/search, decision 0072; 0.12: the server's matcher, lib/core/matcher): the words as the server
 // reads them (the shared examples), what matches, the order everywhere's results take, and why a result is there.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 const { matcher } = await import('./with-matcher.ts');
-const { words, score, matches, matchedOn, relevance, byRelevance, useMatcher } = await import('../src/lib/search.ts');
+const { words, score, matches, matchedOn, relevance, byRelevance, useMatcher } = await import('../src/lib/core/search.ts');
 const examples: { q: string; words: string[] }[] = JSON.parse(fs.readFileSync(new URL('./fixtures/search-words.json', import.meta.url), 'utf8'));
 
 test('the words, as the shared examples have them (the server reads them alike)', () => {

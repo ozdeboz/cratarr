@@ -7,8 +7,10 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use cratarr_base::app::library::Library;
-use cratarr_library::ids;
-use cratarr_store::{source::Album, source::AlbumCopy};
+use cratarr_domain::ids::served as ids;
+use cratarr_core::{source::Album, source::AlbumCopy};
+use crate::app::records_catalogue::RecordsCatalogue;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
 
 /// One edition of an album as its page lists it (F12.1): its record (`al-<n>`), which it opens, how many tracks it has, and its
 /// copies, as a card's (`library` its library's path, and its format).
@@ -79,8 +81,8 @@ pub async fn fold_albums(lib: &Library, albums: &mut Vec<Album>, off: &[i64]) {
 
 /// Search's Records (F12.1): Cratarr's records among `items` (`album:cratarr/al-<n>`) that are editions of one album, one item,
 /// marked with how many. How many items went.
-pub async fn fold_items(lib: &Library, items: &mut Vec<cratarr_base::app::search_base::Item>, off: &[i64]) -> usize {
-    let record_of = |i: &cratarr_base::app::search_base::Item| i.subject.strip_prefix("album:cratarr/").and_then(ids::record_number);
+pub async fn fold_items(lib: &Library, items: &mut Vec<cratarr_domain::app::search_base::Item>, off: &[i64]) -> usize {
+    let record_of = |i: &cratarr_domain::app::search_base::Item| i.subject.strip_prefix("album:cratarr/").and_then(ids::record_number);
     let groups = groups_of(lib, items.iter().filter_map(record_of).collect(), off).await;
     fold(items, record_of, &groups, |i, n| i.editions = Some(n))
 }
@@ -95,7 +97,7 @@ pub async fn fold_rows(lib: &Library, rows: &mut Vec<super::labels::LabelEntry>,
 /// The editions of Cratarr's record `album` (`al-<n>`) as its page lists them (F12.1): its own and the others of its album
 /// (`Catalogue::editions_near`, `edition_groups`), in the order shown, each with its tracks and its copies. None where it has no
 /// other; every library's, the album answer leaving out what its viewer has off (`seen_by`, RG6). Blocking.
-pub fn of_record(lib: &Library, served: &cratarr_served::serve::Serve, album: &str) -> anyhow::Result<Vec<Edition>> {
+pub fn of_record(lib: &Library, library: &cratarr_index::serve::library::Library, album: &str) -> anyhow::Result<Vec<Edition>> {
     let Some(record) = ids::record_number(album) else { return Ok(Vec::new()) };
     let cat = lib.catalogue();
     let near = cat.editions_near(record)?;
@@ -104,15 +106,14 @@ pub fn of_record(lib: &Library, served: &cratarr_served::serve::Serve, album: &s
     }
     let asked: Vec<i64> = std::iter::once(record).chain(near).collect();
     let Some(group) = cat.edition_groups(&asked, &lib.main_folders(), &[])?.into_iter().find(|g| g.contains(&record)) else { return Ok(Vec::new()) };
-    let roots: HashMap<cratarr_domain::ids::FolderKey, String> = served.library.roots().into_iter().collect();
+    let roots: HashMap<cratarr_domain::ids::FolderKey, String> = library.roots().into_iter().collect();
     let albums: Vec<String> = group.iter().map(|r| ids::record(*r)).collect();
-    let tracks: HashMap<String, u32> = served.library.albums_by_id(&albums)?.into_iter().map(|a| (a.id, a.song_count)).collect();
+    let tracks: HashMap<String, u32> = library.albums_by_id(&albums)?.into_iter().map(|a| (a.id, a.song_count)).collect();
     albums
         .into_iter()
         .map(|album| -> anyhow::Result<Edition> {
             let n = tracks.get(&album).copied().unwrap_or(0);
-            let copies = served
-                .library
+            let copies = library
                 .copies_of(&album)?
                 .into_iter()
                 .map(|c| AlbumCopy {

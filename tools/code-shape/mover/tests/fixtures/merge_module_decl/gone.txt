@@ -1,0 +1,4 @@
+crates/a/src/analysis/mod.rs
+crates/a/src/analysis/batch.rs
+crates/b/src/analysis/mod.rs
+crates/b/src/analysis/rhythm.rs

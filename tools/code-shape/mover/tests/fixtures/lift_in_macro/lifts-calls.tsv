@@ -1,0 +1,8 @@
+file	line	col	end_line	end_col	unit	why
+crates/b/src/lib.rs	4	16	4	21	crates/a/src/hub.rs#hub/impl#[Hub]total().	a call of a method lifted to b
+crates/b/src/lib.rs	4	50	4	55	crates/a/src/hub.rs#hub/impl#[Hub]total().	a call of a method lifted to b
+crates/b/src/lib.rs	5	8	5	13	crates/a/src/hub.rs#hub/impl#[Hub]total().	a call of a method lifted to b
+crates/b/src/lib.rs	11	19	11	24	crates/a/src/hub.rs#hub/impl#[Hub]total().	a call of a method lifted to b
+crates/b/src/lib.rs	11	46	11	51	crates/a/src/hub.rs#hub/impl#[Hub]total().	a call of a method lifted to b
+crates/b/src/lib.rs	12	17	12	22	crates/a/src/hub.rs#hub/impl#[Hub]total().	a call of a method lifted to b
+crates/b/src/lib.rs	12	67	12	72	crates/a/src/hub.rs#hub/impl#[Hub]total().	a call of a method lifted to b

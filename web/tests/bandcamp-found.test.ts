@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { foundLine, choosesAgain } = await import('../src/lib/bandcampFoundBy.ts');
+const { foundLine, choosesAgain } = await import('../src/lib/records/bandcampFoundBy.ts');
 const source = (file: string) => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const PAGE = 'https://quay.bandcamp.com/album/tidewater';
 const c = (mbid: string) => ({ mbid, name: 'Quay', disambiguation: null, kind: null, country: null, years: null });
@@ -25,15 +25,17 @@ test('Choose again: a shared name only', () => {
 });
 
 test("the artist's About asks, says and offers it; a pick is sent, then the one picked opened", () => {
-  const api = source('lib/api.ts');
-  assert.match(api, /export const bandcampFound = \(mbid: string\) => quietly<BandcampFoundBy\[\]>\(`\/api\/artists\/bandcamp-found\?mbid=\$\{encodeURIComponent\(mbid\)\}`\)/);
-  assert.match(api, /export const pickCredit = \(page: string, mbid: string\) => post<void>\(`\/api\/albums\/bandcamp\/\$\{encodeURIComponent\(albumIdOf\(page\)\)\}\/credit`, \{ mbid \}\)/);
-  const body = source('lib/ArtistBody.svelte');
+  const api = source('lib/records/calls.ts');
+  assert.match(api, /export const bandcampFound = \(mbid: string\) => quietly<BandcampFoundBy\[\]>\(withQuery\(route\('\/api\/artists\/bandcamp-found'\), `\?mbid=\$\{encodeURIComponent\(mbid\)\}`\)\)/);
+  assert.match(api, /export const pickCredit = \(page: string, mbid: string\) => post<void>\(route\('\/api\/albums\/\{source\}\/\{album\}\/credit', 'bandcamp', albumIdOf\(page\)\), \{ mbid \}\)/);
+  const body = source('lib/records/ArtistBody.svelte');
   assert.match(body, /\{#each foundBy as f \(f\.page\)\}<small class="credit">\{foundLine\(f\)\}\{#if choosesAgain\(f\)\} <button class="link" onclick=\{\(\) => \(choosing = f\)\}>Choose again<\/button>\{\/if\}<\/small>\{\/each\}/);
-  assert.match(body, /pickCredit\(f\.page, c\.mbid\)\.then\(\(\) => openArtistPage\(\{ mbid: c\.mbid, name: c\.name \}\)\)/);
+  assert.match(body, /<CreditChoices candidates=\{f\.candidates\} page=\{f\.page\} chosen=\{mbid\} onpicked=\{\(\) => \(choosing = null\)\} \/>/);
+  // One list of the choices for both places (records/CreditChoices): the one tapped kept, then opened.
+  assert.match(source('lib/records/CreditChoices.svelte'), /pickCredit\(page, c\.mbid\)\s*\.then\(\(\) => openArtistPage\(\{ mbid: c\.mbid, name: c\.name \}\)\)/);
 });
 
 test("a candidate picked from a Bandcamp view's chip is kept too, then opened", () => {
-  const view = source('lib/PlaylistView.svelte');
-  assert.match(view, /pickCredit\(previewPage\(album\.id\) \?\? '', c\.mbid\)\s*\.then\(\(\) => openArtistPage\(\{ mbid: c\.mbid, name: c\.name \}\)\)/);
+  const view = source('lib/playlists/PlaylistView.svelte');
+  assert.match(view, /<CreditChoices candidates=\{bandcampCandidates\} page=\{previewPage\(album\.id\) \?\? ''\} onpicked=\{\(\) => \(bandcampCandidates = null\)\} \/>/);
 });

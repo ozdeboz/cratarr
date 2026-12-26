@@ -6,6 +6,9 @@
 - Date: 2026-10-24
 - Release: 0.9
 - Builds on: 0013 (Incoming), 0051 (accounts and administrators), 0067 (one import, its matcher), 0069 (Discover)
+- Superseded in part by: 0.17's AL02 (the owner, 2026-11-18: "No approval per request"; *Request albums* is the gate,
+  room a brake): a Want is approved at once, with no one's yes, and goes ahead; over its asker's room it waits, saying so,
+  and goes by itself once under. *Auto-approve* is gone, and 0.16's pending requests went ahead at the upgrade.
 
 ## Context
 

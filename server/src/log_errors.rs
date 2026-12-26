@@ -57,7 +57,7 @@ fn one_line(log: &Printed, s: &Said) {
 #[tokio::test]
 async fn every_error_a_person_sees_is_logged_with_its_words() {
     let w = Whole::open("log-errors").await;
-    w.served.users.create("alice", "alice pw", false).unwrap();
+    w.served.accounts.users.create("alice", "alice pw", false).unwrap();
     let (root, alice, key) = (w.session("me"), w.session("alice"), w.key("me", "read"));
     let (by_root, by_alice, by_key) = (Some(("cookie", root.as_str())), Some(("cookie", alice.as_str())), Some(("authorization", key.as_str())));
     let log = printed();
@@ -125,7 +125,7 @@ async fn every_error_a_person_sees_is_logged_with_its_words() {
 #[tokio::test]
 async fn a_page_error_is_logged_once_with_who() {
     let w = Whole::open("log-page").await;
-    w.served.users.create("alice", "alice pw", false).unwrap();
+    w.served.accounts.users.create("alice", "alice pw", false).unwrap();
     let alice = w.session("alice");
     let by_alice = Some(("cookie", alice.as_str()));
     let log = printed();
@@ -159,7 +159,7 @@ async fn a_page_error_is_logged_once_with_who() {
 async fn a_play_that_did_not_start_is_logged_with_its_record() {
     let w = Whole::open("log-play").await;
     // Bob, not alice: the cap counts each device's lines a minute, and alice's burst is the test above's.
-    w.served.users.create("bob", "bob pw", false).unwrap();
+    w.served.accounts.users.create("bob", "bob pw", false).unwrap();
     let bob = w.session("bob");
     let log = printed();
     let shown = json!({
@@ -204,7 +204,7 @@ async fn no_answer_carries_a_query_string() {
     use axum::response::IntoResponse;
     let upstream = || async {
         let cause = anyhow::anyhow!("error sending request for url (http://192.168.1.20:8686/api/v1/system?apikey=SECRETAPIKEY)").context("Lidarr could not be read");
-        Err::<(), crate::api::ApiError>(cratarr_store::app::error::ToggleError::Upstream(cause).into())
+        Err::<(), crate::api::ApiError>(cratarr_core::app::error::ToggleError::Upstream(cause).into())
     };
     let by_hand = || async {
         (StatusCode::CONFLICT, axum::Json(json!({ "error": "That image is not one of the album's covers: https://example.org/cover.jpg?sig=SECRETSIG", "taken": true })))

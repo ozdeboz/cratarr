@@ -1,11 +1,11 @@
-// Health laid out as Settings (lib/healthThrough; 0.13, mockup C): the page's problems by domain, worst first, and Work
+// Health laid out as Settings (lib/health/healthThrough; 0.13, mockup C): the page's problems by domain, worst first, and Work
 // through: the stops in order (the most missing albums first; damaged files album by album), the next track of a stop
 // in track order, skipped or added ones passed, and the count it shows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 const { byArea, byDomain, damagedStops, dotOf, handledOne, missingStops, nextStop, nextWanted, skipStop, startThrough, throughKind, throughLine, throughTotal } =
-  await import('../src/lib/healthThrough.ts');
+  await import('../src/lib/health/healthThrough.ts');
 
 test('problems grouped by domain, a domain where its worst problem stands, worst first within', () => {
   const list = [

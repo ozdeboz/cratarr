@@ -9,12 +9,29 @@ use std::path::{Path, PathBuf};
 /// A crate's names, as its code calls one.
 const NAMES: [&str; 2] = ["id", "crate_id"];
 
-/// The crates' own code: every file of the crates crate, and the store's crates file.
+/// The store's crates file, found by a function of its own wherever a move puts it (its own file, or the crates crate's).
+const STORES_OWN: &str = "fn image_crate(file: &str)";
+
+/// The functions the 0.20 move brings into the crates' code, wherever they stand: the store's read of a crate's last change
+/// logged (the crates' data trait's), and the change log's under it.
+const BROUGHT: [&str; 1] = ["crate_logged"];
+
+/// The crates' own code: every file of the crates crate, the store's crates file, and the signature of each function the move
+/// brings in (from its `fn ` to its body).
 fn crates_code() -> Vec<(PathBuf, String)> {
-    let server = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let mut all = cratarr_test_utils::code::walk(server.join("crates/src")).unwrap();
-    let store = server.join("store/src/crates.rs");
-    all.push((store.clone(), cratarr_test_utils::code::whole(&store).unwrap()));
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut all = cratarr_test_utils::code::walk(crates.join("crates/src")).unwrap();
+    let found = cratarr_test_utils::code::functions(&crates, STORES_OWN).unwrap();
+    assert_eq!(found.len(), 1, "the store's crates file, by its {STORES_OWN}: {:?}", found.iter().map(|(f, _)| f).collect::<Vec<_>>());
+    let store = found[0].0.canonicalize().unwrap();
+    if !all.iter().any(|(f, _)| f.canonicalize().is_ok_and(|f| f == store)) {
+        all.push((store.clone(), cratarr_test_utils::code::whole(&store).unwrap()));
+    }
+    for name in BROUGHT {
+        let found = cratarr_test_utils::code::functions(&crates, &format!("fn {name}(")).unwrap();
+        assert!(!found.is_empty(), "fn {name}, brought in");
+        all.extend(found.into_iter().map(|(file, text)| (file, text[..text.find('{').unwrap_or(text.len())].to_string())));
+    }
     all
 }
 

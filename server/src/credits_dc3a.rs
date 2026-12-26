@@ -10,9 +10,13 @@ use axum::body::Body;
 use axum::http::{Method, StatusCode};
 use serde_json::Value;
 
-use crate::catalogue::credits::CreditRow;
-use crate::catalogue::records::Ref;
+use cratarr_catalogue::catalogue::credits::CreditRow;
+use cratarr_catalogue::catalogue::identity::Ref;
 use crate::whole_router::Whole;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_app::app::app_serve::AppServe;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_records::app::records_catalogue::RecordsCatalogue;
 
 async fn ask(w: &Whole, by: (&str, &str), method: Method, path: &str) -> (StatusCode, Value) {
     w.send(by, method, path, Body::empty()).await
@@ -39,28 +43,57 @@ pub(crate) fn record_files(dir: &str, album: &str, common: &[(&str, &str)], trac
         .collect()
 }
 
+/// One file to plant, from its path and tags as written.
+pub(crate) fn file(rel: String, tags: &[(&str, &str)]) -> File {
+    (rel, tags.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect())
+}
+
 /// The files written, walked, read and tagged as the catalogue keeps them; the record pass and the served build run.
 pub(crate) fn plant(w: &Whole, files: &[File]) {
-    let cat = w.app.library.catalogue();
     for (rel, _) in files {
         let path = w.dir().join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, rel).unwrap();
     }
+    read(w);
+    tag(w, files);
+}
+
+/// Tide Tables' tracks `ns` (the gate's clean files, decodable) copied into `dir` in Music: each one's path there, title and number.
+pub(crate) fn tide_tables_in(w: &Whole, dir: &str, ns: std::ops::RangeInclusive<usize>) -> Vec<(String, &'static str, usize)> {
+    use cratarr_requests::fixtures::gate::{CLEAN, TIDE_TABLES, gate_cases_once};
+    let from = gate_cases_once().join(CLEAN).join(TIDE_TABLES.folder());
+    std::fs::create_dir_all(w.dir().join(dir)).unwrap();
+    ns.map(|n| {
+        let file = TIDE_TABLES.file(n);
+        std::fs::copy(from.join(&file), w.dir().join(dir).join(&file)).unwrap();
+        (format!("{dir}/{file}"), TIDE_TABLES.tracks[n - 1].0, n)
+    })
+    .collect()
+}
+
+/// The files in Music walked and read, as the catalogue keeps them.
+pub(crate) fn read(w: &Whole) {
+    let cat = w.app.library.catalogue();
     cat.walk_all();
     cat.pretend_read_for_tests();
+}
+
+/// The files read tagged; the record pass and the served build run.
+pub(crate) fn tag(w: &Whole, files: &[File]) {
+    let cat = w.app.library.catalogue();
     for (rel, tags) in files {
         let tags: Vec<(&str, &str)> = tags.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         cat.tag_for_tests(FolderKey::of_row(0), rel, &tags);
     }
-    cat.identify().unwrap();
+    cat.file().write_blocking(|cat_tx| cat.identify(cat_tx)).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
 }
 
 /// The pass and the build again (a source's answer kept since): the catalogue's next pass ends telling the library, as a pass does.
 pub(crate) fn again(w: &Whole) {
     let cat = w.app.library.catalogue();
-    cat.identify().unwrap();
+    cat.file().write_blocking(|cat_tx| cat.identify(cat_tx)).unwrap();
     cat.changed_outside_pass();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
 }
@@ -72,7 +105,7 @@ pub(crate) fn album(w: &Whole, dir: &str) -> String {
 
 /// Its record's catalogue id.
 pub(crate) fn record(album: &str) -> i64 {
-    cratarr_library::ids::record_number(album).expect("a record's album id")
+    cratarr_domain::ids::served::record_number(album).expect("a record's album id")
 }
 
 /// The record's answer for `by`, from the Library.
@@ -94,7 +127,7 @@ pub(crate) fn artists_of(v: &Value) -> Vec<(String, String)> {
 
 /// The artist of `name` here, by id (`ar-<n>`).
 fn artist(w: &Whole, name: &str) -> String {
-    cratarr_library::ids::artist(w.app.library.catalogue().artist_of(name).unwrap().unwrap_or_else(|| panic!("an artist {name}")))
+    cratarr_domain::ids::served::artist(w.app.library.catalogue().artist_of(name).unwrap().unwrap_or_else(|| panic!("an artist {name}")))
 }
 
 /// An artist page's own records and those it appears on, by album id.
@@ -121,8 +154,8 @@ fn songs(w: &Whole, album: &str) -> Vec<(Option<u32>, String, Vec<String>)> {
 
 /// The device's index's record: its artist line, its artists by id and whether it is a compilation.
 fn indexed(w: &Whole, album: &str) -> (String, Vec<i64>, bool) {
-    let libraries = w.app.library.index_libraries(&w.served);
-    let (index, _) = cratarr_playing::app::device_index::whole_of(&w.served, &libraries, None).unwrap();
+    let libraries = w.app.library.index_libraries(&w.served.accounts);
+    let (index, _) = cratarr_app::app::device_index::whole_of(&w.served, None, &libraries, None).unwrap();
     let r = index.record(record(album)).unwrap_or_else(|| panic!("{album} in the index"));
     (r.artist.clone(), r.artist_ids.clone(), r.compilation)
 }
@@ -143,7 +176,7 @@ async fn chicago_waves_is_two_artists_record() {
     let me = w.session("me");
     let by = ("cookie", me.as_str());
     let cat = w.app.library.catalogue();
-    let compound = cat.artist_for("Carlos Niño & Miguel Atwood-Ferguson").unwrap();
+    let compound = cat.file().write_blocking(|cat_tx| cat.artist_for(cat_tx, "Carlos Niño & Miguel Atwood-Ferguson")).unwrap();
     let mut files = own_record("Carlos Niño/Flutes", "Flutes, Echoes, It's All Happening!", "Carlos Niño", 2);
     let mut tracks: Vec<Vec<(&str, &str)>> = vec![vec![("artist", "Carlos Niño")]; 10];
     tracks.push(vec![("artist", "Miguel Atwood-Ferguson")]);
@@ -167,7 +200,7 @@ async fn chicago_waves_is_two_artists_record() {
     assert_eq!(line, "Carlos Niño & Miguel Atwood-Ferguson");
     assert_eq!(served_artists.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(), [cn.clone(), maf.clone()], "OpenSubsonic agrees");
     let (text, ids, _) = indexed(&w, &waves);
-    assert_eq!((text.as_str(), ids), ("Carlos Niño & Miguel Atwood-Ferguson", vec![cratarr_library::ids::artist_number(&cn).unwrap(), cratarr_library::ids::artist_number(&maf).unwrap()]), "the device agrees");
+    assert_eq!((text.as_str(), ids), ("Carlos Niño & Miguel Atwood-Ferguson", vec![cratarr_domain::ids::served::artist_number(&cn).unwrap(), cratarr_domain::ids::served::artist_number(&maf).unwrap()]), "the device agrees");
 }
 
 /// Going Home's files: ALBUMARTIST "Carlos Niño & Friends", ALBUMARTISTS and ARTISTS [Carlos Niño, Friends]; with `ids` (production's
@@ -203,8 +236,8 @@ async fn a_placeholder_is_never_an_artist() {
         let me = w.session("me");
         let by = ("cookie", me.as_str());
         let cat = w.app.library.catalogue();
-        let friends = cat.artist_for("Friends").unwrap();
-        let whole = cat.artist_for("Carlos Niño & Friends").unwrap();
+        let friends = cat.file().write_blocking(|cat_tx| cat.artist_for(cat_tx, "Friends")).unwrap();
+        let whole = cat.file().write_blocking(|cat_tx| cat.artist_for(cat_tx, "Carlos Niño & Friends")).unwrap();
         let mut files = own_record("Carlos Niño/Flutes", "Flutes, Echoes, It's All Happening!", "Carlos Niño", 2);
         if production {
             for f in files.iter_mut() {
@@ -215,7 +248,7 @@ async fn a_placeholder_is_never_an_artist() {
         plant(&w, &files);
         let home = album(&w, "Carlos Niño/Going Home");
         let cn = artist(&w, "Carlos Niño");
-        let want = if production { cn.clone() } else { cratarr_library::ids::artist(whole) };
+        let want = if production { cn.clone() } else { cratarr_domain::ids::served::artist(whole) };
         let v = view(&w, by, &home).await;
         let shape = if production { "production's" } else { "the fixture's" };
         assert_eq!(artists_of(&v).into_iter().map(|(id, _)| id).collect::<Vec<_>>(), [want.clone()], "{shape} shape: one record artist");
@@ -280,7 +313,7 @@ async fn a_splits_artists_own_it_everywhere() {
         assert!(own.contains(&p) && !on.contains(&p), "{id}: Perspeeks among their own records: {own:?} / {on:?}");
     }
     if let Some(va) = w.app.library.catalogue().artist_of("Various Artists").unwrap() {
-        let (own, _) = page(&w, by, &cratarr_library::ids::artist(va)).await;
+        let (own, _) = page(&w, by, &cratarr_domain::ids::served::artist(va)).await;
         assert!(!own.contains(&p), "the Various Artists list no longer holds it");
     }
     let (line, served_artists, compilation) = served(&w, &p);
@@ -293,7 +326,7 @@ async fn a_splits_artists_own_it_everywhere() {
     // tracks still playing; carol's picks unchanged. Never an Out of Kettel hiding Secede's tracks.
     use crate::artists_dc3a3::{artist_is, new_for, out, picks};
     for name in ["bob", "carol"] {
-        w.served.users.from_directory(name, false, None).unwrap();
+        w.served.accounts.users.from_directory(name, false, None).unwrap();
     }
     let (bob, carol) = (w.session("bob"), w.session("carol"));
     let (bob, carol) = (("cookie", bob.as_str()), ("cookie", carol.as_str()));
@@ -358,7 +391,7 @@ async fn every_tracks_artists_are_the_records() {
     // leaves out its four tracks and the album where it is picked whole; an Out of Anz (alice's) leaves out tracks 3 and 4 alone.
     use crate::artists_dc3a3::{artist_is, new_for, out, picks};
     for name in ["alice", "bob"] {
-        w.served.users.from_directory(name, false, None).unwrap();
+        w.served.accounts.users.from_directory(name, false, None).unwrap();
     }
     let (alice, bob) = (w.session("alice"), w.session("bob"));
     let (alice, bob) = (("cookie", alice.as_str()), ("cookie", bob.as_str()));
@@ -403,8 +436,8 @@ fn release_credit(entries: &[(&str, Option<&str>, &str)]) -> Vec<CreditRow> {
 /// Keeps `rows` as MusicBrainz's answer for the record's release `release` (its reference, by its files or a hand), and runs the pass.
 fn kept_release(w: &Whole, album: &str, release: &str, how: &str, rows: &[CreditRow]) {
     let cat = w.app.library.catalogue();
-    cat.set_reference(&cratarr_library::ids::record(record(album)), &Ref::new("musicbrainz", "release", release), how).unwrap();
-    cat.keep_credits(record(album), "musicbrainz", &format!("release:{release}"), Some(rows), false, 1).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &cratarr_domain::ids::served::record(record(album)), &Ref::new("musicbrainz", "release", release), how)).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.keep_credits(cat_tx, record(album), "musicbrainz", &format!("release:{release}"), Some(rows), false, 1)).unwrap();
     again(w);
 }
 
@@ -523,11 +556,11 @@ async fn featuring_is_per_track_and_never_rises() {
     let (own, _) = page(&w, by, &rowan).await;
     assert!(own.contains(&harbour) && own.contains(&boat), "Rowan Fell's own records");
     if let Some(tamsin) = w.app.library.catalogue().artist_of("Tamsin Kell").unwrap() {
-        let (own, _) = page(&w, by, &cratarr_library::ids::artist(tamsin)).await;
+        let (own, _) = page(&w, by, &cratarr_domain::ids::served::artist(tamsin)).await;
         assert!(!own.contains(&harbour), "Tamsin Kell never under Own records");
     }
     if let Some(oda) = w.app.library.catalogue().artist_of("Oda Brenn").unwrap() {
-        let (own, _) = page(&w, by, &cratarr_library::ids::artist(oda)).await;
+        let (own, _) = page(&w, by, &cratarr_domain::ids::served::artist(oda)).await;
         assert!(!own.contains(&boat) && !own.contains(&signals), "Oda Brenn no record artist");
     }
     // CRED.27 (q2), (q3).
@@ -546,7 +579,7 @@ async fn a_tracks_credit_takes_the_id_its_file_pairs() {
     const RDS: &str = "c0000000-0000-4000-8000-0000000a0411";
     let w = Whole::open("dc3a-match-4").await;
     let cat = w.app.library.catalogue();
-    let first = cat.artist_for("Jimi Hendrix").unwrap();
+    let first = cat.file().write_blocking(|cat_tx| cat.artist_for(cat_tx, "Jimi Hendrix")).unwrap();
     let mut files = own_record("Jimi Hendrix/Rainbow Bridge", "Rainbow Bridge", "Jimi Hendrix", 1);
     files.extend(own_record("Kettel/Myam James", "Myam James", "Kettel", 1));
     files.extend(record_files("Various Artists/Perspeeks", "Perspeeks", &[("albumartist", "Various Artists")], &[vec![("artist", "Kettel")], vec![("artist", "Secede")]]));
@@ -568,7 +601,7 @@ async fn a_tracks_credit_takes_the_id_its_file_pairs() {
         w.served.library.songs_of_albums(&[album(&w, album_dir)]).unwrap().into_iter().map(|s| s.artists.iter().map(|a| a.id.clone()).collect()).collect()
     };
     assert_eq!(rainbow[0].2, ["Jimi Hendrix"]);
-    assert_eq!(ids_of("Jimi Hendrix/Rainbow Bridge"), [vec![cratarr_library::ids::artist(first)]], "(c) C55's first of the name");
+    assert_eq!(ids_of("Jimi Hendrix/Rainbow Bridge"), [vec![cratarr_domain::ids::served::artist(first)]], "(c) C55's first of the name");
     assert!(ids_of("Various Artists/Perspeeks")[0] == [artist(&w, "Kettel")] || ids_of("Various Artists/Perspeeks")[1] == [artist(&w, "Kettel")], "(d) the one Kettel");
     let bossa = ids_of("Nicola Conte/Bossa");
     let (nc, rds) = (holder(NC).expect("Nicola Conte holds NC"), holder(RDS));

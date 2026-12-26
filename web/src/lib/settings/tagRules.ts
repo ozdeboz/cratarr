@@ -1,7 +1,7 @@
 // Tag splitting (decision 0008; GEN-DESIGN §4, OQ-GEN-22: each library's own since 0.18): how a library's files write
 // several artists or genres in one tag, edited as text on Libraries › <library> › Tag splitting, and the default for new
 // libraries and own music on the Libraries page. The aliases stay the install's (Named otherwise).
-import type { TagEncoding } from '../api';
+import type { TagEncoding } from '../core/api';
 
 /** Why "&" can't separate genres (OQ-GEN-21), as the server says it when it refuses one. */
 export const AMPERSAND = '"&" sits inside genres, as in Drum & Bass and R&B, so it can\'t separate them';

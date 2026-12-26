@@ -1,0 +1,3 @@
+test	file	how	crate	methods	why
+crates/a/src/hub.rs#hub/tests/doubles().	crates/a/src/hub.rs	move	b		its users all moved
+crates/a/src/hub.rs#hub/tests/paces().	crates/a/src/hub.rs	stay	a		its users stay

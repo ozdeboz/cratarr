@@ -1,3 +1,4 @@
+// e2e: both (the real server's run and the stand-in's)
 // The playing dots redraw four times a second, not every frame (0.19.9: their `infinite` CSS animation kept the desktop
 // app's GPU process at ~117% of a core wherever a playing card showed). Mounted on their own for five seconds: no
 // animation runs in them, their look changes about four times a second; still ones never change.
@@ -15,7 +16,7 @@ const watch = (page, props, ms) =>
     async ({ props, ms }) => {
       const loaded = performance.getEntriesByType('resource').map((e) => e.name);
       const svelte = await import(loaded.find((n) => /\/\.vite\/deps\/svelte\.js/.test(n)));
-      const dots = await import(loaded.find((n) => new URL(n).pathname === '/src/lib/PlayingDots.svelte') ?? '/src/lib/PlayingDots.svelte');
+      const dots = await import(loaded.find((n) => new URL(n).pathname === '/src/lib/ui/PlayingDots.svelte') ?? '/src/lib/ui/PlayingDots.svelte');
       const host = Object.assign(document.createElement('div'), { id: 'dots-host' });
       document.body.append(host);
       const it = svelte.mount(dots.default, { target: host, props });

@@ -9,10 +9,10 @@ import assert from 'node:assert/strict';
 import { fromRest, player, settle } from '../harness/fakeStream.ts';
 
 const { local } = player;
-const { toast } = await import('../../src/lib/toast.svelte.ts');
-const { playListedAlbum } = await import('../../src/lib/albums.svelte.ts');
-const { playCollection } = await import('../../src/lib/play.svelte.ts');
-const { startingPlay } = await import('../../src/lib/didNotStart.ts');
+const { toast } = await import('../../src/lib/core/toast.svelte.ts');
+const { playListedAlbum } = await import('../../src/lib/library/albums.svelte.ts');
+const { playCollection } = await import('../../src/lib/playing/play.svelte.ts');
+const { startingPlay } = await import('../../src/lib/playing/didNotStart.ts');
 
 type Sent = { words: string; where: string; at: number; play?: { record: string; track?: string | null; reason: string } };
 const sent: Sent[] = [];

@@ -6,22 +6,20 @@
 use cratarr_domain::ids::ArtistId;
 use cratarr_domain::ids::FolderKey;
 use cratarr_domain::ids::AccountId;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use cratarr_store::app::reach::stand_ins::StandIns;
-use crate::artists_dc3a2::{MC, MCJ, SAL_DE, SAL_KR, accounts, ask, by_id, hendrix, holder, kept, more, musicbrainz, named, rename, rev, until};
+use cratarr_core::app::reach::stand_ins::StandIns;
+use crate::artists_dc3a2::{SAL_DE, SAL_KR, accounts, ask, by_id, hendrix, holder, kept, more, named, rename};
 use crate::credits_dc3a::{album, plant};
 use crate::whole_router::Whole;
-
-/// 0.18's step on an install with nothing of 0.17's to carry, as every server's first start runs it: what lets a build resolve an
-/// Out entry by a name (T-NAMES-8) from then on.
-pub(crate) fn stepped(w: &Whole) {
-    w.app.library.catalogue().step_018_names(&|| Ok(())).unwrap();
-    crate::app::core::artists::step_018_artists(&w.served).unwrap();
-}
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_app::app::app_serve::AppServe;
+use cratarr_app::app::app_catalogue::AppCatalogue;
 
 /// "Artist is `name`", a crate's condition.
 pub(crate) fn artist_is(name: &str) -> Value {
@@ -142,16 +140,16 @@ async fn every_reader_follows_the_name_fact() {
     assert!(values.contains(&"Jimi Hendrix Experience".to_string()) && !values.contains(&"The Jimi Hendrix Experience".to_string()), "the rename followed at once: {values:?}");
     assert_eq!(picks(&w, root, &[artist_is("Jimi Hendrix Experience")]).await, group);
     // The device: bob's own list and the index's credits are the server's, by id.
-    let own = w.app.crates.device_own("bob", &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
+    let own = w.app.crates.device_own("bob", &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
     assert_eq!(own.artists_out, [format!("ar-{jh}")], "the device reads the same entry");
-    let libraries = w.app.library.index_libraries(&w.served);
-    let (index, _) = cratarr_playing::app::device_index::whole_of(&w.served, &libraries, Some("bob")).unwrap();
+    let libraries = w.app.library.index_libraries(&w.served.accounts);
+    let (index, _) = cratarr_app::app::device_index::whole_of(&w.served, None, &libraries, Some("bob")).unwrap();
     let facts = index.facts(None);
     let credited: Vec<&Vec<std::sync::Arc<str>>> = facts.iter().filter(|f| f.song().is_some_and(|s| person.contains(&s))).map(|f| &f.credits).collect();
     assert!(!credited.is_empty() && credited.iter().all(|c| **c == cratarr_rules::crates::word_list([format!("ar-{jh}")])), "the index credits by id: {credited:?}");
 }
 
-/// NAMES.17 (b), (d), (e) and the device (its (a) with the step, NAMES.16's part; its (c) with the join, MATCH.8): an Out entry is kept
+/// NAMES.17 (b), (d), (e) and the device (its (c) with the join, MATCH.8): an Out entry is kept
 /// by artist and shown by name. (b) root renames `ar-202` "Jimi Hendrix Experience": bob's entry reads so, its records stay hidden;
 /// after Reset it reads "The Jimi Hendrix Experience" again and still hides them. (d) "Kelpe" added by name is the artist whose shown
 /// name it is; an Out tapped on `ar-222`'s chip is `ar-222`'s, never its namesake's; removing "Jimi Hendrix" plays `ar-201`'s records
@@ -160,57 +158,7 @@ async fn every_reader_follows_the_name_fact() {
 /// entries are loose name keys, matched against the files' credit text.
 #[tokio::test]
 async fn an_out_entry_follows_its_artist_through_a_rename_and_a_merge() {
-    // (a), with UPG.2's rows: bob's 0.17 entries, by the files' credit text, resolved at the step: "Jimi Hendrix" to `ar-201`, and to
-    // `ar-202` all of whose records it hid; "Salamanda" to both, shown with their numbers; "Björk" to Björk and Bjork, "The Orb" to
-    // The Orb and Orb, all of whose records each hid; "Manitoba", which hid "Up in Flames" and not "Andorra", keeps hiding "Up in
-    // Flames" alone, as its own list. Nothing bob hid shown to him; "Andorra" plays.
-    {
-        let w = Whole::open_own("dc3a3-names-17a").await;
-        let who = accounts(&w);
-        let bob = (who[2].1.0.as_str(), who[2].1.1.as_str());
-        let (jh, jhe, _) = hendrix(&w, false);
-        let caribou = "aaaa0000-0000-4000-8000-0000000a0321";
-        more(
-            &w,
-            &[
-                by_id("Salamanda/Our Lair", "Our Lair", "Salamanda", Some(SAL_DE), 1),
-                by_id("Salamanda/Allez", "Allez", "Salamanda", Some(SAL_KR), 1),
-                by_id("Björk/Debut", "Debut", "Björk", None, 1),
-                by_id("Bjork/Post", "Post", "Bjork", None, 1),
-                by_id("The Orb/Adventures", "Adventures", "The Orb", None, 1),
-                by_id("Orb/U.F.Orb", "U.F.Orb", "Orb", None, 1),
-                by_id("Caribou/Andorra", "Andorra", "Caribou", Some(caribou), 2),
-                by_id("Caribou/Up in Flames", "Up in Flames", "Manitoba", Some(caribou), 2),
-            ]
-            .concat(),
-        );
-        as_in_017(&w, &[(jh, "Jimi Hendrix"), (jhe, "Jimi Hendrix")]);
-        for name in ["Jimi Hendrix", "Salamanda", "Björk", "The Orb", "Manitoba"] {
-            w.served.userdata.exclude_artist(&AccountId::from_raw("bob"), &cratarr_rules::excluded_artists::key(name), name).unwrap();
-        }
-        let hidden = songs_in(&w, &[PERSON[0], PERSON[1], GROUP[0], GROUP[1], "Salamanda/Our Lair", "Salamanda/Allez", "Björk/Debut", "Bjork/Post", "The Orb/Adventures", "Orb/U.F.Orb", "Caribou/Up in Flames"]);
-        step(&w);
-        let cat = w.app.library.catalogue();
-        let id = |name: &str| format!("ar-{}", cat.artist_of(name).unwrap().unwrap_or_else(|| panic!("{name}")));
-        let (sal_de, sal_kr) = (format!("ar-{}", holder(&w, SAL_DE)), format!("ar-{}", holder(&w, SAL_KR)));
-        let keys: Vec<String> = listed(&w, bob).await.into_iter().map(|(k, _)| k).collect();
-        let want = vec![format!("ar-{jh}"), format!("ar-{jhe}"), sal_de.clone(), sal_kr.clone(), id("Björk"), id("Bjork"), id("The Orb"), id("Orb"), cratarr_rules::excluded_artists::key("Manitoba")];
-        assert_eq!(sorted(keys), sorted(want), "(a) each entry resolved to its artists, Manitoba kept as its own list");
-        let names: Vec<(String, String)> = listed(&w, bob).await;
-        let salamandas = sorted(names.iter().filter(|(k, _)| *k == sal_de || *k == sal_kr).map(|(_, n)| n.clone()).collect());
-        assert_eq!(salamandas, ["Salamanda (1)", "Salamanda (2)"], "(a) two entries, shown with their numbers: {names:?}");
-        let up = album(&w, "Caribou/Up in Flames");
-        let (status, list) = ask(&w, bob, Method::GET, "/api/me/excluded-artists", Value::Null).await;
-        assert_eq!(status, StatusCode::OK);
-        let manitoba = list.as_array().into_iter().flatten().find(|a| a["name"] == "Manitoba").cloned().unwrap_or(Value::Null);
-        assert_eq!(manitoba["records"], json!([up]), "(a) Manitoba keeps hiding Up in Flames alone: {list}");
-        let now = picks(&w, bob, &[]).await;
-        let shown: Vec<String> = hidden.iter().filter(|s| now.contains(s)).cloned().collect();
-        assert!(shown.is_empty(), "(a) nothing bob hid shown to him: {:?} out {:?}", credited_as(&w, &shown), w.served.userdata.excluded_artists(&AccountId::from_raw("bob")).unwrap());
-        assert!(songs_in(&w, &["Caribou/Andorra"]).iter().all(|s| now.contains(s)), "(a) Andorra plays for bob");
-    }
     let w = Whole::open_own("dc3a3-names-17").await;
-    stepped(&w);
     let who = accounts(&w);
     let (root, bob) = ((who[0].1.0.as_str(), who[0].1.1.as_str()), (who[2].1.0.as_str(), who[2].1.1.as_str()));
     let (jh, jhe, _) = hendrix(&w, false);
@@ -251,7 +199,7 @@ async fn an_out_entry_follows_its_artist_through_a_rename_and_a_merge() {
     let now = picks(&w, bob, &[]).await;
     assert!(shoals.iter().all(|s| !now.contains(s)), "(e) hidden from the moment it shows");
     // The device's player leaves out the same entries.
-    let own = w.app.crates.device_own("bob", &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
+    let own = w.app.crates.device_own("bob", &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
     let mut device = own.artists_out.clone();
     device.sort();
     let mut server: Vec<String> = listed(&w, bob).await.into_iter().map(|(k, _)| k).collect();
@@ -260,8 +208,7 @@ async fn an_out_entry_follows_its_artist_through_a_rename_and_a_merge() {
     // (c) A merge, either way: bob's one entry on the artist that remains, every record of both hidden for him.
     for (name, reverse) in [("dc3a3-names-17c", false), ("dc3a3-names-17c2", true)] {
         let w = Whole::open_own(name).await;
-        stepped(&w);
-        let who = accounts(&w);
+            let who = accounts(&w);
         let (root, bob) = ((who[0].1.0.as_str(), who[0].1.1.as_str()), (who[2].1.0.as_str(), who[2].1.1.as_str()));
         let (a, b) = night_ferry(&w);
         out(&w, bob, &format!("ar-{a}"), "Night Ferry Band").await;
@@ -282,7 +229,6 @@ async fn an_out_entry_follows_its_artist_through_a_rename_and_a_merge() {
 #[tokio::test]
 async fn an_out_entry_by_name_resolves_to_its_artists_after_a_build() {
     let w = Whole::open_own("dc3a3-names-17e").await;
-    stepped(&w);
     let who = accounts(&w);
     let (root, bob) = ((who[0].1.0.as_str(), who[0].1.1.as_str()), (who[2].1.0.as_str(), who[2].1.1.as_str()));
     plant(&w, &by_id("Kelpe/Fourth Hit", "Fourth Hit", "Kelpe", None, 1));
@@ -375,213 +321,6 @@ async fn a_featured_artist_is_a_tracks_credited_artist_everywhere() {
     assert_eq!(seeded, sorted([hers, low].concat()), "an artist seed of hers holds every track crediting her");
 }
 
-/// An artist's name and key as 0.17 left them (the name it was born with), as a copy of 0.17's data holds them before 0.18's step:
-/// what the step's `names` part starts from.
-pub(crate) fn as_in_017(w: &Whole, named: &[(i64, &str)]) {
-    let cat = w.app.library.catalogue();
-    for (artist, name) in named {
-        cat.as_named_for_tests(ArtistId::from_raw(*artist), name);
-        // As 0.17's library served them too (a build now would work the names out again, as the step does).
-        w.served.library.artist_named_for_tests(&format!("ar-{artist}"), name);
-    }
-    cat.facts_forgotten_for_tests();
-    w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
-}
-
-/// 0.18's step over what 0.17 kept, as main.rs runs its parts: `names` (the catalogue), then `artists` (the Out entries), each once;
-/// its reports.
-pub(crate) fn step(w: &Whole) -> (Option<crate::catalogue::step_018::FactsReport>, Option<Value>) {
-    let names = w.app.library.catalogue().step_018_names(&|| Ok(())).unwrap();
-    let artists = crate::app::core::artists::step_018_artists(&w.served).unwrap();
-    w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
-    (names, artists)
-}
-
-/// NAMES.16: the step part, names resolved at the upgrade, and its round (OQ-NAMES-7 (a)). 0.17's copy: the Hendrix artists both
-/// "Jimi Hendrix", MusicBrainz's answers kept for them; the Melanie Charles and Salamanda pairs, none kept; Kelpe, no id. The step:
-/// `ar-202` becomes "The Jimi Hendrix Experience", the others as they were for now; nothing asked; no credit moved; one change-log
-/// row per artist renamed; its report lists each renamed artist (before and after) and the round's artists; cut off, it leaves
-/// nothing half done; run again, nothing. The round: once, MusicBrainz asked for each artist of every name A2.1 split by id (both
-/// Melanie Charles, both Salamandas) and no other; `ar-212` becomes "Melanie Charles & The Journey", `ar-211` is "Melanie Charles"
-/// unnumbered; both Salamandas stay; run again, it asks nothing. Never the step asking a service; the round asking an artist outside
-/// its list, or running twice. Red first: no step part (it does nothing), no round.
-#[tokio::test]
-async fn the_018_step_resolves_artists_names_once() {
-    let w = Whole::open_own("dc3a3-names-16").await;
-    let me = w.session("me");
-    let by = ("cookie", me.as_str());
-    let names: Arc<Mutex<Vec<(String, Option<String>)>>> = Arc::new(Mutex::new(vec![
-        (MC.to_string(), Some("Melanie Charles".to_string())),
-        (MCJ.to_string(), Some("Melanie Charles & The Journey".to_string())),
-        (SAL_DE.to_string(), Some("Salamanda".to_string())),
-        (SAL_KR.to_string(), Some("Salamanda".to_string())),
-    ]));
-    let stand_ins = StandIns::set(Arc::new(musicbrainz(names.clone()))).await;
-    let (jh, jhe, _) = hendrix(&w, false);
-    kept(&w, jh, Some("Jimi Hendrix"), 1_000);
-    kept(&w, jhe, Some("The Jimi Hendrix Experience"), 1_000);
-    more(
-        &w,
-        &[
-            by_id("Melanie Charles/Y'All", "Y'All Don't Really Care About Black Women", "Melanie Charles", Some(MC), 2),
-            by_id("Melanie Charles/Green Shoes", "The Girl With The Green Shoes", "Melanie Charles", Some(MCJ), 2),
-            by_id("Salamanda/Our Lair", "Our Lair", "Salamanda", Some(SAL_DE), 2),
-            by_id("Salamanda/Allez", "Allez", "Salamanda", Some(SAL_KR), 2),
-            by_id("Kelpe/Fourth Hit", "Fourth Hit", "Kelpe", None, 2),
-        ]
-        .concat(),
-    );
-    let (mc, mcj, sal_de, sal_kr) = (holder(&w, MC), holder(&w, MCJ), holder(&w, SAL_DE), holder(&w, SAL_KR));
-    let cat = w.app.library.catalogue();
-    let kelpe = cat.artist_of("Kelpe").unwrap().expect("Kelpe");
-    as_in_017(&w, &[(jh, "Jimi Hendrix"), (jhe, "Jimi Hendrix")]);
-    let credits_before = cat.count_for_tests("SELECT count(*) FROM record_artists");
-    let at = rev(&w);
-    assert!(cat.step_018_names(&|| anyhow::bail!("cut off")).is_err(), "cut off after its writes, before its mark");
-    assert_eq!(named(&w, jhe).0, "Jimi Hendrix", "a part cut off leaves nothing");
-    let (report, _) = step(&w);
-    let report = report.expect("its first run");
-    assert_eq!(stand_ins.count("musicbrainz"), 0, "the step asks no service");
-    assert_eq!(named(&w, jhe).0, "The Jimi Hendrix Experience", "ar-202 by its kept answer");
-    assert_eq!((named(&w, jh).0.as_str(), named(&w, mcj).0.as_str(), named(&w, mc).0.as_str()), ("Jimi Hendrix", "Melanie Charles", "Melanie Charles"), "the rest as they were, for now");
-    assert_eq!(cat.count_for_tests("SELECT count(*) FROM record_artists"), credits_before, "no credit moved");
-    assert_eq!(report.listed.get("renamed").cloned().unwrap_or_default(), [format!("ar-{jhe}: Jimi Hendrix -> The Jimi Hendrix Experience")], "{report:?}");
-    let round = sorted(report.listed.get("round").cloned().unwrap_or_default());
-    assert_eq!(round, sorted([mc, mcj, sal_de, sal_kr].map(|a| format!("ar-{a}")).to_vec()), "the round's artists: each of every name split by id, none whose answer is kept");
-    assert_eq!(crate::artists_dc3a2::artist_rows(&w, by, at).await, [(format!("ar-{jhe}"), "changed".to_string())], "one row an artist renamed, no flood");
-    assert!(cat.step_018_names(&|| Ok(())).unwrap().is_none(), "run again: nothing");
-    // The round.
-    assert_eq!(crate::app::core::artists::names_round(w.served.clone()).unwrap(), 4, "four reads begun");
-    until("the round's reads", || named(&w, mcj).0 == "Melanie Charles & The Journey" && stand_ins.count("musicbrainz") >= 4).await;
-    let asked = sorted(stand_ins.asked().iter().map(|q| q.path.clone()).collect());
-    assert_eq!(asked, sorted([MC, MCJ, SAL_DE, SAL_KR].iter().map(|m| format!("/ws/2/artist/{m}")).collect()), "its list alone");
-    until("Melanie Charles unnumbered", || !named(&w, mc).2).await;
-    assert_eq!(named(&w, mc).0, "Melanie Charles");
-    assert_eq!((named(&w, sal_de).0.as_str(), named(&w, sal_kr).0.as_str(), named(&w, kelpe).0.as_str()), ("Salamanda", "Salamanda", "Kelpe"));
-    assert_eq!(crate::app::core::artists::names_round(w.served.clone()).unwrap(), 0, "once");
-    drop(stand_ins);
-}
-
-/// NAMES.13: what is kept on an artist's id stays with it; what an Out hid stays hidden. 0.17: alice hearted `ar-202` (the group,
-/// "Jimi Hendrix" then); bob's "Jimi Hendrix" hid all four Hendrix records by credit text, his "Melanie Charles" both of hers; carol
-/// has none. The step: alice's heart stays on `ar-202` (the id half, a guard); bob's list holds his "Jimi Hendrix" (`ar-201`) and the
-/// added "The Jimi Hendrix Experience" (`ar-202`), each by artist, and both Melanie Charles; the records stay hidden for him; the
-/// report lists the entry added: the account, the entry that caused it, the artist and the records it keeps hidden; nothing added
-/// for carol. The round names `ar-212` "Melanie Charles & The Journey": bob's entry reads so, still hiding. After the upgrade carol's
-/// new "Jimi Hendrix" covers `ar-201`'s records alone. Never a record bob hid shown to him after the step or the round; a heart
-/// moved by a name; an entry added for an account whose entries hid none. Red first: no step part (bob's entries stay loose keys).
-#[tokio::test]
-async fn an_out_entry_keeps_hiding_what_it_hid_across_the_upgrade() {
-    let w = Whole::open_own("dc3a3-names-13").await;
-    let who = accounts(&w);
-    let (bob, carol) = ((who[2].1.0.as_str(), who[2].1.1.as_str()), (who[3].1.0.as_str(), who[3].1.1.as_str()));
-    let (jh, jhe, _) = hendrix(&w, true);
-    kept(&w, jh, Some("Jimi Hendrix"), 1_000);
-    kept(&w, jhe, Some("The Jimi Hendrix Experience"), 1_000);
-    more(&w, &[by_id("Melanie Charles/Y'All", "Y'All", "Melanie Charles", Some(MC), 2), by_id("Melanie Charles/Green Shoes", "The Girl With The Green Shoes", "Melanie Charles", Some(MCJ), 2)].concat());
-    let (mc, mcj) = (holder(&w, MC), holder(&w, MCJ));
-    as_in_017(&w, &[(jh, "Jimi Hendrix"), (jhe, "Jimi Hendrix")]);
-    let ud = &w.served.userdata;
-    ud.set_starred(&AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Artist, &[format!("ar-{jhe}")], true).unwrap();
-    for name in ["Jimi Hendrix", "Melanie Charles"] {
-        ud.exclude_artist(&AccountId::from_raw("bob"), &cratarr_rules::excluded_artists::key(name), name).unwrap();
-    }
-    let hidden = songs_in(&w, &[PERSON[0], PERSON[1], GROUP[0], GROUP[1], "Melanie Charles/Y'All", "Melanie Charles/Green Shoes"]);
-    let shown: Vec<String> = picks(&w, bob, &[]).await.into_iter().filter(|s| hidden.contains(s)).collect();
-    assert!(shown.is_empty(), "0.17: bob's entries hide them by name: {:?} out {:?}", credited_as(&w, &shown), ud.excluded_artists(&AccountId::from_raw("bob")).unwrap());
-    let (_, report) = step(&w);
-    let report = report.expect("its first run");
-    assert!(ud.starred(&AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Artist).unwrap().contains(&format!("ar-{jhe}")), "alice's heart stays on ar-202");
-    let keys: Vec<String> = listed(&w, bob).await.into_iter().map(|(k, _)| k).collect();
-    assert_eq!(sorted(keys), sorted([jh, jhe, mc, mcj].map(|a| format!("ar-{a}")).to_vec()), "bob's entries, each by artist");
-    assert!(listed(&w, bob).await.contains(&(format!("ar-{jhe}"), "The Jimi Hendrix Experience".to_string())), "the group's entry added, by its name");
-    assert!(picks(&w, bob, &[]).await.iter().all(|s| !hidden.contains(s)), "nothing hidden reappears after the step");
-    let added = report["added"].as_array().cloned().unwrap_or_default();
-    assert!(
-        added.iter().any(|a| a["account"] == "bob" && a["entry"] == "Jimi Hendrix" && a["artist"] == format!("ar-{jhe}") && a["records"].as_array().is_some_and(|r| r.len() == 2)),
-        "the report lists the group's entry: {report}"
-    );
-    assert!(listed(&w, carol).await.is_empty(), "nothing added for carol");
-    // The round names ar-212 by MusicBrainz: bob's entry follows it, still hiding.
-    w.app.library.catalogue().keep_artist_said(ArtistId::from_raw(mcj), "musicbrainz", Some("Melanie Charles & The Journey"), 2_000).unwrap();
-    w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
-    assert!(listed(&w, bob).await.contains(&(format!("ar-{mcj}"), "Melanie Charles & The Journey".to_string())), "the round's name on bob's entry");
-    assert!(picks(&w, bob, &[]).await.iter().all(|s| !hidden.contains(s)), "nothing hidden reappears after the round");
-    // After the upgrade: carol's Jimi Hendrix is the person's alone.
-    out(&w, carol, "jimi hendrix", "Jimi Hendrix").await;
-    let carols = picks(&w, carol, &[]).await;
-    let (person, group) = (songs_in(&w, &PERSON), songs_in(&w, &GROUP));
-    assert!(person.iter().all(|s| !carols.contains(s)) && group.iter().all(|s| carols.contains(s)), "carol's covers ar-201's records only");
-    assert!(crate::app::core::artists::step_018_artists(&w.served).unwrap().is_none(), "run again: nothing");
-}
-
-/// F54.7 (kind 7; its crate condition's half the UPG run's, asserted here with the rest): what was kept on a compound or a
-/// fragment. 0.17: `ar-303` "Carlos Niño & Miguel Atwood-Ferguson" (Chicago Waves' compound) with alice's heart and 25 plays; bob's
-/// Out of that line hid Chicago Waves by its credit text; carol's Out of "Friends" hid Going Home (its artists list); alice's crate
-/// "Artist is" that line held Chicago Waves' eleven tracks. The step (its crate condition: UPG.4's part): that condition keeps exactly
-/// those eleven tracks, as its own list, reported, never widening to Flutes. The step:
-/// alice's heart and plays stay on `ar-303`, kept known while they name it; bob's entry keeps hiding exactly Chicago Waves, kept as
-/// its own list, shown by its line with its one record, and hides nothing new (Carlos Niño's "Flutes" plays for him), no entry for
-/// either part; carol's "Friends" keeps hiding exactly Going Home, no "Friends" artist kept or made. Never a heart, a play or an Out
-/// entry dropped; a heart moved to the parts; an entry widening to the parts' other records. Red first: no step part.
-#[tokio::test]
-async fn a_split_credits_holdings_are_kept_and_reported() {
-    let w = Whole::open_own("dc3a3-f54-7").await;
-    let who = accounts(&w);
-    let (bob, carol) = ((who[2].1.0.as_str(), who[2].1.1.as_str()), (who[3].1.0.as_str(), who[3].1.1.as_str()));
-    let cat = w.app.library.catalogue();
-    let compound = cat.artist_apart("Carlos Niño & Miguel Atwood-Ferguson").unwrap();
-    let mut files = crate::credits_dc3a::own_record("Carlos Niño/Flutes", "Flutes, Echoes, It's All Happening!", "Carlos Niño", 2);
-    let mut tracks: Vec<Vec<(&str, &str)>> = vec![vec![("artist", "Carlos Niño")]; 10];
-    tracks.push(vec![("artist", "Miguel Atwood-Ferguson")]);
-    files.extend(crate::credits_dc3a::record_files("Carlos Niño/Chicago Waves", "Chicago Waves (IA11 Edition)", &[("albumartist", "Carlos Niño & Miguel Atwood-Ferguson")], &tracks));
-    files.extend(crate::credits_dc3a::going_home(None));
-    plant(&w, &files);
-    let ud = &w.served.userdata;
-    ud.set_starred(&AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Artist, &[format!("ar-{compound}")], true).unwrap();
-    for _ in 0..25 {
-        ud.count_play(&AccountId::from_raw("alice"), ("tr-0", "0"), "al-0", &[format!("ar-{compound}")], 1_000).unwrap();
-    }
-    ud.exclude_artist(&AccountId::from_raw("bob"), &cratarr_rules::excluded_artists::key("Carlos Niño & Miguel Atwood-Ferguson"), "Carlos Niño & Miguel Atwood-Ferguson").unwrap();
-    ud.exclude_artist(&AccountId::from_raw("carol"), &cratarr_rules::excluded_artists::key("Friends"), "Friends").unwrap();
-    let (waves, flutes, home) = (songs_in(&w, &["Carlos Niño/Chicago Waves"]), songs_in(&w, &["Carlos Niño/Flutes"]), songs_in(&w, &["Carlos Niño/Going Home"]));
-    // alice's crate, as 0.17's crates.json held it.
-    let line = cratarr_rules::crates::Condition::new("artist", false, cratarr_rules::crates::Value::AnyOf { values: vec!["Carlos Niño & Miguel Atwood-Ferguson".into()] });
-    let store = w.app.playlists.crate_stores().of(Some("alice")).unwrap();
-    let waves_crate = store.save(None, "Waves", vec![line]).await.unwrap();
-    let (_, report) = step(&w);
-    let report = report.expect("its first run");
-    let stores = crate::artists_upg::stores(&w).await.expect("the stores' parts");
-    let alice = (who[1].1.0.as_str(), who[1].1.1.as_str());
-    let (status, v) = ask(&w, alice, Method::GET, &format!("/api/crates/{waves_crate}/rows?source=cratarr&limit=500"), Value::Null).await;
-    assert_eq!(status, StatusCode::OK, "{v}");
-    let held = sorted(v["rows"].as_array().into_iter().flatten().filter_map(|r| r["id"].as_str().map(str::to_string)).collect());
-    assert_eq!((held.len(), held.clone()), (11, sorted(waves.clone())), "alice's condition keeps exactly Chicago Waves' eleven, never Flutes");
-    let kept = store.list().await.unwrap().into_iter().find(|c| c.id == waves_crate).expect("kept");
-    assert_eq!(serde_json::to_value(&kept.conditions[0].value).unwrap()["values"], json!([album(&w, "Carlos Niño/Chicago Waves")]), "as its own list");
-    assert!(stores["crates"]["lists"].as_array().is_some_and(|l| l.iter().any(|r| r["crate"] == waves_crate)), "reported: {stores}");
-    assert!(ud.starred(&AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Artist).unwrap().contains(&format!("ar-{compound}")), "the heart stays on ar-303");
-    let plays = ud.get(&AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Artist, &[format!("ar-{compound}")]).unwrap().get(&format!("ar-{compound}")).map(|a| a.play_count);
-    assert_eq!(plays, Some(25), "its plays stay");
-    let gone = cat.forget_quiet_artists(cratarr_store::app::moment::now_secs() + 3 * 86_400, &ud.artists_named().unwrap()).unwrap();
-    assert!(!gone.contains(&compound), "ar-303 known while the heart names it");
-    let waves_album = album(&w, "Carlos Niño/Chicago Waves");
-    let (status, list) = ask(&w, bob, Method::GET, "/api/me/excluded-artists", Value::Null).await;
-    assert_eq!(status, StatusCode::OK);
-    let entries = list.as_array().cloned().unwrap_or_default();
-    assert_eq!(entries.len(), 1, "no entry for either part: {list}");
-    assert_eq!((entries[0]["name"].clone(), entries[0]["records"].clone()), (json!("Carlos Niño & Miguel Atwood-Ferguson"), json!([waves_album])), "kept as its own list: {list}");
-    let picked = picks(&w, bob, &[]).await;
-    let shown: Vec<String> = waves.iter().filter(|s| picked.contains(s)).cloned().collect();
-    assert!(shown.is_empty(), "Chicago Waves still hidden for bob: {:?} out {:?}", credited_as(&w, &shown), ud.excluded_artists(&AccountId::from_raw("bob")).unwrap());
-    assert!(flutes.iter().all(|s| picked.contains(s)), "Flutes still plays for him: nothing new hidden");
-    let carols = picks(&w, carol, &[]).await;
-    assert!(home.iter().all(|s| !carols.contains(s)), "Going Home still hidden for carol");
-    assert_eq!(listed(&w, carol).await.len(), 1, "carol's one entry");
-    assert!(cat.artist_of("Friends").unwrap().is_none(), "no Friends artist kept or made");
-    assert_eq!(report["lists"].as_array().map(Vec::len), Some(2), "the report lists both entries kept as lists: {report}");
-}
-
 /// MATCH.2, with the aliases (`artist_relations`, kind `alias`, REL.1's shape): one page per person, two spellings of one id.
 /// "Andorra" (files "Caribou" beside `mb:caribou`) and "Up in Flames" (files "Manitoba" beside the same id) are both `ar-321`'s own,
 /// in the catalogue and the served library; `ar-321` is "Caribou" (MusicBrainz's kept name, NAMES.1), and "Up in Flames"' chip reads
@@ -591,7 +330,6 @@ async fn a_split_credits_holdings_are_kept_and_reported() {
 #[tokio::test]
 async fn another_spelling_of_an_id_is_an_alias() {
     let w = Whole::open_own("dc3a3-match-2").await;
-    stepped(&w);
     let me = w.session("me");
     let by = ("cookie", me.as_str());
     let caribou = "aaaa0000-0000-4000-8000-0000000a0321";
@@ -638,7 +376,7 @@ const NF2: &str = "aaaa0000-0000-4000-8000-0000000a0262";
 fn night_ferry(w: &Whole) -> (i64, i64) {
     plant(w, &[by_id("Night Ferry Band/Tides", "Tides", "Night Ferry Band", Some(NF1), 2), by_id("The Night Ferry Band/Wake", "Wake", "The Night Ferry Band", Some(NF2), 2)].concat());
     let (a, b) = (holder(w, NF1), holder(w, NF2));
-    w.app.library.catalogue().artist_by_reference(&crate::catalogue::records::Ref::new("discogs", "artist", "262"), "The Night Ferry Band", "link", true).unwrap();
+    { let cat = w.app.library.catalogue(); cat.file().write_blocking(|cat_tx| cat.artist_by_reference(cat_tx, &cratarr_catalogue::catalogue::identity::Ref::new("discogs", "artist", "262"), "The Night Ferry Band", "link", true)) }.unwrap();
     (a, b)
 }
 
@@ -666,7 +404,6 @@ async fn join(w: &Whole, by: (&str, &str), from: i64, into: i64) -> (StatusCode,
 #[tokio::test]
 async fn a_hand_join_moves_everything_and_undoes_whole() {
     let w = Whole::open_own("dc3a3-match-8").await;
-    stepped(&w);
     let who = accounts(&w);
     let (root, alice, bob) = ((who[0].1.0.as_str(), who[0].1.1.as_str()), (who[1].1.0.as_str(), who[1].1.1.as_str()), (who[2].1.0.as_str(), who[2].1.1.as_str()));
     let (a, b) = night_ferry(&w);
@@ -675,19 +412,19 @@ async fn a_hand_join_moves_everything_and_undoes_whole() {
     let (tides, wake) = (album(&w, "Night Ferry Band/Tides"), album(&w, "The Night Ferry Band/Wake"));
     let record = |x: &str| crate::credits_dc3a::record(x);
     let (ida, idb) = (format!("ar-{a}"), format!("ar-{b}"));
-    ud.set_starred(&AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Artist, std::slice::from_ref(&idb), true).unwrap();
-    ud.set_starred(&AccountId::from_raw("me"), cratarr_store::userdata::Kind::Artist, std::slice::from_ref(&idb), true).unwrap();
+    ud.file().write_blocking(|ud_tx| ud.set_starred(ud_tx, &AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Artist, std::slice::from_ref(&idb), true)).unwrap();
+    ud.file().write_blocking(|ud_tx| ud.set_starred(ud_tx, &AccountId::from_raw("me"), cratarr_store::userdata::Kind::Artist, std::slice::from_ref(&idb), true)).unwrap();
     for _ in 0..30 {
-        ud.count_play(&AccountId::from_raw("carol"), ("tr-0", "0"), "al-0", std::slice::from_ref(&idb), 1_000).unwrap();
+        ud.file().write_blocking(|ud_tx| ud.count_play(ud_tx, &AccountId::from_raw("carol"), ("tr-0", "0"), "al-0", std::slice::from_ref(&idb), 1_000)).unwrap();
     }
-    ud.set_rating(&AccountId::from_raw("carol"), cratarr_store::userdata::Kind::Artist, &idb, 4).unwrap();
+    ud.file().write_blocking(|ud_tx| ud.set_rating(ud_tx, &AccountId::from_raw("carol"), cratarr_store::userdata::Kind::Artist, &idb, 4)).unwrap();
     out(&w, bob, &ida, "Night Ferry Band").await;
     let numbers = (named(&w, a).1, named(&w, b).1);
     let wake_songs = songs_in(&w, &["The Night Ferry Band/Wake"]);
     // (b) alice: refused before anything is read or kept.
     let (status, refused) = join(&w, alice, b, a).await;
     assert_eq!((status, refused["error"].as_str()), (StatusCode::FORBIDDEN, Some("Joining artists is for administrators")), "(b) {refused}");
-    assert_eq!(cat.artist_state(ArtistId::from_raw(b)).unwrap(), crate::catalogue::ArtistState::Known, "(b) nothing kept");
+    assert_eq!(cat.artist_state(ArtistId::from_raw(b)).unwrap(), cratarr_discography::discography_catalogue::artists::ArtistState::Known, "(b) nothing kept");
     // (a)
     let (status, joined) = join(&w, root, b, a).await;
     assert_eq!(status, StatusCode::OK, "(a) {joined}");
@@ -708,7 +445,7 @@ async fn a_hand_join_moves_everything_and_undoes_whole() {
     assert_eq!(served.music_brainz_id.as_deref(), Some(NF1), "(a) the served mbid ar-261's own first-held");
     // (c) the Undo.
     crate::artists_dc3a2::undo(&w, root, &joined["undo"]).await;
-    assert_eq!(cat.artist_state(ArtistId::from_raw(b)).unwrap(), crate::catalogue::ArtistState::Known, "(c) known again");
+    assert_eq!(cat.artist_state(ArtistId::from_raw(b)).unwrap(), cratarr_discography::discography_catalogue::artists::ArtistState::Known, "(c) known again");
     assert_eq!((cat.record_artists(record(&wake)).unwrap(), cat.record_artists(record(&tides)).unwrap()), (vec![b], vec![a]), "(c) its credits back");
     assert_eq!((refs(&w, a), refs(&w, b)), (sorted_pairs(&[("musicbrainz", NF1)]), sorted_pairs(&[("discogs", "262"), ("musicbrainz", NF2)])), "(c) its references back");
     assert!(starred("alice").contains(&idb) && !starred("alice").contains(&ida), "(c) alice's heart back on ar-262");
@@ -724,7 +461,7 @@ async fn a_hand_join_moves_everything_and_undoes_whole() {
     more(&w, &by_id("The Night Ferry Band/Later", "Later", "The Night Ferry Band", Some(NF2), 1));
     let later = album(&w, "The Night Ferry Band/Later");
     assert_eq!(cat.record_artists(record(&later)).unwrap(), [a], "(g) credited ar-261, mb:262's holder now");
-    ud.set_starred(&AccountId::from_raw("carol"), cratarr_store::userdata::Kind::Artist, std::slice::from_ref(&ida), true).unwrap();
+    ud.file().write_blocking(|ud_tx| ud.set_starred(ud_tx, &AccountId::from_raw("carol"), cratarr_store::userdata::Kind::Artist, std::slice::from_ref(&ida), true)).unwrap();
     crate::artists_dc3a2::undo(&w, root, &again_joined["undo"]).await;
     assert_eq!(cat.record_artists(record(&later)).unwrap(), [b], "(g) the new record follows mb:262 back to ar-262");
     assert!(starred("carol").contains(&ida), "(g) carol's later heart stays on ar-261: {:?}", starred("carol"));
@@ -746,7 +483,6 @@ fn sorted_pairs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 #[tokio::test]
 async fn a_join_holds_against_a_reread_a_heart_and_a_retry() {
     let w = Whole::open_own("dc3a3-match-9").await;
-    stepped(&w);
     // The heart's route reads the process's one library (the source's hearts).
     let _instance = crate::artists_dc3a2::Instance::set(&w).await;
     let who = accounts(&w);
@@ -759,7 +495,7 @@ async fn a_join_holds_against_a_reread_a_heart_and_a_retry() {
     assert_eq!((s1, s2), (StatusCode::OK, StatusCode::OK), "{first} / {second}");
     assert_eq!(first["undo"], second["undo"], "one Change for one key, the second answer the first's");
     // The re-read's answer, in flight at the join, lands after it: dropped.
-    assert!(!w.app.library.catalogue().keep_artist_said(ArtistId::from_raw(b), "musicbrainz", Some("The Night Ferry Band (UK)"), 5_000).unwrap(), "the re-read's answer dropped");
+    assert!(!{ let cat = w.app.library.catalogue(); cat.file().write_blocking(|cat_tx| cat.keep_artist_said(cat_tx, ArtistId::from_raw(b), "musicbrainz", Some("The Night Ferry Band (UK)"), 5_000)) }.unwrap(), "the re-read's answer dropped");
     assert_eq!(w.app.library.catalogue().count_for_tests(&format!("SELECT count(*) FROM artist_said WHERE artist = {b} AND name = 'The Night Ferry Band (UK)'")), 0, "never kept on the tombstone");
     // alice's offline heart on ar-262, replayed after the join.
     let (status, v) = ask(&w, alice, Method::POST, &format!("/api/artists/cratarr/favorite?id=ar-{b}&on=true"), Value::Null).await;
@@ -775,25 +511,24 @@ async fn a_join_holds_against_a_reread_a_heart_and_a_retry() {
 #[tokio::test]
 async fn a_join_and_a_forget_never_meet_halfway() {
     let w = Whole::open_own("dc3a3-ent-11").await;
-    stepped(&w);
     let who = accounts(&w);
     let root = (who[0].1.0.as_str(), who[0].1.1.as_str());
     plant(&w, &by_id("Earth, Wind & Fire/All 'N All", "All 'N All", "Earth, Wind & Fire", None, 1));
     let cat = w.app.library.catalogue();
     let ewf = cat.artist_of("Earth, Wind & Fire").unwrap().expect("EWF");
-    let soon = cratarr_store::app::moment::now_secs() + 3 * 86_400;
+    let soon = cratarr_core::app::moment::now_secs() + 3 * 86_400;
     // The pass first: the join refused, nothing half done.
-    let fire = cat.artist_apart("Fire").unwrap();
-    assert_eq!(cat.forget_quiet_artists(soon, &Default::default()).unwrap(), [fire]);
+    let fire = cat.file().write_blocking(|cat_tx| cat.artist_apart(cat_tx, "Fire")).unwrap();
+    assert_eq!(cat.file().write_blocking(|cat_tx| cat.forget_quiet_artists(cat_tx, soon, &Default::default())).unwrap(), [fire]);
     let (status, refused) = join(&w, root, fire, ewf).await;
     assert_eq!((status, refused["error"].as_str()), (StatusCode::CONFLICT, Some("This artist is no longer known")), "{refused}");
     assert!(cat.record_artists(crate::credits_dc3a::record(&album(&w, "Earth, Wind & Fire/All 'N All"))).unwrap() == [ewf]);
     // The join first: the pass finds nothing bare.
-    let fire2 = cat.artist_apart("Fire").unwrap();
+    let fire2 = cat.file().write_blocking(|cat_tx| cat.artist_apart(cat_tx, "Fire")).unwrap();
     let (status, v) = join(&w, root, fire2, ewf).await;
     assert_eq!(status, StatusCode::OK, "{v}");
-    assert!(cat.forget_quiet_artists(soon, &Default::default()).unwrap().is_empty(), "a merged artist is no bare one");
-    assert_eq!(cat.artist_state(ArtistId::from_raw(fire2)).unwrap(), crate::catalogue::ArtistState::Merged { into: ewf });
+    assert!(cat.file().write_blocking(|cat_tx| cat.forget_quiet_artists(cat_tx, soon, &Default::default())).unwrap().is_empty(), "a merged artist is no bare one");
+    assert_eq!(cat.artist_state(ArtistId::from_raw(fire2)).unwrap(), cratarr_discography::discography_catalogue::artists::ArtistState::Merged { into: ewf });
 }
 
 /// ENT.10 (kind 6, its DC3 half) with ENT.4's rows for a join: OpenSubsonic and the device by catalogue id. `ar-262` joined into
@@ -803,17 +538,16 @@ async fn a_join_and_a_forget_never_meet_halfway() {
 #[tokio::test]
 async fn subsonic_and_the_device_answer_a_merged_artist() {
     let w = Whole::open_own("dc3a3-ent-10").await;
-    stepped(&w);
     let who = accounts(&w);
     let root = (who[0].1.0.as_str(), who[0].1.1.as_str());
     let (a, b) = night_ferry(&w);
     let (status, v) = join(&w, root, b, a).await;
     assert_eq!(status, StatusCode::OK, "{v}");
-    let me = w.served.users.get("me").expect("the administrator");
+    let me = w.served.accounts.users.get("me").expect("the administrator");
     let subsonic = |method: &'static str, query: String| {
         let (served, me) = (w.served.clone(), me.clone());
         async move {
-            match crate::serve::routes::handle(&served, &me, method, &crate::serve::routes::Params::parse(Some(&query), &[]), &axum::http::HeaderMap::new(), &cratarr_core::serve::who::Acting::Cratarr).await {
+            match crate::serve::routes::handle(&crate::serve::parts::Parts::without_app(served.clone()), &me, method, &crate::serve::routes::Params::parse(Some(&query), &[]), &axum::http::HeaderMap::new(), &cratarr_domain::serve::who::Acting::Cratarr).await {
                 Ok(crate::serve::routes::Answer::Json(v)) => v,
                 _ => Value::Null,
             }
@@ -823,61 +557,14 @@ async fn subsonic_and_the_device_answer_a_merged_artist() {
     assert_eq!(got["artist"]["id"], json!(format!("ar-{a}")), "getArtist id=ar-262 answers ar-261: {got}");
     let (found, _, _) = w.served.library.search("night ferry", (20, 0), (0, 0), (0, 0), None).unwrap();
     assert_eq!(found.iter().map(|x| x.id.clone()).collect::<Vec<_>>(), [format!("ar-{a}")], "search lists ar-261 only");
-    let libraries = w.app.library.index_libraries(&w.served);
-    let (index, _) = cratarr_playing::app::device_index::whole_of(&w.served, &libraries, None).unwrap();
+    let libraries = w.app.library.index_libraries(&w.served.accounts);
+    let (index, _) = cratarr_app::app::device_index::whole_of(&w.served, None, &libraries, None).unwrap();
     let wake = crate::credits_dc3a::record(&album(&w, "The Night Ferry Band/Wake"));
     assert_eq!(index.record(wake).map(|r| r.artist_ids.clone()), Some(vec![a]), "the device credits it to ar-261");
     assert!(!index.facts(None).iter().any(|f| f.credits.iter().any(|c| **c == *format!("ar-{b}"))), "no device credit of ar-262");
     assert_eq!(subsonic("star", format!("id=ar-{b}")).await, json!({}), "a star from an app");
     let starred = w.served.userdata.starred(&AccountId::from_raw("me"), cratarr_store::userdata::Kind::Artist).unwrap();
     assert!(starred.contains(&format!("ar-{a}")) && !starred.contains(&format!("ar-{b}")), "a star on ar-262 lands on ar-261: {starred:?}");
-}
-
-/// MATCH.3 (OQ-DC3-4 (a); T-DC3-29): a ghost artist, born by name from 0.17's served credits. "Up in Flames"' files spell Caribou
-/// "Manitoba" beside Caribou's own id; 0.17's build made `ar-322` "Manitoba" of the spelling (no reference, no record credit, served
-/// credits only), and alice hearted it and played it by artist. The step joins it into `ar-321`, as the hand's join does, one Change
-/// with its Undo (its token in the report, for an administrator to tap): alice's heart and plays follow; `ar-322` answers as merged.
-/// The build makes no artist of "Manitoba" and credits nothing to `ar-322`. An artist a heart made of a name (no served credit) is no
-/// ghost and stays. Never a heart or a play dropped; a new ghost born by any build. Red first: the build makes "Manitoba" an artist,
-/// and no step joins a ghost.
-#[tokio::test]
-async fn the_served_build_makes_no_artist_and_ghosts_join_their_holder() {
-    let w = Whole::open_own("dc3a3-match-3").await;
-    let who = accounts(&w);
-    let root = (who[0].1.0.as_str(), who[0].1.1.as_str());
-    let caribou = "aaaa0000-0000-4000-8000-0000000a0321";
-    let cat = w.app.library.catalogue();
-    let ghost = cat.artist_apart("Manitoba").unwrap();
-    let fan = cat.artist_apart("Low Tide Choir").unwrap();
-    plant(&w, &[by_id("Caribou/Andorra", "Andorra", "Caribou", Some(caribou), 3), by_id("Caribou/Up in Flames", "Up in Flames", "Manitoba", Some(caribou), 2)].concat());
-    let holder = holder(&w, caribou);
-    assert_eq!(cat.count_for_tests("SELECT count(*) FROM artists WHERE lower(name) = 'manitoba'"), 1, "the build makes no artist of Manitoba: the ghost alone");
-    // 0.17's build credited the spelling to the ghost: its served credits, as 0.17 left them.
-    let flames = songs_in(&w, &["Caribou/Up in Flames"]);
-    for s in &flames {
-        w.served.library.credit_for_tests(s, &format!("ar-{ghost}"), "Manitoba");
-    }
-    let ud = &w.served.userdata;
-    ud.set_starred(&AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Artist, &[format!("ar-{ghost}"), format!("ar-{fan}")], true).unwrap();
-    for _ in 0..40 {
-        ud.count_play(&AccountId::from_raw("alice"), ("tr-0", "0"), "al-0", &[format!("ar-{ghost}")], 1_000).unwrap();
-    }
-    stepped(&w);
-    let report = crate::app::core::artists::step_018_ghosts(w.served.clone(), &w.app.commands).await.unwrap().expect("its first run");
-    let rows = report["ghosts"].as_array().cloned().unwrap_or_default();
-    assert_eq!(rows.len(), 1, "one ghost: {report}");
-    assert_eq!((rows[0]["ghost"].clone(), rows[0]["holder"].clone()), (json!(format!("ar-{ghost}")), json!(format!("ar-{holder}"))), "{report}");
-    assert_eq!(cat.artist_state(ArtistId::from_raw(ghost)).unwrap(), crate::catalogue::ArtistState::Merged { into: holder }, "joined into its holder");
-    assert_eq!(cat.artist_state(ArtistId::from_raw(fan)).unwrap(), crate::catalogue::ArtistState::Known, "a heart's artist is no ghost");
-    let starred = ud.starred(&AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Artist).unwrap();
-    assert!(starred.contains(&format!("ar-{holder}")) && !starred.contains(&format!("ar-{ghost}")), "alice's heart follows: {starred:?}");
-    assert_eq!(ud.get(&AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Artist, &[format!("ar-{holder}")]).unwrap().get(&format!("ar-{holder}")).map(|r| r.play_count), Some(40), "her plays follow");
-    crate::credits_dc3a::again(&w);
-    assert!(w.served.library.artist_songs(&format!("ar-{ghost}")).unwrap().is_empty(), "the build credits nothing to the ghost");
-    assert!(crate::app::core::artists::step_018_ghosts(w.served.clone(), &w.app.commands).await.unwrap().is_none(), "once");
-    // The step's join is a Change with its Undo, an administrator's to tap.
-    crate::artists_dc3a2::undo(&w, root, &rows[0]["undo"]).await;
-    assert_eq!(cat.artist_state(ArtistId::from_raw(ghost)).unwrap(), crate::catalogue::ArtistState::Known, "undone");
 }
 
 /// ENT.5: what names an artist by id keeps it. Six artists with no record credit, past their day: one hearted by alice; one in bob's
@@ -888,15 +575,14 @@ async fn the_served_build_makes_no_artist_and_ghosts_join_their_holder() {
 #[tokio::test]
 async fn what_names_an_artist_by_id_keeps_it() {
     let w = Whole::open_own_with_data("dc3a3-ent-5").await;
-    stepped(&w);
-    let stand_ins = StandIns::set(Arc::new(|_: &cratarr_store::app::reach::stand_ins::Asked| None)).await;
+    let stand_ins = StandIns::set(Arc::new(|_: &cratarr_core::app::reach::stand_ins::Asked| None)).await;
     let who = accounts(&w);
     let bob = (who[2].1.0.as_str(), who[2].1.1.as_str());
     let cat = w.app.library.catalogue();
-    let made: Vec<i64> = ["Hearted", "Out", "Seeded", "Related", "Within", "Nothing"].iter().map(|n| cat.artist_apart(n).unwrap()).collect();
+    let made: Vec<i64> = ["Hearted", "Out", "Seeded", "Related", "Within", "Nothing"].iter().map(|n| cat.file().write_blocking(|cat_tx| cat.artist_apart(cat_tx, n)).unwrap()).collect();
     let id = |i: usize| format!("ar-{}", made[i]);
     let ud = &w.served.userdata;
-    ud.set_starred(&AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Artist, &[id(0)], true).unwrap();
+    ud.file().write_blocking(|ud_tx| ud.set_starred(ud_tx, &AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Artist, &[id(0)], true)).unwrap();
     out(&w, bob, &id(1), "Out").await;
     let data = w.served.data_dir.clone().expect("a data folder");
     let data = std::path::Path::new(&data);
@@ -904,7 +590,7 @@ async fn what_names_an_artist_by_id_keeps_it() {
     cat.execute_for_tests(&format!("INSERT INTO artist_relations (artist, kind, ref, name, past, source, at) VALUES ({}, 'member_of', '{}', 'Related', 0, 'musicbrainz', 1)", made[0], id(3)));
     std::fs::write(data.join("queues.json"), json!({ "queues": [{ "within": { "kind": "artist", "source": "cratarr", "name": "Within", "id": id(4) } }] }).to_string()).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
-    let passed = cratarr_requests::app::retention::pass(w.served.clone(), cratarr_store::app::moment::now_secs() + 3 * 86_400, crate::run::job::Job::for_tests()).await.unwrap().expect("its day's pass");
+    let passed = cratarr_app::app::retention::pass(cratarr_app::app::retention::Forgetting::of(&w.served, w.app.records.clone().expect("Records' handle")), cratarr_core::app::moment::now_secs() + 3 * 86_400, crate::run::job::Job::for_tests()).await.unwrap().expect("its day's pass");
     assert_eq!(passed.artists, [ArtistId::from_raw(made[5])], "only the one nothing names is forgotten");
     drop(stand_ins);
 }
@@ -915,17 +601,16 @@ async fn what_names_an_artist_by_id_keeps_it() {
 #[tokio::test]
 async fn a_join_and_a_forget_are_told_merged_and_forgotten() {
     let w = Whole::open_own("dc3a3-lva-1").await;
-    stepped(&w);
     let who = accounts(&w);
     let root = (who[0].1.0.as_str(), who[0].1.1.as_str());
     let (a, b) = night_ferry(&w);
     let cat = w.app.library.catalogue();
-    let mut told = w.served.subscribe_artists();
+    let mut told = w.served.library.changes().subscribe_artists();
     let (status, v) = join(&w, root, b, a).await;
     assert_eq!(status, StatusCode::OK, "{v}");
-    let fire = cat.artist_apart("Fire").unwrap();
+    let fire = cat.file().write_blocking(|cat_tx| cat.artist_apart(cat_tx, "Fire")).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
-    cat.forget_quiet_artists(cratarr_store::app::moment::now_secs() + 3 * 86_400, &Default::default()).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.forget_quiet_artists(cat_tx, cratarr_core::app::moment::now_secs() + 3 * 86_400, &Default::default())).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     let mut rows: Vec<(String, &str, Option<String>)> = Vec::new();
     while let Ok(c) = told.try_recv() {
@@ -942,13 +627,12 @@ async fn a_join_and_a_forget_are_told_merged_and_forgotten() {
 #[tokio::test]
 async fn the_device_index_follows_artist_changes() {
     let w = Whole::open_own("dc3a3-lva-6").await;
-    stepped(&w);
     let who = accounts(&w);
     let root = (who[0].1.0.as_str(), who[0].1.1.as_str());
     let (a, b) = night_ferry(&w);
     let cat = w.app.library.catalogue();
-    let libraries = w.app.library.index_libraries(&w.served);
-    let index = || cratarr_playing::app::device_index::whole_of(&w.served, &libraries, None).unwrap().0;
+    let libraries = w.app.library.index_libraries(&w.served.accounts);
+    let index = || cratarr_app::app::device_index::whole_of(&w.served, None, &libraries, None).unwrap().0;
     let at = index().rev();
     let (status, v) = rename(&w, root, a, "Night Ferry").await;
     assert_eq!(status, StatusCode::OK, "{v}");
@@ -971,14 +655,13 @@ async fn the_device_index_follows_artist_changes() {
 #[tokio::test]
 async fn a_list_row_carries_its_artists_ids() {
     let w = Whole::open_own("dc3a3-more-1").await;
-    stepped(&w);
     let _instance = crate::artists_dc3a2::Instance::set(&w).await;
     // The scenario's Given: "All 'N All" (Earth, Wind & Fire) and Deep Harbour (Commodo, Alfa Mist).
     plant(&w, &[by_id("Earth, Wind & Fire/All 'N All", "All 'N All", "Earth, Wind & Fire", None, 1), crate::credits_dc3a::deep_harbour()].concat());
     let cat = w.app.library.catalogue();
     let id = |name: &str| Some(format!("ar-{}", cat.artist_of(name).unwrap().unwrap_or_else(|| panic!("{name} here"))));
-    let view = w.app.albums(Some("cratarr"), &cratarr_core::serve::who::Acting::Cratarr).await;
-    let rows: Vec<&cratarr_store::source::Album> = view.sources.iter().flat_map(|s| &s.albums).collect();
+    let view = w.app.albums(Some("cratarr"), &cratarr_domain::serve::who::Acting::Cratarr).await;
+    let rows: Vec<&cratarr_core::source::Album> = view.sources.iter().flat_map(|s| &s.albums).collect();
     // As the page reads the row: its JSON.
     let row = |dir: &str| {
         let wanted = album(&w, dir);
@@ -996,31 +679,30 @@ async fn a_list_row_carries_its_artists_ids() {
 #[tokio::test]
 async fn a_listed_records_heart_follows_it_into_the_had_one() {
     let w = Whole::open_own("dc3a3-match-13").await;
-    stepped(&w);
     let group = "aaaa0000-0000-4000-8000-0000000a8715";
     let cat = w.app.library.catalogue();
-    let listing = crate::catalogue::records::Listing {
+    let listing = cratarr_discography::discography_catalogue::records::Listing {
         title: "Moving Images".into(),
         artist: "Maston".into(),
         kind: Some("album".into()),
-        refs: vec![crate::catalogue::records::Ref::new("musicbrainz", "release-group", group)],
+        refs: vec![cratarr_catalogue::catalogue::identity::Ref::new("musicbrainz", "release-group", group)],
         ..Default::default()
     };
-    let listed = cat.keep_listing(None, std::slice::from_ref(&listing), "link").unwrap()[0];
-    let old = cratarr_library::ids::record(listed);
+    let listed = cat.file().write_blocking(|cat_tx| cat.keep_listing(cat_tx, None, std::slice::from_ref(&listing), "link")).unwrap()[0];
+    let old = cratarr_domain::ids::served::record(listed);
     let ud = &w.served.userdata;
-    ud.set_starred(&AccountId::from_raw("me"), cratarr_store::userdata::Kind::Album, std::slice::from_ref(&old), true).unwrap();
+    ud.file().write_blocking(|ud_tx| ud.set_starred(ud_tx, &AccountId::from_raw("me"), cratarr_store::userdata::Kind::Album, std::slice::from_ref(&old), true)).unwrap();
     // The owner's request's record (production's `al-13189`, asked by a Discogs release): its copy placed for it (COU.18), so the
     // arrival is that record's, as production's request placed it.
     let asked = cat.record_for_tests("Moving Images", 0);
     cat.execute_for_tests(&format!("UPDATE records SET artist = 'Maston' WHERE id = {asked}"));
-    cat.place_copy(FolderKey::of_row(0), "Maston/Moving Images", asked).unwrap();
+    cat.file().write_blocking(|cat_tx| cat.place_copy(cat_tx, FolderKey::of_row(0), "Maston/Moving Images", asked)).unwrap();
     let tags = [("albumartist", "Maston"), ("artist", "Maston"), ("musicbrainz_releasegroupid", group)];
     plant(&w, &crate::credits_dc3a::record_files("Maston/Moving Images", "Moving Images", &tags, &[Vec::new(), Vec::new()]));
     let had = album(&w, "Maston/Moving Images");
-    assert_eq!(had, cratarr_library::ids::record(asked), "the fixture: the arrival a record of its own");
+    assert_eq!(had, cratarr_domain::ids::served::record(asked), "the fixture: the arrival a record of its own");
     let merged: Option<i64> = cat.db_for_tests().query_row("SELECT merged_into FROM records WHERE id = ?1", [listed], |r| r.get(0)).unwrap();
-    assert_eq!(merged.map(cratarr_library::ids::record), Some(had.clone()), "the listed record answers as the had one's");
+    assert_eq!(merged.map(cratarr_domain::ids::served::record), Some(had.clone()), "the listed record answers as the had one's");
     let starred = ud.starred(&AccountId::from_raw("me"), cratarr_store::userdata::Kind::Album).unwrap();
     assert!(starred.contains(&had) && !starred.contains(&old), "the heart follows it: {starred:?}");
 }
@@ -1028,19 +710,6 @@ async fn a_listed_records_heart_follows_it_into_the_had_one() {
 /// Each track's credited artists of a record as the library serves them, by id.
 fn tracks_credit(w: &Whole, album: &str) -> Vec<Vec<String>> {
     w.served.library.songs_of_albums(&[album.to_string()]).unwrap().into_iter().map(|s| s.artists.iter().map(|a| a.id.clone()).collect()).collect()
-}
-
-/// What the crates' facts credit each of these songs to: (song, artist ids, one names, album id), what an Out entry matches (a
-/// failure's words).
-fn credited_as(w: &Whole, songs: &[String]) -> Vec<(String, Vec<String>, Vec<String>, Option<String>)> {
-    let facts = w.app.library.catalogue().crate_facts_for_request().unwrap();
-    facts
-        .iter()
-        .filter_map(|f| {
-            let s = f.song()?;
-            songs.contains(&s).then(|| (s.clone(), f.credits.iter().map(|c| c.to_string()).collect(), f.credit_names.iter().map(|c| c.to_string()).collect(), f.album.as_deref().map(str::to_string)))
-        })
-        .collect()
 }
 
 /// A JSON list of strings as a set.
@@ -1066,7 +735,6 @@ async fn by_hand(w: &Whole, by: (&str, &str), how: &str, artist: i64, body: Valu
 #[tokio::test]
 async fn a_hand_split_credits_each_artist_and_undoes_whole() {
     let w = Whole::open_own("dc3a3-match-11").await;
-    stepped(&w);
     let who = accounts(&w);
     let (root, alice) = ((who[0].1.0.as_str(), who[0].1.1.as_str()), (who[1].1.0.as_str(), who[1].1.1.as_str()));
     let alfa_id = "aaaa0000-0000-4000-8000-0000000a0515";
@@ -1078,7 +746,7 @@ async fn a_hand_split_credits_each_artist_and_undoes_whole() {
     let [deep, two, three, four] = ["Deep Harbour", "Two", "Three", "Four"].map(|t| album(&w, &format!("Commodo & Alfa Mist/{t}")));
     let credit = |a: &str| cat.record_artists(crate::credits_dc3a::record(a)).unwrap();
     let ud = &w.served.userdata;
-    ud.set_starred(&AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Artist, &[format!("ar-{duo}")], true).unwrap();
+    ud.file().write_blocking(|ud_tx| ud.set_starred(ud_tx, &AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Artist, &[format!("ar-{duo}")], true)).unwrap();
     let hearted = || ud.starred(&AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Artist).unwrap() == [format!("ar-{duo}")];
     // (a) The offer: the other records credited so, as stored.
     let (status, offer) = ask(&w, root, Method::GET, &format!("/api/artists/ar-{duo}/offer?record={deep}"), Value::Null).await;
@@ -1117,8 +785,8 @@ async fn a_hand_split_credits_each_artist_and_undoes_whole() {
     for r in [&deep, &two, &three] {
         assert_eq!(credit(r), [duo], "(d) {r} back on ar-511");
     }
-    assert!(matches!(cat.artist_state(ArtistId::from_raw(commodo)).unwrap(), crate::catalogue::ArtistState::Forgotten { .. }), "(d) the artist it made forgotten");
-    assert_eq!(cat.artist_state(ArtistId::from_raw(alfa)).unwrap(), crate::catalogue::ArtistState::Known, "(d) never ar-515");
+    assert!(matches!(cat.artist_state(ArtistId::from_raw(commodo)).unwrap(), cratarr_discography::discography_catalogue::artists::ArtistState::Forgotten { .. }), "(d) the artist it made forgotten");
+    assert_eq!(cat.artist_state(ArtistId::from_raw(alfa)).unwrap(), cratarr_discography::discography_catalogue::artists::ArtistState::Known, "(d) never ar-515");
     // Split again, then Reset on Two: its files' credit, for that record alone.
     let (status, again) = by_hand(&w, root, "split", duo, body.clone()).await;
     assert_eq!(status, StatusCode::OK, "(d) {again}");
@@ -1128,7 +796,7 @@ async fn a_hand_split_credits_each_artist_and_undoes_whole() {
     assert_eq!(credit(&deep).len(), 2, "(d) Deep Harbour stays split");
     assert!(hearted(), "alice's heart still on ar-511");
     // (e) A namesake of a part: the administrator's pick.
-    let second = cat.artist_apart("Alfa Mist").unwrap();
+    let second = cat.file().write_blocking(|cat_tx| cat.artist_apart(cat_tx, "Alfa Mist")).unwrap();
     let by_name = json!({ "record": four, "parts": [{ "name": "Commodo" }, { "name": "Alfa Mist" }] });
     let (status, pick) = by_hand(&w, root, "split", duo, by_name).await;
     assert_eq!((status, pick["error"].as_str()), (StatusCode::BAD_REQUEST, Some("Pick which Alfa Mist.")), "(e) {pick}");
@@ -1145,7 +813,6 @@ async fn a_hand_split_credits_each_artist_and_undoes_whole() {
 #[tokio::test]
 async fn the_record_offers_its_artists_split_and_change() {
     let w = Whole::open_own("dc3a3-match-11-offered").await;
-    stepped(&w);
     let who = accounts(&w);
     let (root, alice, key) = ((who[0].1.0.as_str(), who[0].1.1.as_str()), (who[1].1.0.as_str(), who[1].1.1.as_str()), (who[4].1.0.as_str(), who[4].1.1.as_str()));
     plant(&w, &by_id("Commodo & Alfa Mist/Deep Harbour", "Deep Harbour", "Commodo & Alfa Mist", None, 2));
@@ -1179,7 +846,6 @@ async fn the_record_offers_its_artists_split_and_change() {
 #[tokio::test]
 async fn a_parts_namesakes_come_with_their_records_and_ids() {
     let w = Whole::open_own("dc3a3-match-11-namesakes").await;
-    stepped(&w);
     let who = accounts(&w);
     let root = (who[0].1.0.as_str(), who[0].1.1.as_str());
     let (alfa_id, alfa2_id) = ("aaaa0000-0000-4000-8000-0000000a0515", "aaaa0000-0000-4000-8000-0000000a0517");
@@ -1219,7 +885,6 @@ async fn a_parts_namesakes_come_with_their_records_and_ids() {
 #[tokio::test]
 async fn a_records_artist_changed_by_hand_moves_it_and_offers_the_rest() {
     let w = Whole::open_own("dc3a3-match-12").await;
-    stepped(&w);
     let who = accounts(&w);
     let (root, alice, bob) = ((who[0].1.0.as_str(), who[0].1.1.as_str()), (who[1].1.0.as_str(), who[1].1.1.as_str()), (who[2].1.0.as_str(), who[2].1.1.as_str()));
     let (smurphy_id, kite_id) = ("aaaa0000-0000-4000-8000-0000000a0401", "aaaa0000-0000-4000-8000-0000000a0404");
@@ -1243,7 +908,7 @@ async fn a_records_artist_changed_by_hand_moves_it_and_offers_the_rest() {
     let credit = |a: &str| cat.record_artists(crate::credits_dc3a::record(a)).unwrap();
     assert_eq!([credit(&hypnosis), credit(&two), credit(&paired)], [[smurphy], [smurphy], [smurphy]], "the fixture: all ar-401's");
     let ud = &w.served.userdata;
-    ud.set_starred(&AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Album, std::slice::from_ref(&hypnosis), true).unwrap();
+    ud.file().write_blocking(|ud_tx| ud.set_starred(ud_tx, &AccountId::from_raw("alice"), cratarr_store::userdata::Kind::Album, std::slice::from_ref(&hypnosis), true)).unwrap();
     out(&w, bob, &format!("ar-{smurphy}"), "Smurphy").await;
     let songs = songs_in(&w, &["Smurphy/Hypnosis"]);
     assert!(picks(&w, bob, &[]).await.iter().all(|s| !songs.contains(s)), "bob's Out hides Hypnosis");
@@ -1298,6 +963,6 @@ async fn a_records_artist_changed_by_hand_moves_it_and_offers_the_rest() {
     assert_eq!((credit(&three), named(&w, made).0), (vec![made], "Smurphy Jr".to_string()));
     crate::artists_dc3a2::undo(&w, root, &named_new["undo"]).await;
     assert_eq!(credit(&three), [smurphy]);
-    assert!(matches!(cat.artist_state(ArtistId::from_raw(made)).unwrap(), crate::catalogue::ArtistState::Forgotten { .. }), "the artist it made forgotten");
-    assert_eq!(cat.artist_state(ArtistId::from_raw(upgrayedd)).unwrap(), crate::catalogue::ArtistState::Known, "never a join");
+    assert!(matches!(cat.artist_state(ArtistId::from_raw(made)).unwrap(), cratarr_discography::discography_catalogue::artists::ArtistState::Forgotten { .. }), "the artist it made forgotten");
+    assert_eq!(cat.artist_state(ArtistId::from_raw(upgrayedd)).unwrap(), cratarr_discography::discography_catalogue::artists::ArtistState::Known, "never a join");
 }

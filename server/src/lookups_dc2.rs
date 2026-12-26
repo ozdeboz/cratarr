@@ -10,6 +10,12 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::whole_router::Whole;
+use cratarr_requests::app::requests_data::RequestsData;
+use cratarr_incoming::app::incoming_data::IncomingData;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_app::app::app_serve::AppServe;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_index::index_data::IndexData;
 
 /// Night Ferry's release and the next album's, as their files name them.
 const R1: &str = "a1b2c3d4-0000-4000-8000-000000000042";
@@ -42,7 +48,7 @@ fn plant(w: &Whole) -> (String, String) {
         let tags = [("album", *album), ("albumartist", "Glass Harbour"), ("artist", "Glass Harbour"), ("title", title.as_str()), ("tracknumber", number.as_str()), ("musicbrainz_albumid", *release)];
         cat.tag_for_tests(FolderKey::of_row(0), rel, &tags);
     }
-    cat.identify().unwrap();
+    cat.file().write_blocking(|cat_tx| cat.identify(cat_tx)).unwrap();
     w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
     let id = |dir: &str| w.served.library.album_in(FolderKey::of_row(0), dir).unwrap().unwrap_or_else(|| panic!("{dir} built"));
     (id("Glass Harbour/Night Ferry"), id("Glass Harbour/Signal"))
@@ -70,7 +76,7 @@ fn release_json(id: &str, title: &str, n: u32) -> Value {
 async fn a_releases_tracks_are_read_by_a_job_not_its_get() {
     // The App's fake MusicBrainz (G4): each release by its id, MusicBrainz held until let go; a release's read counted by its
     // question (the release with its recordings, credits and release group), whatever else the App asks.
-    let fake = cratarr_outside::app::fake::Fake::new(Arc::new(|a: &cratarr_outside::app::fake::Asked| {
+    let fake = cratarr_outside::app::fake::Fake::new(Arc::new(|a: &cratarr_core::app::reach::stand_ins::Asked| {
         Some(if a.path == format!("/ws/2/release/{R1}") {
             (200, release_json(R1, "Night Ferry", 10).to_string())
         } else if a.path == format!("/ws/2/release/{R2}") {
@@ -85,7 +91,7 @@ async fn a_releases_tracks_are_read_by_a_job_not_its_get() {
     };
     fake.hold("musicbrainz");
     let w = Whole::open_faked("lk-b2", &fake).await;
-    w.served.users.from_directory("alice", false, None).unwrap();
+    w.served.accounts.users.from_directory("alice", false, None).unwrap();
     let (root, alice) = (w.session("me"), w.session("alice"));
     let (night, signal) = plant(&w);
     let release = |album: &str| format!("/api/albums/cratarr/{album}/release");
@@ -168,7 +174,7 @@ fn bandcamp_page(artist: &str, title: &str) -> String {
 /// search found kept as a record's reference or read for it. Red first: the Want read the page in its handler.
 #[tokio::test]
 async fn a_want_reads_no_page_in_its_handler() {
-    use cratarr_store::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
+    use cratarr_core::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
     // The switches on and Bandcamp held back by nothing, as the process shares them (one test at a time that changes them).
     let _state = cratarr_records::app::references::TestState::set().await;
     let w = Whole::open("lk-p3").await;
@@ -179,6 +185,8 @@ async fn a_want_reads_no_page_in_its_handler() {
     let stand_ins = StandIns::set(Arc::new(|a: &Asked| match (a.source, a.path.as_str()) {
         ("bandcamp", "/album/tide-tables") => Some((200, bandcamp_page("Glass Harbour", "Tide Tables"))),
         ("bandcamp", "/album/lamplight") => Some((200, bandcamp_page("Kite Theory", "Lamplight"))),
+        // MusicBrainz's own not-found, as recorded (the stand-in had sent an empty 404).
+        ("musicbrainz", _) => Some(cratarr_core::app::recorded::nothing(a)),
         // Anything else: no such page (never a server's error, which would hold a source back for every test in the process).
         _ => Some((404, String::new())),
     }))
@@ -191,7 +199,7 @@ async fn a_want_reads_no_page_in_its_handler() {
     assert_eq!(status, StatusCode::OK, "{wanted}");
     let cat = w.served.catalogue().clone();
     let record = cat.record_named_by(None, Some(TIDE)).unwrap().expect("the record made by its page");
-    let refs = cat.references_of(&cratarr_library::ids::record(record)).unwrap();
+    let refs = cat.references_of(&cratarr_domain::ids::served::record(record)).unwrap();
     let rows: Vec<String> = crate::runner::runner().rows().iter().map(|r| format!("{} {:?}", r.kind, r.state)).collect();
     assert!(wanted["task"]["id"].as_u64().is_some(), "the record's read begun, its task beside the request: {wanted}; refs {refs:?}; jobs {rows:?}; had {:?}", cat.record(record).unwrap().map(|r| r.had));
     assert!(refs.iter().any(|(r, row)| r.source == "bandcamp" && r.value == TIDE && row.how != "search"), "its page a link: {refs:?}");
@@ -208,11 +216,11 @@ async fn a_want_reads_no_page_in_its_handler() {
     assert_eq!(status, StatusCode::OK, "{again}");
     assert_eq!(page_reads("/album/tide-tables"), 1, "within its day: never read twice");
     // (d) A page Discover's search found by name: a guess, never the record's reference nor read for it.
-    w.served.userdata.set_bandcamp_found(&cratarr_domain::ids::AlbumKey::group(G), cratarr_store::app::moment::now_secs(), Some(LAMP)).unwrap();
+    w.served.userdata.file().write_blocking(|ud_tx| w.served.userdata.set_bandcamp_found(ud_tx, &cratarr_domain::ids::AlbumKey::group(G), cratarr_core::app::moment::now_secs(), Some(LAMP))).unwrap();
     let (status, lamp) = ask(&w, &root, Method::POST, "/api/requests/want", json!({ "release_group": G, "page": LAMP, "artist": "Kite Theory", "album": "Lamplight" })).await;
     assert_eq!(status, StatusCode::OK, "{lamp}");
     let record = cat.record_named_by(Some(G), None).unwrap().expect("the record made by its release group");
-    let refs = cat.references_of(&cratarr_library::ids::record(record)).unwrap();
+    let refs = cat.references_of(&cratarr_domain::ids::served::record(record)).unwrap();
     assert!(refs.iter().all(|(r, _)| r.source != "bandcamp"), "no Bandcamp reference from Discover's search: {refs:?}");
     for _ in 0..200 {
         if crate::runner::runner().rows().iter().all(|r| r.kind != cratarr_records::app::references::READ_KIND) {
@@ -236,26 +244,15 @@ async fn until(what: &str, mut done: impl FnMut() -> bool) {
 
 /// An arrival of three real tracks (the gate's Tide Tables, decodable), its files naming no release, in the server's folder: its id.
 fn plant_arrival(w: &Whole) -> String {
-    use cratarr_requests::{fixtures::gate::CLEAN, fixtures::gate::gate_cases_once, fixtures::gate::TIDE_TABLES};
-    let from = gate_cases_once().join(CLEAN).join(TIDE_TABLES.folder());
     let dir = "Kite Theory/Untitled Shore";
-    std::fs::create_dir_all(w.dir().join(dir)).unwrap();
-    let cat = w.app.library.catalogue();
-    let mut files = Vec::new();
-    for n in 1..=3 {
-        let file = TIDE_TABLES.file(n);
-        std::fs::copy(from.join(&file), w.dir().join(dir).join(&file)).unwrap();
-        files.push((format!("{dir}/{file}"), TIDE_TABLES.tracks[n - 1].0, n));
-    }
-    cat.walk_all();
-    cat.pretend_read_for_tests();
-    for (rel, title, n) in &files {
-        let number = n.to_string();
-        cat.tag_for_tests(FolderKey::of_row(0), rel, &[("album", "Untitled Shore"), ("albumartist", "Kite Theory"), ("artist", "Kite Theory"), ("title", title), ("tracknumber", number.as_str())]);
-    }
-    cat.identify().unwrap();
-    w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
-    w.served.library.album_in(FolderKey::of_row(0), dir).unwrap().expect("the arrival built")
+    let copied = crate::credits_dc3a::tide_tables_in(w, dir, 1..=3);
+    crate::credits_dc3a::read(w);
+    let files: Vec<crate::credits_dc3a::File> = copied
+        .into_iter()
+        .map(|(rel, title, n)| crate::credits_dc3a::file(rel, &[("album", "Untitled Shore"), ("albumartist", "Kite Theory"), ("artist", "Kite Theory"), ("title", title), ("tracknumber", &n.to_string())]))
+        .collect();
+    crate::credits_dc3a::tag(w, &files);
+    crate::credits_dc3a::album(w, dir)
 }
 
 /// LK.B1 (row 26; OQ-LK-3 (a)): the intake card's hearing begins at an administrator's open of the arrival, never at its GET. (a) root
@@ -266,21 +263,21 @@ fn plant_arrival(w: &Whole) -> String {
 /// an open waiting on AcoustID. Red first: the card's GET began the hearing and the matching.
 #[tokio::test]
 async fn the_arrivals_hearing_begins_at_an_administrators_open() {
-    use cratarr_store::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
+    use cratarr_core::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
     let _state = cratarr_records::app::references::TestState::set().await;
     let w = Whole::open("lk-b1").await;
-    w.served.users.from_directory("alice", false, None).unwrap();
-    w.served.users.from_directory("dave", true, None).unwrap();
+    w.served.accounts.users.from_directory("alice", false, None).unwrap();
+    w.served.accounts.users.from_directory("dave", true, None).unwrap();
     let (root, dave, alice) = (w.session("me"), w.session("dave"), w.session("alice"));
     let album = plant_arrival(&w);
-    w.served.userdata.set_import_choice(cratarr_records::app::references_door::ACOUSTID_KEY, "a-key").unwrap();
+    w.served.userdata.file().write_blocking(|ud_tx| w.served.userdata.set_import_choice(ud_tx, cratarr_records::app::references_door::ACOUSTID_KEY, "a-key")).unwrap();
     let stand_ins = StandIns::set(Arc::new(|a: &Asked| match a.source {
         "acoustid" => Some((200, json!({ "status": "ok", "results": [{ "id": "x", "score": 0.95, "recordings": [{ "id": "rec-1" }] }] }).to_string())),
         _ => Some((404, String::new())),
     }))
     .await;
-    let hearing_running = || crate::runner::runner().rows().iter().any(|r| r.kind == cratarr_requests::app::intake_card::KIND);
-    let matching_running = || crate::runner::runner().rows().iter().any(|r| r.kind == cratarr_requests::app::matching::KIND);
+    let hearing_running = || crate::runner::runner().rows().iter().any(|r| r.kind == cratarr_incoming::app::intake_card::KIND);
+    let matching_running = || crate::runner::runner().rows().iter().any(|r| r.kind == cratarr_runner::app::matching::KIND);
     // (a) The card's GET, twice.
     for _ in 0..2 {
         let (status, card) = ask(&w, &root, Method::GET, &format!("/api/albums/cratarr/{album}/card"), Value::Null).await;
@@ -296,7 +293,7 @@ async fn the_arrivals_hearing_begins_at_an_administrators_open() {
     let open = json!({ "record": album, "from": "incoming" });
     let (status, opened) = tokio::time::timeout(std::time::Duration::from_secs(10), ask(&w, &root, Method::POST, "/api/records/open", open.clone())).await.expect("never waiting on AcoustID");
     assert_eq!(status, StatusCode::OK, "{opened}");
-    assert_eq!(opened["task"]["kind"].as_str(), Some(cratarr_requests::app::intake_card::KIND), "the hearing's task beside the record: {opened}");
+    assert_eq!(opened["task"]["kind"].as_str(), Some(cratarr_incoming::app::intake_card::KIND), "the hearing's task beside the record: {opened}");
     let task = opened["task"]["id"].as_u64().unwrap();
     until("AcoustID asked", || stand_ins.count("acoustid") > 0).await;
     // (c) dave's open while it runs: the same task, no second hearing.
@@ -305,7 +302,7 @@ async fn the_arrivals_hearing_begins_at_an_administrators_open() {
     // (d) alice's opens begin none.
     let (status, alices) = ask(&w, &alice, Method::POST, "/api/records/open", json!({ "record": album })).await;
     assert_eq!(status, StatusCode::OK, "{alices}");
-    assert_ne!(alices["task"]["kind"].as_str(), Some(cratarr_requests::app::intake_card::KIND), "a user's open begins no hearing: {alices}");
+    assert_ne!(alices["task"]["kind"].as_str(), Some(cratarr_incoming::app::intake_card::KIND), "a user's open begins no hearing: {alices}");
     let (_, alices_from) = ask(&w, &alice, Method::POST, "/api/records/open", open.clone()).await;
     assert_ne!(alices_from["task"]["id"].as_u64(), Some(task), "a user's open from Incoming follows no hearing: {alices_from}");
     stand_ins.let_go();
@@ -318,7 +315,7 @@ async fn the_arrivals_hearing_begins_at_an_administrators_open() {
     assert!(w.served.userdata.change_rev().unwrap() > rev, "the stream tells the record (LV1)");
     // (e) Heard: root's open asks nothing.
     let (_, again) = ask(&w, &root, Method::POST, "/api/records/open", open).await;
-    assert_ne!(again["task"]["kind"].as_str(), Some(cratarr_requests::app::intake_card::KIND), "{again}");
+    assert_ne!(again["task"]["kind"].as_str(), Some(cratarr_incoming::app::intake_card::KIND), "{again}");
     assert_eq!(stand_ins.count("acoustid"), asked, "heard already: nothing asked");
     let (_, card) = ask(&w, &root, Method::GET, &format!("/api/albums/cratarr/{album}/card"), Value::Null).await;
     let heard = card["checks"].as_array().unwrap().iter().find(|c| c["key"] == "acoustid").cloned().unwrap_or_default();
@@ -327,7 +324,7 @@ async fn the_arrivals_hearing_begins_at_an_administrators_open() {
 
 /// Spotify's stand-ins' answers: its token, `me`, two saved albums (by their UPCs) and empty lists besides; MusicBrainz's release
 /// search by a barcode finding one release; anything else none.
-fn spotify_answers(a: &cratarr_store::app::reach::stand_ins::Asked) -> Option<(u16, String)> {
+fn spotify_answers(a: &cratarr_core::app::reach::stand_ins::Asked) -> Option<(u16, String)> {
     let album = |id: &str, upc: &str| {
         json!({ "added_at": "2026-01-01T00:00:00Z", "album": { "id": id, "name": format!("Album {id}"), "artists": [{ "name": "Glass Harbour" }], "release_date": "2012", "external_ids": { "upc": upc }, "tracks": { "items": [], "next": null }, "images": [] } })
     };
@@ -374,13 +371,13 @@ async fn g3_each_apps_spotify_is_its_own() {
 /// or a MusicBrainz ask. Red first: the way back began the read.
 #[tokio::test]
 async fn spotifys_way_back_keeps_the_sign_in_alone() {
-    use cratarr_store::app::reach::stand_ins::StandIns;
+    use cratarr_core::app::reach::stand_ins::StandIns;
     let _state = cratarr_records::app::references::TestState::set().await;
     let w = Whole::open("lk-e1").await;
     // Its own Spotify, this App's (G3 (d)): the Whole has no data folder, so its App opened none.
-    let sp = cratarr_requests::app::spotify::Spotify::open(Some(&w.dir().to_string_lossy()), Some(&w.served)).expect("its Spotify opens");
+    let sp = cratarr_requests::app::spotify::Spotify::open(Some(&w.dir().to_string_lossy()), Some(&w.served.library), Some(&w.served.catalogue), Some(&w.served.userdata), Some(&w.served.outside)).expect("its Spotify opens");
     assert!(w.app.spotify.set(sp.clone()).is_ok(), "the App had none");
-    w.served.users.from_directory("alice", false, None).unwrap();
+    w.served.accounts.users.from_directory("alice", false, None).unwrap();
     let alice = w.session("alice");
     cratarr_requests::app::spotify::set_client(&sp, "alice", "0123456789abcdef0123456789abcdef").unwrap();
     let to = cratarr_requests::app::spotify::connect(&sp, "alice", "https://cratarr.example.org/api/spotify/callback", false).unwrap();

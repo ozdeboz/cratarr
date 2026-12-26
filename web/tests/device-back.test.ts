@@ -1,12 +1,12 @@
 // BACK's second part (the owner, 2026-11-20: "sometimes using the phone back feature, it closes the app instead of following the back
 // button that is clearly present"): the device's Back is the page's own, as it shows. The app asks (`{type: 'back'}`); the page runs a
 // sheet's close first, then what is a step over it and its history, then Home; only Home at the visit's first step has none, and the
-// app then goes to the background. The rule runs (lib/deviceBack); App, which takes a whole app, is read. Red first: none of it was
+// app then goes to the background. The rule runs (lib/ui/deviceBack); App, which takes a whole app, is read. Red first: none of it was
 // there at 7da786c91, where the app went by the WebView's history alone. The tablet's panel two deep: isolated/panel-back.test.ts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { backDoes, overThePage } from '../src/lib/deviceBack.ts';
+import { backDoes, overThePage } from '../src/lib/ui/deviceBack.ts';
 
 const src = (f: string) => readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const at = (page: string, navAt = 0, o: Partial<Parameters<typeof backDoes>[0]> = {}) => backDoes({ sheet: false, over: false, navAt, searchAll: false, page, ...o });
@@ -37,14 +37,14 @@ test('what covers the page goes first: the panel\'s trail, the player over every
   assert.equal(overThePage(null), false);
 });
 
-test('an open sheet: closed first, as the page closes it (Esc, lib/MenuSheet); its history Back never did', () => {
+test('an open sheet: closed first, as the page closes it (Esc, lib/ui/MenuSheet); its history Back never did', () => {
   assert.equal(at('library', 2, { sheet: true }), 'sheet');
   assert.equal(at('home', 0, { sheet: true }), 'sheet', 'never the background with a sheet open');
   const app = src('App.svelte');
   assert.ok(app.includes(`sheet: !!document.querySelector('.sheet[aria-modal="true"]'),`));
   assert.ok(app.includes("if (does === 'sheet') document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));"));
   // The sheet's own Esc: its step's back where it has one, else its close; caught before anything under it hears the key.
-  const sheet = src('lib/MenuSheet.svelte');
+  const sheet = src('lib/ui/MenuSheet.svelte');
   assert.match(sheet, /if \(e\.key !== 'Escape'\) return;\n      e\.stopPropagation\(\);\n      if \(onback\) onback\(\);\n      else onclose\(\);/);
   assert.ok(sheet.includes("addEventListener('keydown', key, true);"));
 });

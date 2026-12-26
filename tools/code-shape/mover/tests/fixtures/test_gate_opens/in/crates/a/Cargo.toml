@@ -1,0 +1,13 @@
+[package]
+name = "fix-a"
+version.workspace = true
+edition.workspace = true
+
+[features]
+test-utils = []
+
+[dev-dependencies]
+fix-c.workspace = true
+
+[lints]
+workspace = true

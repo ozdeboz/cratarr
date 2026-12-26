@@ -28,33 +28,19 @@ use lofty::probe::Probe;
 use lofty::tag::{Tag, TagExt};
 use rubato::audioadapter_buffers::direct::SequentialSliceOfVecs;
 use rubato::{Fft, FixedSync, Indexing, Resampler, WindowFunction};
-use serde::{Deserialize, Serialize};
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::Timestamp;
+use cratarr_domain::convert::CD;
+use cratarr_domain::convert::CD_RATE;
+use cratarr_domain::convert::Limit;
 
 /// Inside each Incoming folder: where converted files are made, before they take the originals' place. Hidden, so
 /// media servers, Lidarr and the catalogue leave it alone.
 pub const STAGING_DIR: &str = ".cratarr-convert";
-
-/// The CD sample rate.
-pub const CD_RATE: u32 = 44_100;
-/// The CD bit depth.
-pub const CD_BITS: u32 = 16;
-
-/// A quality limit (decision 0096's amendment, the owner, 2026-11-02): the most bits and the highest sample rate a
-/// lossless file keeps; one above it in either is converted down to it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Limit {
-    pub bits: u32,
-    pub rate: u32,
-}
-
-/// CD format: decision 0013's Keep, and an export's FLAC.
-pub const CD: Limit = Limit { bits: CD_BITS, rate: CD_RATE };
 
 /// FLAC block size of the output, in frames: the reference encoder's for 44.1 kHz.
 const BLOCK_SIZE: usize = 4096;
@@ -102,15 +88,6 @@ pub struct Report {
     pub peak_dbfs: f64,
     /// Output samples that hit the bit depth's limits and were clamped.
     pub clipped: u64,
-}
-
-// ---- The functional core ----
-
-impl Limit {
-    /// Above it: more in either sample rate or bit depth.
-    pub fn exceeded_by(self, sample_rate: u32, bits_per_sample: u32) -> bool {
-        sample_rate > self.rate || bits_per_sample > self.bits
-    }
 }
 
 /// Hi-res: more than CD in either sample rate or bit depth.
@@ -299,7 +276,7 @@ fn convert_to(input: &Path, out: &Path, limit: Limit, raw: Option<&Path>, title:
     sink.finish()?;
     drop(source);
     copy_tags(input, format.container, out, title)?;
-    File::open(out)?.sync_all()?;
+    cratarr_core::fs::sync_file(out)?;
     Ok(Report {
         source: format,
         sample_rate: rate,
@@ -665,6 +642,12 @@ fn copy_tags(input: &Path, container: Container, output: &Path, title: Option<&s
     Ok(())
 }
 
+/// Whether the file is one of the lossless kinds this reads (`Source::open`); one that cannot be read is not. Off the async worker.
+pub async fn is_lossless(path: &Path) -> bool {
+    let path = path.to_path_buf();
+    cratarr_core::run::spawn_blocking(move || Source::open(&path).ok().flatten().is_some()).await.unwrap_or(false)
+}
+
 /// For the SoX comparison: where an ignored test writes its files.
 fn _tool_paths() -> Option<(PathBuf, PathBuf, Option<PathBuf>)> {
     let input = std::env::var_os("CRATARR_CONVERT_IN")?;
@@ -672,21 +655,13 @@ fn _tool_paths() -> Option<(PathBuf, PathBuf, Option<PathBuf>)> {
     Some((input.into(), output.into(), std::env::var_os("CRATARR_CONVERT_RAW").map(PathBuf::from)))
 }
 
+/// Test support, for the tests here and the crates' above (SPLIT-PLAN 5.4).
 #[cfg(any(test, feature = "test-utils"))]
-pub mod tests {
+pub mod testing {
     // Shared with the tests of the crates above (test-utils): the helpers only its own tests call are idle there.
     #![cfg_attr(not(test), allow(dead_code, unused_imports))]
     use super::*;
-    use lofty::picture::{MimeType, Picture, PictureType};
     use std::f64::consts::PI;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    fn temp_dir() -> PathBuf {
-        static N: AtomicUsize = AtomicUsize::new(0);
-        let d = std::env::temp_dir().join(format!("cratarr-convert-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
 
     /// A sine of `freq` Hz at `amp` full scale, `secs` long, on every channel (the right one a quarter turn later).
     pub fn sine(rate: u32, freq: f64, amp: f64, secs: f64, channels: usize) -> Vec<Vec<f64>> {
@@ -694,25 +669,6 @@ pub mod tests {
         (0..channels)
             .map(|c| (0..n).map(|i| amp * (2.0 * PI * freq * i as f64 / f64::from(rate) + c as f64 * PI / 2.0).sin()).collect())
             .collect()
-    }
-
-    /// Write a test FLAC of any bit depth with this crate's own writer.
-    fn write_flac(path: &Path, rate: u32, bits: usize, planes: &[Vec<f64>]) {
-        let ch = planes.len();
-        let scale = f64::from(1u32 << (bits - 1));
-        let mut w = FlacWriter::new(File::create(path).unwrap(), rate, ch, bits).unwrap();
-        let n = planes[0].len();
-        let mut block = Vec::new();
-        for i in 0..n {
-            for p in planes {
-                block.push(((p[i] * scale).round() as i32).clamp(-(scale as i32), scale as i32 - 1));
-            }
-            if block.len() == BLOCK_SIZE * ch || i == n - 1 {
-                w.write_block(&block).unwrap();
-                block.clear();
-            }
-        }
-        w.finish().unwrap();
     }
 
     /// Write a 24-bit PCM WAV.
@@ -740,6 +696,53 @@ pub mod tests {
             }
         }
         std::fs::write(path, b).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lofty::picture::{MimeType, Picture, PictureType};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use super::testing::*;
+    use cratarr_domain::convert::CD;
+    use cratarr_domain::convert::Limit;
+
+    fn temp_dir() -> PathBuf {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let d = std::env::temp_dir().join(format!("cratarr-convert-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Write a test FLAC of any bit depth with this crate's own writer.
+    fn write_flac(path: &Path, rate: u32, bits: usize, planes: &[Vec<f64>]) {
+        let ch = planes.len();
+        let scale = f64::from(1u32 << (bits - 1));
+        let mut w = FlacWriter::new(File::create(path).unwrap(), rate, ch, bits).unwrap();
+        let n = planes[0].len();
+        let mut block = Vec::new();
+        for i in 0..n {
+            for p in planes {
+                block.push(((p[i] * scale).round() as i32).clamp(-(scale as i32), scale as i32 - 1));
+            }
+            if block.len() == BLOCK_SIZE * ch || i == n - 1 {
+                w.write_block(&block).unwrap();
+                block.clear();
+            }
+        }
+        w.finish().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_wav_is_lossless_and_what_cannot_be_read_is_not() {
+        let dir = temp_dir();
+        let (wav, text) = (dir.join("a.wav"), dir.join("a.txt"));
+        write_wav24(&wav, 44_100, &sine(44_100, 440.0, 0.5, 0.1, 2));
+        std::fs::write(&text, "no sound").unwrap();
+        assert!(is_lossless(&wav).await);
+        assert!(!is_lossless(&text).await && !is_lossless(&dir.join("gone.flac")).await);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// Decode a file back to planes in full scale.
@@ -801,12 +804,7 @@ pub mod tests {
     const HR48: Limit = Limit { bits: 24, rate: 48_000 };
 
     #[test]
-    fn the_limit_decides_what_is_converted_and_to_what() {
-        assert!(!HR96.exceeded_by(96_000, 24));
-        assert!(HR96.exceeded_by(192_000, 24));
-        assert!(HR96.exceeded_by(96_000, 32));
-        assert!(HR48.exceeded_by(88_200, 16));
-        assert!(!HR48.exceeded_by(48_000, 16));
+    fn the_limit_decides_what_a_file_is_converted_to() {
         // The highest rate of the source's family at or below the limit (the owner, 2026-11-02).
         assert_eq!(target_rate(192_000, HR96), 96_000);
         assert_eq!(target_rate(176_400, HR96), 88_200);
@@ -1053,7 +1051,7 @@ pub mod tests {
     /// `CRATARR_CONVERT_IN=a.flac CRATARR_CONVERT_OUT=b.flac [CRATARR_CONVERT_RAW=b.f32] cargo test -- --ignored tool`.
     /// Prints the report, the time taken and the process's peak resident memory.
     #[test]
-    #[ignore]
+    #[ignore = "not a test: the SoX comparison's measurement tool (CRATARR_CONVERT_IN and _OUT), run by hand"]
     fn tool() {
         let Some((input, output, raw)) = _tool_paths() else { return };
         let start = std::time::Instant::now();

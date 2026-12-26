@@ -6,9 +6,10 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
-use cratarr_store::app::error::ToggleError;
+use cratarr_core::app::error::ToggleError;
 use super::base_host::BaseHost;
-use cratarr_library::change_log::{ChangeKind, Op, Since};
+use cratarr_index::change_log::{ChangeKind, Op, Since};
+use crate::app::base_data::BaseData;
 
 /// The most changes one answer holds; `more` says ask again.
 pub const MOST: usize = 1_000;
@@ -85,12 +86,12 @@ pub fn kinds_of(asked: Option<&str>) -> Vec<ChangeKind> {
 }
 
 /// The changes the asking account may see since `since`.
-pub async fn read<H: BaseHost + ?Sized>(app: &Arc<H>, serve: Arc<cratarr_served::serve::Serve>, since: Option<i64>, kinds: Option<&str>, index_since: Option<i64>, acting: &cratarr_core::serve::who::Acting) -> Result<Changes, ToggleError> {
-    let user = serve.account_for(acting).ok_or_else(|| ToggleError::Refused("No one is signed in.".into()))?;
+pub async fn read<H: BaseHost + ?Sized>(app: &Arc<H>, library: Arc<cratarr_index::serve::library::Library>, catalogue: Arc<cratarr_store::catalogue::Catalogue>, userdata: Arc<cratarr_store::userdata::UserData>, accounts: Arc<cratarr_accounts::serve::accounts::Accounts>, pictures: Option<Arc<dyn cratarr_index::serve::device::ArtistPictures>>, since: Option<i64>, kinds: Option<&str>, index_since: Option<i64>, acting: &cratarr_domain::serve::who::Acting) -> Result<Changes, ToggleError> {
+    let user = acting.account().cloned().ok_or_else(|| ToggleError::Refused("No one is signed in.".into()))?;
     let folder = app.own_folder(acting);
-    let index = if asks_index(kinds) { Some(super::device_index_base::stands(app.library(), serve.clone(), index_since).await?) } else { None };
+    let index = if asks_index(kinds) { Some(super::device_index_base::stands(app.library(), library.clone(), catalogue.clone(), accounts.clone(), pictures, index_since).await?) } else { None };
     let kinds = kinds_of(kinds);
-    let found = cratarr_core::run::spawn_blocking(move || serve.userdata.changes_since(since, &user, &folder, &kinds, MOST))
+    let found = cratarr_core::run::spawn_blocking(move || userdata.changes_since(since, &user, &folder, &kinds, MOST))
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))??;
     Ok(match found {

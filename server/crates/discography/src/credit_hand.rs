@@ -49,7 +49,7 @@ pub struct MainNow {
 /// A record's hand credit in the caller's transaction; none: its files speak.
 pub fn hand_in(tx: &Connection, record: i64) -> Result<Option<HandCredit>> {
     // SE2: the records' tables read here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     let mut st = tx.prepare_cached("SELECT artist, phrase, replaces, change FROM record_credit_hand WHERE record = ?1 ORDER BY position")?;
     let rows: Vec<(HandMain, Option<i64>)> =
         st.query_map([record], |r| Ok((HandMain { artist: ArtistId::from_raw(r.get(0)?), phrase: r.get(1)?, replaces: r.get(2)? }, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
@@ -61,7 +61,7 @@ pub fn hand_in(tx: &Connection, record: i64) -> Result<Option<HandCredit>> {
 /// by an id) in order. Only where it differs.
 pub fn keep_files_credit(tx: &Connection, record: i64, rows: &[(i64, Option<String>, String, String, bool)]) -> Result<()> {
     // SE2: the records' tables written here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     let held: Vec<(i64, Option<String>, String, String, bool)> = {
         let mut st = tx.prepare_cached("SELECT artist, phrase, COALESCE(spelled, ''), COALESCE(spelled_key, ''), by_id FROM record_credit_files WHERE record = ?1 ORDER BY position")?;
         st.query_map([record], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get::<_, i64>(4)? != 0)))?.collect::<rusqlite::Result<_>>()?
@@ -81,7 +81,7 @@ pub fn keep_files_credit(tx: &Connection, record: i64, rows: &[(i64, Option<Stri
 /// not hold it yet; its extras taken away (`mains_changed`), the next pass writing them again after the hand's mains.
 pub fn write_hand_in(tx: &Connection, record: i64, mains: &[HandMain], change: Option<i64>, at: i64) -> Result<()> {
     // SE2: the records' tables written here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     if hand_in(tx, record)?.is_none() {
         tx.prepare_cached("DELETE FROM record_credit_files WHERE record = ?1")?.execute([record])?;
         tx.prepare_cached(
@@ -115,7 +115,7 @@ pub fn write_hand_in(tx: &Connection, record: i64, mains: &[HandMain], change: O
 /// The artists among `was` no record credits now: their day's grace counts from `at` (Z10).
 fn went(tx: &Connection, was: &[i64], at: i64) -> Result<()> {
     // SE2: the records' tables written here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     for artist in was {
         tx.prepare_cached("INSERT OR REPLACE INTO artists_bare (artist, since) SELECT ?1, ?2 WHERE NOT EXISTS (SELECT 1 FROM record_artists WHERE artist = ?1)")?
             .execute(params![artist, at])?;
@@ -127,7 +127,7 @@ fn went(tx: &Connection, was: &[i64], at: i64) -> Result<()> {
 /// taken away. Whether it held one.
 pub fn reset_in(tx: &Connection, record: i64, at: i64) -> Result<bool> {
     // SE2: the records' tables written here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     if hand_in(tx, record)?.is_none() {
         return Ok(false);
     }
@@ -149,7 +149,7 @@ pub fn reset_in(tx: &Connection, record: i64, at: i64) -> Result<bool> {
 /// A record's main artists as stored now, in order (MATCH.11, MATCH.12's plan).
 pub fn record_mains(db: &Connection, record: i64) -> Result<Vec<MainNow>> {
     // SE2: the records' tables read here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     let mut st = db.prepare_cached("SELECT artist, phrase, how, spelled_key, COALESCE(by_id, 0) FROM record_artists WHERE record = ?1 ORDER BY position")?;
     let rows = st.query_map([record], |r| Ok(MainNow { artist: ArtistId::from_raw(r.get(0)?), phrase: r.get(1)?, how: r.get(2)?, spelled_key: r.get(3)?, by_id: r.get::<_, i64>(4)? != 0 }))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -160,7 +160,7 @@ pub fn record_mains(db: &Connection, record: i64) -> Result<Vec<MainNow>> {
 /// the hand, or by a list; never a search.
 pub fn offer_of(db: &Connection, artist: ArtistId, record: i64) -> Result<Vec<i64>> {
     // SE2: the records' tables read here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     let key: Option<String> = db
         .prepare_cached(
             "SELECT COALESCE(ra.spelled_key, a.key) FROM record_artists ra JOIN artists a ON a.id = ra.artist WHERE ra.record = ?1 AND ra.artist = ?2
@@ -181,7 +181,7 @@ pub fn offer_of(db: &Connection, artist: ArtistId, record: i64) -> Result<Vec<i6
 /// The live artists of a name's key (identity's), in id order: a hand's part resolves only where exactly one is (MATCH.11, X8).
 pub fn artists_of_name(db: &Connection, name: &str) -> Result<Vec<i64>> {
     // SE2: the records' tables read here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     let mut st = db.prepare_cached("SELECT id FROM artists WHERE key = ?1 AND merged_into IS NULL ORDER BY id")?;
     Ok(st.query_map([cratarr_domain::identity::artist_key(name)], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
 }
@@ -190,7 +190,7 @@ pub fn artists_of_name(db: &Connection, name: &str) -> Result<Vec<i64>> {
 /// credit. In the caller's transaction.
 pub fn made_artist_bare(tx: &Connection, artist: ArtistId) -> Result<bool> {
     // SE2: the records' tables read here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     Ok(tx
         .prepare_cached(
             "SELECT 1 FROM artists a WHERE a.id = ?1 AND a.merged_into IS NULL
@@ -206,7 +206,7 @@ pub fn made_artist_bare(tx: &Connection, artist: ArtistId) -> Result<bool> {
 /// What a hand credit's Change `change` moved, kept for its Undo (`data`, the command's own JSON), in the caller's transaction.
 pub fn keep_hand_change(tx: &Connection, change: i64, data: &str) -> Result<()> {
     // SE2: the records' tables written here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     tx.execute("INSERT OR REPLACE INTO credit_hands (change, data) VALUES (?1, ?2)", params![change, data])?;
     Ok(())
 }
@@ -214,14 +214,14 @@ pub fn keep_hand_change(tx: &Connection, change: i64, data: &str) -> Result<()> 
 /// What a hand credit's Change moved, while its Undo may come.
 pub fn hand_change_kept(db: &Connection, change: i64) -> Result<Option<String>> {
     // SE2: the records' tables read here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     Ok(db.query_row("SELECT data FROM credit_hands WHERE change = ?1", [change], |r| r.get(0)).optional()?)
 }
 
 /// A hand credit's Change undone, in the caller's transaction: what it moved let go.
 pub fn forget_hand_change(tx: &Connection, change: i64) -> Result<()> {
     // SE2: the records' tables written here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     tx.execute("DELETE FROM credit_hands WHERE change = ?1", [change])?;
     Ok(())
 }
@@ -231,13 +231,13 @@ pub fn forget_hand_change(tx: &Connection, change: i64) -> Result<()> {
 /// From what is stored.
 pub fn pick_context(db: &Connection, artist: ArtistId) -> Result<(Vec<(i64, String)>, Vec<(String, String)>)> {
     // SE2: the records' tables read here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     let mut st = db.prepare_cached(
         "SELECT DISTINCT r.id, r.title FROM record_artists ra JOIN records r ON r.id = ra.record WHERE ra.artist = ?1 AND r.merged_into IS NULL ORDER BY r.title, r.id",
     )?;
     let records = st.query_map([artist.number()], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
     let mut st = db.prepare_cached("SELECT source, value FROM \"references\" WHERE subject = ?1 ORDER BY source, value")?;
-    let ids = st.query_map([cratarr_library::ids::artist(artist.number())], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+    let ids = st.query_map([cratarr_domain::ids::served::artist(artist.number())], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
     Ok((records, ids))
 }
 
@@ -248,7 +248,7 @@ pub fn pick_context(db: &Connection, artist: ArtistId) -> Result<(Vec<(i64, Stri
 /// never a suggestion of its own. At most `most`.
 pub fn picker_of(db: &Connection, artist: ArtistId, q: &str, most: usize) -> Result<Vec<(i64, String, &'static str)>> {
     // SE2: the records' tables read here, made as the records.
-    let _records = cratarr_core::db::owned::acting::<crate::Mark>();
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     let Some(name): Option<String> = db.prepare_cached("SELECT name FROM artists WHERE id = ?1").and_then(|mut st| st.query_row([artist.number()], |r| r.get(0)).optional())? else {
         return Ok(Vec::new());
     };

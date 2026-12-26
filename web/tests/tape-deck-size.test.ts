@@ -1,10 +1,10 @@
-// The tape deck's size in the player's row (lib/tapeDeck deckMost, deckScale): as wide as the row, up to its limit, so
+// The tape deck's size in the player's row (lib/playing/tapeDeck deckMost, deckScale): as wide as the row, up to its limit, so
 // in a wide panel it stays as it is in a narrow one and never grows over the title or the waveform (the owner,
 // 2026-10-31); three times on a 1080p screen in the landscape layout only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { DECK_H, DECK_W, deckMost, deckScale } = await import('../src/lib/tapeDeck.ts');
+const { DECK_H, DECK_W, deckMost, deckScale } = await import('../src/lib/playing/tapeDeck.ts');
 
 test('how far it may grow: its own size on a small screen, half again in portrait, three times in landscape', () => {
   assert.equal(deckMost(false, false), 1);

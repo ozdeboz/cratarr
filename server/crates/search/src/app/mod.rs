@@ -2,5 +2,7 @@
 //! it.
 
 
+pub mod beyond;
 pub mod search;
+pub mod search_catalogue;
 pub mod search_host;

@@ -1,12 +1,12 @@
-// Modes per server (decision 0098): a Subsonic and a Jellyfin server as the page reads them (lib/servers), against
+// Modes per server (decision 0098): a Subsonic and a Jellyfin server as the page reads them (lib/core/servers), against
 // recorded answers: what each call asks, how its answer is read, and how a refusal is said.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import axios, { type AxiosRequestConfig } from 'axios';
 
-const { subsonicServer, signInSubsonic } = await import('../src/lib/servers/subsonic.ts');
-const { jellyfinServer, signInJellyfin } = await import('../src/lib/servers/jellyfin.ts');
-const { ServerError } = await import('../src/lib/servers/server.ts');
+const { subsonicServer, signInSubsonic } = await import('../src/lib/core/servers/subsonic.ts');
+const { jellyfinServer, signInJellyfin } = await import('../src/lib/core/servers/jellyfin.ts');
+const { ServerError } = await import('../src/lib/core/servers/server.ts');
 
 const OK = { status: 'ok', version: '1.16.1', openSubsonic: true, type: 'navidrome', serverVersion: '0.58.0' };
 

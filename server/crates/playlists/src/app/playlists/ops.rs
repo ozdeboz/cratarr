@@ -6,8 +6,11 @@ use cratarr_domain::ids::AccountId;
 use serde::{Deserialize, Serialize};
 
 use super::{PlaylistService, ToggleError};
-use cratarr_core::{playlist_ops::Do, playlist_ops::plain_id};
-use cratarr_store::source::PlaylistChange;
+use cratarr_domain::{playlist_ops::Do, playlist_ops::plain_id};
+use cratarr_core::source::PlaylistChange;
+use crate::app::playlists_data::PlaylistsData;
+use cratarr_index::index_data::IndexData;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
 
 /// The most operations one call carries.
 const MOST: usize = 1_000;
@@ -115,7 +118,7 @@ impl PlaylistService {
     /// the playlist as it is now, and answers it as it then is. Operations applied before (by `op_id`) are left out;
     /// an add whose track is not in a library Cratarr sees is refused, and kept so: sent again, refused again.
     #[allow(clippy::await_holding_invalid_type, reason = "playlist ops: one at a time")]
-    pub async fn apply_ops(&self, id: &str, want: Option<&str>, ops: Vec<PlaylistOp>, acting: &cratarr_core::serve::who::Acting) -> Result<OpsAnswer, ToggleError> {
+    pub async fn apply_ops(&self, id: &str, want: Option<&str>, ops: Vec<PlaylistOp>, acting: &cratarr_domain::serve::who::Acting) -> Result<OpsAnswer, ToggleError> {
         let (store, name) = self.own(id, cratarr_domain::can::subjects::PlaylistAction::Edit, acting)?;
         if ops.len() > MOST {
             return Err(ToggleError::Refused(format!("At most {MOST} operations at once.")));
@@ -123,13 +126,13 @@ impl PlaylistService {
         if !ops.iter().all(PlaylistOp::plain) {
             return Err(ToggleError::Refused("An operation's ids are not usable.".into()));
         }
-        let serve = self.served.clone().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
+        let userdata = self.userdata().ok_or_else(|| ToggleError::Refused("Cratarr's own library is not open.".into()))?;
         // An op is an account's (A4): none, refused, never applied for "" (`own` above refuses one already: this keeps it so).
-        let me = serve.account_for(acting).map(|a| a.to_string()).ok_or_else(|| ToggleError::Refused("No one is signed in.".into()))?;
+        let me = acting.account().map(|a| a.to_string()).ok_or_else(|| ToggleError::Refused("No one is signed in.".into()))?;
         let lines = self.lines_added(&ops).await;
         let _one = ONE_AT_A_TIME.lock().await;
         let ids: Vec<String> = ops.iter().map(|o| o.op_id().to_string()).collect();
-        let (ud, who) = (serve.userdata.clone(), me.clone());
+        let (ud, who) = (userdata.clone(), me.clone());
         let applied = cratarr_core::run::spawn_blocking(move || ud.ops_applied(&AccountId::from_raw(who.clone()) /* I2: playlists next */, &ids)).await.map_err(|e| anyhow::anyhow!("{e}"))??;
         // Read, merged and written while the playlist is as read; changed meanwhile (another edit), read again.
         let mut tries = 0;
@@ -186,7 +189,7 @@ impl PlaylistService {
             break (entries, refused);
         };
         let (entries, refused) = entries;
-        let ud = serve.userdata.clone();
+        let ud = userdata.clone();
         let rev = cratarr_core::run::spawn_blocking(move || ud.change_rev()).await.map_err(|e| anyhow::anyhow!("{e}"))??;
         let source = self.rows_source(want);
         let rows = self.rows_of(entries.lines(), &source).await?;
@@ -211,7 +214,7 @@ impl PlaylistService {
                 continue;
             };
             // A Bandcamp preview is never in a playlist (decision 0071).
-            if track.source == cratarr_store::bandcamp_ids::SOURCE {
+            if track.source == cratarr_outside::bandcamp_ids::SOURCE {
                 out.push(Some(Err(NEVER_IN_A_PLAYLIST)));
                 continue;
             }

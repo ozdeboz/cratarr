@@ -12,21 +12,21 @@ import { readFileSync } from 'node:fs';
 const src = (p: string) => readFileSync(new URL(`../src/lib/${p}`, import.meta.url), 'utf8');
 
 test("a cover's image is made anew for each address: the old picture never stays under a new one", () => {
-  const cover = src('Cover.svelte');
+  const cover = src('ui/Cover.svelte');
   const key = cover.indexOf('{#key asked}');
   const img = cover.indexOf('<img');
   assert.ok(key >= 0 && key < img && cover.indexOf('{/key}', img) > img, 'the <img> sits inside {#key asked}');
 });
 
 test("a label's rows are keyed by the record they are, not by their place", () => {
-  const body = src('LabelBody.svelte');
+  const body = src('records/LabelBody.svelte');
   assert.doesNotMatch(body, /\{#each (had|notHad) as r, i \(i\)\}/);
   assert.match(body, /\{#each had as r \(rowKey\(r\)\)\}/);
   assert.match(body, /\{#each notHad as r \(rowKey\(r\)\)\}/);
 });
 
 test("a row's key: its record, else its release group, else its Discogs master or release, else its names", async () => {
-  const { rowKey } = await import('../src/lib/missingRows.ts');
+  const { rowKey } = await import('../src/lib/listening/missingRows.ts');
   assert.equal(rowKey({ id: 'al-1', release_group: 'g', title: 'T', credit: 'C', year: 2020 }), 'al-1');
   assert.equal(rowKey({ release_group: 'g', title: 'T', credit: 'C' }), 'g');
   assert.equal(rowKey({ discogs_master: 7, title: 'T', credit: 'C' }), 'd7');
@@ -35,14 +35,14 @@ test("a row's key: its record, else its release group, else its Discogs master o
 });
 
 test("About asks Discogs for every record of Cratarr's, had or not, and asks again when the page reads it again", async () => {
-  const { asksDiscogs } = await import('../src/lib/recordPage.ts');
+  const { asksDiscogs } = await import('../src/lib/records/recordPage.ts');
   assert.equal(asksDiscogs('cratarr'), true, 'a record, had or not');
   assert.equal(asksDiscogs('bandcamp'), false, "a Bandcamp album's page: no record, nothing kept");
   assert.equal(asksDiscogs('jellyfin'), false, "another server's album: Cratarr keeps nothing of it");
-  const about = src('AlbumAbout.svelte');
+  const about = src('records/AlbumAbout.svelte');
   assert.doesNotMatch(about, /discogs = null;\s*if \(more\) return;/, "a record not had is no longer left out");
   assert.match(about, /if \(!asksDiscogs\(s\)\) return;/);
   assert.match(about, /void again;/, 'asked again as the page reads the record again');
-  const page = src('PlaylistView.svelte');
+  const page = src('playlists/PlaylistView.svelte');
   assert.equal((page.match(/<AlbumAbout [^>]*again=\{saved\}/g) ?? []).length, 2, "both of the record page's Abouts");
 });

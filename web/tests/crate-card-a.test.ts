@@ -1,11 +1,11 @@
 // The crate card's changes and the glass's field (0.13; the owner, 2026-10-31): a term left out and taken back in
-// (lib/quickCrate leftOut), the field's dimmed joining words (dimmedIn), and the results by what the terms find
+// (lib/lists/quickCrate leftOut), the field's dimmed joining words (dimmedIn), and the results by what the terms find
 // (answerOfTerms).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 await import('./with-matcher.ts');
 
-const { canLeaveOut, leftOut, dimmedIn, answerOfTerms, conditionsOf, sentenceOf, chipOf } = await import('../src/lib/quickCrate.ts');
+const { canLeaveOut, leftOut, dimmedIn, answerOfTerms, conditionsOf, sentenceOf, chipOf } = await import('../src/lib/lists/quickCrate.ts');
 
 const genre = (v: string) => ({ kind: 'genre' as const, value: v, label: v });
 const artist = (v: string, id: string) => ({ kind: 'artist' as const, value: v, label: v, id });

@@ -1,0 +1,13 @@
+# The verdicts of 0.20's code shape (tools/code-shape/rules/residue.tsv; judge.py's Residue): each `other` method placed away
+# from its type, and the one decision each for the private field reads and the private methods called across. The owner, 2026-12-10, by question: the field reads as one
+# rule, the 33 by verdicts drafted from methods-away.tsv's reasons, the owner deciding the two without one.
+fields	accessor	each private field another owner reads becomes an accessor on its owner's handle, made by the mover
+calls	handles-or-widened	the owner, 2026-12-14, by question: a private method of its type a method away calls; the connections (db, write_blocking, reader, plain_reader, read) become what each owner's handle gives, built in the seams phase; the rest are made pub on their type by the mover and listed in the widenings ratchet, which only shrinks
+method	crates/store/src/userdata/parts/annotations.rs#userdata/parts/annotations/impl#[Ended]as_str().	free	a free function of listening's: owner Listening
+method	crates/store/src/userdata/parts/annotations.rs#userdata/parts/annotations/impl#[Kind]as_str().	free	a free function of listening's: owner Listening
+method	crates/store/src/catalogue/identity.rs#catalogue/identity/impl#[Lacks]copies().	free	a free function of base's: owner Base
+method	crates/base/src/app/library.rs#app/library/impl#[Library]fresh_track_ids().	free	a free function of playing's: pulled up: uses playing alone
+method	crates/store/src/serve/listener.rs#serve/listener/impl#[Listener]place().	free	a free function of served's: a listener's place, as served: with song
+method	crates/store/src/serve/listener.rs#serve/listener/impl#[Listener]song().	free	a free function of served's: a listener's song, as served: reads the catalogue from above (the Listener itself stays with Served's handle)
+method	crates/store/src/placement.rs#placement/impl#[Placement]entry().	free	a free function of base's: owner Base
+method	crates/store/src/placement.rs#placement/impl#[Placement]playlist_path().	free	a free function of base's: owner Base

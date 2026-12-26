@@ -1,0 +1,2 @@
+test	file	how	crate	methods	why
+crates/store/src/tally.rs#tally/tests/ghost().	crates/store/src/tally.rs	move	listening		a test the file does not hold

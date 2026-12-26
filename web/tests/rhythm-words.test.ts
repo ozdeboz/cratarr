@@ -1,10 +1,11 @@
 // Rhythm in the crate sentence (0.15; the owner, 2026-11-02): "four on the floor" and a time signature ("4/4") read as
 // terms of their own, made the server's `four` and `meter` conditions, said back in the sentence and read back from
-// the conditions (lib/quickCrate).
+// the conditions (lib/lists/quickCrate).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readBack } from './harness/chipsBack.ts';
 
-const { rhythmOf, readLine, chipOf, conditionsOf, sentenceOf, chipsOf } = await import('../src/lib/quickCrate.ts');
+const { rhythmOf, readLine, chipOf, conditionsOf, sentenceOf } = await import('../src/lib/lists/quickCrate.ts');
 
 const said = (parts: { text: string; chip?: number; tight?: boolean }[]) => parts.map((p, k) => (k && !p.tight ? ' ' : '') + (p.chip !== undefined ? `[${p.text}]` : p.text)).join('');
 
@@ -47,14 +48,9 @@ test("they are the server's four and meter conditions, and said in the sentence"
 
 test('the conditions read back as the same chips', () => {
   const chips = [techno, chip('four on the floor', true), chip('4/4')];
-  const back = chipsOf(conditionsOf(chips));
-  assert.deepEqual(back.rest, []);
-  assert.deepEqual(
-    back.chips.map((c) => [c.reading.kind, c.reading.value, !!c.not]),
-    [
-      ['genre', 'Techno', false],
-      ['meter', '4/4', false],
-      ['four', 'yes', true],
-    ],
-  );
+  readBack(conditionsOf(chips), [
+    ['genre', 'Techno', false],
+    ['meter', '4/4', false],
+    ['four', 'yes', true],
+  ]);
 });

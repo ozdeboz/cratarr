@@ -5,7 +5,7 @@ import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { effects } from '../harness/pageGlobals.ts';
 
-const { accountLearnt } = await import('../../src/lib/account.ts');
+const { accountLearnt } = await import('../../src/lib/core/account.ts');
 accountLearnt('ann');
 
 const json = { 'content-type': 'application/json' };
@@ -18,9 +18,9 @@ globalThis.fetch = (async (_: string, init?: RequestInit) => {
   return answer();
 }) as typeof fetch;
 
-const { askAtOnce, passing } = await import('../../src/lib/listFilter.svelte.ts');
-const { prefs } = await import('../../src/lib/prefs.svelte.ts');
-const { toast } = await import('../../src/lib/toast.svelte.ts');
+const { askAtOnce, passing } = await import('../../src/lib/lists/listFilter.svelte.ts');
+const { prefs } = await import('../../src/lib/core/prefs.svelte.ts');
+const { toast } = await import('../../src/lib/core/toast.svelte.ts');
 
 const library = { list: { kind: 'library' as const } };
 

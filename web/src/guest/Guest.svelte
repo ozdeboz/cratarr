@@ -1,13 +1,13 @@
 <script lang="ts">
   // The guest page (0.10; the owner, 2026-10-30): on the home network, without an account, a guest gives a name,
   // sees what plays, searches the library and asks for a track, next or later; the host accepts or declines it in their
-  // queue (lib/QueueSheet). Their own asked show here, waiting, then what became of them. Off, or away from home, the
+  // queue (lib/playing/QueueSheet). Their own asked show here, waiting, then what became of them. Off, or away from home, the
   // server answers nothing of it: the page says it is not open.
   import { onMount } from 'svelte';
-  import Icon from '../lib/Icon.svelte';
+  import Icon from '../lib/ui/Icon.svelte';
   import { ask, GuestError, hello, mine, now, search, type GuestAsked, type GuestNow, type GuestTrack } from './api';
   import { nowCover } from './now';
-  import { errorWords } from '../lib/said';
+  import { errorWords } from '../lib/core/said';
 
   const NAME = 'cratarr.guestName';
   const kept = () => {

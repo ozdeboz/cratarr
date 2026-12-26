@@ -9,10 +9,12 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde::{Deserialize, Serialize};
 use cratarr_app::app::App;
-use cratarr_store::app::error::ToggleError;
+use cratarr_core::app::error::ToggleError;
 use crate::ctx::Ctx;
-use cratarr_store::{playlists::Repair, playlists::Repairs};
+use cratarr_playlists::{playlists::Repair, playlists::Repairs};
 use super::common::{ApiError, ChannelWriter, Follow, artist_pictures, bandcamp_relay, copy_gains, kept_search_answer, search_page, served_song, searched_answer, without_of};
+use cratarr_app::app::app_catalogue::AppCatalogue;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
 
 pub(crate) fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -36,7 +38,6 @@ pub(crate) fn routes() -> Router<Arc<App>> {
         .route("/api/search", get(search_all))
         .route("/api/search/beyond", get(search_beyond).post(search_beyond_asked))
         .route("/api/genres/aliases", get(genre_aliases))
-        .route("/api/moved", post(ids_moved))
 }
 
 pub(crate) fn admin_routes() -> Router<Arc<App>> {
@@ -48,9 +49,6 @@ pub(crate) fn admin_routes() -> Router<Arc<App>> {
             .route("/api/catalogue", get(catalogue_status))
             // Lost track ids started afresh (0101, the owner: a lost catalogue.sqlite stops Cratarr until this or a restore).
             .route("/api/catalogue/fresh-ids", post(catalogue_fresh_ids))
-            // The 0.16 first start's migration report (decision 0101), every part, and what each old id became.
-            .route("/api/admin/migration", get(migration_report))
-            .route("/api/admin/migration/moved", get(migration_moved))
             // Health's Missing list: a track there is this one (A5), for good.
             .route("/api/missing/reconnect", post(reconnect_track))
             // Its Gone and All gone (retire now), and a held library's They are gone (its next scan let through once): SCENARIOS-LS.
@@ -78,14 +76,14 @@ struct Reconnect {
 
 /// A track on Health's Missing list is this one (A5): the take's way, for good, so its plays, hearts and lines follow it now.
 async fn reconnect_track(ctx: Ctx, Json(b): Json<Reconnect>) -> Result<Json<ReconnectAnswer>, ApiError> {
-    let serve = ctx.serve()?;
+    let notices = ctx.notices()?;
     let cat = ctx.app.library.catalogue();
     let (Some(goes), Some(stays)) = (cratarr_rules::ids::track_of(&b.track), cratarr_rules::ids::track_of(&b.to)) else {
         return Err(ToggleError::BadSettings("Name two tracks.".into()).into());
     };
     cratarr_core::run::spawn_blocking(move || -> anyhow::Result<()> {
-        cat.reconnect(goes, stays)?;
-        serve.refresh(cratarr_core::run::job::ByHand::hand_edit().into())?;
+        cat.file().write_blocking(|cat_tx| cat.reconnect(cat_tx, goes, stays))?;
+        notices.library_changed(cratarr_core::run::job::ByHand::hand_edit().into())?;
         Ok(())
     })
     .await
@@ -116,11 +114,11 @@ async fn missing_gone(ctx: Ctx, Json(b): Json<Gone>) -> Result<Json<MissingGoneA
     if tracks.is_empty() {
         return Err(ToggleError::BadSettings("Name a track.".into()).into());
     }
-    let (serve, cat) = (ctx.serve()?, ctx.app.library.catalogue());
+    let (notices, cat) = (ctx.notices()?, ctx.app.library.catalogue());
     let retired = cratarr_core::run::spawn_blocking(move || -> anyhow::Result<usize> {
-        let retired = cat.retire_gone(&tracks)?;
+        let retired = cat.file().write_blocking(|cat_tx| cat.retire_gone(cat_tx, &tracks))?;
         if retired > 0 {
-            serve.refresh(cratarr_core::run::job::ByHand::hand_edit().into())?;
+            notices.library_changed(cratarr_core::run::job::ByHand::hand_edit().into())?;
         }
         Ok(retired)
     })
@@ -150,7 +148,7 @@ async fn missing_accept(ctx: Ctx, Json(b): Json<Accept>) -> Result<Json<MissingA
     let folder = FolderKey::of_row(b.folder.trim().parse().map_err(|_| ToggleError::BadSettings("Name a held library.".into()))?);
     let cat = ctx.app.library.catalogue();
     let c = cat.clone();
-    let through = cratarr_core::run::spawn_blocking(move || c.let_walk_through(folder)).await.map_err(|e| ToggleError::Refused(format!("{e}")))?.map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
+    let through = cratarr_core::run::spawn_blocking(move || c.file().write_blocking(|cat_tx| c.let_walk_through(cat_tx, folder))).await.map_err(|e| ToggleError::Refused(format!("{e}")))?.map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
     if !through {
         return Err(ToggleError::Refused("That library isn't held.".into()).into());
     }
@@ -172,7 +170,7 @@ async fn analysis_again(ctx: Ctx, Json(b): Json<Again>) -> super::common::Starte
         return Err(ToggleError::BadSettings("Name a track.".into()).into());
     }
     let account = ctx.account();
-    super::common::started(cratarr_incoming::app::analysis_again::chosen(ctx.app.library.catalogue(), tracks, account.as_ref().map(AccountId::as_str)))
+    super::common::started(cratarr_analyses::app::analysis_again::chosen(ctx.app.library.catalogue(), tracks, account.as_ref().map(AccountId::as_str)))
 }
 
 #[derive(Deserialize)]
@@ -187,8 +185,8 @@ async fn analysis_import(
     State(app): State<Arc<App>>,
     Query(q): Query<ImportTo>,
     body: axum::body::Body,
-) -> Result<Json<cratarr_incoming::app::analysis_import::ImportCounts>, ApiError> {
-    use cratarr_incoming::{
+) -> Result<Json<cratarr_analyses::app::analysis_import::ImportCounts>, ApiError> {
+    use cratarr_analyses::{
         app::analysis_import::folder_of, app::analysis_import::import_batch, app::analysis_import::ImportCounts,
     };
     use tokio_stream::StreamExt;
@@ -231,12 +229,12 @@ async fn analysis_import(
 /// The Filter sheet (decision 0061): which of the list in view's items pass these conditions, how many of how many,
 /// and the list's axes with their values and counts.
 async fn filter_list(
-    State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>,
+    State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>,
     Query(f): Query<Follow>,
     Json(r): Json<cratarr_app::app::filter::Request>,
 ) -> Result<Json<cratarr_app::app::filter::Filtered>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     Ok(Json(cratarr_app::app::filter::filter(&app, f.source.as_deref(), r, acting).await?))
 }
 
@@ -258,11 +256,10 @@ struct FileAs {
 async fn file(ctx: Ctx, Path((source, id)): Path<(String, String)>, Query(q): Query<FileAs>, headers: HeaderMap) -> Response {
     let app = ctx.app.clone();
     // A preview as it is, whatever form was asked: it is lossy already, and never copied (decision 0071).
-    if source == cratarr_store::bandcamp_ids::SOURCE {
+    if source == cratarr_outside::bandcamp_ids::SOURCE {
         return bandcamp_relay(ctx.served.as_deref(), &id, headers.get(header::RANGE).and_then(|v| v.to_str().ok()), 0, &ctx.acting).await;
     }
-    let (cat, mut who) = (app.library.catalogue(), ctx.listener());
-    who.from = q.from.as_deref().and_then(|l| ctx.served.as_ref()?.folder_of_library(l));
+    let (cat, who) = (app.library.catalogue(), ctx.listener_from(q.from.as_deref()).await);
     let source_id = (source.clone(), id.clone());
     let listener = who.clone();
     let found = cratarr_core::run::spawn_blocking(move || cratarr_playing::stream::locate(&cat, &listener, &source, &id)).await.ok().flatten();
@@ -280,24 +277,22 @@ async fn file(ctx: Ctx, Path((source, id)): Path<(String, String)>, Query(q): Qu
             return copy;
         }
     }
-    cratarr_served::serve::files::serve_file(&path, &headers, false).await
+    cratarr_playing::files::serve_file(&path, &headers, false).await
 }
 
 /// A lossless file as Ogg Opus, made as it is sent (no length, no ranges: downloads take it whole), named by `title`.
 /// `None` for a file that is not lossless.
-async fn opus_copy(path: std::path::PathBuf, gain: Option<cratarr_store::serve::api::ReplayGain>, title: Option<String>) -> Option<Response> {
+async fn opus_copy(path: std::path::PathBuf, gain: Option<cratarr_index::serve::api::ReplayGain>, title: Option<String>) -> Option<Response> {
     let gains = gain.map_or((None, None), |g| (g.track_gain, g.album_gain));
-    let probe = path.clone();
-    let lossless = cratarr_core::run::spawn_blocking(move || cratarr_media::convert::Source::open(&probe).ok().flatten().is_some()).await.ok()?;
-    if !lossless {
+    if !cratarr_media::convert::is_lossless(&path).await {
         return None;
     }
-    let permit = cratarr_base::opus_copy_base::COPIES.acquire().await.ok()?;
+    let permit = cratarr_media::opus_copy_base::COPIES.acquire().await.ok()?;
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<axum::body::Bytes, std::io::Error>>(4);
     cratarr_core::run::spawn_blocking(move || {
         let failed = tx.clone();
         let out = ChannelWriter { tx, buf: Vec::with_capacity(ChannelWriter::PIECE) };
-        if let Err(e) = cratarr_base::opus_copy_base::copy(&path, out, gains, title.as_deref()) {
+        if let Err(e) = cratarr_media::opus_copy_base::copy(&path, out, gains, title.as_deref()) {
             let stopped = e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::BrokenPipe);
             if !stopped {
                 tracing::warn!("Opus copy of {}: {e:#}", path.display());
@@ -317,15 +312,17 @@ async fn collection(State(app): State<Arc<App>>, Query(f): Query<Follow>) -> Jso
     let mut v = app.collection.list(f.source.as_deref()).await;
     // Classical (0.10), as the Library's albums say it.
     for s in &mut v.sources {
-        cratarr_records::app::classical::tell(app.served.clone(), &s.id, &mut s.albums).await;
-        cratarr_incoming::app::file_facts::tell(app.served.clone(), &s.id, &mut s.albums);
+        cratarr_records::app::classical::tell(app.served.as_ref().map(|s| s.library.clone()), app.served.as_ref().map(|s| s.userdata.clone()), &s.id, &mut s.albums).await;
+        if let Some(served) = &app.served {
+            cratarr_record_writes::app::file_facts::tell(&served.library, served.catalogue(), &served.userdata, &app.differ, &s.id, &mut s.albums);
+        }
     }
     Json(v)
 }
 
-async fn repairs(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>) -> Result<Json<Repairs>, ApiError> {
+async fn repairs(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>) -> Result<Json<Repairs>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     Ok(Json(app.playlists.repairs(acting).await.map_err(ToggleError::from)?))
 }
 
@@ -341,9 +338,9 @@ enum ApplyRequest {
     One { playlist: String, from: String, to: String },
 }
 
-async fn apply_repairs(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Json(req): Json<ApplyRequest>) -> Result<Json<Repaired>, ApiError> {
+async fn apply_repairs(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Json(req): Json<ApplyRequest>) -> Result<Json<Repaired>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     let (only, within) = match req {
         ApplyRequest::Safe { playlists } => (None, playlists),
         ApplyRequest::One { playlist, from, to } => (Some(Repair { playlist, from, to }), None),
@@ -369,17 +366,17 @@ struct RelinkRequest {
 }
 
 /// A playlist's missing line pointed at a track Health found for it (its missing tracks; no repair offered it).
-async fn relink_line(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Json(req): Json<RelinkRequest>) -> Result<Json<Repaired>, ApiError> {
+async fn relink_line(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Json(req): Json<RelinkRequest>) -> Result<Json<Repaired>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     let (changed, undo) = app.playlists.relink(Repair { playlist: req.playlist, from: req.from, to: req.to }, acting).await?;
     Ok(Json(Repaired { playlists: changed, undo }))
 }
 
 /// The whole index for the account asking (`app::device_index`).
 async fn device_index(ctx: Ctx, headers: HeaderMap) -> Result<Response, ApiError> {
-    use cratarr_playing::{app::device_index::read, app::device_index::takes_gzip};
-    Ok(read(&ctx.app, ctx.serve()?, ctx.account().map(|a| a.to_string()), takes_gzip(&headers)).await?.into_response())
+    use cratarr_app::{app::device_index::read, app::device_index::takes_gzip};
+    Ok(read(&ctx.app, ctx.serve()?, ctx.app.pictures(), ctx.account().map(|a| a.to_string()), takes_gzip(&headers)).await?.into_response())
 }
 
 #[derive(Deserialize)]
@@ -389,36 +386,36 @@ struct IndexSince {
 
 /// What a device at `since` lacks of the account's index: bytes to apply, nothing, or start again (`app::device_index`).
 async fn device_index_changes(ctx: Ctx, headers: HeaderMap, Query(q): Query<IndexSince>) -> Result<Response, ApiError> {
-    use cratarr_playing::{app::device_index::changes, app::device_index::takes_gzip};
-    Ok(changes(&ctx.app, ctx.serve()?, ctx.account().map(|a| a.to_string()), q.since, takes_gzip(&headers)).await?.into_response())
+    use cratarr_app::{app::device_index::changes, app::device_index::takes_gzip};
+    Ok(changes(&ctx.app, ctx.serve()?, ctx.app.pictures(), ctx.account().map(|a| a.to_string()), q.since, takes_gzip(&headers)).await?.into_response())
 }
 
 /// Every small cover made so far, as one bundle (`app::device_covers`).
 async fn device_covers(ctx: Ctx) -> Result<Response, ApiError> {
-    Ok(cratarr_playing::app::device_covers::read(ctx.serve()?).await?.into_response())
+    Ok(cratarr_app::app::device_covers::read(ctx.serve()?).await?.into_response())
 }
 
 /// What changed of the covers after `since`: as `device_index_changes`.
 async fn device_cover_changes(ctx: Ctx, Query(q): Query<IndexSince>) -> Result<Response, ApiError> {
-    Ok(cratarr_playing::app::device_covers::changes(ctx.serve()?, q.since).await?.into_response())
+    Ok(cratarr_app::app::device_covers::changes(ctx.serve()?, q.since).await?.into_response())
 }
 
 /// The fits and counts of the account asking (`app::device_index`).
 async fn device_own(ctx: Ctx, headers: HeaderMap) -> Result<Response, ApiError> {
-    use cratarr_playing::{app::device_index::own, app::device_index::takes_gzip};
+    use cratarr_app::{app::device_index::own, app::device_index::takes_gzip};
     Ok(own(&ctx.app, ctx.account().map(|a| a.to_string()), takes_gzip(&headers), &ctx.acting).await?.into_response())
 }
 
 /// Every sound the account can see, eight bits each (`app::device_index`).
 async fn device_sounds(ctx: Ctx, headers: HeaderMap) -> Result<Response, ApiError> {
-    use cratarr_playing::{app::device_index::sounds, app::device_index::takes_gzip};
-    Ok(sounds(&ctx.app, ctx.serve()?, ctx.account().map(|a| a.to_string()), takes_gzip(&headers)).await?.into_response())
+    use cratarr_app::{app::device_index::sounds, app::device_index::takes_gzip};
+    Ok(sounds(&ctx.app, ctx.serve()?, ctx.app.pictures(), ctx.account().map(|a| a.to_string()), takes_gzip(&headers)).await?.into_response())
 }
 
 /// What of the sounds a device at `since` lacks: as `device_index_changes`.
 async fn device_sound_changes(ctx: Ctx, headers: HeaderMap, Query(q): Query<IndexSince>) -> Result<Response, ApiError> {
-    use cratarr_playing::{app::device_index::sound_changes, app::device_index::takes_gzip};
-    Ok(sound_changes(&ctx.app, ctx.serve()?, ctx.account().map(|a| a.to_string()), q.since, takes_gzip(&headers)).await?.into_response())
+    use cratarr_app::{app::device_index::sound_changes, app::device_index::takes_gzip};
+    Ok(sound_changes(&ctx.app, ctx.serve()?, ctx.app.pictures(), ctx.account().map(|a| a.to_string()), q.since, takes_gzip(&headers)).await?.into_response())
 }
 
 /// The servers and their music libraries, each with its use, for everyone (the filter): no secrets, values or folders.
@@ -471,9 +468,9 @@ pub enum LibraryListed {
     },
 }
 
-async fn libraries(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>) -> Result<Json<LibrariesView>, ApiError> {
+async fn libraries(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>) -> Result<Json<LibrariesView>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     let v = app.settings.view(acting).await.map_err(ToggleError::from)?;
     let sources = v
         .sources
@@ -517,7 +514,7 @@ struct SuggestedFoldersAnswer {
 /// (decision 0044): the browser's suggestions.
 async fn suggested_folders(State(app): State<Arc<App>>) -> Response {
     let (chosen, data) = (app.library.chosen_folders(), app.library.data_dir().map(str::to_string));
-    match cratarr_core::run::spawn_blocking(move || cratarr_base::source::cratarr::suggested_folders(&chosen, data.as_deref())).await {
+    match cratarr_core::run::spawn_blocking(move || cratarr_app::source::cratarr::suggested_folders(&chosen, data.as_deref())).await {
         Ok(found) => Json(SuggestedFoldersAnswer { folders: found.iter().map(|p| p.display().to_string()).collect::<Vec<_>>() }).into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
@@ -559,98 +556,24 @@ async fn folder_status(State(app): State<Arc<App>>, Query(q): Query<FolderAt>) -
     }
 }
 
-async fn catalogue_status(State(app): State<Arc<App>>) -> Result<Json<cratarr_store::catalogue::Status>, ApiError> {
+async fn catalogue_status(State(app): State<Arc<App>>) -> Result<Json<cratarr_catalogue::catalogue_ext::folders::Status>, ApiError> {
     let c = app.library.catalogue();
     let status = cratarr_core::run::spawn_blocking(move || c.status()).await.map_err(|e| ToggleError::Upstream(anyhow::anyhow!("{e}")))?;
     Ok(Json(status.map_err(ToggleError::from)?))
 }
 
-/// What `GET /api/admin/migration/moved` answers (SCENARIOS-S3 T1: a named answer, from which its TypeScript is generated).
-#[derive(Debug, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
-struct MigrationMovedAnswer {
-    albums: std::collections::BTreeMap<String, String>,
-    artists: std::collections::BTreeMap<String, String>,
-    tracks: std::collections::BTreeMap<String, String>,
-}
-
-/// What each id that changed at the 0.16 first start became (decision 0101 point 22: what the release run rewrites Home
-/// Assistant's references by; `/api/playlists/moved`'s pattern), as served: `{albums, artists, tracks}`, old id to new. An album
-/// goes by what one copy was known by, the form a link or a reference holds.
-async fn migration_moved(State(app): State<Arc<App>>) -> Result<Json<MigrationMovedAnswer>, ApiError> {
-    let catalogue = app.library.catalogue();
-    let moved = cratarr_core::run::spawn_blocking(move || catalogue.moved()).await.map_err(|e| ToggleError::Upstream(anyhow::anyhow!("{e}")))?.map_err(ToggleError::from)?;
-    let of = |prefix: &str| moved.ids.iter().filter(|(old, _)| old.starts_with(prefix)).map(|(old, new)| (old.clone(), new.clone())).collect::<std::collections::BTreeMap<_, _>>();
-    use cratarr_rules::{ids::ALBUM, ids::ARTIST, ids::SONG};
-    Ok(Json(MigrationMovedAnswer { albums: of(ALBUM), artists: of(ARTIST), tracks: of(SONG) }))
-}
-
-/// What `GET /api/admin/migration` answers (SCENARIOS-S3 T1: a named answer, from which its TypeScript is generated): each
-/// part's report by its name. A report is the part's own (its `tables`, its `unmatched`, its own fields) with `at` added.
-#[derive(Debug, Default, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
-struct MigrationReportAnswer {
-    #[cfg_attr(test, ts(type = "Record<string, unknown>"))]
-    parts: std::collections::BTreeMap<String, serde_json::Value>,
-}
-
-/// The 0.16 first start's migration report (decision 0101's rehearsal: compared with production's copy), by part:
-/// each when it ran (epoch s) and what it found (its `tables`, its `unmatched`, its own fields). None ran: no parts.
-async fn migration_report(State(app): State<Arc<App>>) -> Result<Json<MigrationReportAnswer>, ApiError> {
-    let Some(serve) = app.served.clone() else { return Ok(Json(MigrationReportAnswer::default())) };
-    let parts = cratarr_core::run::spawn_blocking(move || serve.userdata.migration_report()).await.map_err(|e| ToggleError::Upstream(anyhow::anyhow!("{e}")))?;
-    let parts: std::collections::BTreeMap<String, serde_json::Value> = parts
-        .map_err(ToggleError::from)?
-        .into_iter()
-        .map(|(part, (at, mut report))| {
-            if let Some(m) = report.as_object_mut() {
-                m.insert("at".into(), at.into());
-            }
-            (part, report)
-        })
-        .collect();
-    Ok(Json(MigrationReportAnswer { parts }))
-}
-
 /// Lost track ids started afresh (`Library::fresh_track_ids`): where the new ids begin and what still names old tracks.
 async fn catalogue_fresh_ids(State(app): State<Arc<App>>) -> Result<Json<cratarr_base::app::library::FreshIds>, ApiError> {
     let lib = app.library.clone();
-    let fresh = cratarr_core::run::spawn_blocking(move || lib.fresh_track_ids()).await.map_err(|e| ToggleError::Upstream(anyhow::anyhow!("{e}")))?;
+    let fresh = cratarr_core::run::spawn_blocking(move || cratarr_playing::app::library::fresh_track_ids(&lib)).await.map_err(|e| ToggleError::Upstream(anyhow::anyhow!("{e}")))?;
     Ok(Json(fresh.map_err(ToggleError::from)?))
 }
 
 /// The files with a problem: 500 of each kind at most (`Catalogue::problems`), so each kind's Health panel lists its own.
-async fn catalogue_problems(State(app): State<Arc<App>>) -> Result<Json<Vec<cratarr_store::catalogue::Problem>>, ApiError> {
+async fn catalogue_problems(State(app): State<Arc<App>>) -> Result<Json<Vec<cratarr_catalogue::catalogue_ext::folders::Problem>>, ApiError> {
     let c = app.library.catalogue();
     let list = cratarr_core::run::spawn_blocking(move || c.problems(500)).await.map_err(|e| ToggleError::Upstream(anyhow::anyhow!("{e}")))?;
     Ok(Json(list.map_err(ToggleError::from)?))
-}
-
-/// What `POST /api/moved` answers (SCENARIOS-S3 T1: a named answer, from which its TypeScript is generated): each id asked
-/// that moved, old to new.
-#[derive(Debug, Serialize)]
-#[serde(transparent)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
-struct IdsMovedAnswer(std::collections::BTreeMap<String, String>);
-
-#[derive(Deserialize)]
-struct MovedBody {
-    ids: Vec<String>,
-}
-
-/// What ids from before 0.16 are now (decision 0101 point 23: the app's one fresh start fetches its downloads and kept items again
-/// under the ids they have now): each asked that moved, old id to new id, and nothing else, no name or path. One left out did not
-/// move. Any account's, as every account sees every library (0101 point 6, `app::device_index`'s `can_see`).
-async fn ids_moved(State(app): State<Arc<App>>, Json(b): Json<MovedBody>) -> Result<Json<IdsMovedAnswer>, ApiError> {
-    if b.ids.len() > cratarr_base::app::describe::MOST {
-        return Err(ToggleError::Refused(format!("At most {} ids at once.", cratarr_base::app::describe::MOST)).into());
-    }
-    let catalogue = app.library.catalogue();
-    let now = cratarr_core::run::spawn_blocking(move || catalogue.named_now_all(&b.ids)).await.map_err(|e| ToggleError::Upstream(anyhow::anyhow!("{e}")))?;
-    Ok(Json(IdsMovedAnswer(now)))
 }
 
 #[derive(Deserialize)]
@@ -689,7 +612,7 @@ async fn library_find(ctx: Ctx, Query(q): Query<FindQuery>) -> Result<Json<Vec<F
     let found = cratarr_core::run::spawn_blocking(move || -> anyhow::Result<Vec<FoundTrack>> {
         let songs = match &line {
             Some(line) => {
-                use cratarr_requests::app::refind;
+                use cratarr_playlists::app::refind;
                 let said = refind::said(line);
                 let title = refind::core(&said.title);
                 // By artist and title, then by the title alone (a track now on a compilation, its artist credited
@@ -752,18 +675,18 @@ struct SearchQuery {
 
 /// One search, answered by kind and merged (decision 0072): `{ q, groups: { kind: { total, items } }, top }`.
 /// The libraries switched off come as `without` (`without_of`): counts and crates of those switched on.
-async fn search_all(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_core::serve::who::Who>>, Query(s): Query<SearchQuery>, RawQuery(raw): RawQuery) -> Result<Json<cratarr_search::app::search::Answer>, ApiError> {
+async fn search_all(State(app): State<Arc<App>>, who: Option<axum::Extension<cratarr_domain::serve::who::Who>>, Query(s): Query<SearchQuery>, RawQuery(raw): RawQuery) -> Result<Json<cratarr_domain::app::search_base::Answer>, ApiError> {
     // Who acts: who the access check let through (A2), else Cratarr's own work (an open route).
-    let acting = &who.map_or(cratarr_core::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_core::serve::who::Acting::of(&w));
+    let acting = &who.map_or(cratarr_domain::serve::who::Acting::Cratarr, |axum::Extension(w)| cratarr_domain::serve::who::Acting::of(&w));
     let kinds: Vec<String> = s.kinds.unwrap_or_default().split(',').map(str::trim).filter(|k| !k.is_empty()).map(str::to_string).collect();
     let mut answer = cratarr_search::app::search::search(&app, &s.q, &kinds, s.limit.unwrap_or(cratarr_search::app::search::LIMIT), s.offset.unwrap_or(0), &without_of(raw.as_deref()), acting)
         .await
         .map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
     // PIC.2: an artist's row carries its one picture, its cover that field's address alone (none for the stand-in).
-    let ids: Vec<String> = answer.groups.values().flat_map(|g| g.items.iter()).chain(answer.top.iter()).filter(|i| i.kind == cratarr_search::app::search::SearchKind::Artist).filter_map(|i| i.id.clone()).collect();
+    let ids: Vec<String> = answer.groups.values().flat_map(|g| g.items.iter()).chain(answer.top.iter()).filter(|i| i.kind == cratarr_domain::app::search_base::SearchKind::Artist).filter_map(|i| i.id.clone()).collect();
     if !ids.is_empty() {
         let pictures = artist_pictures(&app, ids).await;
-        for item in answer.groups.values_mut().flat_map(|g| g.items.iter_mut()).chain(answer.top.iter_mut()).filter(|i| i.kind == cratarr_search::app::search::SearchKind::Artist) {
+        for item in answer.groups.values_mut().flat_map(|g| g.items.iter_mut()).chain(answer.top.iter_mut()).filter(|i| i.kind == cratarr_domain::app::search_base::SearchKind::Artist) {
             if let Some(p) = item.id.as_ref().and_then(|id| pictures.get(id)) {
                 item.cover = p.url.clone();
                 item.picture = Some(p.clone());
@@ -819,16 +742,16 @@ async fn search_beyond_asked(ctx: Ctx, Json(b): Json<SearchAsked>) -> Result<Res
     let serve = ctx.serve()?;
     let (limit, offset) = search_page(b.limit, b.offset);
     let Some(key) = cratarr_domain::lookups::search_key(&b.q, &b.sources, &b.kinds, limit, offset) else {
-        return Ok(Json(cratarr_records::app::beyond::BeyondFound { q: b.q.trim().to_string(), albums: Vec::new(), artists: Vec::new(), known: None, no_list: Vec::new() }).into_response());
+        return Ok(Json(cratarr_search::app::beyond::BeyondFound { q: b.q.trim().to_string(), albums: Vec::new(), artists: Vec::new(), known: None, no_list: Vec::new() }).into_response());
     };
-    if let Some(found) = cratarr_records::app::beyond::kept_search(&key, cratarr_store::app::moment::now_secs()) {
+    if let Some(found) = cratarr_search::app::beyond::kept_search(&key, cratarr_core::app::moment::now_secs()) {
         return Ok(Json(searched_answer(&ctx.app, &serve, &found, &b.kinds).await).into_response());
     }
-    if let Ok(handle) = cratarr_runner::runner().begin_keyed(cratarr_records::app::beyond::SEARCH_KIND, &key, None) {
-        let (app, s, k, outside) = (ctx.app.clone(), serve.clone(), key.clone(), serve.outside());
+    if let Ok(handle) = cratarr_runner::runner().begin_keyed(cratarr_search::app::beyond::SEARCH_KIND, &key, None) {
+        let (app, s, k, outside) = (ctx.app.clone(), serve.clone(), key.clone(), serve.outside.clone());
         let _ = cratarr_runner::jobs::run(Arc::new(handle), move |running| search_job(app, s, b.q.trim().to_string(), limit, offset, b.sources, b.kinds, k, cratarr_outside::app::outside::By::job(&outside, running.job())));
     }
-    let task = cratarr_runner::runner().follow(cratarr_records::app::beyond::SEARCH_KIND, &key, ctx.account().as_ref().map(AccountId::as_str).unwrap_or_default());
+    let task = cratarr_runner::runner().follow(cratarr_search::app::beyond::SEARCH_KIND, &key, ctx.account().as_ref().map(AccountId::as_str).unwrap_or_default());
     Ok((StatusCode::ACCEPTED, Json(SearchBeyondAskedAnswer { task })).into_response())
 }
 
@@ -839,13 +762,13 @@ async fn search_beyond_asked(ctx: Ctx, Json(b): Json<SearchAsked>) -> Result<Res
 async fn search_job(app: Arc<App>, serve: Arc<cratarr_served::serve::Serve>, q: String, limit: usize, offset: usize, sources: Vec<String>, kinds: Vec<String>, key: String, by: cratarr_outside::app::outside::By) -> anyhow::Result<serde_json::Value> {
     let asks = |s: &str| sources.is_empty() || sources.iter().any(|x| x.eq_ignore_ascii_case(s));
     let (by_mb, by_discogs) = (asks("musicbrainz"), asks("discogs"));
-    let mb = async { if by_mb { cratarr_records::app::discover::musicbrainz_found(&q, (offset + limit).min(100), by.clone()).await } else { Ok(Default::default()) } };
-    let discogs = async { if by_discogs { cratarr_records::app::discogs::search_masters(&cratarr_records::app::discogs::Discogs::of(&serve), &q, limit, offset, by.clone()).await } else { Ok(Vec::new()) } };
+    let mb = async { if by_mb { cratarr_discover::app::discover::musicbrainz_found(&q, (offset + limit).min(100), by.clone()).await } else { Ok(Default::default()) } };
+    let discogs = async { if by_discogs { cratarr_records::app::discogs::search_masters(&cratarr_records::app::discogs::Discogs::with(serve.userdata.clone()), &q, limit, offset, by.clone()).await } else { Ok(Vec::new()) } };
     let (mb, discogs) = tokio::join!(mb, discogs);
-    let now = cratarr_store::app::moment::now_secs();
-    let found = cratarr_records::app::beyond::Searched::of(&q, mb, discogs, &asks, by.outside(), now, limit, offset);
-    cratarr_records::app::beyond::keep_listed(&found.artists, now);
-    cratarr_records::app::beyond::keep_search(&key, found.clone());
+    let now = cratarr_core::app::moment::now_secs();
+    let found = cratarr_search::app::beyond::Searched::of(&q, mb, discogs, &asks, by.outside(), now, limit, offset);
+    cratarr_search::app::beyond::keep_listed(&found.artists, now);
+    cratarr_search::app::beyond::keep_search(&key, found.clone());
     Ok(serde_json::to_value(searched_answer(&app, &serve, &found, &kinds).await)?)
 }
 

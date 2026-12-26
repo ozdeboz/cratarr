@@ -4,8 +4,7 @@
 //! reference speaks for is Health's item.
 //!
 //! - **Kept in the catalogue** (decision 0100, `catalogue::records`): what each source knows the record by, and the tracklist
-//!   each gives. What 0.14 kept as one JSON an album (`Chosen`, in `record_references`) moved there at 0.17's step
-//!   (`step_017`), which alone reads it now.
+//!   each gives. What 0.14 kept as one JSON an album (`Chosen`, in `record_references`) moved there at 0.17's step.
 //! - **One measure of agreeing:** a source's list agrees with the files as `identity::agrees` says, row and count alike, and
 //!   the one that counts is `identity::counting`'s, worked out whenever a list arrives (`work_out`) unless chosen by hand: "Use
 //!   this", or a link pasted.
@@ -20,14 +19,17 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use cratarr_store::catalogue::Catalogue;
-use cratarr_store::{catalogue::identity, catalogue::identity::Listed};
+use cratarr_catalogue::{catalogue::identity, catalogue::identity::Listed};
 use cratarr_domain::facts::RefTrack;
-use cratarr_store::{catalogue::records::RecordRow, catalogue::records::Ref, catalogue::records::ReferenceRow};
-use cratarr_store::catalogue::step_018::main_ref;
-use cratarr_library::ids;
+use cratarr_discography::discography_catalogue::records::RecordRow;
+use cratarr_catalogue::catalogue::identity::Ref;
+use cratarr_discography::discography_catalogue::records::ReferenceRow;
+use crate::app::records_catalogue::records::main_ref;
+use cratarr_domain::ids::served as ids;
 
-use cratarr_store::app::moment::now_secs;
+use cratarr_core::app::moment::now_secs;
 use super::records_host::RecordsHost;
+use cratarr_discography::serve::services::{Learn, Taught};
 
 /// A source a record's references are read from, as its row and its choices name it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -169,7 +171,7 @@ pub fn ref_of_link(url: &str) -> Option<Ref> {
         return Some(Ref::new("discogs", segments[kind], &number.to_string()));
     }
     if host.ends_with(".bandcamp.com") && u.path().starts_with("/album/") {
-        return cratarr_store::bandcamp_ids::album_page(url).map(|page| Ref::new("bandcamp", "album", &page));
+        return cratarr_outside::bandcamp_ids::album_page(url).map(|page| Ref::new("bandcamp", "album", &page));
     }
     None
 }
@@ -266,12 +268,12 @@ pub const NO_LIST_CHOSEN: &str = "No list counts until one is chosen";
 ///
 /// `Ok(Err(why))`: no list to judge by, and why in few words. `Err`: a source could not be reached, or every reference the record
 /// holds is a guess (`Unconfirmed`); asked again later.
-pub async fn tracklist<R, F>(cat: &Arc<Catalogue>, record: i64, read: R) -> Result<std::result::Result<Judging, String>>
+pub async fn tracklist<R, F>(cat: &Arc<Catalogue>, record: i64, reading: ReadingContext<R>) -> Result<std::result::Result<Judging, String>>
 where
     R: Fn(Ref) -> F,
     F: std::future::Future<Output = Result<Option<Read>>>,
 {
-    let j = judge(cat, record, read, false).await?;
+    let j = judge(cat, record, reading.read, false, Some(&reading.learn)).await?;
     if let Some(e) = j.stop {
         return Err(e);
     }
@@ -312,7 +314,7 @@ pub enum Outcome {
 
 impl Outcome {
     /// What a reader's failure says: a source switched off, Bandcamp's bot check, else no answer.
-    pub(crate) fn of(e: &anyhow::Error) -> Outcome {
+    pub fn of(e: &anyhow::Error) -> Outcome {
         if e.is::<SwitchedOff>() {
             Outcome::Off
         } else if cratarr_outside::bandcamp::not_read(e) {
@@ -349,7 +351,7 @@ struct Judged {
 
 /// `tracklist`'s reading and keeping, each source's outcome kept (`Judged`): `tracklist` words it for Soulseek, a page's read
 /// (`read_soon_with`) for the page.
-async fn judge<R, F>(cat: &Arc<Catalogue>, record: i64, read: R, page: bool) -> Result<Judged>
+async fn judge<R, F>(cat: &Arc<Catalogue>, record: i64, read: R, page: bool, learn: Option<&Arc<dyn Learn>>) -> Result<Judged>
 where
     R: Fn(Ref) -> F,
     F: std::future::Future<Output = Result<Option<Read>>>,
@@ -384,7 +386,7 @@ where
     // Whether a reference is a guess's (a name search alone, never confirmed, VR8): a release read through it is a guess's too.
     let guessed = |r: &Ref| refs.iter().any(|(k, row)| k == r && row.how == "search" && !row.confirmed);
     let keep = |reference: Ref, list: Vec<RefTrack>, release: Option<Ref>, read: Option<(Ref, ReadMore)>| {
-        let (c, id, had) = (cat.clone(), row.id, row.had);
+        let (c, id, had, learn) = (cat.clone(), row.id, row.had, learn.cloned());
         // The release a group's or a master's list was read from (R25, N6; VR8, H1): kept as `group`, no guess, where the group is
         // itself none; else a list read through a guess, a guess.
         let how = if guessed(&reference) { "search" } else { "group" };
@@ -392,12 +394,12 @@ where
             cratarr_core::run::spawn_blocking(move || -> Result<()> {
                 // Kept under the reference it was read for (VR7 (b)): the release read where the record holds it, else the one asked.
                 let held = match &release {
-                    Some(release) => c.set_reference(&ids::record(id), release, how)?,
+                    Some(release) => c.file().write_blocking(|cat_tx| c.set_reference(cat_tx, &ids::record(id), release, how))?,
                     None => false,
                 };
                 let under = release.filter(|_| held).unwrap_or(reference);
                 let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-                c.keep_list(id, &cratarr_domain::facts::Reference::new(&under.source, &under.kind, &under.value), &list, at)?;
+                c.file().write_blocking(|cat_tx| c.keep_list(cat_tx, id, &cratarr_domain::facts::Reference::new(&under.source, &under.kind, &under.value), &list, at))?;
                 // Nothing is counted (VR10, decision 0105): the versions are the lists, none chosen but by a hand.
                 // F15.1, F18.2: what the answer says besides its list, for a record not had: its master joins it, its artists credit it.
                 if let Some((read, more)) = read.filter(|_| !had) {
@@ -414,9 +416,10 @@ where
                             (r.clone(), clean, !marked)
                         })
                         .collect();
-                    let now = c.learn_from_read(id, &read, &more.also, &artists)?;
-                    // RLB.1-.3 (T-DC3-27): the release's labels, by reference alone, its source the tie's.
-                    c.tie_read_labels(now, &read.source, &more.labels)?;
+                    // Written by the learner the caller handed in, the top's (OWN-1 records row 20), right after this read, so the same
+                    // read reads what it taught (RLB.2 (b)). RLB.1-.3 (T-DC3-27): the release's labels, by reference alone.
+                    let taught = Taught { record: id, read, also: more.also, artists, labels: more.labels };
+                    learn.as_ref().context("a judging that asks nothing was answered")?.taught(&c, &taught)?;
                 }
                 Ok(())
             })
@@ -541,9 +544,23 @@ pub struct ReadMore {
     /// A Bandcamp album page's tags, as it lists them (GEN.60: kept by `read_reference_kept`).
     pub tags: Vec<String>,
     /// The credits the answer gives, and the reference they were read by (T-CRED-8: kept by `read_reference_kept` for any opener).
-    pub credits: Option<(Ref, Vec<cratarr_store::catalogue::credits::CreditRow>)>,
+    pub credits: Option<(Ref, Vec<cratarr_catalogue::catalogue::credits::CreditRow>)>,
     /// The release's labels, each by its id at that source (RLB.1-.3, T-DC3-27: tied to a record not had by its open's job).
-    pub labels: Vec<cratarr_store::catalogue::labels::ReadLabel>,
+    pub labels: Vec<cratarr_discography::discography_catalogue::labels::ReadLabel>,
+}
+
+/// How a record's references are read, and where what each read taught is written: the two together, as a caller hands them to
+/// judging (OWN-1 records row 20). `read` answers one reference; `learn`, the top's, writes what its answer says besides its list,
+/// right after that read, so the same read reads what it taught (RLB.2 (b)).
+pub struct ReadingContext<R> {
+    pub read: R,
+    pub learn: Arc<dyn Learn>,
+}
+
+impl<R> ReadingContext<R> {
+    pub fn new(read: R, learn: Arc<dyn Learn>) -> Self {
+        Self { read, learn }
+    }
 }
 
 /// A list read through a reference (`tracklist`'s reader): its tracks, the release they were read from where the reference was a
@@ -554,26 +571,26 @@ pub type Read = (Vec<RefTrack>, Option<Ref>, ReadMore);
 /// Discogs release, where MusicBrainz links one (RLB.2 (b): the release a record not had's labels are read from too); its artist
 /// credit's artists by their ids (SCENARIOS-CI CI.4, as `discogs_more`'s: F18.2 credits a record not had by them).
 pub fn musicbrainz_more(links: &[String], credit: &[(String, String)]) -> ReadMore {
-    let page = links.iter().find_map(|u| cratarr_store::bandcamp_ids::album_page(u));
+    let page = links.iter().find_map(|u| cratarr_outside::bandcamp_ids::album_page(u));
     let discogs = super::discogs::id_in(links, "release").map(|r| Ref::new("discogs", "release", &r.to_string()));
     let artists = credit.iter().map(|(id, name)| (Ref::new("musicbrainz", "artist", id), name.clone())).collect();
     ReadMore { also: page.map(|p| Ref::new("bandcamp", "album", &p)).into_iter().chain(discogs).collect(), artists, ..ReadMore::default() }
 }
 
 /// A MusicBrainz release's labels as a read ties them (RLB.1): each by its MusicBrainz id, with its catalogue number there.
-fn musicbrainz_labels(labels: &[super::discogs::MbLabel]) -> Vec<cratarr_store::catalogue::labels::ReadLabel> {
+fn musicbrainz_labels(labels: &[super::discogs::MbLabel]) -> Vec<cratarr_discography::discography_catalogue::labels::ReadLabel> {
     labels
         .iter()
-        .map(|l| cratarr_store::catalogue::labels::ReadLabel { reference: Ref::new("musicbrainz", "label", &l.mbid), name: l.name.clone(), catno: l.catno.clone(), namesake: false })
+        .map(|l| cratarr_discography::discography_catalogue::labels::ReadLabel { reference: Ref::new("musicbrainz", "label", &l.mbid), name: l.name.clone(), catno: l.catno.clone(), namesake: false })
         .collect()
 }
 
 /// A Discogs release's labels as a read ties them (RLB.2, RLB.3): each by its Discogs id, its namesake mark said (it joins no label by
 /// its name); one with no id none.
-fn discogs_labels(v: &serde_json::Value) -> Vec<cratarr_store::catalogue::labels::ReadLabel> {
+fn discogs_labels(v: &serde_json::Value) -> Vec<cratarr_discography::discography_catalogue::labels::ReadLabel> {
     super::discogs::labels_of(v)
         .into_iter()
-        .filter_map(|l| Some(cratarr_store::catalogue::labels::ReadLabel { reference: Ref::new("discogs", "label", &l.id?.to_string()), name: l.name, catno: l.catno, namesake: l.namesake }))
+        .filter_map(|l| Some(cratarr_discography::discography_catalogue::labels::ReadLabel { reference: Ref::new("discogs", "label", &l.id?.to_string()), name: l.name, catno: l.catno, namesake: l.namesake }))
         .collect()
 }
 
@@ -645,7 +662,7 @@ pub enum PageList {
 impl Said {
     /// What `source` said at `now` (`Outcome`), as the pages word it: Bandcamp's hold until when. A record not had's page (F1) and an
     /// artist's sections (F8) alike.
-    pub(crate) fn of(outside: &cratarr_outside::app::outside::Outside, source: &'static str, outcome: Outcome, now: i64) -> Said {
+    pub fn of(outside: &cratarr_outside::app::outside::Outside, source: &'static str, outcome: Outcome, now: i64) -> Said {
         Said { source, said: outcome.word(), until: if outcome == Outcome::Held { cratarr_outside::bandcamp::held_until(outside, now) } else { None } }
     }
 }
@@ -659,16 +676,16 @@ enum PageReadState {
 
 /// The records whose list a page asked for (C54), by the catalogue and the record, each with its catalogue: while the entry holds
 /// it, its address is no other catalogue's; one gone is let go of as a read begins.
-type PageReads = std::sync::Mutex<HashMap<(usize, i64), (std::sync::Weak<Catalogue>, PageReadState)>>;
+type PageReads = std::sync::Mutex<HashMap<(u64, i64), (std::sync::Weak<Catalogue>, PageReadState)>>;
 
-fn page_reads() -> std::sync::MutexGuard<'static, HashMap<(usize, i64), (std::sync::Weak<Catalogue>, PageReadState)>> {
+fn page_reads() -> std::sync::MutexGuard<'static, HashMap<(u64, i64), (std::sync::Weak<Catalogue>, PageReadState)>> {
     static READS: std::sync::OnceLock<PageReads> = std::sync::OnceLock::new();
     READS.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner())
 }
 
 /// Ends a page's read, whatever becomes of its task: what its sources said and when, where it came to no list; else (a list kept, an
 /// error, a panic, a task dropped) let go of, so the next open shows the rows or reads again.
-struct PageRead((usize, i64), Option<(i64, Vec<(&'static str, Outcome)>)>);
+struct PageRead((u64, i64), Option<(i64, Vec<(&'static str, Outcome)>)>);
 
 impl Drop for PageRead {
     fn drop(&mut self) {
@@ -726,7 +743,7 @@ fn page_words(outside: &cratarr_outside::app::outside::Outside, said: &[(&'stati
 
 /// What a page's read of `key` has to say at `now`: being read, or what its sources said within `PAGE_READ_AGAIN_SECS`, where that
 /// still stands.
-fn page_read_known(key: (usize, i64), cat: &Arc<Catalogue>, outside: &Arc<cratarr_outside::app::outside::Outside>, now: i64) -> Option<PageList> {
+fn page_read_known(key: (u64, i64), cat: &Arc<Catalogue>, outside: &Arc<cratarr_outside::app::outside::Outside>, now: i64) -> Option<PageList> {
     match page_reads().get(&key).filter(|(c, _)| c.upgrade().is_some_and(|c| Arc::ptr_eq(&c, cat)))? {
         (_, PageReadState::Reading(source)) => Some(PageList::Looking(*source)),
         (_, PageReadState::Ended(at, said)) => ((0..PAGE_READ_AGAIN_SECS).contains(&(now - at)) && still_said(outside, said, now)).then(|| PageList::Said(page_words(outside, said, now))),
@@ -735,7 +752,7 @@ fn page_read_known(key: (usize, i64), cat: &Arc<Catalogue>, outside: &Arc<cratar
 
 /// A page's read of `key` begun where none is being read, `first` the source it asks first, the catalogues gone let go of first.
 /// Whether it begins.
-fn page_read_begins(key: (usize, i64), cat: &Arc<Catalogue>, first: Option<&'static str>) -> bool {
+fn page_read_begins(key: (u64, i64), cat: &Arc<Catalogue>, first: Option<&'static str>) -> bool {
     let mut reads = page_reads();
     reads.retain(|_, (c, _)| c.strong_count() > 0);
     if matches!(reads.get(&key), Some((c, PageReadState::Reading(_))) if c.upgrade().is_some_and(|c| Arc::ptr_eq(&c, cat))) {
@@ -746,7 +763,7 @@ fn page_read_begins(key: (usize, i64), cat: &Arc<Catalogue>, first: Option<&'sta
 }
 
 /// A page's read of `key` asking `source` now (F6: the page's loader names it).
-fn page_read_asks(key: (usize, i64), source: &str) {
+fn page_read_asks(key: (u64, i64), source: &str) {
     let source = identity::COUNTING_ORDER.iter().copied().find(|s| *s == source);
     if let Some((_, PageReadState::Reading(asking))) = page_reads().get_mut(&key) {
         *asking = source;
@@ -754,7 +771,7 @@ fn page_read_asks(key: (usize, i64), source: &str) {
 }
 
 /// What an ended read of `key` said let go of: its sources say so unasked now.
-fn page_read_unasked(key: (usize, i64)) {
+fn page_read_unasked(key: (u64, i64)) {
     let mut reads = page_reads();
     if matches!(reads.get(&key), Some((_, PageReadState::Ended(..)))) {
         reads.remove(&key);
@@ -777,7 +794,7 @@ impl std::error::Error for ToAsk {}
 /// held back, what each says (`Err`), in `tracklist`'s way; else the source a read asks first (F6; none where a list was kept
 /// meanwhile).
 async fn said_unasked(cat: &Arc<Catalogue>, outside: &Arc<cratarr_outside::app::outside::Outside>, record: i64, now: i64) -> Result<std::result::Result<Option<&'static str>, Vec<(&'static str, Outcome)>>> {
-    let j = judge(cat, record, |r: Ref| std::future::ready(Err::<Option<Read>, _>(refused(outside, &r.source, now).unwrap_or_else(|| anyhow::Error::from(ToAsk)))), true).await?;
+    let j = judge(cat, record, |r: Ref| std::future::ready(Err::<Option<Read>, _>(refused(outside, &r.source, now).unwrap_or_else(|| anyhow::Error::from(ToAsk)))), true, None).await?;
     if j.answer.is_ok() {
         return Ok(Ok(None));
     }
@@ -805,12 +822,12 @@ pub async fn page_said_at_once(cat: &Arc<Catalogue>, outside: &Arc<cratarr_outsi
 /// Bandcamp's hold was lifted. `Looking` while it is read (the page's `looking`), with the source it asks now (`reading`, F6), else
 /// why it has no list (`no_list`). A source out of reach (unanswered, Bandcamp held back) is passed over for the next (F13): a list
 /// read after it shows and counts nothing while it is so, and that source is asked again later (`read_again_with`).
-pub async fn read_soon_with<R, F>(cat: &Arc<Catalogue>, outside: &Arc<cratarr_outside::app::outside::Outside>, record: i64, now: i64, read: R) -> PageList
+pub async fn read_soon_with<R, F>(cat: &Arc<Catalogue>, outside: &Arc<cratarr_outside::app::outside::Outside>, record: i64, now: i64, reading: ReadingContext<R>) -> PageList
 where
     R: Fn(Ref) -> F + Send + Sync + 'static,
     F: std::future::Future<Output = Result<Option<Read>>> + Send + 'static,
 {
-    let key = (Arc::as_ptr(cat) as usize, record);
+    let key = (cat.id(), record);
     if let Some(known) = page_read_known(key, cat, outside, now) {
         return known;
     }
@@ -828,7 +845,7 @@ where
     if !page_read_begins(key, cat, first) {
         return page_read_known(key, cat, outside, now).unwrap_or(PageList::Looking(first));
     }
-    let (cat, read) = (cat.clone(), Arc::new(read));
+    let (cat, read, learn) = (cat.clone(), Arc::new(reading.read), reading.learn);
     let started = std::time::Instant::now();
     // Each source asked as the page may: nothing of one switched off or held back. A job's read is never cut by how long a page
     // would wait (DC1a part 2's read, found by lane D, 2026-11-22: lookups are jobs): each question is bounded by its source's own
@@ -846,7 +863,7 @@ where
     };
     let work = async move {
         let mut ends = PageRead(key, None);
-        match judge(&cat, record, asking, true).await {
+        match judge(&cat, record, asking, true, Some(&learn)).await {
             Ok(j) => {
                 let at = now + i64::try_from(started.elapsed().as_secs()).unwrap_or(0);
                 if let Err(why) = &j.answer {
@@ -883,6 +900,10 @@ pub const READS_KIND: &str = "record:reads";
 
 use cratarr_outside::app::references_turn::SwitchedOff;
 use cratarr_domain::event_reads::Event;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use crate::app::records_catalogue::RecordsCatalogue;
+use cratarr_discography::discography_data::DiscographyData;
+use cratarr_base::app::base_data::BaseData;
 
 /// What a record's own reads say while the others read (SCENARIOS-S4 S4.4: `AT_ONCE` at a time).
 pub const WAITS_FOR_READS: &str = "the other records' reads";
@@ -896,12 +917,12 @@ const FRESH: cratarr_domain::event_reads::Fresh =
 /// is due of it now as the pure core decides (`domain::event_reads::due`): each release's facts and works, its group's year and types,
 /// then Discogs' facts by a confirmed link; every question on its service's turn, so a burst of events is jobs queued at its pace. Its
 /// task, begun or followed; none where nothing is due.
-pub async fn event_reads(served: Arc<cratarr_served::serve::Serve>, record: i64, event: Event) -> Option<cratarr_runner::Task> {
+pub async fn event_reads(reader: &super::reader::RecordReader, record: i64, event: Event) -> Option<cratarr_runner::Task> {
     let key = ids::record(record);
     if let Some(running) = cratarr_runner::runner().follow(READS_KIND, &key, "").filter(|t| t.finished.is_none()) {
         return Some(running);
     }
-    let (reads, years) = match due_of(&served, record, event).await {
+    let (reads, years) = match due_of(&reader.library, &reader.catalogue, &reader.userdata, record, event).await {
         Ok(due) => due,
         Err(e) => {
             tracing::info!(target: "library", record, "a record's own reads: {e:#}");
@@ -913,41 +934,40 @@ pub async fn event_reads(served: Arc<cratarr_served::serve::Serve>, record: i64,
     }
     let handle = match cratarr_runner::runner().begin_keyed(READS_KIND, &key, None) {
         Ok(h) => h,
-        Err(Ok(running)) => return Some(running),
-        Err(Err(_)) => return None,
+        Err(running) => return running.ok(),
     };
-    cratarr_runner::jobs::run(Arc::new(handle), move |job| read_due_of(served, record, reads, years, job)).ok()
+    let reader = reader.clone();
+    cratarr_runner::jobs::run(Arc::new(handle), move |job| read_due_of(reader, record, reads, years, job)).ok()
 }
 
 /// What `event` would read of the record now, as the pure core answers on what the stores keep: asked without a job (a GET may
 /// show it; nothing is read).
-pub async fn reads_due(served: &Arc<cratarr_served::serve::Serve>, record: i64, event: Event) -> Result<Vec<cratarr_domain::event_reads::Read>> {
-    Ok(due_of(served, record, event).await?.0)
+pub async fn reads_due(library: &Arc<cratarr_index::serve::library::Library>, catalogue: &Arc<Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, record: i64, event: Event) -> Result<Vec<cratarr_domain::event_reads::Read>> {
+    Ok(due_of(library, catalogue, userdata, record, event).await?.0)
 }
 
 /// A record's pending reads (SCENARIOS-RN2 RN2.3), as its entity carries them: its own reads' job's state where one runs, else what
 /// MusicBrainz' round would read of it, by the round's next time, only where the store says the round's own set holds it (asked for
 /// this one record). Reads only: the runner's jobs and schedules, the turns' holds, the stores; nothing begun, nothing asked.
-pub async fn pending_reads(served: &Arc<cratarr_served::serve::Serve>, record: i64) -> Result<Vec<cratarr_domain::waits::PendingRead>> {
-    pending_reads_on(cratarr_runner::runner(), served, record).await
+pub async fn pending_reads(reader: &super::reader::RecordReader, record: i64) -> Result<Vec<cratarr_domain::waits::PendingRead>> {
+    pending_reads_on(cratarr_runner::runner(), reader, record).await
 }
 
 /// `pending_reads`, on `runner`: its own reads' job there, else MusicBrainz' round there (`originals::KIND`), on MusicBrainz' turn.
-pub async fn pending_reads_on(runner: &cratarr_runner::Runner, served: &Arc<cratarr_served::serve::Serve>, record: i64) -> Result<Vec<cratarr_domain::waits::PendingRead>> {
+pub async fn pending_reads_on(runner: &cratarr_runner::Runner, reader: &super::reader::RecordReader, record: i64) -> Result<Vec<cratarr_domain::waits::PendingRead>> {
     use cratarr_domain::waits::{OwnJob, Round, pending, round_reads};
     let now = now_secs();
     // Its own reads' job as the runner holds it: where it waits on a service's turn held, which service and until when.
     let own = runner.running(READS_KIND, &ids::record(record)).map(|row| OwnJob { paused: row.waits.and_then(|w| Some((w.source?, w.until?))) });
-    let outside = served.outside();
-    let turn = outside.turn(cratarr_outside::app::outside::Source::MusicBrainz);
-    let round = Round { schedule: runner.schedule_now(super::originals::KIND), source: cratarr_store::app::reach::label(turn.source()).to_string(), held_until: turn.paused_until() };
+    let turn = reader.outside.turn(cratarr_outside::app::outside::Source::MusicBrainz);
+    let round = Round { schedule: runner.schedule_now(super::originals::KIND), source: cratarr_core::app::reach::label(turn.source()).to_string(), held_until: turn.paused_until() };
     let reads = match own {
         Some(_) => Vec::new(),
         None => {
-            let s = served.clone();
+            let (library, catalogue, userdata) = (reader.library.clone(), reader.catalogue.clone(), reader.userdata.clone());
             let (subject, sets) = cratarr_core::run::spawn_blocking(move || -> Result<_> {
-                let subject = subject_of(&s, record, now)?;
-                let sets = sets_of(&s, &subject)?;
+                let subject = subject_of(&library, &catalogue, &userdata, record, now)?;
+                let sets = sets_of(&library, &catalogue, &subject)?;
                 Ok((subject, sets))
             })
             .await??;
@@ -960,19 +980,19 @@ pub async fn pending_reads_on(runner: &cratarr_runner::Runner, served: &Arc<crat
 /// For each of `subject`'s releases, whether MusicBrainz' rounds' own sets hold it, as the stores say for that one release (M5): the
 /// works round's (`works::releases_due`'s `all`: the library's releases, a had record's held ones), the types round's (`originals::
 /// due_now`'s: the library's). Blocking.
-fn sets_of(served: &cratarr_served::serve::Serve, subject: &cratarr_domain::event_reads::Subject) -> Result<Vec<cratarr_domain::waits::Sets>> {
+fn sets_of(index: &cratarr_index::serve::library::Library, catalogue: &Catalogue, subject: &cratarr_domain::event_reads::Subject) -> Result<Vec<cratarr_domain::waits::Sets>> {
     let mut sets = Vec::with_capacity(subject.releases.len());
     for r in &subject.releases {
-        let (library, _) = served.library.release_held(&r.id)?;
-        sets.push(cratarr_domain::waits::Sets { works: library || served.catalogue().release_held_by_had(&r.id)?, types: library });
+        let (library, _) = index.release_held(&r.id)?;
+        sets.push(cratarr_domain::waits::Sets { works: library || catalogue.release_held_by_had(&r.id)?, types: library });
     }
     Ok(sets)
 }
 
 /// `reads_due`, with the releases whose first year is wanted.
-async fn due_of(served: &Arc<cratarr_served::serve::Serve>, record: i64, event: Event) -> Result<(Vec<cratarr_domain::event_reads::Read>, Vec<String>)> {
-    let (s, now) = (served.clone(), now_secs());
-    let subject = cratarr_core::run::spawn_blocking(move || subject_of(&s, record, now)).await??;
+async fn due_of(library: &Arc<cratarr_index::serve::library::Library>, catalogue: &Arc<Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, record: i64, event: Event) -> Result<(Vec<cratarr_domain::event_reads::Read>, Vec<String>)> {
+    let (library, catalogue, userdata, now) = (library.clone(), catalogue.clone(), userdata.clone(), now_secs());
+    let subject = cratarr_core::run::spawn_blocking(move || subject_of(&library, &catalogue, &userdata, record, now)).await??;
     let years = subject.releases.iter().filter(|r| r.year_wanted).map(|r| r.id.clone()).collect();
     Ok((cratarr_domain::event_reads::due(event, &subject, now, &FRESH), years))
 }
@@ -989,12 +1009,12 @@ pub fn refusal_key(record: i64, read: &cratarr_domain::event_reads::Read) -> Str
 
 /// The record as its reads see it at `now`: each MusicBrainz release it holds (its files' release, a reference that counts) with
 /// when each read of it was asked, whether its Discogs facts are due by their marker, which sources are on. Blocking.
-fn subject_of(served: &cratarr_served::serve::Serve, record: i64, now: i64) -> Result<cratarr_domain::event_reads::Subject> {
+fn subject_of(library: &cratarr_index::serve::library::Library, catalogue: &Arc<Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, record: i64, now: i64) -> Result<cratarr_domain::event_reads::Subject> {
     use cratarr_domain::event_reads::{Asked, Read, Refused, Release, Subject};
     use cratarr_store::{app::switches::DISCOGS, app::switches::is_on, app::switches::MUSICBRAINZ};
     let album = ids::record(record);
-    let (cat, ud) = (served.catalogue(), &served.userdata);
-    let mut ids: Vec<String> = served.library.album_names(&album)?.and_then(|(release, _, _)| release).filter(|r| cratarr_store::userdata::is_mbid(r)).into_iter().collect();
+    let (cat, ud) = (catalogue, userdata);
+    let mut ids: Vec<String> = library.album_names(&album)?.and_then(|(release, _, _)| release).filter(|r| cratarr_store::userdata::is_mbid(r)).into_iter().collect();
     for (r, row) in cat.references_of(&album)? {
         if r.source == "musicbrainz" && r.kind == "release" && (row.how != "search" || row.confirmed) && !ids.contains(&r.value) {
             ids.push(r.value.clone());
@@ -1008,7 +1028,7 @@ fn subject_of(served: &cratarr_served::serve::Serve, record: i64, now: i64) -> R
             facts: asked(ud.mb_release_asked(&id)?),
             again: ud.mb_release_again(&id)?,
             types: asked(ud.release_type_asked(&format!("mb:{id}"))?),
-            year_wanted: served.library.release_held(&id)?.1,
+            year_wanted: library.release_held(&id)?.1,
             year: asked(ud.original_year_asked(&id)?),
             id,
         });
@@ -1027,9 +1047,9 @@ fn subject_of(served: &cratarr_served::serve::Serve, record: i64, now: i64) -> R
 
 /// The reads `reads` of the record, in their order, on `job`: each on its service's turn, one out of reach said in the log and the
 /// next read all the same (the round reads it later); the record's row told to read again (LV1).
-async fn read_due_of(served: Arc<cratarr_served::serve::Serve>, record: i64, reads: Vec<cratarr_domain::event_reads::Read>, years: Vec<String>, job: Arc<cratarr_runner::Running>) -> Result<serde_json::Value> {
+async fn read_due_of(reader: super::reader::RecordReader, record: i64, reads: Vec<cratarr_domain::event_reads::Read>, years: Vec<String>, job: Arc<cratarr_runner::Running>) -> Result<serde_json::Value> {
     // Its questions are its job's (OS2), asked as they were before the gate: for someone, so the pause never stops one midway.
-    let by = cratarr_outside::app::outside::By::job(&served.outside(), job.job());
+    let by = cratarr_outside::app::outside::By::job(&reader.outside, job.job());
     use cratarr_domain::event_reads::Read;
     // S4.4: `AT_ONCE` records read at once, the others waiting in the order they came (the semaphore is fair), holding nothing yet.
     static READING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(cratarr_domain::event_reads::AT_ONCE);
@@ -1049,25 +1069,25 @@ async fn read_due_of(served: Arc<cratarr_served::serve::Serve>, record: i64, rea
         let turn = by.outside().turn(if read == Read::Discogs { cratarr_outside::app::outside::Source::Discogs } else { cratarr_outside::app::outside::Source::MusicBrainz });
         super::discogs::on_turn(&job, turn);
         let (step, done) = match &read {
-            Read::Facts(r) => ("Reading the release's works", super::works::read_release(&served, r, by.clone()).await),
-            Read::Group(r) => ("Reading the release's types", super::originals::read_group(&served, r, years.contains(r), by.clone()).await),
-            Read::Discogs => ("Reading Discogs", super::discogs_facts::read_record(served.clone(), record, by.clone()).await),
+            Read::Facts(r) => ("Reading the release's works", super::works::read_release(&reader.catalogue, &reader.userdata, r, by.clone()).await),
+            Read::Group(r) => ("Reading the release's types", super::originals::read_group(&reader.userdata, r, years.contains(r), by.clone()).await),
+            Read::Discogs => ("Reading Discogs", super::discogs_facts::read_record(reader.library.clone(), reader.catalogue.clone(), reader.userdata.clone(), record, by.clone()).await),
         };
         job.step(step, n as u64 + 1, Some(total));
         // A refusal kept, so the read waits its backoff before it is due again (SCENARIOS-S2.3); an answer clears it. Said once a
         // refusal: no event or round begins it again within its backoff (S2.6).
         let key = refusal_key(record, &read);
         let refusal = done.as_ref().err().is_some_and(|e| refused_by_source(&read, e));
-        let ud = served.userdata.clone();
+        let ud = reader.userdata.clone();
         let at = now_secs();
-        cratarr_core::run::spawn_blocking(move || if refusal { ud.refused(&key, at) } else { ud.answered(&key) }).await??;
+        cratarr_core::run::spawn_blocking(move || if refusal { ud.file().write_blocking(|ud_tx| ud.refused(ud_tx, &key, at)) } else { ud.file().write_blocking(|ud_tx| ud.answered(ud_tx, &key)) }).await??;
         if let Err(e) = done {
             tracing::info!(target: "library", record, "a record's own reads: {step}: {e:#}");
             failed.push(format!("{step}: {e:#}"));
         }
     }
-    let cat = served.catalogue().clone();
-    cratarr_core::run::spawn_blocking(move || cat.owe_records(&[record])).await??;
+    let cat = reader.catalogue.clone();
+    cratarr_core::run::spawn_blocking(move || cat.file().write_blocking(|cat_tx| cat.owe_records(cat_tx, &[record]))).await??;
     // What did not answer, beside the job (its lines in the log): the round reads it later.
     Ok(serde_json::json!({ "read": total as usize - failed.len(), "failed": failed }))
 }
@@ -1101,7 +1121,7 @@ pub async fn due_record(cat: &Arc<Catalogue>, now: i64) -> Result<Option<i64>> {
 /// One tick of the records' due read as the schedule runs it (`start_due_reads`, on the runner's `every`): the record due, its job
 /// begun (Cratarr's, no account's, keyed by the record as an open's is: one read of a record at a time, whoever asked; an open's
 /// running is followed, not doubled), read (`read_due`). The record read, if one was due.
-pub async fn due_read_tick<R, F>(cat: &Arc<Catalogue>, outside: &Arc<cratarr_outside::app::outside::Outside>, now: i64, read: R) -> Result<Option<i64>>
+pub async fn due_read_tick<R, F>(cat: &Arc<Catalogue>, outside: &Arc<cratarr_outside::app::outside::Outside>, now: i64, reading: ReadingContext<R>) -> Result<Option<i64>>
 where
     R: Fn(Ref) -> F + Send + Sync + 'static,
     F: std::future::Future<Output = Result<Option<Read>>> + Send + 'static,
@@ -1110,7 +1130,7 @@ where
     let Ok(handle) = cratarr_runner::runner().begin_keyed(READ_KIND, &ids::record(record), None) else {
         return Ok(None);
     };
-    let done = read_due(cat, outside, record, now, read).await;
+    let done = read_due(cat, outside, record, now, reading).await;
     handle.finish(done.as_ref().map(|_| ()).map_err(|e| anyhow::anyhow!("{e:#}")));
     done.map(|_| Some(record))
 }
@@ -1118,12 +1138,12 @@ where
 /// A due record's read, the schedule's job (RV12 (d)): read as its open reads it (every source with a reference, each list kept,
 /// what the answer says besides learnt: artists credited, the master or group merged, labels tied), on each source's turn, Bandcamp
 /// never; its time kept, so it waits its turn again.
-pub async fn read_due<R, F>(cat: &Arc<Catalogue>, outside: &Arc<cratarr_outside::app::outside::Outside>, record: i64, now: i64, read: R) -> Result<()>
+pub async fn read_due<R, F>(cat: &Arc<Catalogue>, outside: &Arc<cratarr_outside::app::outside::Outside>, record: i64, now: i64, reading: ReadingContext<R>) -> Result<()>
 where
     R: Fn(Ref) -> F + Send + Sync + 'static,
     F: std::future::Future<Output = Result<Option<Read>>> + Send + 'static,
 {
-    let read = Arc::new(read);
+    let (read, learn) = (Arc::new(reading.read), reading.learn);
     // Each source asked as the page may: nothing of one switched off or held back; and Bandcamp never, by a job (decision 0109:
     // only on someone's behalf), passed over as a source out of reach is.
     let asks_of = outside.clone();
@@ -1139,12 +1159,12 @@ where
             (*read)(r).await
         }
     };
-    let judged = judge(cat, record, asking, true).await;
+    let judged = judge(cat, record, asking, true, Some(&learn)).await;
     if let Err(e) = &judged {
         tracing::debug!(target: "library", record, "a due read: {e:#}");
     }
     let c = cat.clone();
-    cratarr_core::run::spawn_blocking(move || c.read_at(record, now)).await??;
+    cratarr_core::run::spawn_blocking(move || c.file().write_blocking(|cat_tx| c.read_at(cat_tx, record, now))).await??;
     judged.map(|_| ())
 }
 
@@ -1165,61 +1185,53 @@ pub fn read_task(record: i64) -> ReadTask {
 /// The records' due read on the runner (RV12 (d), LK.S1): every `DUE_EVERY` the record due (`due_record`, no job), and only then
 /// its job (`read_due`, its sources read through the References door, CU15), keyed by the record. "Pause background reading" holds it, as it
 /// holds the works pass (Y7): a paused minute asks nothing. Started once, at the server's start; a second start is refused.
-pub fn start_due_reads(served: &std::sync::Arc<cratarr_served::serve::Serve>) -> std::result::Result<(), String> {
-    // Its server held, not looked up (G2.2); `Weak`: the runner is the process's until G2.1, and a server gone (a stop, a test's end)
-    // is due nothing.
-    let (d, w) = (std::sync::Arc::downgrade(served), std::sync::Arc::downgrade(served));
-    let outside = served.outside();
-    cratarr_runner::runner().every_with(
+pub fn start_due_reads(reader: &super::reader::RecordReader, records: &std::sync::Arc<cratarr_discography::app::discography_db::DiscographyDb>) -> std::result::Result<(), String> {
+    let learn = records.learn().clone();
+    reader.every(
         READ_KIND,
         cratarr_runner::When::every(DUE_EVERY).spread().paused(cratarr_store::app::switches::background_paused),
-        move || {
-            let d = d.clone();
-            async move {
-                let cat = d.upgrade()?.catalogue().clone();
-                match due_record(&cat, now_secs()).await {
-                    Ok(record) => record.map(|record| (ids::record(record), record)),
-                    Err(e) => {
-                        tracing::warn!(target: "library", "the records' due read: {e:#}");
-                        None
-                    }
+        |reader| async move {
+            match due_record(&reader.catalogue, now_secs()).await {
+                Ok(record) => record.map(|record| (ids::record(record), record)),
+                Err(e) => {
+                    tracing::warn!(target: "library", "the records' due read: {e:#}");
+                    None
                 }
             }
         },
-        move |record, running: std::sync::Arc<cratarr_runner::Running>| {
-            let w = w.clone();
-            // Its questions are its job's (OS2), asked as they were before the gate: for someone, so the pause never stops one midway.
-            let by = cratarr_outside::app::outside::By::job(&outside, running.job());
+        move |reader, record, running| {
+            let learn = learn.clone();
             async move {
-                let served = w.upgrade().ok_or_else(|| anyhow::anyhow!("The server is stopping."))?;
-                let cat = served.catalogue().clone();
-                read_due(&cat, &served.outside(), record, now_secs(), due_reader(served, by)).await
+                // Its questions are its job's (OS2), asked as they were before the gate: for someone, so the pause never stops one midway.
+                let by = cratarr_outside::app::outside::By::job(&reader.outside, running.job());
+                let reading = ReadingContext::new(due_reader(reader.userdata.clone(), reader.outside.clone(), by), learn);
+                read_due(&reader.catalogue, &reader.outside, record, now_secs(), reading).await
             }
         },
     )
 }
 
-/// The records' due read's reader (`start_due_reads`): every list through the door made for `served` (G2.3: its Discogs key, its
-/// AcoustID key that server's), never anonymously.
+/// The records' due read's reader (`start_due_reads`): every list through the door made for `userdata` (G2.3: its Discogs key,
+/// its AcoustID key), never anonymously.
 pub fn due_reader(
-    served: Arc<cratarr_served::serve::Serve>,
+    userdata: Arc<cratarr_store::userdata::UserData>, outside: Arc<cratarr_outside::app::outside::Outside>,
     by: cratarr_outside::app::outside::By,
 ) -> impl Fn(Ref) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Option<Read>>> + Send>> + Send + Sync + 'static {
-    move |r: Ref| Box::pin(super::references_door::read(Some(&served), r, by.clone()))
+    move |r: Ref| Box::pin(super::references_door::read(Some(&userdata), Some(&outside), r, by.clone()))
 }
 
 /// What a record's page shows of its read at `now`, a GET's (RV12): being read (`Looking`, with the source asked now), or what its
 /// sources said within `PAGE_READ_AGAIN_SECS`; none where no read began (the page says its read is under way, as the loader does,
 /// until its open's job begins). Asks nothing, keeps nothing.
 pub fn page_read_now(cat: &Arc<Catalogue>, outside: &Arc<cratarr_outside::app::outside::Outside>, record: i64, now: i64) -> Option<PageList> {
-    page_read_known((Arc::as_ptr(cat) as usize, record), cat, outside, now)
+    page_read_known((cat.id(), record), cat, outside, now)
 }
 
 /// A record's read at its open (RV12, `POST /api/records/open`): its sources read as a page's read reads them (`read_soon_with`:
 /// every source with a reference, each list kept, what the answer says besides learnt: its artists made and credited, its master
 /// or group merged, its labels tied), as a job on the runner; or, where its lists show while a source passed over is due again
 /// (F13.3), that source asked again (`read_again_with`). Never begun by a GET.
-pub async fn read_at_open<R, F>(cat: &Arc<Catalogue>, outside: &Arc<cratarr_outside::app::outside::Outside>, record: i64, now: i64, read: R) -> PageList
+pub async fn read_at_open<R, F>(cat: &Arc<Catalogue>, outside: &Arc<cratarr_outside::app::outside::Outside>, record: i64, now: i64, reading: ReadingContext<R>) -> PageList
 where
     R: Fn(Ref) -> F + Send + Sync + 'static,
     F: std::future::Future<Output = Result<Option<Read>>> + Send + 'static,
@@ -1231,34 +1243,34 @@ where
         .and_then(Result::ok)
         .unwrap_or(false);
     if has_list {
-        read_again_with(cat, outside, record, now, read).await;
+        read_again_with(cat, outside, record, now, reading).await;
         return page_read_now(cat, outside, record, now).unwrap_or(PageList::Looking(None));
     }
-    read_soon_with(cat, outside, record, now, read).await
+    read_soon_with(cat, outside, record, now, reading).await
 }
 
 /// F13.3: a record not had showing a list read while an earlier source did not answer: that source asked again once
 /// `PAGE_READ_AGAIN_SECS` is over, or at once where Bandcamp's hold it said was lifted (F1.6), in the background (`read_soon_with`),
 /// the rows showing meanwhile and nothing looking; its list counts and shows once it answers. Not before.
-pub async fn read_again_with<R, F>(cat: &Arc<Catalogue>, outside: &Arc<cratarr_outside::app::outside::Outside>, record: i64, now: i64, read: R)
+pub async fn read_again_with<R, F>(cat: &Arc<Catalogue>, outside: &Arc<cratarr_outside::app::outside::Outside>, record: i64, now: i64, reading: ReadingContext<R>)
 where
     R: Fn(Ref) -> F + Send + Sync + 'static,
     F: std::future::Future<Output = Result<Option<Read>>> + Send + 'static,
 {
-    let key = (Arc::as_ptr(cat) as usize, record);
+    let key = (cat.id(), record);
     let due = matches!(page_reads().get(&key), Some((c, PageReadState::Ended(at, said)))
         if c.upgrade().is_some_and(|c| Arc::ptr_eq(&c, cat))
             && said.iter().any(|(_, o)| matches!(o, Outcome::Unanswered | Outcome::Held))
             && (now - at >= PAGE_READ_AGAIN_SECS || !still_said(outside, said, now)));
     if due {
-        let _ = read_soon_with(cat, outside, record, now, read).await;
+        let _ = read_soon_with(cat, outside, record, now, reading).await;
     }
 }
 
 /// Tests: where a page's read of `record` stands: being read (true), ended without a list (false), or none kept.
 #[cfg(any(test, feature = "test-utils"))]
 pub fn page_read_of(cat: &Arc<Catalogue>, record: i64) -> Option<bool> {
-    page_reads().get(&(Arc::as_ptr(cat) as usize, record)).map(|(_, s)| matches!(s, PageReadState::Reading(_)))
+    page_reads().get(&(cat.id(), record)).map(|(_, s)| matches!(s, PageReadState::Reading(_)))
 }
 
 /// A reference's list, read from its source (C51a, `tracklist`'s reader): a MusicBrainz release's own; a release group's, one
@@ -1315,28 +1327,28 @@ pub async fn read_reference(dc: super::discogs::Discogs, r: Ref, by: cratarr_out
 /// its list as it is read (GEN.60): its tags, as Bandcamp's words of the record whose reference the page is (`words::keep_bandcamp`).
 /// A page read so is the record's own reference (`main_ref`), never a candidate. Read through the References door (CU15); without
 /// Cratarr's own library, the door's read alone.
-pub fn read_reference_kept(served: Option<Arc<cratarr_served::serve::Serve>>, by: cratarr_outside::app::outside::By) -> impl Fn(Ref) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Option<Read>>> + Send>> + Send + Sync + 'static {
+pub fn read_reference_kept(catalogue: Option<Arc<Catalogue>>, userdata: Option<Arc<cratarr_store::userdata::UserData>>, outside: Option<Arc<cratarr_outside::app::outside::Outside>>, by: cratarr_outside::app::outside::By) -> impl Fn(Ref) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Option<Read>>> + Send>> + Send + Sync + 'static {
     move |r: Ref| {
-        let (served, by) = (served.clone(), by.clone());
+        let (catalogue, userdata, outside, by) = (catalogue.clone(), userdata.clone(), outside.clone(), by.clone());
         Box::pin(async move {
-            let read = super::references_door::read(served.as_deref(), r.clone(), by).await;
+            let read = super::references_door::read(userdata.as_ref(), outside.as_ref(), r.clone(), by).await;
             if let Ok(Some((_, _, more))) = &read
                 && r.source == "bandcamp"
             {
-                cratarr_base::app::words::keep_bandcamp_read(served.clone(), &r.value, &more.tags).await;
+                crate::app::words::keep_bandcamp_read(catalogue.clone(), userdata.clone(), &r.value, &more.tags).await;
             }
             // T-CRED-8: the credits of an answer read anyway, kept for the record the reference names; a name-found reference that
             // nothing confirms keeps them unshown (T-CRED-13).
-            if let (Ok(Some((_, _, more))), Some(served)) = (&read, &served)
+            if let (Ok(Some((_, _, more))), Some(catalogue)) = (&read, &catalogue)
                 && let Some((by, rows)) = more.credits.clone()
             {
-                let (s, r) = (served.clone(), r.clone());
+                let (catalogue, r) = (catalogue.clone(), r.clone());
                 let _ = cratarr_core::run::spawn_blocking(move || -> Result<()> {
-                    let cat = s.catalogue();
+                    let cat = &catalogue;
                     for subject in cat.subject_of(&r)? {
                         let Some(record) = ids::record_number(&subject) else { continue };
                         let guess = cat.references_of(&subject)?.iter().any(|(x, row)| *x == r && row.how == "search" && !row.confirmed);
-                        cat.keep_credits(record, &by.source, &format!("{}:{}", by.kind, by.value), Some(&rows), guess, now_secs())?;
+                        cat.file().write_blocking(|cat_tx| cat.keep_credits(cat_tx, record, &by.source, &format!("{}:{}", by.kind, by.value), Some(&rows), guess, now_secs()))?;
                     }
                     Ok(())
                 })
@@ -1364,15 +1376,15 @@ async fn release_of_group(group: &str, by: cratarr_outside::app::outside::By) ->
         .releases
         .iter()
         .flat_map(|v| v["relations"].as_array().into_iter().flatten())
-        .filter_map(|r| r["url"]["resource"].as_str().and_then(cratarr_store::bandcamp_ids::album_page))
+        .filter_map(|r| r["url"]["resource"].as_str().and_then(cratarr_outside::bandcamp_ids::album_page))
         .collect();
     Ok(one.and_then(|v| v["id"].as_str()).map(|id| (id.to_string(), pages)))
 }
 
 /// The record's tracks as a list is held against them: the copy that plays, in its order, each by its title and length.
 /// Blocking.
-fn files_of(served: &cratarr_served::serve::Serve, album: &str) -> Result<Vec<Listed>> {
-    Ok(served.library.album_tracks(album)?.into_iter().map(|(_, _, _, title, ms, _, _)| Listed::of(&title, ms as i64)).collect())
+fn files_of(library: &cratarr_index::serve::library::Library, album: &str) -> Result<Vec<Listed>> {
+    Ok(library.album_tracks(album)?.into_iter().map(|(_, _, _, title, ms, _, _)| Listed::of(&title, ms as i64)).collect())
 }
 
 /// The source a record's list is picked from: a hand's pick alone (VR10, decision 0105 rules 1-3). Nothing is worked out, by
@@ -1409,7 +1421,7 @@ where
             // This release's question failed: counted against it, and the rest go on (R7).
             Err(e) => {
                 let cat = cat.clone();
-                if cratarr_core::run::spawn_blocking(move || cat.list_failed(record, LIST_TRIES)).await?? {
+                if cratarr_core::run::spawn_blocking(move || cat.file().write_blocking(|cat_tx| cat.list_failed(cat_tx, record, LIST_TRIES))).await?? {
                     tracing::info!(target: "library", "the lists 0.17's step left: record {record} let go of after {LIST_TRIES} tries: {e:#}");
                 }
                 continue;
@@ -1422,68 +1434,14 @@ where
                 && cat.subject_of(&Ref::new("musicbrainz", "release", &release))? == [ids::record(record)]
             {
                 // Kept under its release (VR7 (b)); a match found by name stays a guess until today's pairing confirms it (VR48).
-                cat.keep_list(record, &cratarr_domain::facts::Reference::new("musicbrainz", "release", &release), &list, now_secs())?;
+                cat.file().write_blocking(|cat_tx| cat.keep_list(cat_tx, record, &cratarr_domain::facts::Reference::new("musicbrainz", "release", &release), &list, now_secs()))?;
                 let _ = files(record)?;
             }
-            cat.list_read(record)
+            cat.file().write_blocking(|cat_tx| cat.list_read(cat_tx, record))
         })
         .await??;
     }
     Ok(read_n)
-}
-
-/// 0.18's step, its part `facts` (VR42, VR43): what the user data kept of Discogs' answers, MusicBrainz's matches and the groups
-/// requests were asked with, read for the catalogue's part (`Catalogue::step_018_facts`: once, whole or nothing). Its report.
-/// Blocking.
-pub fn step_018_facts(served: &cratarr_served::serve::Serve) -> Result<cratarr_store::catalogue::step_018::FactsReport> {
-    let (discogs, matches, asked) = served.userdata.carry_018()?;
-    let record_of = |album: &str| ids::record_number(album);
-    let mut carry = cratarr_store::catalogue::step_018::FactsCarry::default();
-    for (subject, at, facts) in discogs {
-        let Some(record) = subject.strip_prefix("album:").and_then(record_of) else { continue };
-        let year = facts.as_deref().and_then(|f| serde_json::from_str::<super::discogs::AlbumFacts>(f).ok()).and_then(|f| f.year).and_then(|y| i32::try_from(y).ok());
-        carry.discogs.push((record, year, at));
-    }
-    for (album, at, found) in matches {
-        let Some(record) = record_of(&album) else { continue };
-        let m = found.as_deref().and_then(|f| serde_json::from_str::<cratarr_domain::release_match::Match>(f).ok());
-        carry.matches.push((record, m.as_ref().map(|m| m.release.clone()), m.and_then(|m| m.year).and_then(|y| i32::try_from(y).ok()), at));
-    }
-    carry.asked = asked;
-    served.catalogue().step_018_facts(&carry, &|| Ok(()))
-}
-
-/// 0.18's step, its part `credits` (SCENARIOS-CRED CRED.17): what 0.17 kept of the records' credits, read from the user data and
-/// handed to the catalogue's part: each MusicBrainz release's tracks that perform works with each work's composers, and its Discogs
-/// links; each album's Discogs credits as kept, by name, with the master and release they were read by. Nothing is asked. Done
-/// before: none. Blocking.
-pub fn step_018_credits(served: &cratarr_served::serve::Serve) -> Result<Option<cratarr_store::catalogue::step_018::FactsReport>> {
-    let mut carry = cratarr_store::catalogue::step_018::CreditsCarry::default();
-    let works = served.userdata.mb_works()?;
-    for (release, json) in served.userdata.mb_releases()? {
-        let Ok(stored) = serde_json::from_str::<super::works::Stored>(&json) else { continue };
-        let tracks = stored
-            .tracks
-            .iter()
-            .map(|t| {
-                let composers: Vec<(String, String)> = t
-                    .works
-                    .iter()
-                    .filter_map(|w| works.get(w))
-                    .flat_map(|(_, c)| serde_json::from_str::<Vec<super::works::Person>>(c).unwrap_or_default())
-                    .map(|p| (p.mbid, p.name))
-                    .collect();
-                (t.disc, t.position, composers)
-            })
-            .collect();
-        carry.releases.insert(release, (tracks, stored.discogs));
-    }
-    for (subject, json) in served.userdata.discogs_facts_of("album:")? {
-        let (Some(album), Ok(f)) = (subject.strip_prefix("album:"), serde_json::from_str::<super::discogs::AlbumFacts>(&json)) else { continue };
-        let credits = f.credits.iter().map(|c| (c.name.clone(), c.role.clone(), c.tracks.clone())).collect();
-        carry.discogs.insert(album.to_string(), (credits, f.master, f.release));
-    }
-    served.catalogue().step_018_credits(&carry, &|| Ok(()))
 }
 
 /// How many failed questions a record's list is asked again after, before the record is let go of to Health's item.
@@ -1521,10 +1479,11 @@ const LISTS: usize = 200;
 
 /// The background asker's pass over the lists 0.17's step left to read (`read_lists`), each a question to MusicBrainz on its
 /// turn, behind a page's (`musicbrainz::behind`, which the asker sets), every other turn at most. How many were read.
-pub async fn lists_pass(served: &std::sync::Arc<cratarr_served::serve::Serve>, by: cratarr_outside::app::outside::By) -> Result<usize> {
-    let served = served.clone();
-    let cat = served.catalogue().clone();
-    let files: Arc<dyn Fn(i64) -> Result<Vec<Listed>> + Send + Sync> = Arc::new(move |record| judged_files_of(&served, record));
+pub async fn lists_pass(library: &Arc<cratarr_index::serve::library::Library>, catalogue: &Arc<Catalogue>, by: cratarr_outside::app::outside::By) -> Result<usize> {
+    let library = library.clone();
+    let catalogue = catalogue.clone();
+    let cat = catalogue.clone();
+    let files: Arc<dyn Fn(i64) -> Result<Vec<Listed>> + Send + Sync> = Arc::new(move |record| judged_files_of(&library, &catalogue, record));
     let by = &by;
     let read = |release: String| async move {
         let read = match super::track_fetch_records::release_by_id(&release, by.clone()).await {
@@ -1539,9 +1498,9 @@ pub async fn lists_pass(served: &std::sync::Arc<cratarr_served::serve::Serve>, b
 }
 
 /// `work_out_in` for an album of Cratarr's own library. Blocking.
-pub fn work_out(served: &cratarr_served::serve::Serve, album: &str) -> Result<Option<String>> {
+pub fn work_out(library: &cratarr_index::serve::library::Library, catalogue: &Arc<Catalogue>, album: &str) -> Result<Option<String>> {
     let Some(record) = ids::record_number(album) else { return Ok(None) };
-    work_out_in(served.catalogue(), record, &files_of(served, album)?)
+    work_out_in(catalogue, record, &files_of(library, album)?)
 }
 
 /// A match matching found (`album_matches` keeps it as before), kept as references too: its release and release group, how
@@ -1549,61 +1508,55 @@ pub fn work_out(served: &cratarr_served::serve::Serve, album: &str) -> Result<Op
 /// certain match takes its release from another record that only held it by its files or a guess: MusicBrainz matched this
 /// one's tracks to it (one release's files on two records, G1). Its list is kept only where its release is this record's.
 /// Blocking.
-pub fn keep_match(served: &cratarr_served::serve::Serve, album: &str, m: &cratarr_domain::release_match::Match, list: &[RefTrack], named: bool) -> Result<()> {
+pub fn keep_match(library: &cratarr_index::serve::library::Library, catalogue: &Arc<Catalogue>, album: &str, m: &cratarr_domain::release_match::Match, list: &[RefTrack], named: bool) -> Result<()> {
     let Some(record) = ids::record_number(album) else { return Ok(()) };
-    keep_match_in(served.catalogue(), record, album, m, list, named, &files_of(served, album)?)
+    keep_match_in(catalogue, record, album, m, list, named, &files_of(library, album)?)
 }
 
 /// `keep_match`, `files` the record's.
 fn keep_match_in(cat: &Catalogue, record: i64, album: &str, m: &cratarr_domain::release_match::Match, list: &[RefTrack], named: bool, files: &[Listed]) -> Result<()> {
     let how = if named { "files" } else { "search" };
     let release = Ref::new("musicbrainz", "release", &m.release);
-    let held = if m.certain { cat.take_reference(album, &release, how)? } else { cat.set_reference(album, &release, how)? };
+    let held = if m.certain { cat.file().write_blocking(|cat_tx| cat.take_reference(cat_tx, album, &release, how))? } else { cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, album, &release, how))? };
     if let Some(group) = &m.release_group {
-        cat.set_reference(album, &Ref::new("musicbrainz", "release-group", group), how)?;
+        cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, album, &Ref::new("musicbrainz", "release-group", group), how))?;
     }
     if held && !list.is_empty() {
-        cat.keep_list(record, &cratarr_domain::facts::Reference::new("musicbrainz", "release", &m.release), list, now_secs())?;
+        cat.file().write_blocking(|cat_tx| cat.keep_list(cat_tx, record, &cratarr_domain::facts::Reference::new("musicbrainz", "release", &m.release), list, now_secs()))?;
     }
     let _ = files;
     Ok(())
 }
 
-/// What Discogs said of a record (`discogs_facts` keeps it as before), kept as references too: its master and main release,
-/// found by the record's name or MusicBrainz's link (the facts do not say which: `search`, which a link at 0.17's step makes
-/// surer), and the main release's list; the count worked out with it. Blocking.
-pub fn keep_discogs(served: &cratarr_served::serve::Serve, album: &str, f: &super::discogs::AlbumFacts) -> Result<()> {
-    keep_discogs_as(served, album, f, "search")
-}
-
-/// `keep_discogs`, the master and release kept as found `how`: "link" for MusicBrainz's link (the record's Discogs job, CRED.6 (a):
-/// never "search" standing for a link), "hand" for a hand's pick.
-pub fn keep_discogs_as(served: &cratarr_served::serve::Serve, album: &str, f: &super::discogs::AlbumFacts, how: &str) -> Result<()> {
+/// What Discogs said of a record (`discogs_facts` keeps it too), kept as references: its master and main release, found
+/// `how`, and the main release's list. "link" for MusicBrainz's link (the record's Discogs job, CRED.6 (a): never
+/// "search" standing for a link), "hand" for a hand's pick. Blocking.
+pub fn keep_discogs_as(library: &cratarr_index::serve::library::Library, catalogue: &Arc<Catalogue>, album: &str, f: &super::discogs::AlbumFacts, how: &str) -> Result<()> {
     let Some(record) = ids::record_number(album) else { return Ok(()) };
-    keep_discogs_in(served.catalogue(), record, album, f, &files_of(served, album)?, how)?;
+    keep_discogs_in(catalogue, record, album, f, &files_of(library, album)?, how)?;
     // A search hit's list kept: the rule judges the record's search hits by it (SCENARIOS-RV AC1).
-    served.catalogue().confirm_paired(cratarr_store::catalogue::holding::ConfirmOver::Records(&[record]), &served.library.kinds())?;
+    catalogue.confirm_paired(cratarr_discography::discography_catalogue::holding::ConfirmOver::Records(&[record]), &library.kinds())?;
     Ok(())
 }
 
 /// A record's files as a list is held against them (`read_lists`' `files`, called on its blocking thread), the rule having
 /// judged the record's search hits first by the list just kept (SCENARIOS-RV AC2). Blocking.
-fn judged_files_of(served: &cratarr_served::serve::Serve, record: i64) -> Result<Vec<Listed>> {
-    served.catalogue().confirm_paired(cratarr_store::catalogue::holding::ConfirmOver::Records(&[record]), &served.library.kinds())?;
-    files_of(served, &ids::record(record))
+fn judged_files_of(library: &cratarr_index::serve::library::Library, catalogue: &Catalogue, record: i64) -> Result<Vec<Listed>> {
+    catalogue.confirm_paired(cratarr_discography::discography_catalogue::holding::ConfirmOver::Records(&[record]), &library.kinds())?;
+    files_of(library, &ids::record(record))
 }
 
 /// `keep_discogs_as`, `files` the record's.
 fn keep_discogs_in(cat: &Catalogue, record: i64, album: &str, f: &super::discogs::AlbumFacts, files: &[Listed], how: &str) -> Result<()> {
     if let Some(master) = f.master {
-        cat.set_reference(album, &Ref::new("discogs", "master", &master.to_string()), how)?;
+        cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, album, &Ref::new("discogs", "master", &master.to_string()), how))?;
     }
     let held = match f.release {
-        Some(release) => cat.set_reference(album, &Ref::new("discogs", "release", &release.to_string()), how)?,
+        Some(release) => cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, album, &Ref::new("discogs", "release", &release.to_string()), how))?,
         None => false,
     };
     if let (true, Some(release)) = (held && !f.tracks.is_empty(), f.release) {
-        cat.keep_list(record, &cratarr_domain::facts::Reference::new("discogs", "release", &release.to_string()), &f.tracks, now_secs())?;
+        cat.file().write_blocking(|cat_tx| cat.keep_list(cat_tx, record, &cratarr_domain::facts::Reference::new("discogs", "release", &release.to_string()), &f.tracks, now_secs()))?;
     }
     let _ = files;
     Ok(())
@@ -1623,9 +1576,9 @@ fn held(list: &[RefTrack], files: &[Listed]) -> (Standing, String) {
 }
 
 /// What is kept of a record, as its references are told.
-struct Kept {
-    title: String,
-    artist: String,
+pub struct Kept {
+    pub title: String,
+    pub artist: String,
     refs: Vec<(Ref, ReferenceRow)>,
     lists: Vec<(String, Vec<RefTrack>)>,
     row: RecordRow,
@@ -1633,21 +1586,21 @@ struct Kept {
     matched: Option<cratarr_domain::release_match::Match>,
     /// What Discogs said (`discogs_facts`): its year.
     discogs: Option<super::discogs::AlbumFacts>,
-    heard: Option<cratarr_base::app::intake_card_base::Heard>,
+    heard: Option<cratarr_domain::intake_heard::Heard>,
     types: HashMap<String, (Option<String>, Vec<String>)>,
     files: Vec<Listed>,
 }
 
 /// A record not had (D18, C54) is no album of the library: its names are the catalogue's. Blocking.
-fn kept(served: &cratarr_served::serve::Serve, album: &str, record: i64) -> Result<Kept> {
-    let cat = served.catalogue();
+pub fn kept(library: &cratarr_index::serve::library::Library, catalogue: &Arc<Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, records: &cratarr_discography::app::discography_db::DiscographyDb, album: &str, record: i64) -> Result<Kept> {
+    let cat = catalogue;
     let row = cat.record(record)?.context("No such album in Cratarr's own library")?;
-    let (title, artist) = match served.library.album(album)? {
+    let (title, artist) = match library.album(album)? {
         Some(rec) => (rec.name, rec.artist),
         None if !row.had => (row.title.clone(), row.artist.clone()),
         None => bail!("No such album in Cratarr's own library"),
     };
-    let matched = served.userdata.album_matches(&[album.to_string()])?.remove(album).and_then(|(_, j)| serde_json::from_str(&j?).ok());
+    let matched = userdata.album_matches(&[album.to_string()])?.remove(album).and_then(|(_, j)| serde_json::from_str(&j?).ok());
     Ok(Kept {
         title,
         artist,
@@ -1655,10 +1608,10 @@ fn kept(served: &cratarr_served::serve::Serve, album: &str, record: i64) -> Resu
         lists: cat.reference_tracks(record)?,
         row,
         matched,
-        discogs: super::discogs_facts::album_kept(served, album).ok().flatten(),
-        heard: served.userdata.intake_heard(album, None)?.and_then(|(_, j)| serde_json::from_str(&j).ok()),
-        types: served.userdata.release_types()?,
-        files: files_of(served, album)?,
+        discogs: super::discogs_facts::album_kept(userdata, album).ok().flatten(),
+        heard: records.heard(userdata, album)?,
+        types: userdata.release_types()?,
+        files: files_of(library, album)?,
     })
 }
 
@@ -1689,7 +1642,7 @@ fn source_of(source: ReferenceSource, k: &Kept, found: &str, missing: &str) -> S
 }
 
 /// Every source's row, `bandcamp_year` as its page said it when read now.
-fn sources(k: &Kept, bandcamp_year: Option<u32>) -> Vec<Source> {
+pub fn sources(k: &Kept, bandcamp_year: Option<u32>) -> Vec<Source> {
     let mut mb = source_of(ReferenceSource::Musicbrainz, k, "Found by its name", "No release matched yet");
     if let Some((r, row)) = main_ref(&k.refs, "musicbrainz") {
         let matched = k.matched.as_ref().filter(|m| m.release == r.value || m.release_group.as_deref() == Some(r.value.as_str()));
@@ -1732,24 +1685,27 @@ fn sources(k: &Kept, bandcamp_year: Option<u32>) -> Vec<Source> {
 
 /// A record's references as kept, a list not kept yet read now (Bandcamp's page looked up when the record is opened).
 pub async fn of<H: RecordsHost + ?Sized>(app: &Arc<H>, album: &str) -> Result<References> {
-    of_served(app.served(), album).await
+    of_served(app.index(), app.cat(), app.userdata(), app.records(), album).await
 }
 
-/// `of`, with Cratarr's own library as the app holds it.
-async fn of_served(served: &Option<Arc<cratarr_served::serve::Serve>>, album: &str) -> Result<References> {
-    let served = served.clone().context("Cratarr's own library is not open")?;
+/// `of`, with Cratarr's own library and Records' handle as the app holds them.
+async fn of_served(library: Option<&Arc<cratarr_index::serve::library::Library>>, catalogue: Option<&Arc<Catalogue>>, userdata: Option<&Arc<cratarr_store::userdata::UserData>>, records: &Option<Arc<cratarr_discography::app::discography_db::DiscographyDb>>, album: &str) -> Result<References> {
+    let library = library.cloned().context("Cratarr's own library is not open")?;
+    let catalogue = catalogue.cloned().context("Cratarr's own library is not open")?;
+    let userdata = userdata.cloned().context("Cratarr's own library is not open")?;
+    let records = records.clone().context("Cratarr's own library is not open")?;
     let record = ids::record_number(album).context("No such album in Cratarr's own library")?;
     // A GET reads only what is kept and asks no outside source (the owner, 2026-11-21): the reading is the open's job
     // (`read_references`).
-    let (s, a) = (served.clone(), album.to_string());
-    let k = cratarr_core::run::spawn_blocking(move || kept(&s, &a, record)).await??;
-    let year = bandcamp_year(&served, record);
+    let (library2, catalogue2, userdata2, a) = (library.clone(), catalogue.clone(), userdata.clone(), album.to_string());
+    let k = cratarr_core::run::spawn_blocking(move || kept(&library2, &catalogue2, &userdata2, &records, &a, record)).await??;
+    let year = bandcamp_year(&catalogue, record);
     Ok(References { album: album.to_string(), title: k.title.clone(), artist: k.artist.clone(), sources: sources(&k, year), counting: k.row.counting.as_deref().and_then(ReferenceSource::of), by_hand: k.row.checked_by_hand, task: None })
 }
 
 /// Bandcamp's year of a record as its page said it when last read (a fact kept on its page, FA15).
-fn bandcamp_year(served: &cratarr_served::serve::Serve, record: i64) -> Option<u32> {
-    let said = served.catalogue().facts_said(record).ok()?;
+fn bandcamp_year(catalogue: &Catalogue, record: i64) -> Option<u32> {
+    let said = catalogue.facts_said(record).ok()?;
     said.iter().find(|s| s.fact == "year" && s.source == "bandcamp").and_then(|s| s.value.as_deref()?.parse().ok())
 }
 
@@ -1757,9 +1713,9 @@ fn bandcamp_year(served: &cratarr_served::serve::Serve, record: i64) -> Option<u
 /// reads only what is kept): each source's list not kept yet, read by its main reference and kept under it (VR7 (b)), a guess's
 /// never (VR8); Bandcamp's page by its kept link alone (decision 0109), its list kept and its year kept as a fact. What the
 /// References panel used to read on its GET. Its job's kind is the record's read (`READ_KIND`), keyed by the record.
-pub async fn read_references(served: Arc<cratarr_served::serve::Serve>, album: String, record: i64, by: cratarr_outside::app::outside::By) -> Result<()> {
-    let (s, a) = (served.clone(), album.clone());
-    let k = cratarr_core::run::spawn_blocking(move || kept(&s, &a, record)).await??;
+pub async fn read_references(library: Arc<cratarr_index::serve::library::Library>, catalogue: Arc<Catalogue>, userdata: Arc<cratarr_store::userdata::UserData>, records: Arc<cratarr_discography::app::discography_db::DiscographyDb>, album: String, record: i64, by: cratarr_outside::app::outside::By) -> Result<()> {
+    let (library2, catalogue2, userdata2, a) = (library.clone(), catalogue.clone(), userdata.clone(), album.clone());
+    let k = cratarr_core::run::spawn_blocking(move || kept(&library2, &catalogue2, &userdata2, &records, &a, record)).await??;
     let album = album.as_str();
     // Each source's list not kept yet, read by its main reference and kept under it (VR7 (b)); a guess's never (VR8).
     let mut read: Vec<(Ref, Vec<RefTrack>)> = Vec::new();
@@ -1768,7 +1724,7 @@ pub async fn read_references(served: Arc<cratarr_served::serve::Serve>, album: S
         if row.how == "search" && !row.confirmed || k.lists.iter().any(|(s, l)| s == source && !l.is_empty()) {
             continue;
         }
-        match read_list(&super::discogs::Discogs::of(&served), r, by.clone()).await {
+        match read_list(&super::discogs::Discogs::with(userdata.clone()), r, by.clone()).await {
             Ok(Some(list)) if !list.is_empty() => read.push((r.clone(), list)),
             Ok(_) => {}
             Err(e) => tracing::debug!("references: {source} of {album} not read: {e:#}"),
@@ -1782,7 +1738,7 @@ pub async fn read_references(served: Arc<cratarr_served::serve::Serve>, album: S
     };
     // Its tags, Bandcamp's words of the record whose own page it is (GEN.60), kept by this job alone (LK.A2: never by a GET).
     if let (Some(a), Some(p)) = (&page_read, &page) {
-        cratarr_base::app::words::keep_bandcamp_read(Some(served.clone()), &p.value, &a.tags).await;
+        crate::app::words::keep_bandcamp_read(Some(catalogue.clone()), Some(userdata.clone()), &p.value, &a.tags).await;
     }
     let year: Option<u32> = page_read.as_ref().and_then(|a| a.released.as_deref()).and_then(|d| d.get(..4)?.parse().ok());
     if let (Some(a), Some(p)) = (&page_read, &page) {
@@ -1791,15 +1747,15 @@ pub async fn read_references(served: Arc<cratarr_served::serve::Serve>, album: S
             read.push((p.clone(), list));
         }
     }
-    let s = served.clone();
-    let year_of = page.filter(|_| page_read.is_some()).map(|p| (cratarr_store::catalogue::facts::of_ref(&p.kind, &p.value), year));
+    let catalogue = catalogue.clone();
+    let year_of = page.filter(|_| page_read.is_some()).map(|p| (cratarr_discography::discography_catalogue::facts::of_ref(&p.kind, &p.value), year));
     cratarr_core::run::spawn_blocking(move || -> Result<()> {
-        let cat = s.catalogue();
+        let cat = &catalogue;
         for (r, list) in &read {
-            cat.keep_list(record, &cratarr_domain::facts::Reference::new(&r.source, &r.kind, &r.value), list, now_secs())?;
+            cat.file().write_blocking(|cat_tx| cat.keep_list(cat_tx, record, &cratarr_domain::facts::Reference::new(&r.source, &r.kind, &r.value), list, now_secs()))?;
         }
         if let Some((of, year)) = year_of {
-            cat.said(record, "year", "bandcamp", &of, year.map(|y| y.to_string()).as_deref(), now_secs())?;
+            cat.file().write_blocking(|cat_tx| cat.said(cat_tx, record, "year", "bandcamp", &of, year.map(|y| y.to_string()).as_deref(), now_secs()))?;
         }
         Ok(())
     })
@@ -1833,7 +1789,7 @@ fn chose(cat: &Catalogue, record: i64, album: &str, c: &Choose, files: &[Listed]
     // Use this (VR5, FA6): the pick names its list's reference; a source named alone names its one list, and refuses where it keeps
     // two (VR7 (b): a source name cannot say which). Reset chooses none, and nothing is worked out in its place (VR10).
     if let Some(pick) = &c.pick {
-        cat.pick_list(record, pick.as_ref())?;
+        cat.file().write_blocking(|cat_tx| cat.pick_list(cat_tx, record, pick.as_ref()))?;
     } else if let Some(counting) = &c.counting {
         let pick = match counting {
             Some(src) => {
@@ -1854,30 +1810,30 @@ fn chose(cat: &Catalogue, record: i64, album: &str, c: &Choose, files: &[Listed]
             }
             None => None,
         };
-        cat.pick_list(record, pick.as_ref())?;
+        cat.file().write_blocking(|cat_tx| cat.pick_list(cat_tx, record, pick.as_ref()))?;
     }
     if let Some(link) = c.link.as_deref().map(str::trim).filter(|l| !l.is_empty()) {
         let r = ref_of_link(link).context("Paste a release's page on MusicBrainz or Discogs, or an album's on Bandcamp")?;
-        cat.set_reference(album, &r, "hand")?;
+        cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, album, &r, "hand"))?;
         // The link is the pick, by its reference (VR23 (b)): its list is read and kept under it; another reference's list of its
         // source stays that reference's while the record holds it.
-        cat.pick_list(record, Some(&cratarr_domain::facts::Reference::new(&r.source, &r.kind, &r.value)))?;
+        cat.file().write_blocking(|cat_tx| cat.pick_list(cat_tx, record, Some(&cratarr_domain::facts::Reference::new(&r.source, &r.kind, &r.value))))?;
     }
     if let Some(src) = &c.confirm {
         if ReferenceSource::of(src).is_none() {
             bail!("No such source: {src}");
         }
-        cat.confirm_reference(album, src)?;
+        cat.file().write_blocking(|cat_tx| cat.confirm_reference(cat_tx, album, src))?;
     }
     let was = cat.record(record)?.is_some_and(|r| r.checked_by_hand);
     if let Some(b) = c.by_hand {
-        cat.set_checked_by_hand(record, b)?;
+        cat.file().write_blocking(|cat_tx| cat.set_checked_by_hand(cat_tx, record, b))?;
     }
     Ok(c.by_hand == Some(true) && !was)
 }
 
 pub async fn choose<H: RecordsHost + ?Sized>(app: &Arc<H>, album: &str, c: Choose, by: cratarr_outside::app::outside::By) -> Result<References> {
-    let read = read_reference_kept(app.served().clone(), by);
+    let read = read_reference_kept(app.cat().cloned(), app.userdata().cloned(), app.services().cloned(), by);
     choose_reading(app, album, c, read).await
 }
 
@@ -1890,15 +1846,19 @@ where
     R: Fn(Ref) -> F + Send + Sync + 'static,
     F: std::future::Future<Output = Result<Option<Read>>> + Send + 'static,
 {
-    let served = app.served().clone().context("Cratarr's own library is not open")?;
+    let library = app.index().cloned().context("Cratarr's own library is not open")?;
+    let catalogue = app.cat().cloned().context("Cratarr's own library is not open")?;
+    let userdata = app.userdata().cloned().context("Cratarr's own library is not open")?;
+    let records = app.records().clone().context("Cratarr's own library is not open")?;
     let record = ids::record_number(album).context("No such album in Cratarr's own library")?;
-    let (s, a) = (served.clone(), album.to_string());
-    cratarr_core::run::spawn_blocking(move || choose_in(&s, &a, record, &c)).await??;
+    let (library2, catalogue2, userdata2, r, a) = (library.clone(), catalogue.clone(), userdata.clone(), records.clone(), album.to_string());
+    cratarr_core::run::spawn_blocking(move || choose_in(&library2, &catalogue2, &userdata2, &r, &a, record, &c)).await??;
     app.collection().refresh().await;
     app.collection().tell_changed();
     // RN2.2: a reference newly kept begins the record's own reads, what is due of it.
-    event_reads(served.clone(), record, Event::Kept).await;
-    let task = begin_read_with(served, record, read).await;
+    let reader = super::reader::RecordReader { library: library.clone(), catalogue: catalogue.clone(), userdata: userdata.clone(), outside: records.outside().clone() };
+    event_reads(&reader, record, Event::Kept).await;
+    let task = begin_read_with(library, catalogue, userdata, records, record, read).await;
     let mut answer = of(app, album).await?;
     answer.task = Some(task);
     Ok(answer)
@@ -1907,38 +1867,38 @@ where
 /// The record's read begun as its open begins it (RV12; LOOKUPS Found 10: an open, a link pasted, a Confirm): a record not had's
 /// sources read on their turn (`read_at_open`), a had record's references (`read_references`), each a Cratarr job of `READ_KIND`
 /// (no account's) keyed by the record, one running already followed, not doubled. Its task, to follow by its key.
-pub async fn begin_read(served: Arc<cratarr_served::serve::Serve>, record: i64, by: cratarr_outside::app::outside::By) -> ReadTask {
+pub async fn begin_read(reader: &super::reader::RecordReader, records: Arc<cratarr_discography::app::discography_db::DiscographyDb>, record: i64, by: cratarr_outside::app::outside::By) -> ReadTask {
     // Its own Bandcamp page read by its link keeps its tags as the record's words (GEN.60), by this job alone (LK.A2).
-    let read = read_reference_kept(Some(served.clone()), by);
-    begin_read_with(served, record, read).await
+    let read = read_reference_kept(Some(reader.catalogue.clone()), Some(reader.userdata.clone()), Some(reader.outside.clone()), by);
+    begin_read_with(reader.library.clone(), reader.catalogue.clone(), reader.userdata.clone(), records, record, read).await
 }
 
 /// `begin_read`, a record not had's sources read through `read`.
-pub async fn begin_read_with<R, F>(served: Arc<cratarr_served::serve::Serve>, record: i64, read: R) -> ReadTask
+pub async fn begin_read_with<R, F>(library: Arc<cratarr_index::serve::library::Library>, catalogue: Arc<Catalogue>, userdata: Arc<cratarr_store::userdata::UserData>, records: Arc<cratarr_discography::app::discography_db::DiscographyDb>, record: i64, read: R) -> ReadTask
 where
     R: Fn(Ref) -> F + Send + Sync + 'static,
     F: std::future::Future<Output = Result<Option<Read>>> + Send + 'static,
 {
-    let cat = served.catalogue().clone();
+    let cat = catalogue.clone();
     let c = cat.clone();
     let had = cratarr_core::run::spawn_blocking(move || c.record(record)).await.ok().and_then(Result::ok).flatten().is_some_and(|r| r.had);
     if !had {
-        let _ = read_at_open(&cat, &served.outside(), record, now_secs(), read).await;
+        let _ = read_at_open(&cat, records.outside(), record, now_secs(), ReadingContext::new(read, records.learn().clone())).await;
     } else if let Ok(handle) = cratarr_runner::runner().begin_keyed(READ_KIND, &ids::record(record), None) {
-        let (album, outside) = (ids::record(record), served.outside());
-        let _ = cratarr_runner::jobs::run(Arc::new(handle), move |running| read_references(served, album, record, cratarr_outside::app::outside::By::job(&outside, running.job())));
+        let (album, outside) = (ids::record(record), records.outside().clone());
+        let _ = cratarr_runner::jobs::run(Arc::new(handle), move |running| read_references(library, catalogue, userdata, records, album, record, cratarr_outside::app::outside::By::job(&outside, running.job())));
     }
     read_task(record)
 }
 
 /// `choose` in the catalogue and the user data. A record not had (D18, C54) is no album of the library: its choice is the
 /// catalogue's alone, with no files to write its facts to. Blocking.
-fn choose_in(s: &cratarr_served::serve::Serve, a: &str, record: i64, c: &Choose) -> Result<()> {
-    let rec = s.library.album(a)?;
-    if rec.is_none() && !s.catalogue().record(record)?.is_some_and(|r| !r.had) {
+pub fn choose_in(library: &cratarr_index::serve::library::Library, catalogue: &Arc<Catalogue>, userdata: &cratarr_store::userdata::UserData, records: &cratarr_discography::app::discography_db::DiscographyDb, a: &str, record: i64, c: &Choose) -> Result<()> {
+    let rec = library.album(a)?;
+    if rec.is_none() && !catalogue.record(record)?.is_some_and(|r| !r.had) {
         bail!("No such album in Cratarr's own library");
     }
-    let checked = chose(s.catalogue(), record, a, c, &files_of(s, a)?)?;
+    let checked = chose(catalogue, record, a, c, &files_of(library, a)?)?;
     // Checked by hand: the record is its own reference for its type and year from now on, as it shows them (set as
     // by hand, so no source's guess changes them after).
     if checked && let Some(rec) = rec {
@@ -1950,8 +1910,8 @@ fn choose_in(s: &cratarr_served::serve::Serve, a: &str, record: i64, c: &Choose)
             facts.push(("year".into(), Some(serde_json::json!(y))));
         }
         if !facts.is_empty() {
-            s.userdata.set_overrides(&[a.to_string()], &facts, now_secs())?;
-            s.refresh(cratarr_core::run::job::ByHand::hand_edit().into())?;
+            userdata.file().write_blocking(|ud_tx| userdata.set_overrides(ud_tx, &[a.to_string()], &facts, now_secs()))?;
+            records.notices().library_changed(cratarr_core::run::job::ByHand::hand_edit().into())?;
         }
     }
     Ok(())
@@ -1967,25 +1927,12 @@ pub struct TestState {
 }
 
 #[cfg(any(test, feature = "test-utils"))]
-impl TestState {
-    pub async fn set() -> TestState {
-        use cratarr_store::{
-            app::switches::BACKGROUND, app::switches::BANDCAMP, app::switches::DISCOGS, app::switches::MUSICBRAINZ,
-            app::switches::set_for_tests, app::switches::TEST_STATE,
-        };
-        let one = TEST_STATE.write().await;
-        let was = [MUSICBRAINZ, DISCOGS, BANDCAMP, BACKGROUND].into_iter().map(|name| (name, set_for_tests(name, true))).collect();
-        TestState { was, held: cratarr_outside::bandcamp::hold_for_tests(&cratarr_outside::app::outside::Outside::for_tests(), 0), _one: one }
-    }
-}
-
-#[cfg(any(test, feature = "test-utils"))]
 impl Drop for TestState {
     fn drop(&mut self) {
         for &(name, on) in &self.was {
             cratarr_store::app::switches::set_for_tests(name, on);
         }
-        cratarr_outside::bandcamp::hold_for_tests(&cratarr_outside::app::outside::Outside::for_tests(), self.held);
+        cratarr_outside::bandcamp::testing::hold_for_tests(&cratarr_outside::app::outside::Outside::for_tests(), self.held);
     }
 }
 
@@ -2003,11 +1950,94 @@ pub async fn page_read_settled(cat: &Arc<Catalogue>, record: i64) {
     panic!("a page's read of record {record} never ended");
 }
 
+/// Test support, for the tests here and the crates' above (SPLIT-PLAN 5.4).
 #[cfg(any(test, feature = "test-utils"))]
-pub mod tests {
-    // Shared with the tests of the crates above (test-utils): idle where no test calls it.
-    #![cfg_attr(not(test), allow(dead_code, unused_imports))]
+pub mod testing {
     use super::*;
+    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+
+    impl TestState {
+        pub async fn set() -> TestState {
+            use cratarr_store::{
+                app::switches::BACKGROUND, app::switches::BANDCAMP, app::switches::DISCOGS, app::switches::MUSICBRAINZ,
+                app::switches::set_for_tests, app::switches::TEST_STATE,
+            };
+            let one = TEST_STATE.write().await;
+            let was = [MUSICBRAINZ, DISCOGS, BANDCAMP, BACKGROUND].into_iter().map(|name| (name, set_for_tests(name, true))).collect();
+            TestState { was, held: cratarr_outside::bandcamp::testing::hold_for_tests(&cratarr_outside::app::outside::Outside::for_tests(), 0), _one: one }
+        }
+
+    }
+
+    pub fn list(tracks: &[(&str, Option<i64>)]) -> Vec<RefTrack> {
+        tracks.iter().zip(1..).map(|((title, length_ms), position)| RefTrack { side: None, disc: 1, position, title: title.to_string(), length_ms: *length_ms, recording: None }).collect()
+    }
+
+    pub fn files(tracks: &[(&str, i64)]) -> Vec<Listed> {
+        tracks.iter().map(|(t, ms)| Listed::of(t, *ms)).collect()
+    }
+
+    /// A record had: its tracks on it (no files are read here).
+    pub fn had(cat: &Catalogue, title: &str, tracks: usize) -> (i64, String) {
+        let record = cat.record_for_tests(title, tracks);
+        (record, ids::record(record))
+    }
+
+    /// The error a reader meets asking `url`.
+    pub async fn asked(url: String) -> anyhow::Error {
+        reqwest::get(url).await.unwrap().error_for_status().unwrap_err().into()
+    }
+
+    /// A record not had, of `title`, holding these references (`link`).
+    pub fn wanted(cat: &Catalogue, title: &str, refs: &[(&str, &str, &str)]) -> i64 {
+        let record = cat.record_for_tests(title, 0);
+        for (source, kind, value) in refs {
+            assert!(cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &ids::record(record), &Ref::new(source, kind, value), "link")).unwrap());
+        }
+        record
+    }
+
+    /// A fake MusicBrainz with one release group's releases (BC-7): its browse of the group (`/release?release-group=`) lists each
+    /// release, official, with tracks, in the order given, and its links only where asked with `url-rels` (as MusicBrainz does);
+    /// a release's own question answers it with one track and its links. The App's fake (G4), asked by the `By` given back.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn editions_musicbrainz(group: &'static str, releases: Vec<(&'static str, Option<&'static str>)>) -> cratarr_outside::app::outside::By {
+        let rels = |page: Option<&str>| page.map(|p| vec![serde_json::json!({ "type": "bandcamp", "url": { "resource": p } })]).unwrap_or_default();
+        let fake = cratarr_outside::app::fake::Fake::new(Arc::new(move |a: &cratarr_core::app::reach::stand_ins::Asked| {
+            let with_links = a.query.split('&').any(|p| p.starts_with("inc=") && p.contains("url-rels"));
+            Some(if a.path == "/ws/2/release" && a.query.contains(&format!("release-group={group}")) {
+                let listed: Vec<serde_json::Value> = releases
+                    .iter()
+                    .map(|(id, page)| {
+                        let mut v = serde_json::json!({ "id": id, "status": "Official", "media": [{ "track-count": 1 }] });
+                        if with_links {
+                            v["relations"] = serde_json::json!(rels(*page));
+                        }
+                        v
+                    })
+                    .collect();
+                (200, serde_json::json!({ "release-count": listed.len(), "release-offset": 0, "releases": listed }).to_string())
+            } else if let Some((id, page)) = releases.iter().find(|(id, _)| a.path == format!("/ws/2/release/{id}")) {
+                let release = serde_json::json!({
+                    "id": id, "title": "When Can", "artist-credit": [], "release-group": { "id": group },
+                    "media": [{ "position": 1, "format": "Digital Media", "tracks": [{ "position": 1, "title": "When Can", "length": 200000, "recording": { "id": "00000000-0000-4000-8000-00000000b7a1" } }] }],
+                    "relations": rels(*page)
+                });
+                (200, release.to_string())
+            } else {
+                (400, "not a question this fake knows".to_string())
+            })
+        }));
+        cratarr_outside::app::outside::By::faked(&fake)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cratarr_outside::app::references_turn::SwitchedOff;
+    use super::testing::*;
+    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
 
     /// A record's sources are one set, named as the page names them, in the entry's order; a name no source has is none.
     #[test]
@@ -2022,7 +2052,6 @@ pub mod tests {
     fn a_sources_standing_is_one_set_named_as_the_page_names_it() {
         assert_eq!(serde_json::to_value(Standing::ALL).unwrap(), serde_json::json!(["agrees", "differs", "found", "missing"]));
     }
-            use cratarr_outside::app::references_turn::SwitchedOff;
 
     /// SCENARIOS-CI CI.4: a MusicBrainz release's answer gives its artists by their ids, as a Discogs one does (F18.2), each with
     /// their name at MusicBrainz; Various Artists none. `learn_from_read` credits a record not had by them.
@@ -2056,14 +2085,6 @@ pub mod tests {
         assert_eq!(r("not a link"), None);
     }
 
-    pub fn list(tracks: &[(&str, Option<i64>)]) -> Vec<RefTrack> {
-        tracks.iter().zip(1..).map(|((title, length_ms), position)| RefTrack { side: None, disc: 1, position, title: title.to_string(), length_ms: *length_ms, recording: None }).collect()
-    }
-
-    fn files(tracks: &[(&str, i64)]) -> Vec<Listed> {
-        tracks.iter().map(|(t, ms)| Listed::of(t, *ms)).collect()
-    }
-
     /// A row agrees exactly where the count would take it: `identity::agrees`, titles and two seconds.
     #[test]
     fn a_row_agrees_by_the_one_measure() {
@@ -2082,23 +2103,17 @@ pub mod tests {
         assert_eq!(held(&list(&[("Slack Water", Some(200_000))]), &held_files).1, "1 tracks; the record has 2");
     }
 
-    /// A record had: its tracks on it (no files are read here).
-    fn had(cat: &Catalogue, title: &str, tracks: usize) -> (i64, String) {
-        let record = cat.record_for_tests(title, tracks);
-        (record, ids::record(record))
-    }
-
     /// 0.14's "Use this" before whatever agrees, a list arriving or not; taken back, the count is worked out again.
     #[test]
     fn a_hand_choice_comes_first() {
-        let cat = Catalogue::open(None, Vec::new()).unwrap();
+        let cat = Catalogue::open(None).unwrap();
         let (record, album) = had(&cat, "Tide Tables", 2);
         let tracks = files(&[("Slack Water", 200_000), ("Neap", 180_000)]);
         let choose = |counting: Option<&str>| Choose { counting: Some(counting.map(str::to_string)), ..Choose::default() };
         // VR5 (H5): Use this names the source's list by its reference: the record holds Discogs' release (the fixture's, by design).
-        assert!(cat.set_reference(&album, &Ref::new("discogs", "release", "2000099"), "link").unwrap());
+        assert!(cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &album, &Ref::new("discogs", "release", "2000099"), "link")).unwrap());
         chose(&cat, record, &album, &choose(Some("discogs")), &tracks).unwrap();
-        cat.set_reference_tracks(record, "musicbrainz", &list(&[("Slack Water", Some(200_000)), ("Neap", Some(180_000))])).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.set_reference_tracks(cat_tx, record, "musicbrainz", &list(&[("Slack Water", Some(200_000)), ("Neap", Some(180_000))]))).unwrap();
         assert_eq!(work_out_in(&cat, record, &tracks).unwrap().as_deref(), Some("discogs"), "a list that agrees does not take its place");
         let row = cat.record(record).unwrap().unwrap();
         assert_eq!((row.counting.as_deref(), row.counted_by_hand), (Some("discogs"), true));
@@ -2111,10 +2126,10 @@ pub mod tests {
     /// A link pasted names what it names: a reference by hand, its source counting, taken from a record that guessed it.
     #[test]
     fn a_pasted_link_is_a_hand_reference() {
-        let cat = Catalogue::open(None, Vec::new()).unwrap();
+        let cat = Catalogue::open(None).unwrap();
         let ((record, album), (_, other)) = (had(&cat, "Two Rooms", 2), had(&cat, "Two Rooms (Other)", 2));
         let release = Ref::new("discogs", "release", "2000002");
-        assert!(cat.set_reference(&other, &release, "search").unwrap());
+        assert!(cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &other, &release, "search")).unwrap());
         let paste = Choose { link: Some(" https://www.discogs.com/release/2000002-Noor-Field-Two-Rooms ".into()), ..Choose::default() };
         chose(&cat, record, &album, &paste, &[]).unwrap();
         assert_eq!(cat.subject_of(&release).unwrap(), [album.clone()]);
@@ -2150,12 +2165,12 @@ pub mod tests {
     /// certain one does, as MusicBrainz matched its tracks to it.
     #[test]
     fn a_match_becomes_a_reference_with_its_tracklist() {
-        let cat = Catalogue::open(None, Vec::new()).unwrap();
+        let cat = Catalogue::open(None).unwrap();
         let ((record, album), (_, other)) = (had(&cat, "Tide Tables", 2), had(&cat, "Tide Tables (Bonus)", 3));
         let tracks = files(&[("Slack Water", 200_000), ("Neap", 180_000)]);
         let own = list(&[("Slack Water", Some(200_400)), ("Neap", Some(180_000))]);
         let release = Ref::new("musicbrainz", "release", "00000000-0000-4000-8000-000000000001");
-        cat.set_reference(&other, &release, "files").unwrap();
+        cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &other, &release, "files")).unwrap();
         keep_match_in(&cat, record, &album, &matched(&release.value, false), &own, false, &tracks).unwrap();
         assert_eq!(cat.subject_of(&release).unwrap(), [other.clone()], "a likely match takes nothing");
         assert!(cat.reference_tracks(record).unwrap().is_empty(), "nor keeps a list of a release not its own");
@@ -2172,7 +2187,7 @@ pub mod tests {
     /// The count is worked out as each list arrives, and follows the lists (C43b): none fitting, none counting.
     #[test]
     fn counting_follows_a_new_list() {
-        let cat = Catalogue::open(None, Vec::new()).unwrap();
+        let cat = Catalogue::open(None).unwrap();
         let (record, album) = had(&cat, "Tide Tables", 2);
         let tracks = files(&[("Slack Water", 200_000), ("Neap", 180_000)]);
         let fits = list(&[("Slack Water", Some(200_000)), ("Neap", Some(180_000))]);
@@ -2186,17 +2201,17 @@ pub mod tests {
         // VR10, changed by design: no count is worked out as lists arrive, by order or by agreement; the hand's line stays.
         keep_match_in(&cat, record, &album, &matched("00000000-0000-4000-8000-000000000001", true), &fits, false, &tracks).unwrap();
         assert_eq!(counting(), None, "a list that fits counts nothing");
-        cat.set_reference_tracks(record, "bandcamp", &fits).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.set_reference_tracks(cat_tx, record, "bandcamp", &fits)).unwrap();
         work_out_in(&cat, record, &tracks).unwrap();
         assert_eq!(counting(), None, "of two that fit, none (never the first in order)");
-        cat.set_reference_tracks(record, "musicbrainz", &bonus).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.set_reference_tracks(cat_tx, record, "musicbrainz", &bonus)).unwrap();
         work_out_in(&cat, record, &tracks).unwrap();
         assert_eq!(counting(), None);
-        cat.set_reference_tracks(record, "bandcamp", &bonus).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.set_reference_tracks(cat_tx, record, "bandcamp", &bonus)).unwrap();
         work_out_in(&cat, record, &tracks).unwrap();
         assert_eq!(counting(), None, "none fits: none counts");
         chose(&cat, record, &album, &Choose { counting: Some(Some("discogs".into())), ..Choose::default() }, &tracks).unwrap();
-        cat.set_reference_tracks(record, "musicbrainz", &fits).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.set_reference_tracks(cat_tx, record, "musicbrainz", &fits)).unwrap();
         work_out_in(&cat, record, &tracks).unwrap();
         assert_eq!(counting().as_deref(), Some("discogs"), "chosen by hand, whatever arrives");
     }
@@ -2205,11 +2220,11 @@ pub mod tests {
     /// had counts its lists in the design's order (C51a's rule): one rule for a list read, a match kept and Discogs' facts.
     #[test]
     fn with_no_files_a_had_record_counts_nothing_and_one_not_had_counts_in_order() {
-        let cat = Catalogue::open(None, Vec::new()).unwrap();
+        let cat = Catalogue::open(None).unwrap();
         let (had, not_had) = (cat.record_for_tests("Signal", 1), cat.record_for_tests("Lamplight", 0));
         for record in [had, not_had] {
-            cat.set_reference_tracks(record, "bandcamp", &list(&[("Lamplight", Some(200_000))])).unwrap();
-            cat.set_reference_tracks(record, "discogs", &list(&[("Lamplight", Some(200_000))])).unwrap();
+            cat.file().write_blocking(|cat_tx| cat.set_reference_tracks(cat_tx, record, "bandcamp", &list(&[("Lamplight", Some(200_000))]))).unwrap();
+            cat.file().write_blocking(|cat_tx| cat.set_reference_tracks(cat_tx, record, "discogs", &list(&[("Lamplight", Some(200_000))]))).unwrap();
         }
         assert_eq!(work_out_in(&cat, had, &[]).unwrap(), None);
         assert_eq!(cat.record(had).unwrap().unwrap().counting, None);
@@ -2219,7 +2234,7 @@ pub mod tests {
     /// A record waiting for a list, its release its own, and a list of `titles` for it.
     fn waiting(cat: &Catalogue, title: &str, release: &str) -> i64 {
         let record = cat.record_for_tests(title, 1);
-        assert!(cat.set_reference(&ids::record(record), &Ref::new("musicbrainz", "release", release), "search").unwrap());
+        assert!(cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &ids::record(record), &Ref::new("musicbrainz", "release", release), "search")).unwrap());
         cat.wait_for_list_for_tests(record, release);
         record
     }
@@ -2232,7 +2247,7 @@ pub mod tests {
     /// the record waits no more, and is on Health's item.
     #[tokio::test]
     async fn a_list_read_with_no_files_counts_nothing() {
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
+        let cat = Arc::new(Catalogue::open(None).unwrap());
         let record = waiting(&cat, "Signal", "r7");
         let read = |_| async { Ok(Some(list(&[("Signal", Some(180_000))]))) };
         assert_eq!(read_lists(&cat, files_none(), read, 10).await.unwrap(), 1);
@@ -2250,7 +2265,7 @@ pub mod tests {
         // MusicBrainz switched off makes any failure "out of reach" (`out_of_reach`): the switches as they are by default, under
         // the one test lock, or a test switching it off meanwhile stops this pass at its first failure.
         let _state = super::TestState::set().await;
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
+        let cat = Arc::new(Catalogue::open(None).unwrap());
         let (broken, fine) = (waiting(&cat, "Broken", "r1"), waiting(&cat, "Signal", "r2"));
         // RI.1, changed by the plan (HS01): Health lists had records alone, so Broken holds its file too.
         cat.db_for_tests().execute("INSERT INTO files (folder, rel, size, mtime, track, duration_ms) SELECT 0, 'broken/01.flac', 1, 1, id, 180000 FROM tracks WHERE record = ?1", [broken]).unwrap();
@@ -2281,16 +2296,11 @@ pub mod tests {
         url
     }
 
-    /// The error a reader meets asking `url`.
-    async fn asked(url: String) -> anyhow::Error {
-        reqwest::get(url).await.unwrap().error_for_status().unwrap_err().into()
-    }
-
     /// R15 (F4): MusicBrainz busy or down (a 5xx) or limiting its rate (a 429) is out of reach, never the release's own failure:
     /// each pass stops at it, and no record waiting for a list is counted against or let go of, however many passes it lasts.
     #[tokio::test]
     async fn a_musicbrainz_outage_lets_no_record_go() {
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
+        let cat = Arc::new(Catalogue::open(None).unwrap());
         let mut waits = vec![waiting(&cat, "Signal", "r1"), waiting(&cat, "Lamplight", "r2")];
         waits.sort();
         for status in [503, 502, 429] {
@@ -2317,7 +2327,7 @@ pub mod tests {
     async fn a_paused_musicbrainz_counts_no_try_against_a_list() {
         use cratarr_outside::{app::turn::class, app::turn::MUSICBRAINZ, app::turn::Turn};
         use cratarr_domain::failures::Failure;
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
+        let cat = Arc::new(Catalogue::open(None).unwrap());
         let mut waits: Vec<i64> = (0..43).map(|n| waiting(&cat, &format!("Record {n}"), &format!("r{n}"))).collect();
         waits.sort();
         let tries = |cat: &Catalogue| -> (i64, i64) { cat.db_for_tests().query_row("SELECT COUNT(*), COALESCE(SUM(tries), 0) FROM lists_to_read", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap() };
@@ -2362,7 +2372,7 @@ pub mod tests {
             assert!(!no_such(&asked(serving(status).await).await), "{status}");
         }
         assert!(no_such(&asked(serving(404).await).await) && no_such(&asked(serving(400).await).await));
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
+        let cat = Arc::new(Catalogue::open(None).unwrap());
         let mut waits = vec![waiting(&cat, "Signal", "r1"), waiting(&cat, "Lamplight", "r2")];
         waits.sort();
         let url = serving(403).await;
@@ -2378,35 +2388,6 @@ pub mod tests {
         assert_eq!(left, waits);
     }
 
-    /// R23 (N16): with MusicBrainz switched off, a record not had is judged by its next list in the order; one MusicBrainz alone
-    /// counts is out of reach until it is on again, nothing said against it.
-    #[tokio::test]
-    async fn with_musicbrainz_off_a_record_is_judged_by_its_next_list() {
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
-        let both = wanted(&cat, "Night Walks", &[("musicbrainz", "release", "r5"), ("discogs", "release", "2000005")]);
-        let off = |r: Ref| {
-            std::future::ready(if r.source == "musicbrainz" { Err(anyhow::Error::from(SwitchedOff("MusicBrainz"))) } else { Ok(Some((list(&[("Lamplight", Some(200_000))]), None, Default::default()))) })
-        };
-        assert_eq!(tracklist(&cat, both, off).await.unwrap().unwrap().timed.unwrap().0, "discogs");
-        let alone = wanted(&cat, "Undated", &[("musicbrainz", "release", "r6")]);
-        assert!(tracklist(&cat, alone, off).await.unwrap_err().is::<SwitchedOff>());
-    }
-
-    /// R33 (N17, the owner's): a list without its tracks' lengths judges no Soulseek folder by itself: kept, and counting where
-    /// nothing counts, it gives way to the next list in the design's order that has them, and stands beside it as the fallback.
-    #[tokio::test]
-    async fn a_list_without_lengths_gives_way_to_the_next_with_them() {
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
-        let record = wanted(&cat, "Night Walks", &[("discogs", "release", "2000007"), ("bandcamp", "album", "https://kitetheory.bandcamp.com/album/night-walks")]);
-        let read = |r: Ref| std::future::ready(Ok(Some((list(&[("Lamplight", if r.source == "discogs" { None } else { Some(200_000) })]), None, Default::default()))));
-        let first = tracklist(&cat, record, read).await.unwrap().unwrap();
-        assert_eq!((first.timed.map(|(s, _)| s), first.untimed.map(|(s, _)| s)), (Some("bandcamp".to_string()), Some("discogs".to_string())));
-        assert_eq!(cat.record(record).unwrap().unwrap().counting, None, "VR10, changed by design: nothing is counted, by order or by agreement");
-        let nothing = |_| std::future::ready(Err::<Option<Read>, _>(anyhow::anyhow!("nothing is read again")));
-        let again = tracklist(&cat, record, nothing).await.unwrap().unwrap();
-        assert_eq!(again.timed.map(|(s, _)| s).as_deref(), Some("bandcamp"), "both kept: the counted list first, then the next");
-    }
-
     /// X3: with Discogs switched off, a Discogs reference is passed over as MusicBrainz's is: nothing is asked of Discogs.
     #[tokio::test]
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
@@ -2416,24 +2397,6 @@ pub mod tests {
         let read = read_reference(crate::app::discogs::Discogs::anonymous(), Ref::new("discogs", "release", "2000009"), cratarr_outside::app::outside::By::for_tests()).await;
         cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, was);
         assert!(read.unwrap_err().is::<SwitchedOff>());
-    }
-
-    /// Y12: with Bandcamp switched off, a record counted by Bandcamp's list (the GROUCH kind) is judged by its next list, its count
-    /// kept: Bandcamp's reference says it is switched off, and nothing is asked of Bandcamp.
-    #[tokio::test]
-    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
-    async fn with_bandcamp_off_a_record_is_judged_by_its_next_list() {
-        let _one = cratarr_store::app::switches::TEST_STATE.write().await;
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
-        let record = wanted(&cat, "Further", &[("bandcamp", "album", "https://grouch.bandcamp.com/album/further"), ("discogs", "release", "2000011")]);
-        // VR10: a count is a hand's pick alone (the fixture's worked-out count, changed by design).
-        cat.set_counting(record, Some("bandcamp"), true).unwrap();
-        let read = |r: Ref| async move { if r.source == "bandcamp" { read_reference(crate::app::discogs::Discogs::anonymous(), r, cratarr_outside::app::outside::By::for_tests()).await } else { Ok(Some((list(&[("Lamplight", Some(200_000))]), None, Default::default()))) } };
-        let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BANDCAMP, false);
-        let judged = tracklist(&cat, record, read).await;
-        cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BANDCAMP, was);
-        assert_eq!(judged.unwrap().unwrap().timed.map(|(s, _)| s).as_deref(), Some("discogs"));
-        assert_eq!(cat.record(record).unwrap().unwrap().counting.as_deref(), Some("bandcamp"), "its count kept");
     }
 
     /// R15 (F4): a release MusicBrainz says it will not give (a 404) has no list, at once; its rate limit (a 429) is no such answer.
@@ -2448,108 +2411,42 @@ pub mod tests {
     /// on Health's item, "No reference yet", with MusicBrainz on and off alike: the switch never keeps it off.
     #[test]
     fn with_musicbrainz_off_waiting_records_are_on_health() {
-        let cat = Catalogue::open(None, Vec::new()).unwrap();
+        let cat = Catalogue::open(None).unwrap();
         let record = waiting(&cat, "Signal", "r7");
         cat.db_for_tests().execute("INSERT INTO files (folder, rel, size, mtime, track, duration_ms) SELECT 0, 'signal/01.flac', 1, 1, id, 180000 FROM tracks WHERE record = ?1", [record]).unwrap();
         assert_eq!(cat.references_missing_for_tests(), [record], "it is on the item while it waits");
     }
 
-    /// A record not had, of `title`, holding these references (`link`).
-    pub fn wanted(cat: &Catalogue, title: &str, refs: &[(&str, &str, &str)]) -> i64 {
-        let record = cat.record_for_tests(title, 0);
-        for (source, kind, value) in refs {
-            assert!(cat.set_reference(&ids::record(record), &Ref::new(source, kind, value), "link").unwrap());
-        }
-        record
-    }
-
-    /// A reader answering each reference by its source: a list of `titles` for those named, the rest as `other` says; it
-    /// counts what it was asked.
-    pub fn reader(lists: &'static [(&'static str, &'static [&'static str])], asked: Arc<std::sync::Mutex<Vec<String>>>, other: fn() -> Result<Option<Read>>) -> impl Fn(Ref) -> std::future::Ready<Result<Option<Read>>> {
-        move |r: Ref| {
-            asked.lock().unwrap().push(format!("{}:{}", r.source, r.kind));
-            let answer = match lists.iter().find(|(s, _)| *s == r.source) {
-                Some((_, titles)) => Ok(Some((list(&titles.iter().map(|t| (*t, Some(200_000))).collect::<Vec<_>>()), None, Default::default()))),
-                None => other(),
-            };
-            std::future::ready(answer)
-        }
-    }
-
-    /// R25 (N6): the release a release group's list was read from is kept as the record's reference, as found (`search`), so the
-    /// record knows which edition its list is.
+    /// OWN-1 records row 20: what a read of a record not had teaches besides its list (its Discogs master, F15.1) is the top's to
+    /// write, through the learner judging is handed beside its reader; judging writes none of it itself.
     #[tokio::test]
-    async fn a_groups_release_read_is_kept_as_a_reference() {
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
-        let record = wanted(&cat, "Signal", &[("musicbrainz", "release-group", "00000000-0000-4000-8000-000000000190")]);
-        let release = "00000000-0000-4000-8000-000000000191";
-        let read = |_| std::future::ready(Ok(Some((list(&[("Signal", Some(200_000))]), Some(Ref::new("musicbrainz", "release", release)), Default::default()))));
-        tracklist(&cat, record, read).await.unwrap().unwrap();
-        let refs = cat.references_of(&ids::record(record)).unwrap();
-        // VR8 (H1), changed by design: a release read through a group that is no guess is `group`, never a search's guess.
-        assert!(refs.iter().any(|(r, row)| (r.kind.as_str(), r.value.as_str(), row.how.as_str()) == ("release", release, "group")), "{refs:?}");
-    }
-
-    /// C51a: a record's counting list is read once and kept: asked again, the kept list answers and nothing is read.
-    #[tokio::test]
-    async fn tracklist_reads_once_and_keeps() {
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
-        let record = wanted(&cat, "Signal", &[("musicbrainz", "release", "r7")]);
-        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let read = reader(&[("musicbrainz", &["Signal"])], asked.clone(), || Ok(None));
-        let (source, first) = tracklist(&cat, record, &read).await.unwrap().unwrap().timed.unwrap();
-        let (_, again) = tracklist(&cat, record, &read).await.unwrap().unwrap().timed.unwrap();
-        assert_eq!((source.as_str(), first.len(), again), ("musicbrainz", 1, first.clone()));
-        assert_eq!(asked.lock().unwrap().len(), 1, "read once");
-        assert_eq!(cat.reference_tracks(record).unwrap(), [("musicbrainz".to_string(), first)], "kept");
-    }
-
-    /// C51a: the list that counts is the counting source's: a record counted by Discogs reads Discogs', though MusicBrainz is
-    /// first in the order.
-    #[tokio::test]
-    async fn tracklist_follows_counting() {
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
-        let record = wanted(&cat, "Two Rooms", &[("musicbrainz", "release", "r2"), ("discogs", "release", "2000002")]);
-        cat.set_counting(record, Some("discogs"), true).unwrap();
-        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let read = reader(&[("musicbrainz", &["Hall"]), ("discogs", &["Hall", "Stair"])], asked.clone(), || Ok(None));
-        let (source, list) = tracklist(&cat, record, &read).await.unwrap().unwrap().timed.unwrap();
-        assert_eq!((source.as_str(), list.len()), ("discogs", 2));
-        assert_eq!(*asked.lock().unwrap(), ["discogs:release"]);
-    }
-
-    /// D18 (C54): the References panel works on a record not had. It is read with its names from the catalogue, its list as found
-    /// (no files to hold it against). A link pasted on it is its hand reference and counts, the list kept from another reference
-    /// let go of, so Search now (`tracklist`) reads what was pasted; "Use this" the same.
-    #[tokio::test]
-    async fn the_references_panel_works_on_a_record_not_had() {
-        let served = cratarr_served::serve::Serve::open(None, cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
-        served.attach_catalogue(Arc::new(Catalogue::open(None, Vec::new()).unwrap()));
-        let cat = served.catalogue().clone();
-        let record = wanted(&cat, "Night Walks", &[("musicbrainz", "release-group", "00000000-0000-4000-8000-000000000192"), ("discogs", "release", "2000010")]);
-        let album = ids::record(record);
-        cat.set_reference_tracks(record, "musicbrainz", &list(&[("Lamplight", Some(200_000)), ("Bonus", Some(90_000))])).unwrap();
-        let k = kept(&served, &album, record).unwrap();
-        assert_eq!((k.title.as_str(), k.artist.as_str()), ("Night Walks", "Glass Harbour"));
-        let mb = &sources(&k, None)[0];
-        assert_eq!((mb.state, mb.said.as_str(), mb.tracks), (Standing::Found, "2 tracks", Some(2)), "no files to hold it against");
-        let release = "00000000-0000-4000-8000-000000000193";
-        choose_in(&served, &album, record, &Choose { link: Some(format!("https://musicbrainz.org/release/{release}")), ..Choose::default() }).unwrap();
-        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let read = {
-            let asked = asked.clone();
-            move |r: Ref| {
-                asked.lock().unwrap().push(format!("{}:{}", r.kind, r.value));
-                std::future::ready(Ok(Some((list(&[("Lamplight", Some(200_000))]), None, Default::default()))))
-            }
+    async fn judging_writes_nothing_a_read_taught_itself() {
+        let cat = Arc::new(Catalogue::open(None).unwrap());
+        let record = wanted(&cat, "Two Rooms", &[("discogs", "release", "3600001")]);
+        let read = |_: Ref| {
+            let more = ReadMore { also: vec![Ref::new("discogs", "master", "5000001")], ..Default::default() };
+            std::future::ready(Ok(Some((list(&[("Lamplight", Some(200_000))]), None, more))))
         };
-        let (source, pasted) = tracklist(&cat, record, &read).await.unwrap().unwrap().timed.unwrap();
-        assert_eq!((source.as_str(), pasted.len()), ("musicbrainz", 1), "the pasted release's list, not the one kept before");
-        assert_eq!(*asked.lock().unwrap(), [format!("release:{release}")]);
-        asked.lock().unwrap().clear();
-        choose_in(&served, &album, record, &Choose { counting: Some(Some("discogs".into())), ..Choose::default() }).unwrap();
-        assert_eq!(tracklist(&cat, record, &read).await.unwrap().unwrap().timed.unwrap().0, "discogs", "Use this");
-        assert_eq!(*asked.lock().unwrap(), ["release:2000010"]);
+        let learner = Arc::new(TaughtOnly::default());
+        tracklist(&cat, record, ReadingContext::new(read, learner.clone())).await.unwrap().unwrap();
+        let held = cat.references_of(&ids::record(record)).unwrap();
+        assert!(!held.iter().any(|(r, _)| r.kind == "master"), "no master held by judging itself: {held:?}");
+        let remembered: i64 = cat.db_for_tests().query_row("SELECT count(*) FROM discogs_masters", [], |r| r.get(0)).unwrap();
+        assert_eq!(remembered, 0, "nothing in the release memory by judging itself");
+        let taught = learner.0.lock().unwrap().clone();
+        assert_eq!(taught.len(), 1, "one read, handed to the learner once");
+        assert_eq!((taught[0].record, taught[0].read.clone(), taught[0].also.clone()), (record, Ref::new("discogs", "release", "3600001"), vec![Ref::new("discogs", "master", "5000001")]));
+    }
+
+    /// A learner keeping what it is handed, writing nothing.
+    #[derive(Default)]
+    struct TaughtOnly(std::sync::Mutex<Vec<Taught>>);
+
+    impl Learn for TaughtOnly {
+        fn taught(&self, _: &Catalogue, taught: &Taught) -> Result<()> {
+            self.0.lock().unwrap().push(taught.clone());
+            Ok(())
+        }
     }
 
     /// CN4: a read of a Bandcamp page keeps how many of its tracks Bandcamp lets be heard, on the page (`bandcamp_pages`, written by
@@ -2558,11 +2455,10 @@ pub mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_bandcamp_page_read_keeps_how_many_of_its_tracks_can_be_heard() {
         let _state = super::TestState::set().await;
-        let served = cratarr_served::serve::Serve::open(None, cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
-        served.attach_catalogue(Arc::new(Catalogue::open(None, Vec::new()).unwrap()));
-        let fake = cratarr_outside::app::fake::Fake::new(Arc::new(|_: &cratarr_outside::app::fake::Asked| Some((404, String::new()))));
-        assert!(served.attach_outside(cratarr_outside::app::outside::Outside::faked(fake)));
-        let by = cratarr_outside::app::outside::By::job(&served.outside(), &cratarr_core::run::job::Job::for_tests());
+        let fake = cratarr_outside::app::fake::Fake::new(Arc::new(|_: &cratarr_core::app::reach::stand_ins::Asked| Some((404, String::new()))));
+        let made = cratarr_served::serve::Made { outside: cratarr_outside::app::outside::Outside::faked(fake), ..cratarr_served::serve::testing::made(None, Arc::new(Catalogue::open(None).unwrap())) };
+        let served = cratarr_served::serve::Serve::open_made(None, &|_| None, made).unwrap();
+        let by = cratarr_outside::app::outside::By::job(&served.outside, &cratarr_core::run::job::Job::for_tests());
         const PAGE: &str = "https://gardens.bandcamp.com/album/in-a-garden";
         let cat = served.catalogue().clone();
         let record = wanted(&cat, "In A Garden", &[("bandcamp", "album", PAGE)]);
@@ -2582,7 +2478,7 @@ pub mod tests {
         };
         let _ = record;
         let silent = || cat.silent_bandcamp_pages([PAGE]).unwrap().len() == 1;
-        let read = read_reference_kept(Some(served.clone()), by);
+        let read = read_reference_kept(Some(served.catalogue.clone()), Some(served.userdata.clone()), Some(served.outside.clone()), by);
         cratarr_outside::bandcamp::Bandcamp::get().keep(album(vec![track(1, None), track(2, None)]));
         read(Ref::new("bandcamp", "album", PAGE)).await.unwrap().expect("its list");
         assert!(silent(), "none to hear");
@@ -2591,133 +2487,29 @@ pub mod tests {
         assert!(!silent(), "read again: one to hear");
     }
 
-    /// C51a: a record not had counts its first reference in the design's order whose list answers: MusicBrainz before Discogs
-    /// before Bandcamp; one answering nothing (no such release) gives way to the next. That source counts from then on.
-    #[tokio::test]
-    async fn a_record_not_had_counts_its_first_reference_in_order() {
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
-        let all = wanted(&cat, "Night Walks", &[("bandcamp", "album", "https://kitetheory.bandcamp.com/album/night-walks"), ("discogs", "release", "2000003"), ("musicbrainz", "release", "r3")]);
-        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let every = reader(&[("musicbrainz", &["Lamplight"]), ("discogs", &["Lamplight"]), ("bandcamp", &["Lamplight"])], asked.clone(), || Ok(None));
-        assert_eq!(tracklist(&cat, all, &every).await.unwrap().unwrap().timed.unwrap().0, "musicbrainz");
-        assert_eq!(cat.record(all).unwrap().unwrap().counting, None, "VR10, changed by design: the order says who is asked first, nothing counts");
-        let gone = wanted(&cat, "Undated", &[("bandcamp", "album", "https://kitetheory.bandcamp.com/album/undated"), ("musicbrainz", "release", "r4")]);
-        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let mb_gone = reader(&[("bandcamp", &["Morning"])], asked.clone(), || Ok(None));
-        assert_eq!(tracklist(&cat, gone, &mb_gone).await.unwrap().unwrap().timed.unwrap().0, "bandcamp", "MusicBrainz has no such release: the next");
-        assert_eq!(*asked.lock().unwrap(), ["musicbrainz:release", "bandcamp:album"]);
-    }
-
-    /// C51a, the owner's rule: a record with files where no list agrees counts nothing, and nothing is read for it, until an
-    /// administrator picks a list. Its own lists are not tried in order: that is a record not had's way alone.
-    #[tokio::test]
-    async fn a_record_with_files_where_nothing_agrees_counts_nothing() {
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
-        let record = cat.record_for_tests("Tide Tables", 2);
-        assert!(cat.set_reference(&ids::record(record), &Ref::new("musicbrainz", "release", "r1"), "files").unwrap());
-        cat.set_reference_tracks(record, "musicbrainz", &list(&[("Other", Some(1_000)), ("Neap", Some(180_000))])).unwrap();
-        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let read = reader(&[("musicbrainz", &["Slack Water", "Neap"])], asked.clone(), || Ok(None));
-        assert_eq!(tracklist(&cat, record, &read).await.unwrap(), Err("No list counts until one is chosen".to_string()));
-        assert!(asked.lock().unwrap().is_empty(), "nothing read");
-        assert_eq!(cat.record(record).unwrap().unwrap().counting, None);
-    }
-
-    /// C51a, R23 (N3): Bandcamp's bot check where Bandcamp is the only reference is Bandcamp out of reach, nothing said against the
-    /// record: asked again later; with no reference at all, no list, and why in few words; nothing counts.
-    #[tokio::test]
-    async fn a_record_with_only_bandcamp_behind_its_check_has_no_list() {
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
-        let record = wanted(&cat, "After Hours", &[("bandcamp", "album", "https://paperlantern.bandcamp.com/album/after-hours")]);
-        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let checked = reader(&[], asked, || Err(anyhow::Error::from(cratarr_outside::bandcamp::NotRead)));
-        assert!(cratarr_outside::bandcamp::not_read(&tracklist(&cat, record, &checked).await.unwrap_err()));
-        let none = wanted(&cat, "Quiet Lanes", &[]);
-        assert_eq!(tracklist(&cat, none, &checked).await.unwrap(), Err("No list to judge by".to_string()));
-        assert_eq!(cat.record(record).unwrap().unwrap().counting, None);
-    }
-
     /// Health's item: what 0.16 left off it stays off, in one query. A guess confirmed and checked by hand, the record's.
     #[test]
     fn a_record_no_reference_speaks_for_is_healths() {
-        let cat = Catalogue::open(None, Vec::new()).unwrap();
+        let cat = Catalogue::open(None).unwrap();
         let [(alone, _), (counted, _), (checked, _), (_, named_id), (pasted, pasted_id), (guessed, guessed_id)] =
             ["Alone", "Counted", "Checked", "Named", "Pasted", "Guessed"].map(|t| had(&cat, t, 1));
         // VR10: a count is a hand's pick alone (the fixture's worked-out count, changed by design).
-        cat.set_counting(counted, Some("musicbrainz"), true).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.set_counting(cat_tx, counted, Some("musicbrainz"), true)).unwrap();
         let none = Choose { by_hand: Some(true), ..Choose::default() };
         assert!(chose(&cat, checked, &ids::record(checked), &none, &[]).unwrap(), "checked now");
         assert!(!chose(&cat, checked, &ids::record(checked), &none, &[]).unwrap(), "and not again");
-        cat.set_reference(&named_id, &Ref::new("musicbrainz", "release", "00000000-0000-4000-8000-000000000001"), "files").unwrap();
-        cat.set_reference(&pasted_id, &Ref::new("bandcamp", "album", "https://glassharbour.bandcamp.com/album/x"), "hand").unwrap();
-        cat.set_reference(&guessed_id, &Ref::new("musicbrainz", "release", "00000000-0000-4000-8000-000000000002"), "search").unwrap();
-        cat.set_reference(&guessed_id, &Ref::new("musicbrainz", "release-group", "00000000-0000-4000-8000-000000000102"), "files").unwrap();
+        cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &named_id, &Ref::new("musicbrainz", "release", "00000000-0000-4000-8000-000000000001"), "files")).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &pasted_id, &Ref::new("bandcamp", "album", "https://glassharbour.bandcamp.com/album/x"), "hand")).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &guessed_id, &Ref::new("musicbrainz", "release", "00000000-0000-4000-8000-000000000002"), "search")).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &guessed_id, &Ref::new("musicbrainz", "release-group", "00000000-0000-4000-8000-000000000102"), "files")).unwrap();
         // AC10: That's it makes the source's guess a hand's reference; the files' row is the files' still.
-        assert_eq!(cat.confirm_reference(&guessed_id, "musicbrainz").unwrap(), 1);
+        assert_eq!(cat.file().write_blocking(|cat_tx| cat.confirm_reference(cat_tx, &guessed_id, "musicbrainz")).unwrap(), 1);
         assert!(cat.references_of(&guessed_id).unwrap().iter().all(|(_, row)| row.how != "search"));
         had(&cat, "Not Had", 0);
         // Each had: a present file of its track (RI.1 lists had records alone).
         cat.db_for_tests().execute("INSERT INTO files (folder, rel, size, mtime, track, duration_ms) SELECT 0, 'r' || record || '/01.flac', 1, 1, id, 180000 FROM tracks", []).unwrap();
         // RI.1, changed by the plan (HS01; VR11, VR15): a pick with no list, and a pasted page with no list kept, agree with nothing.
         assert_eq!(cat.references_missing_for_tests(), [alone, counted, pasted, guessed], "only a list that agrees, the files' release or the hand's check keep one off");
-    }
-
-    /// DC1a part 2's read (found by lane D, 2026-11-22; LOOKUPS: lookups are jobs): a record's read is a job, never cut by a page's
-    /// limit. A record not had, opened: its one source answers after 1.5 s, past what a page's read was cut at in tests (1 s;
-    /// 300 s in production) and within the turn's patience (10 s a question). Its list is kept, the read ended, and its source is
-    /// never said unanswered. Never a job's read cut by how long a page would wait. Red first: the job's reads carried the page's
-    /// `PAGE_READ_AT_MOST` and said the source unanswered.
-    #[tokio::test]
-    async fn a_records_read_job_is_never_cut_by_a_pages_limit() {
-        let _state = TestState::set().await;
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
-        let record = wanted(&cat, "Late Answer", &[("musicbrainz", "release", "00000000-0000-4000-8000-000000000a15")]);
-        let late = |_: Ref| async {
-            tokio::time::sleep(std::time::Duration::from_millis(1_500)).await;
-            Ok::<Option<Read>, anyhow::Error>(Some((list(&[("Late One", Some(200_000)), ("Late Two", Some(210_000))]), None, ReadMore::default())))
-        };
-        let now = now_secs();
-        assert!(matches!(read_at_open(&cat, &cratarr_outside::app::outside::Outside::for_tests(), record, now, late).await, PageList::Looking(_)), "begun as a job, the open waiting on nothing");
-        page_read_settled(&cat, record).await;
-        let kept: Vec<usize> = cat.lists_kept(record).unwrap().iter().map(|l| l.tracks.len()).collect();
-        assert_eq!(kept, [2], "its list kept: the job waited for its source");
-        let said = match page_read_now(&cat, &cratarr_outside::app::outside::Outside::for_tests(), record, now) {
-            Some(PageList::Said(said)) => said.iter().map(|s| s.said).collect(),
-            _ => Vec::new(),
-        };
-        assert!(!said.contains(&"unanswered"), "never said unanswered: {said:?}");
-    }
-
-    /// F1.9's other half, kept with the cut gone (2026-11-22): a read never hangs. A source that never answers is
-    /// bounded by its own client: MusicBrainz (the App's fake, silenced: as a server that takes the connection and never answers) is said unanswered once its
-    /// client's 20 s are out, and the record's read job ends. Never a read left running for good. A guard, not red first (it held
-    /// before the cut went, then by the page's limit).
-    #[tokio::test]
-    async fn a_source_that_never_answers_ends_unanswered_by_its_own_client() {
-        let _state = TestState::set().await;
-        // The App's fake (G4): MusicBrainz silent, each question ended as its client's timeout ends one a server never answers.
-        let fake = cratarr_outside::app::fake::Fake::new(Arc::new(|_: &cratarr_outside::app::fake::Asked| Some((404, String::new()))));
-        fake.silence("musicbrainz");
-        let by = cratarr_outside::app::outside::By::faked(&fake);
-        let reading = by.clone();
-        let cat = Arc::new(Catalogue::open(None, Vec::new()).unwrap());
-        let record = wanted(&cat, "Never Answered", &[("musicbrainz", "release", "00000000-0000-4000-8000-000000000a16")]);
-        let (now, started) = (now_secs(), std::time::Instant::now());
-        assert!(matches!(read_at_open(&cat, by.outside(), record, now, move |r| read_reference(crate::app::discogs::Discogs::anonymous(), r, reading.clone())).await, PageList::Looking(_)));
-        for _ in 0..6_000 {
-            if page_read_of(&cat, record) != Some(true) {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        assert_ne!(page_read_of(&cat, record), Some(true), "the job ended: never left being read");
-        assert!(started.elapsed() >= std::time::Duration::from_secs(20), "ended by the client's timeout, no sooner: {:?}", started.elapsed());
-        let said: Vec<(&str, &str)> = match page_read_now(&cat, by.outside(), record, now + 60) {
-            Some(PageList::Said(said)) => said.iter().map(|s| (s.source, s.said)).collect(),
-            _ => Vec::new(),
-        };
-        assert_eq!(said, [("musicbrainz", "unanswered")], "said unanswered");
-        assert!(fake.count("musicbrainz") >= 1, "MusicBrainz asked");
     }
 
     /// A release of a group's browse: its id, status, tracks' count and the pages it links.
@@ -2735,7 +2527,7 @@ pub mod tests {
         let kept = asked.clone();
         let group = group.to_string();
         let releases: std::collections::HashMap<String, serde_json::Value> = releases.into_iter().map(|(id, v)| (id.to_string(), v)).collect();
-        let fake = cratarr_outside::app::fake::Fake::new(Arc::new(move |a: &cratarr_outside::app::fake::Asked| {
+        let fake = cratarr_outside::app::fake::Fake::new(Arc::new(move |a: &cratarr_core::app::reach::stand_ins::Asked| {
             kept.lock().unwrap().push(format!("{}?{}", a.path, a.query));
             Some(match a.path.strip_prefix("/ws/2/release") {
                 Some("") if a.query.contains(&format!("release-group={group}")) => (200, browse.to_string()),
@@ -2822,40 +2614,6 @@ pub mod tests {
         assert_eq!(more.also.iter().filter(|r| r.source == "bandcamp").map(|r| r.value.as_str()).collect::<Vec<_>>(), [own]);
         let asked = asked.lock().unwrap().clone();
         assert!(asked.len() == 1 && asked[0].starts_with(&format!("/ws/2/release/{CD}")), "the release alone, no browse: {asked:?}");
-    }
-
-    /// A fake MusicBrainz with one release group's releases (BC-7): its browse of the group (`/release?release-group=`) lists each
-    /// release, official, with tracks, in the order given, and its links only where asked with `url-rels` (as MusicBrainz does);
-    /// a release's own question answers it with one track and its links. The App's fake (G4), asked by the `By` given back.
-    #[cfg(test)]
-    pub(crate) fn editions_musicbrainz(group: &'static str, releases: Vec<(&'static str, Option<&'static str>)>) -> cratarr_outside::app::outside::By {
-        let rels = |page: Option<&str>| page.map(|p| vec![serde_json::json!({ "type": "bandcamp", "url": { "resource": p } })]).unwrap_or_default();
-        let fake = cratarr_outside::app::fake::Fake::new(Arc::new(move |a: &cratarr_outside::app::fake::Asked| {
-            let with_links = a.query.split('&').any(|p| p.starts_with("inc=") && p.contains("url-rels"));
-            Some(if a.path == "/ws/2/release" && a.query.contains(&format!("release-group={group}")) {
-                let listed: Vec<serde_json::Value> = releases
-                    .iter()
-                    .map(|(id, page)| {
-                        let mut v = serde_json::json!({ "id": id, "status": "Official", "media": [{ "track-count": 1 }] });
-                        if with_links {
-                            v["relations"] = serde_json::json!(rels(*page));
-                        }
-                        v
-                    })
-                    .collect();
-                (200, serde_json::json!({ "release-count": listed.len(), "release-offset": 0, "releases": listed }).to_string())
-            } else if let Some((id, page)) = releases.iter().find(|(id, _)| a.path == format!("/ws/2/release/{id}")) {
-                let release = serde_json::json!({
-                    "id": id, "title": "When Can", "artist-credit": [], "release-group": { "id": group },
-                    "media": [{ "position": 1, "format": "Digital Media", "tracks": [{ "position": 1, "title": "When Can", "length": 200000, "recording": { "id": "00000000-0000-4000-8000-00000000b7a1" } }] }],
-                    "relations": rels(*page)
-                });
-                (200, release.to_string())
-            } else {
-                (400, "not a question this fake knows".to_string())
-            })
-        }));
-        cratarr_outside::app::outside::By::faked(&fake)
     }
 
     /// The Bandcamp pages a read gives a record (its `also`).

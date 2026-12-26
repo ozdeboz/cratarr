@@ -1,0 +1,11 @@
+# A fixture of the mover's tests: a crate the plan empties, its root's one unit deleted and its module moved.
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"

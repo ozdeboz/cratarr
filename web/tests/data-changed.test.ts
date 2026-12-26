@@ -1,18 +1,11 @@
-// What the page shows is read again when the server says it changed (lib/dataChanges; the owner, 2026-11-03: after a
+// What the page shows is read again when the server says it changed (lib/core/dataChanges; the owner, 2026-11-03: after a
 // fix the level above showed what was before). The server's word, not each action's own reload.
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import { liveChannel } from './harness/liveChannel.ts';
 
-const { changesOn } = await import('../src/lib/dataChanges.ts');
-// The live channel's events, stood in for.
-const handlers = new Map<string, Set<(d: unknown) => void>>();
-const on = <T>(name: string, h: (d: T) => void) => {
-  const set = handlers.get(name) ?? new Set();
-  handlers.set(name, set);
-  set.add(h as (d: unknown) => void);
-  return () => void set.delete(h as (d: unknown) => void);
-};
-const emit = (name: string, d: unknown) => handlers.get(name)?.forEach((h) => h(d));
+const { changesOn } = await import('../src/lib/core/dataChanges.ts');
+const { on, emit } = liveChannel();
 const whenChanged = changesOn(on);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

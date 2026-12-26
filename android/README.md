@@ -24,7 +24,7 @@ AGPL-3.0-or-later. Every file taken from Jellyfin's app says at its top what was
 ## The page and the app
 
 On the server's pages only, the app adds `window.CratarrApp` (`postMessage` and `onmessage`, JSON strings).
-`web/src/lib/app.svelte.ts` is the page's side; `PagePlayer.kt` the app's.
+`web/src/lib/core/app.svelte.ts` is the page's side; `PagePlayer.kt` the app's.
 
 | From the page | |
 |---|---|

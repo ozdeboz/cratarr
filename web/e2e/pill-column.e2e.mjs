@@ -4,19 +4,13 @@
 // a moment after a record opened beside the page, the Library's pill stood over the panel. At 1920 by
 // 1200, from just before a record opens until half a second after, every frame: the pill inside the page's column.
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
-import { device, inModule, signIn } from './browser.mjs';
+import { test } from 'node:test';
+import { fileDevice, inModule, signedInPage } from './browser.mjs';
 import { libraryFromIndex, standin } from './views.mjs';
 
-let d;
-before(async () => (d = await device()));
-after(async () => {
-  await standin(d.page, 'up').catch(() => {});
-  assert.deepEqual(d.errors, [], 'the page threw nothing');
-  await d.browser.close();
-});
+const d = fileDevice((x) => standin(x.page, 'up').catch(() => {}));
 
-/** From just before `open()` until 600 ms after, every animation frame: the pill as drawn (its buttons: lib/glassMotion lays the
+/** From just before `open()` until 600 ms after, every animation frame: the pill as drawn (its buttons: lib/ui/glassMotion lays the
  *  pill's box out at once and moves what is in it by translate, which their rects include) and the page's column. Logged where
  *  either moved, so a run that passes says what it saw too. */
 async function sample(page, open) {
@@ -45,10 +39,7 @@ async function sample(page, open) {
 }
 
 test("a record opened beside the page: the page's pill never leaves the page's column", async () => {
-  const context = await d.browser.newContext({ viewport: { width: 1920, height: 1200 }, bypassCSP: true });
-  const page = await context.newPage();
-  page.on('pageerror', (e) => d.errors.push(String(e)));
-  await signIn(page, 'ann');
+  const { context, page } = await signedInPage(d, { viewport: { width: 1920, height: 1200 }, bypassCSP: true }, 'ann');
   // The stand-in lists no records: the Library's are what the device keeps (e2e/views).
   await libraryFromIndex(page);
   const pill = page.locator('.page-row .right .pill').first();
@@ -68,15 +59,12 @@ test("a record opened beside the page: the page's pill never leaves the page's c
 });
 
 test("a glass's row moved by the layout while its contents change: what stays never glides from where the row was", async () => {
-  // The tablet's case as the code has it: lib/glassMotion moves a glass part when something in it changes (a child, a class),
+  // The tablet's case as the code has it: lib/ui/glassMotion moves a glass part when something in it changes (a child, a class),
   // and a move of the row it stands in, made in the same frame by the layout (a panel opened beside the page), was glided with
   // it, from where the row was. Built here on the real glassPart: a fixed row, a pill of two buttons; the row's right moved 400 px
   // while a third button comes; every frame after, the first button never stands past the row's new edge.
-  const context = await d.browser.newContext({ viewport: { width: 1920, height: 1200 }, bypassCSP: true });
-  const page = await context.newPage();
-  page.on('pageerror', (e) => d.errors.push(String(e)));
-  await signIn(page, 'ann');
-  const run = await inModule(page, '/src/lib/glassMotion.ts', async (m) => {
+  const { context, page } = await signedInPage(d, { viewport: { width: 1920, height: 1200 }, bypassCSP: true }, 'ann');
+  const run = await inModule(page, '/src/lib/ui/glassMotion.ts', async (m) => {
     const reduced = document.documentElement.dataset.motion === 'off' || matchMedia('(prefers-reduced-motion: reduce)').matches;
     const row = document.createElement('div');
     Object.assign(row.style, { position: 'fixed', top: '300px', left: '0px', right: '0px', display: 'flex', justifyContent: 'flex-end', zIndex: '99' });

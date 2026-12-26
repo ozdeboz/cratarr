@@ -81,8 +81,6 @@ record's reference only through the rule for that source (for Bandcamp,
 Why: one home per fact. A link worked out again beside the record's own drifts from it. The play mark then plays a page that
 About does not show, or the wrong edition's page.
 
-Planned: 0.19.
-
 - **Given:** an artist whose discography lists a record not had; the record holds a Discogs reference and a Bandcamp album
   reference.
 - **When:** the person opens the artist's page, then the record from "Not in your library".
@@ -93,6 +91,24 @@ Planned: 0.19.
 
 From: the owner, 2026-12-02 ("what's read in multiple places where it shouldn't"); [decision
 0105](../../decisions/0105-no-source-ranks-above-another.md).
+
+### SRC-6 What a source said, apart from what Cratarr concluded
+
+What each outside service answered is kept in `outside`'s tables under that service's own ids. Cratarr's conclusions (its
+records, artists, labels, matches) live in their own owners' tables under Cratarr's ids. Each conclusion names the answers it
+came from, stamped with when they were read. A table that mixes the two today is split, in the same upgrade step as the
+renames, each table touched once.
+
+Planned: 0.21.
+
+- **Given:** a record matched from a MusicBrainz release and a Discogs release.
+- **When:** Discogs answers differently next time it is asked.
+- **Then:** the new answer is kept under Discogs's id beside the old one's stamp. The record still says which answers it was
+  concluded from, and that one of them changed.
+- **Never:** an outside service's id used as Cratarr's; an answer overwritten by a conclusion, or a conclusion by an answer;
+  a table touched by two upgrade steps.
+
+From: [0.20](../../versions/0.20.md)'s "Answers apart from conclusions" (SE2's second part; the migration parts M2 and M5).
 
 ## MusicBrainz
 
@@ -115,7 +131,7 @@ From: [decision 0105](../../decisions/0105-no-source-ranks-above-another.md) (am
 Every request to MusicBrainz names Cratarr in the form MusicBrainz documents,
 `Cratarr/<version> ( https://github.com/ozdeboz/cratarr )`. Wikidata is sent the same (WD-1).
 
-Planned: 0.20.
+Planned: later (Classical by its works).
 
 From: the owner, 2026-12-03: "I do want to adhere to recommended standard best practices"; decided (night): MusicBrainz's
 documented form, reused by any Wikidata client.
@@ -196,7 +212,7 @@ From: [decision 0071](../../decisions/0071-listening-before-want.md).
 
 ### BC-6 More links, and the person's own search
 
-Planned: 0.20.
+Planned: later (Discover and Want).
 
 More of Bandcamp is reached through links other providers already hold, and where none is known, the person searches Bandcamp
 themselves:
@@ -229,8 +245,6 @@ record whose release lists none has no Bandcamp link. Nothing is chosen between 
 Why: editions of one album often have their own Bandcamp pages (an original and a deluxe edition). A group-level pick plays and
 links the wrong edition.
 
-Planned: 0.19.
-
 - **Given:** a release group with two releases: the 2012 release links `artist.bandcamp.com/album/when-can`, the 2024 release
   links `artist.bandcamp.com/album/when-can-deluxe-edition`. The 2012 record is not had, and the 2024 one is in the library.
 - **When:** the artist's discography is read and the person opens the 2012 record from "Not in your library".
@@ -262,7 +276,7 @@ show (SRC-5). The person can remove it in the record's References sheet, and a r
 Why: many small releases have a Bandcamp page that no provider links, while a web search finds it at once. The tracklist turns
 the guess into a match, and the search never touches Bandcamp's own search, so its bot check is not tripped.
 
-Planned: 0.20 (a feature: none joins 0.19).
+Planned: later (Discover and Want) (a feature: none joins 0.19).
 
 - **Given:** a record not had, "Speakers Speak" by Kanka, 14 tracks, no Bandcamp reference; the web search answers
   `kanka-dub.bandcamp.com/album/speakers-speak` first, whose page lists the same 14 tracks.
@@ -289,7 +303,7 @@ the day uses what was kept. The record's page is every record's
 ([REC-7](records-and-copies.md#rec-7-every-album-opens-as-its-record-never-as-a-sources)): its Play, Shuffle, Play next and Add
 to queue play the preview, and Want is in its row. A link with a query (`?from=discover`) is the same page without it.
 
-Planned: 0.20.
+Planned: later (Discover and Want).
 
 - **Given:** a Bandcamp-only album's link, `herbyrecords.bandcamp.com/album/manhattan-powerhouse-war-dance`.
 - **When:** it's pasted into search.
@@ -311,7 +325,7 @@ that names no album is a record of its own: one track, its page the reference.
 How: the track page's data names its album's page (believed to be its `album_url`; to be confirmed on a live page before it's
 built).
 
-Planned: 0.20.
+Planned: later (Discover and Want).
 
 - **Never:** the album found by its name, or by Bandcamp's search; a track page read as a one-track album when it names an album.
 
@@ -325,7 +339,7 @@ A link to an artist's or a label's Bandcamp home page (`x.bandcamp.com/`, `/musi
 account's albums in its order, each a link that opens as BC-9 does when it's tapped. Nothing is made until one is opened, and
 there's no Want for them all: each is a choice.
 
-Planned: 0.20.
+Planned: later (Discover and Want).
 
 - **Never:** an account's albums read without a link; every album made a record by the listing.
 
@@ -339,7 +353,7 @@ Also: BU.3.
 A Bandcamp link to anything else (merchandise, a fan's collection, a search page, an article, a malformed address) says "Not an
 album or a track on Bandcamp", and nothing is read.
 
-Planned: 0.20.
+Planned: later (Discover and Want).
 
 - **Never:** a read to find out what a link is.
 
@@ -352,7 +366,7 @@ artist is a name, as Bandcamp gives no id, so it's linked to none of Cratarr's a
 uploads other people's recordings under a composer's name never joins that composer's Works by name. Cratarr says nothing about
 whether an account is genuine.
 
-Planned: 0.20.
+Planned: later (Discover and Want).
 
 - **Never:** a verdict on an account by a rule; an upload by such an account counted as the composer's own record.
 
@@ -380,7 +394,7 @@ From: [decision 0069](../../decisions/0069-discover.md).
 
 ### YT-3 A track's YouTube link
 
-Planned: 0.20 (YT01).
+Planned: later (Discover and Want) (YT01).
 
 On a record not had, a track gets a small "YouTube" link from:
 
@@ -530,7 +544,7 @@ instrumentation places the work's family in its section
 ([WRK-3](library.md#wrk-3-a-long-works-list-is-sectioned-by-forces)). It's asked as a job, one question at a time, through a turn
 of its own (SRC-2), naming Cratarr as MusicBrainz is named (MB-3).
 
-Planned: 0.20.
+Planned: later (Classical by its works).
 
 - **Never:** a Wikidata search by a title or a name; a page's read that asks Wikidata.
 

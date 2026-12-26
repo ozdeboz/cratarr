@@ -29,7 +29,7 @@ pub mod json;
 pub const FLOOR: f32 = 0.5;
 
 /// A text as search reads it: compatibility-decomposed (ﬁ, ＡＢＣ, Ⅳ), its marks dropped (é, ö, ç), case folded. As
-/// SQLite's `unicode61 remove_diacritics 2` and the page's lib/search.ts read it.
+/// SQLite's `unicode61 remove_diacritics 2` and the page's lib/core/search.ts read it.
 #[cfg(feature = "nfkd")]
 pub fn fold(text: &str) -> String {
     text.nfkd().filter(|c| !is_combining_mark(*c)).flat_map(char::to_lowercase).collect()
@@ -61,7 +61,7 @@ pub fn letters(text: &str) -> String {
 
 /// How many typos a query's word may have (0.9.7, the owner: "make it great"; Meilisearch's measure): none under five
 /// letters, one from five, two from nine; none in a word with a figure (a year, a catalogue number). As the web's
-/// lib/search.ts (the shared examples, web/tests/fixtures/search-typos.json).
+/// lib/core/search.ts (the shared examples, web/tests/fixtures/search-typos.json).
 pub fn typo_budget(w: &str) -> usize {
     if w.chars().any(char::is_numeric) {
         return 0;
@@ -636,7 +636,7 @@ mod tests {
 
     #[test]
     fn the_pages_shared_examples_still_hold() {
-        // web/tests/fixtures: the page's lib/search.ts is held to them too, until it takes this matcher.
+        // web/tests/fixtures: the page's lib/core/search.ts is held to them too, until it takes this matcher.
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/tests/fixtures");
         let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_else(|e| panic!("the shared examples ({f}): {e}; run with the repository mounted"));
         let typo: Vec<TypoExample> = serde_json::from_str(&read("search-typos.json")).unwrap();

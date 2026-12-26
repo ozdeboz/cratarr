@@ -60,12 +60,13 @@ impl Cases {
     }
 }
 
-/// Settings as 0.16 writes them: Music the main library, Incoming taking Soulseek's records (its fetcher "soulseek"), and the
+/// Settings as `super::settings` writes them: Music the main library, Incoming taking Soulseek's records (its fetcher "soulseek"), and the
 /// own-music folder.
 pub fn soulseek_settings(data: &Path, music: &Path, incoming: &Path, own_music: &Path) {
     let mut source = super::own_source(&[(music, "main"), (incoming, "incoming")], own_music);
+    source["libraries"] = super::by_id(data, &[(music, "main"), (incoming, "incoming")]);
     source["libraries"][1]["fetcher"] = json!("soulseek");
-    let settings = json!({ "version": 4, "music_folder": music.to_string_lossy(), "sources": [source] });
+    let settings = json!({ "version": cratarr_store::settings::VERSION, "music_folder": music.to_string_lossy(), "sources": [source] });
     std::fs::write(data.join("settings.json"), serde_json::to_vec_pretty(&settings).unwrap()).unwrap();
 }
 

@@ -1,11 +1,11 @@
-// The device's own store of the library (lib/indexStore) opening its database (audit/OFFLINE-REVIEW.md, finding 6): an open that failed
+// The device's own store of the library (lib/core/indexStore) opening its database (audit/OFFLINE-REVIEW.md, finding 6): an open that failed
 // or was blocked is asked again at the next read or write, not remembered for the page's life; a connection another tab's upgrade
 // needs is let go; and one that opens after its page stopped waiting is closed, never left to block the next.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { connections, opening, upgradeElsewhere } from '../harness/fakeIdb.ts';
 
-const { readPart, writePart } = await import('../../src/lib/indexStore.ts');
+const { readPart, writePart } = await import('../../src/lib/core/indexStore.ts');
 
 const KEPT = { rev: 5, at: 1, wants: 1, part: { whole: false, stopped: false, lost: 0, failed: 0, tried: null } };
 let n = 0;

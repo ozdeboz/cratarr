@@ -19,11 +19,12 @@ use cratarr_base::{
     app::playon_base::Command, app::playon_base::PlayerView, app::playon_base::PlayFrom, app::playon_base::QueueTrack,
 };
 use super::{belongs_to, Entry, key, OWN_MUSIC, PlayerKind, PlayOn, view_in};
-use cratarr_store::app::error::ToggleError;
+use cratarr_core::app::error::ToggleError;
 use cratarr_base::app::queue_base::Repeat;
 use crate::app::queue_requests::{Asker, QueueRequest, SETTLE_MS, State, line_of};
-use cratarr_base::app::radio_base::AutoplayMode;
+use cratarr_domain::app::radio_base::AutoplayMode;
 use cratarr_base::app::along_base::FollowTarget;
+use cratarr_index::index_data::IndexData;
 
 /// A leader (or a follower) gone this long ends the following.
 const GONE_FOR: Duration = Duration::from_secs(120);
@@ -340,8 +341,8 @@ impl PlayOn {
     /// Whether `user` opened their listening to others ("Others may follow me"), as their settings say; not where no
     /// settings are kept.
     fn followable(&self, user: &str) -> bool {
-        let Some(served) = self.playlists.served() else { return false };
-        served.userdata.settings_of(&AccountId::from_raw(user) /* I2: playing next */).is_ok_and(|(_, s)| s["followable"].as_bool() == Some(true))
+        let Some(userdata) = self.playlists.userdata() else { return false };
+        userdata.settings_of(&AccountId::from_raw(user) /* I2: playing next */).is_ok_and(|(_, s)| s["followable"].as_bool() == Some(true))
     }
 
     /// `leader` closed their listening to others (Others may follow me off): whoever followed them follows no one.
@@ -373,7 +374,7 @@ impl PlayOn {
     /// leader's queue it is: ask for a track); its pause is its own, and its resume catches up with the leader; a play of
     /// something else, or a stop, ends the following first. A handover takes the following along (the owner,
     /// 2026-10-30). None: done here.
-    pub(super) fn along(&self, name: &str, command: Command, acting: &cratarr_core::serve::who::Acting) -> Result<Option<Command>, ToggleError> {
+    pub(super) fn along(&self, name: &str, command: Command, acting: &cratarr_domain::serve::who::Acting) -> Result<Option<Command>, ToggleError> {
         let Some(to) = self.following_of(name) else { return Ok(Some(command)) };
         self.reached(name, acting)?;
         let ask = || ToggleError::Refused(format!("Following {}: ask for a track instead.", to.user));
@@ -579,9 +580,9 @@ impl PlayOn {
         let r = self.waiting(id, by, admin)?;
         let track = QueueTrack { asked_by: Some(r.from.named()), ..r.track.clone() };
         let add = Command::Add { from: PlayFrom::default(), tracks: vec![track], at: None, after: None, how: Some(r.how.clone()), now: false };
-        let leader = cratarr_core::serve::who::Who { user: r.leader.clone(), admin: false, scope: cratarr_core::serve::who::Scope::Full, home: true };
+        let leader = cratarr_domain::serve::who::Who { user: r.leader.clone(), admin: false, scope: cratarr_domain::serve::who::Scope::Full, home: true };
         // As the leader: who acts is handed as theirs (the task's copy too, until it goes).
-        let as_leader = cratarr_core::serve::who::Acting::of(&leader);
+        let as_leader = cratarr_domain::serve::who::Acting::of(&leader);
         self.command(&r.player, add, &as_leader).await?;
         let done = self.requests.answer(id, State::Accepted).ok_or_else(|| ToggleError::Refused("That request was answered meanwhile.".into()))?;
         tracing::info!(target: "playon", player = done.player.as_str(), from = %done.from.named(), "queue request accepted");

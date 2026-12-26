@@ -1,0 +1,15 @@
+[package]
+name = "fix-c"
+version.workspace = true
+edition.workspace = true
+
+[features]
+# Test helpers, for the tests of the crates above.
+test-utils = ["fix-b/test-utils"]
+
+[dependencies]
+fix-b.workspace = true
+fix-d.workspace = true
+
+[lints]
+workspace = true

@@ -72,3 +72,10 @@ fragmented MP4), for MP3, and for FLAC, MP3 and FLAC mixed in one stream (switch
 - Testing at the track boundaries is by ear and falls to the owner: skip, seek, pause, screen lock, and FLAC and MP3
   mixed.
 - Stage 2 (the local player reporting itself as a media-server session, so Home Assistant sees it) builds on this.
+
+## Amended (2026-12-12): a play counts by what was listened
+
+The owner, by question, after the repository audit of 2026-12-10 found a seek past 90% counted and scrobbled a play: a play
+counts as the scrobble services count one, once half the track or four minutes of it have actually played, whichever comes
+first. A seek, forward or back, a wind and a pause are never listening. One rule, `rules::plays` in the rules crate, for the
+page (rules.wasm) and the app (rules-ffi); shared/rules.json's `plays` holds the rows each checks against.

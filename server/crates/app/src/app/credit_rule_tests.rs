@@ -8,20 +8,11 @@ use std::sync::Arc;
 use cratarr_store::{catalogue::Catalogue, catalogue::FolderRules};
 use cratarr_domain::{list_values::Encoding, list_values::Rules};
 use cratarr_served::serve::Serve;
-use cratarr_store::serve::copies::Kind;
-
-/// A FLAC in `dir`, `name`, with these tags.
-fn tagged(dir: &Path, name: &str, tags: &[(lofty::tag::ItemKey, &str)]) -> PathBuf {
-    std::fs::create_dir_all(dir).unwrap();
-    let path = cratarr_catalogue::tags::fixtures::flac(dir, name);
-    let set = |t: &mut lofty::tag::Tag| {
-        for (key, value) in tags {
-            t.insert_text(key.clone(), value.to_string());
-        }
-    };
-    cratarr_gate::retag::rewrite(&cratarr_gate::turn::Turn::for_tests(), &path, set, |_| Ok(())).unwrap();
-    path
-}
+use cratarr_domain::settings::LibraryKind as Kind;
+use super::testing::tagged;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use crate::app::app_serve::AppServe;
 
 /// One copy of "Kruder; Dorfmeister"'s "The K&D Sessions" in `dir`: two tracks, its MusicBrainz release `release`.
 fn copy(dir: &Path, release: &str) -> Vec<PathBuf> {
@@ -78,23 +69,21 @@ fn a_credit_splits_by_its_first_copys_library_rules() {
     let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<String>>();
     let slash = Encoding { artist_separators: s(&["/"]), ..Encoding::default() };
     let both = Encoding { artist_separators: s(&["/", ";"]), ..Encoding::default() };
-    let cat = Arc::new(Catalogue::open(None, vec![music.clone(), more.clone()]).unwrap());
+    let cat = Arc::new(cratarr_discography::discography_catalogue::testing::open_with_owed(None, vec![music.clone(), more.clone()]).unwrap());
     cat.walk_all();
     let mut all: Vec<PathBuf> = in_music.iter().chain(&in_more).cloned().collect();
     all.push(solo.clone());
     cat.reread(&all).unwrap();
     let rules = FolderRules::new(Rules::default(), BTreeMap::from([(0, slash.clone()), (1, both.clone())]));
-    cat.set_folder_rules(rules.clone());
+    cat.set_folder_rules(rules);
     let data = root.join("data");
     std::fs::create_dir_all(&data).unwrap();
-    let serve = Serve::open(Some(&data), Rules::default(), &|_| None).unwrap();
+    let serve = Serve::open_on(Some(&data), &|_| None, cat.clone()).unwrap();
     serve.library.set_kinds(vec![(0, Kind::Main), (1, Kind::Main)]);
-    serve.attach_catalogue(cat.clone());
-    serve.set_rules(rules);
-    cat.identify().unwrap();
+    cat.file().write_blocking(|cat_tx| cat.identify(cat_tx)).unwrap();
     serve.refresh(cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests())).unwrap();
     let (sessions, solo_album) = (serve.library.album_in(cratarr_domain::ids::FolderKey::of_row(0), "K&D").unwrap().unwrap(), serve.library.album_in(cratarr_domain::ids::FolderKey::of_row(0), "Solo").unwrap().unwrap());
-    let (record, solo_record) = (cratarr_library::ids::record_number(&sessions).unwrap(), cratarr_library::ids::record_number(&solo_album).unwrap());
+    let (record, solo_record) = (cratarr_domain::ids::served::record_number(&sessions).unwrap(), cratarr_domain::ids::served::record_number(&solo_album).unwrap());
     assert_eq!(serve.library.album_in(cratarr_domain::ids::FolderKey::of_row(1), "K&D").unwrap(), Some(sessions.clone()), "one record, two copies");
     assert_eq!(credited(&cat, record), ["Kruder; Dorfmeister"], "MUSIC's copy decides: one artist by MUSIC's rules");
     // MUSIC's copy goes: MORE's decides, by MORE's rules.
@@ -102,16 +91,15 @@ fn a_credit_splits_by_its_first_copys_library_rules() {
         std::fs::remove_file(f).unwrap();
     }
     cat.walk_all();
-    cat.identify().unwrap();
+    cat.file().write_blocking(|cat_tx| cat.identify(cat_tx)).unwrap();
     // The pass's end tells the library, as the catalogue's pass does.
     cat.changed_outside_pass();
     assert!(serve.refresh(cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests())).unwrap(), "built again");
     assert_eq!(credited(&cat, record), ["Kruder", "Dorfmeister"], "MORE's copy decides: two by MORE's rules");
     // MUSIC's rules changed: its own records are credited again at the next build; MORE's is as it was.
     let rules = FolderRules::new(Rules::default(), BTreeMap::from([(0, both.clone()), (1, both)]));
-    cat.set_folder_rules(rules.clone());
-    serve.set_rules(rules);
-    cat.identify().unwrap();
+    cat.set_folder_rules(rules);
+    cat.file().write_blocking(|cat_tx| cat.identify(cat_tx)).unwrap();
     serve.refresh(cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests())).unwrap();
     assert_eq!(credited(&cat, solo_record), ["Kruder", "Dorfmeister"], "MUSIC's own record, by its new rules");
     assert_eq!(credited(&cat, record), ["Kruder", "Dorfmeister"]);

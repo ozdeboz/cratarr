@@ -36,11 +36,6 @@ impl Job {
         Self { _only_background: () }
     }
 
-    /// Tests: a job's handle for a test that plays background work.
-    #[cfg(any(test, feature = "test-utils"))]
-    pub fn for_tests() -> Self {
-        Self { _only_background: () }
-    }
 }
 
 /// A hand edit's own build of the library (the owner 2026-12-03: kept in the request until J2): rebuilt before it answers, so its
@@ -95,4 +90,18 @@ pub fn background<F: std::future::Future<Output = ()> + Send + 'static>(work: im
 #[track_caller]
 pub fn background_blocking(work: impl FnOnce(&Job) + Send + 'static) {
     drop(super::spawn_blocking(move || work(&Job::of_the_runner())));
+}
+
+/// Test support, for the tests here and the crates' above (SPLIT-PLAN 5.4).
+#[cfg(any(test, feature = "test-utils"))]
+pub mod testing {
+    use super::*;
+
+    impl Job {
+        /// Tests: a job's handle for a test that plays background work.
+        pub fn for_tests() -> Self {
+            Self { _only_background: () }
+        }
+
+    }
 }

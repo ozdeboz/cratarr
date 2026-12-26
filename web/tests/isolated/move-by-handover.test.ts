@@ -1,11 +1,11 @@
 // A move between two of Cratarr's players goes by its own handover, so every screen showing the one it left follows the music
 // (the owner, 2026-11-08: This device chosen on the phone, and the tablet and the laptop said nothing played, where showing the
-// phone would be "seamless"). lib/handoverEnds and lib/output's move, the real ones.
+// phone would be "seamless"). lib/ui/handoverEnds and lib/output's move, the real ones.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { handoverEnds } = await import('../../src/lib/handoverEnds.ts');
+const { handoverEnds } = await import('../../src/lib/ui/handoverEnds.ts');
 const players = [
   { name: 'Laptop', online: true },
   { name: 'Phone', online: true },
@@ -22,7 +22,7 @@ test('from the player driven or this device, to the one chosen or this device, b
 });
 
 test('a move asks the handover first, and the page’s own way only where it is refused or no handover fits', () => {
-  const src = readFileSync(new URL('../../src/lib/output.svelte.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const src = readFileSync(new URL('../../src/lib/playing/output.svelte.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   const move = src.slice(src.indexOf('export async function moveTo('), src.indexOf('export const hasMusic'));
   assert.ok(move.includes("await playerCommand(ends.from, { command: 'handover', to: ends.to });"));
   assert.ok(move.indexOf("command: 'handover'") < move.indexOf('await port().leave(was);'), 'before the stop here');

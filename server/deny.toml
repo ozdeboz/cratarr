@@ -62,7 +62,7 @@ skip = [
     { crate = "miniz_oxide@0.8.9", reason = "png is on 0.8; flate2 on 0.9" },
     { crate = "rand_core@0.6.4", reason = "password-hash is on 0.6; rand 0.10 on 0.10" },
     { crate = "rubato@0.16.2", reason = "rusty-chromaprint is on 0.16; the server's own resampling on 5" },
-    { crate = "nom@7.1.3", reason = "asn1-rs, der-parser, ldap3 and rusticata-macros are on 7; tract on 8" },
+    { crate = "nom@7.1.3", reason = "asn1-rs, der-parser, ldap3, ldap3_proto (the tests' directory) and rusticata-macros are on 7; tract on 8" },
     { crate = "syn@2.0.119", reason = "tracing-attributes, ts-rs-macros, asn1-rs-derive and others are on 2.x; most on 3" },
     { crate = "synstructure@0.13.2", reason = "asn1-rs-derive is on 0.13" },
 ]

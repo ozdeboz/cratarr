@@ -143,4 +143,17 @@ mod tests {
         assert_eq!(step(Arrival::Waiting, Event::Undo), None, "nothing to undo");
         assert_eq!(step(Arrival::Kept { into: MUSIC }, Event::WentOutside).map(|(to, _)| to), Some(Arrival::Gone));
     }
+
+    /// A Replace from waiting puts the copy in the library's place, closing no request (Replace, as Add to, leaves them to the
+    /// delivery).
+    #[test]
+    fn a_replace_from_waiting_puts_the_copy_in_place() {
+        assert_eq!(next(Arrival::Waiting, &Event::Replace { into: MUSIC }, &askers()), Some((Arrival::Replaced { into: MUSIC }, Does::default())));
+    }
+
+    /// A copy already gone outside does not go again: the step is refused, so nothing is journalled twice.
+    #[test]
+    fn a_gone_copy_does_not_go_again() {
+        assert_eq!(next(Arrival::Gone, &Event::WentOutside, &askers()), None);
+    }
 }

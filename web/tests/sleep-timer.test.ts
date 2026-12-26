@@ -1,9 +1,9 @@
-// The sleep timer at the app's door (lib/player/sleepTimer): the app's camelCase report read into the server's Sleep, the one
+// The sleep timer at the app's door (lib/playing/player/sleepTimer): the app's camelCase report read into the server's Sleep, the one
 // shape the page holds, and a Sleep handed to the app camelCase again.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { sleepFromApp, sleepToApp } = await import('../src/lib/player/sleepTimer.ts');
+const { sleepFromApp, sleepToApp } = await import('../src/lib/playing/player/sleepTimer.ts');
 
 test("the app's report reads as the server's Sleep: a time, or the end of the track", () => {
   assert.deepEqual(sleepFromApp({ atMs: 1_000, endOfTrack: false }), { at_ms: 1_000, end_of_track: false });

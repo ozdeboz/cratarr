@@ -7,8 +7,8 @@
 //! and a cover, and a second run waiting for the one writing. Last, a library changing place, for everything a listener holds.
 //!
 //! `Server` calls as nobody, which a server with no accounts takes for its administrator. `Server::sign_in` gives a
-//! `Caller` that is an account, `settings` writes 0.16's settings for the whole layout (`--make-layout`), `settings_0_15`
-//! what 0.15 left.
+//! `Caller` that is an account, `settings` writes the settings for the whole layout (`--make-layout`), in the file's
+//! version now.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -18,7 +18,6 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-mod sk4_upgrade;
 mod sk6_harness;
 use sk6_harness::*;
 
@@ -383,73 +382,7 @@ impl Caller<'_> {
     }
 }
 
-/// Settings as 0.15 left them: version 3, the library's roles, `folder` as the Music folder (a server looks for music in
-/// its mounts and there, decision 0009).
-fn settings_0_15(data: &Path, folder: &str) {
-    let settings = json!({
-        "version": 3,
-        "music_folder": folder,
-        "sources": [{ "id": "cratarr", "kind": "cratarr", "enabled": true, "libraries": { "music": [folder] }, "values": { "folders": [folder] } }],
-    });
-    std::fs::write(data.join("settings.json"), serde_json::to_vec_pretty(&settings).unwrap()).unwrap();
-}
-
-/// A file a list shows, as a catalogue says it.
-const PRESENT: &str = "folder >= 0 AND gone_at IS NULL AND trashed IS NULL";
-
-/// A data folder as 0.15 left it over `--make-layout`'s files (`tests/fixtures/0.15`, written down from tag v0.15.0, as 0093
-/// keeps no binaries in git): its catalogue, so its track ids mean what its user data says they mean; its user data, its journal
-/// and its sync under 0.15's ids; each account's crates, queues, jobs, playlists and settings. 0.15 had one Music folder, so the
-/// layout's second library is an Incoming there, and own music did not exist. The folders and each file's size and time are this
-/// run's: as they stand in the text, every file would read as changed.
-fn data_0_15(library: &Path, data: &Path) {
-    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/0.15");
-    let (music, incoming, second) = (library.join("music"), library.join("incoming"), library.join("second"));
-    let folders = [music.as_path(), incoming.as_path(), second.as_path()];
-    let text = |name: &str| {
-        let sql = std::fs::read_to_string(here.join(name)).unwrap();
-        let places = ["@music@", "@incoming@", "@second@"].into_iter().zip(folders);
-        format!("BEGIN;\n{}\nCOMMIT;", places.fold(sql, |sql, (name, folder)| sql.replace(name, &folder.to_string_lossy())))
-    };
-    let db = rusqlite::Connection::open(data.join("catalogue.sqlite")).unwrap();
-    db.execute_batch(&text("catalogue.sql")).unwrap();
-    // What no list shows has no file here, but a file in a trash has its place there, or the next pass lets it go.
-    let token: String = db.query_row("SELECT trashed FROM files WHERE trashed IS NOT NULL", [], |r| r.get(0)).unwrap();
-    std::fs::create_dir_all(incoming.join(".cratarr-trash").join(token)).unwrap();
-    for (table, here) in [("files", PRESENT), ("cover_files", "1")] {
-        let rows: Vec<(i64, String)> = db.prepare(&format!("SELECT folder, rel FROM {table} WHERE {here}")).unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect();
-        for (folder, rel) in rows {
-            let meta = std::fs::metadata(folders[folder as usize].join(&rel)).unwrap_or_else(|e| panic!("{rel}: {e}"));
-            let mtime = meta.modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
-            db.execute(&format!("UPDATE {table} SET size = ?1, mtime = ?2 WHERE folder = ?3 AND rel = ?4"), rusqlite::params![meta.len() as i64, mtime, folder, rel]).unwrap();
-        }
-    }
-    drop(db);
-    for (file, sql) in [("userdata.sqlite", "userdata.sql"), ("journal.sqlite", "journal.sql"), ("playlist-sync.sqlite", "playlist-sync.sql")] {
-        rusqlite::Connection::open(data.join(file)).unwrap().execute_batch(&text(sql)).unwrap();
-    }
-    std::fs::create_dir_all(data.join("users/bob")).unwrap();
-    for file in ["crates.json", "users/bob/crates.json", "subsonic-users.json", "queues.json", "convert-queue.json", "track-intake.json"] {
-        std::fs::copy(here.join(file), data.join(file)).unwrap();
-    }
-    // A Sounds like's picture goes by its crate's id.
-    std::fs::create_dir_all(data.join("crate-images")).unwrap();
-    let like: String = "like:al-4Jx9dQszNKgnbo4mZtic7y".bytes().map(|b| format!("{b:02x}")).collect();
-    std::fs::write(data.join("crate-images").join(format!("x{like}.jpg")), b"a picture").unwrap();
-    std::fs::create_dir_all(music.join(".playlists/ann")).unwrap();
-    for list in ["Mix.m3u", "ann/Evening.m3u"] {
-        std::fs::copy(here.join("playlists").join(list), music.join(".playlists").join(list)).unwrap();
-    }
-    let (music, incoming, second) = (music.to_string_lossy(), incoming.to_string_lossy(), second.to_string_lossy());
-    let settings = json!({
-        "version": 3,
-        "music_folder": music,
-        "sources": [{ "id": "cratarr", "kind": "cratarr", "enabled": true, "libraries": { "music": [music], "incoming": [incoming, second] }, "values": { "folders": [music, incoming, second] } }],
-    });
-    std::fs::write(data.join("settings.json"), serde_json::to_vec_pretty(&settings).unwrap()).unwrap();
-}
-
-/// Cratarr's own source as 0.16 keeps it and the page sends it: these libraries in order, each (folder, kind), and the own-music
+/// Cratarr's own source as the page sends it: these libraries in order, each (folder, kind), and the own-music
 /// folder.
 fn own_source(libraries: &[(&Path, &str)], own_music: &Path) -> Value {
     let folders: Vec<String> = libraries.iter().map(|(folder, _)| folder.to_string_lossy().to_string()).collect();
@@ -457,9 +390,24 @@ fn own_source(libraries: &[(&Path, &str)], own_music: &Path) -> Value {
     json!({ "id": "cratarr", "kind": "cratarr", "enabled": true, "libraries": list, "values": { "folders": folders, "own_music": own_music.to_string_lossy() } })
 }
 
-/// Settings as 0.16 writes them: version 4, these libraries in order, each (folder, kind), and the own-music folder.
+/// These libraries, each (folder, kind), as a settings file names them (CU17): each by its folder's id for life with its path. The
+/// ids are given in `data`'s catalogue before the server starts, which is marked 0.20's own so the start opens it (SRV-9): a data
+/// folder 0.20 left, never one older.
+fn by_id(data: &Path, libraries: &[(&Path, &str)]) -> Value {
+    let chosen: Vec<(String, &str)> = libraries.iter().map(|(folder, kind)| (folder.to_string_lossy().to_string(), *kind)).collect();
+    let chosen: Vec<(&str, &str)> = chosen.iter().map(|(folder, kind)| (folder.as_str(), *kind)).collect();
+    let list = cratarr_app::catalogue::library_ids::chosen_for_tests(data, &chosen);
+    let catalogue = cratarr_store::catalogue::Catalogue::open_as_is(Some(&data.join("catalogue.sqlite"))).unwrap();
+    catalogue.set_meta(cratarr_domain::upgrade::opening::FIRST_020, env!("CARGO_PKG_VERSION"));
+    list
+}
+
+/// Settings in the file's version now (`settings::VERSION`), these libraries in order, each (folder, kind) and named by its id
+/// (`by_id`), and the own-music folder.
 fn settings(data: &Path, libraries: &[(&Path, &str)], own_music: &Path) {
-    let settings = json!({ "version": 4, "music_folder": libraries[0].0.to_string_lossy(), "sources": [own_source(libraries, own_music)] });
+    let mut source = own_source(libraries, own_music);
+    source["libraries"] = by_id(data, libraries);
+    let settings = json!({ "version": cratarr_store::settings::VERSION, "music_folder": libraries[0].0.to_string_lossy(), "sources": [source] });
     std::fs::write(data.join("settings.json"), serde_json::to_vec_pretty(&settings).unwrap()).unwrap();
 }
 
@@ -541,93 +489,6 @@ fn audio_under(dir: &Path) -> Vec<String> {
     out
 }
 
-/// The 0.16 first start's migration of 0.15's playlists (decision 0101 points 12 and 28), rehearsed on the fixture
-/// library: the `.m3u` files of Music's playlist folder and an account's folder there, one line naming a file that is
-/// gone, and 0.15's user data beside them (shared, seen, an old name). Brought into the database once, by their new ids,
-/// their copies written out, the gone line kept missing, the report saying so; a restart brings nothing in again.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "the end-to-end suite: the Dockerfile's e2e stage"]
-async fn the_playlists_of_0_15_come_into_the_database_end_to_end() {
-    let root = temp("playlists");
-    let (music, data) = (root.join("music"), root.join("data"));
-    std::fs::create_dir_all(&data).unwrap();
-    make_fixtures(&music);
-    let files = audio_under(&music);
-    let folder = music.to_string_lossy().to_string();
-    let lists = music.join(".playlists");
-    std::fs::create_dir_all(lists.join("ann")).unwrap();
-    std::fs::write(lists.join("Mix.m3u"), format!("#EXTM3U\n../{}\n../{}\n../Gone/01 Gone.flac\n", files[0], files[1])).unwrap();
-    std::fs::write(lists.join("ann").join("Evening.m3u"), format!("../../{}\n", files[2])).unwrap();
-    {
-        let ud = rusqlite::Connection::open(data.join("userdata.sqlite")).unwrap();
-        ud.execute_batch(
-            "CREATE TABLE playlist_shared (playlist TEXT PRIMARY KEY, at INTEGER NOT NULL);
-             INSERT INTO playlist_shared VALUES ('ann/Evening', 1);
-             CREATE TABLE playlist_alias (old TEXT PRIMARY KEY, name TEXT NOT NULL, at INTEGER NOT NULL);
-             INSERT INTO playlist_alias VALUES ('Old Mix', 'Mix', 1);
-             CREATE TABLE playlist_seen (name TEXT PRIMARY KEY, print TEXT NOT NULL, created INTEGER NOT NULL, changed INTEGER NOT NULL);
-             INSERT INTO playlist_seen VALUES ('Mix', '', 100, 200);",
-        )
-        .unwrap();
-    }
-    settings_0_15(&data, &folder);
-
-    let s = Server::start(&data).await;
-    s.ok(reqwest::Method::PUT, "/api/settings/musicbrainz", json!({ "enabled": false })).await;
-    s.until("the fixture library read", Duration::from_secs(120), || async { s.albums().await.len() == 12 }).await;
-
-    // Brought in by their new ids, another's shared one too, as it was.
-    let view = s.get("/api/state").await;
-    let list = view["playlists"].as_array().cloned().unwrap_or_default();
-    let mix = list.iter().find(|p| p["name"] == "Mix").cloned().expect("Mix brought in");
-    let evening = list.iter().find(|p| p["name"] == "Evening").cloned().expect("ann's shared Evening brought in");
-    let id = mix["id"].as_str().unwrap().to_string();
-    assert!(id.starts_with("pl-") && id.len() == 15, "its own id: {id}");
-    assert_eq!((evening["owner"].as_str(), evening["shared"].as_bool(), evening["mine"].as_bool()), (Some("ann"), Some(true), Some(false)));
-    // 0.15's keys lead to the ids, the old name too.
-    let moved = s.get("/api/playlists/moved").await;
-    assert_eq!((moved["Mix"].as_str(), moved["Old Mix"].as_str()), (Some(id.as_str()), Some(id.as_str())));
-    assert_eq!(moved["ann/Evening"], evening["id"]);
-    // The gone line kept, missing; the others its tracks.
-    let rows = s.get(&format!("/api/playlists/{id}/rows")).await;
-    let rows = rows["rows"].as_array().cloned().unwrap();
-    assert_eq!(rows.len(), 3);
-    assert_eq!(rows.iter().map(|r| r["missing"].as_bool().unwrap()).collect::<Vec<_>>(), [false, false, true]);
-    // The copies, beside the database, never read back.
-    assert_eq!(std::fs::read_to_string(data.join("playlists").join("Mix.m3u")).unwrap(), format!("{}\n{}\nGone/01 Gone.flac\n", files[0], files[1]));
-    assert!(data.join("playlists").join("ann").join("Evening.m3u").is_file());
-    // The report: what came, what found no match.
-    let report = s.get("/api/admin/migration").await;
-    let part = &report["parts"]["playlists"];
-    assert_eq!((part["playlists"].as_u64(), part["lines"].as_u64()), (Some(2), Some(4)), "{part}");
-    let at = part["at"].as_i64().unwrap();
-    // The libraries' roles became the list (0101 point 1), the file 0.16's, every library listed by its server.
-    let libraries = &report["parts"]["libraries"];
-    assert_eq!((libraries["tables"][0]["before"].as_u64(), libraries["tables"][2]["after"].as_u64()), (Some(1), Some(1)), "{libraries}");
-    assert_eq!(libraries["unmatched"][1]["count"].as_u64(), Some(0), "{libraries}");
-    // And 0.18's step (GEN.62): the library a copy of the install's tag rules (here the defaults, as the file set none), the
-    // file 0.18's.
-    let rules = &report["parts"]["tag_rules"];
-    assert_eq!(rules["tables"][0]["after"].as_u64(), Some(1), "{rules}");
-    let copied = json!({ "artist_separators": ["/", ";", "|"], "genre_separators": ["/", ";", ",", "|"], "artist_keep": [], "genre_keep": [] });
-    assert_eq!(rules["copied"], copied);
-    let file: serde_json::Value = serde_json::from_slice(&std::fs::read(data.join("settings.json")).unwrap()).unwrap();
-    let id = id_of(std::path::Path::new(&folder));
-    assert_eq!((file["version"].as_u64(), file["sources"][0]["libraries"].clone()), (Some(6), json!([{ "id": id, "path": folder, "kind": "main", "tag_rules": copied }])));
-    assert_eq!(file["tag_rules"]["genre_separators"], copied["genre_separators"], "the default for new libraries and own music the same");
-    s.stop();
-
-    // Started again: nothing is brought in twice.
-    let s = Server::start(&data).await;
-    let again = s.get("/api/admin/migration").await;
-    assert_eq!(again["parts"]["playlists"]["at"].as_i64(), Some(at), "once");
-    let view = s.get("/api/state").await;
-    let list = view["playlists"].as_array().cloned().unwrap_or_default();
-    assert_eq!(list.iter().filter(|p| p["name"] == "Mix").count(), 1);
-    s.stop();
-    std::fs::remove_dir_all(&root).ok();
-}
-
 /// A crate of the fixture's Undated, four tracks of one style (their files' GENRE "Downtempo", a style by GEN's sort), on a server
 /// of its own: (server, root, the crate, its tracks).
 async fn a_crate_of_four(name: &str) -> (Server, PathBuf, String, Vec<String>) {
@@ -635,7 +496,7 @@ async fn a_crate_of_four(name: &str) -> (Server, PathBuf, String, Vec<String>) {
     let (music, data) = (root.join("music"), root.join("data"));
     std::fs::create_dir_all(&data).unwrap();
     make_fixtures(&music);
-    settings_0_15(&data, &music.to_string_lossy());
+    settings_no_own(&data, &[(Path::new(&music), "main")]);
     let s = Server::start(&data).await;
     s.ok(reqwest::Method::PUT, "/api/settings/musicbrainz", json!({ "enabled": false })).await;
     s.until("the fixture library read", Duration::from_secs(120), || async { s.albums().await.len() == 12 }).await;
@@ -848,8 +709,10 @@ async fn a_track_left_out_stays_out_when_its_id_is_taken_end_to_end() {
     let (kept, previous) = (std::fs::read(&file).unwrap(), std::fs::read(&before).unwrap());
     let db = rusqlite::Connection::open(banks.data.join("catalogue.sqlite")).unwrap();
     db.busy_timeout(Duration::from_secs(10)).unwrap();
-    db.execute("UPDATE track_moved SET followed = 0", []).unwrap();
-    assert!(banks.left_to_follow() > 0);
+    // Counted by the reset itself: a read after it raced the server's own refreshes, any of which goes over it at its head (a
+    // retry passed it in a landing proof, 2026-12-13, the machine loaded). Whichever goes over it, it moves and writes nothing.
+    let reset = db.execute("UPDATE track_moved SET followed = 0", []).unwrap();
+    assert!(reset > 0, "a take to go over again");
     let album = s.albums().await.into_iter().find(|a| a["title"] == "Both Shores").unwrap();
     s.ok(reqwest::Method::PUT, "/api/albums/overrides", json!({ "albums": [album["id"]], "set": { "year": 1999 } })).await;
     assert_eq!(banks.left_to_follow(), 0, "gone over");
@@ -936,7 +799,7 @@ async fn an_artist_is_one_id_by_name_and_by_number_end_to_end() {
     let (music, data) = (root.join("music"), root.join("data"));
     std::fs::create_dir_all(&data).unwrap();
     make_fixtures(&music);
-    settings_0_15(&data, &music.to_string_lossy());
+    settings_no_own(&data, &[(Path::new(&music), "main")]);
     let s = Server::start(&data).await;
     s.ok(reqwest::Method::PUT, "/api/settings/musicbrainz", json!({ "enabled": false })).await;
     s.until("the fixture library read", Duration::from_secs(120), || async { s.albums().await.len() == 12 }).await;
@@ -994,7 +857,7 @@ async fn an_artist_asked_by_name_alone_is_made_by_reference_end_to_end() {
     let (music, data) = (root.join("music"), root.join("data"));
     std::fs::create_dir_all(&data).unwrap();
     make_fixtures(&music);
-    settings_0_15(&data, &music.to_string_lossy());
+    settings_no_own(&data, &[(Path::new(&music), "main")]);
     let s = Server::start(&data).await;
     s.ok(reqwest::Method::PUT, "/api/settings/musicbrainz", json!({ "enabled": false })).await;
     s.until("the fixture library read", Duration::from_secs(120), || async { s.albums().await.len() == 12 }).await;
@@ -1033,7 +896,7 @@ async fn a_labels_page_from_kept_rows_end_to_end() {
     let (music, data) = (root.join("music"), root.join("data"));
     std::fs::create_dir_all(&data).unwrap();
     make_fixtures(&music);
-    settings_0_15(&data, &music.to_string_lossy());
+    settings_no_own(&data, &[(Path::new(&music), "main")]);
     let s = Server::start(&data).await;
     for service in ["musicbrainz", "discogs", "bandcamp"] {
         s.ok(reqwest::Method::PUT, &format!("/api/settings/{service}"), json!({ "enabled": false })).await;
@@ -1123,36 +986,6 @@ async fn a_labels_page_from_kept_rows_end_to_end() {
     std::fs::remove_dir_all(&root).ok();
 }
 
-/// A word of `text` that is an id from before 0.16: `al-` or `ar-` and 22 letters and digits, all of them. A record's or an
-/// artist's id for life is a number, and a track's has no hash to look for.
-fn hashes_in(text: &str) -> Vec<String> {
-    let word = |c: char| c.is_ascii_alphanumeric();
-    let mut out = Vec::new();
-    for prefix in ["al-", "ar-"] {
-        for (at, _) in text.match_indices(prefix) {
-            let rest = &text[at + prefix.len()..];
-            if !text[..at].ends_with(word) && rest.chars().take_while(|c| word(*c)).count() == 22 {
-                out.push(text[at..at + prefix.len() + 22].to_string());
-            }
-        }
-    }
-    out
-}
-
-/// Every text in a database, each with its table: what a scan for an id goes over, as no list of tables can be left short.
-fn every_text(file: &Path) -> Vec<(String, String)> {
-    let db = rusqlite::Connection::open(file).unwrap();
-    let tables: Vec<String> = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%_fts%'").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
-    let mut out = Vec::new();
-    for table in tables {
-        let mut st = db.prepare(&format!("SELECT * FROM \"{table}\"")).unwrap();
-        let columns = st.column_count();
-        let rows = st.query_map([], |r| Ok((0..columns).filter_map(|i| r.get::<_, String>(i).ok()).collect::<Vec<String>>())).unwrap();
-        out.extend(rows.map(Result::unwrap).flatten().map(|text| (table.clone(), text)));
-    }
-    out
-}
-
 /// What each account holds, by (user, kind, item): its plays, own plays, rating and star.
 type Held = std::collections::BTreeMap<(String, String, String), (i64, i64, i64, bool)>;
 
@@ -1167,327 +1000,6 @@ fn plays(data: &Path) -> Vec<(String, i64, Option<String>, String)> {
     let db = rusqlite::Connection::open(data.join("userdata.sqlite")).unwrap();
     let mut st = db.prepare("SELECT user, at, event, song FROM plays ORDER BY event, rowid").unwrap();
     st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap().map(Result::unwrap).collect()
-}
-
-/// A track of every file, by (folder, path): what the merge moves.
-fn tracks_of_files(db: &rusqlite::Connection) -> Vec<(i64, String, i64)> {
-    db.prepare("SELECT folder, rel, track FROM files ORDER BY folder, rel").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().map(Result::unwrap).collect()
-}
-
-/// A row of a report's `tables`.
-fn table_of<'a>(part: &'a Value, name: &str) -> &'a Value {
-    part["tables"].as_array().unwrap().iter().find(|t| t["name"] == name).unwrap_or_else(|| panic!("no {name} in {part}"))
-}
-
-/// One album no tag makes any more: a retag long ago left it under a hash nothing can read back.
-const ORPHAN: &str = "al-0retagged0long0since00";
-
-/// The migration end to end (decision 0101 points 21 and 28, C35): 0.15's data through a real first start, on real files, by the
-/// real binary. What its user data named is what it names now, every play, heart and rating told over and each table's
-/// rows accounted for; nothing that had somewhere to go is left under an old id, in a table or a store, whatever table it is; a
-/// row that cannot move stays, and is counted; an old link opens its record; a restart changes nothing.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "the end-to-end suite: the Dockerfile's e2e stage"]
-async fn the_data_of_0_15_moves_onto_its_records_at_its_first_start_end_to_end() {
-    let root = temp("data-0-15");
-    let (library, data) = (root.join("library"), root.join("data"));
-    std::fs::create_dir_all(&data).unwrap();
-    make_layout(&library);
-    data_0_15(&library, &data);
-    let user = rusqlite::Connection::open(data.join("userdata.sqlite")).unwrap();
-    user.execute("INSERT INTO annotation (user, item, kind, play_count, rating, starred, starred_at, own_count) VALUES ('ann', ?1, 'album', 7, 2, 1, 1760000000, 7)", [ORPHAN]).unwrap();
-    drop(user);
-    let db = rusqlite::Connection::open(data.join("catalogue.sqlite")).unwrap();
-    let left = tracks_of_files(&db);
-    let present = db.query_row(&format!("SELECT count(*) FROM files WHERE {PRESENT}"), [], |r| r.get::<_, i64>(0)).unwrap() as usize;
-    drop(db);
-    assert_eq!(present, audio_under(&library.join("music")).len() + audio_under(&library.join("incoming")).len() + audio_under(&library.join("second")).len(), "a row for every file");
-    let (held_before, plays_before) = (held(&data), plays(&data));
-
-    let s = Server::start(&data).await;
-    let ann = s.sign_in("ann", "ann's password").await;
-    ann.ok(reqwest::Method::PUT, "/api/settings/musicbrainz", json!({ "enabled": false })).await;
-    // Every library read: the albums' titles, 20 of the layout's 22, as its two accounts' own have no place in 0.15.
-    let titles = |albums: Vec<Value>| albums.iter().filter_map(|a| a["title"].as_str().map(str::to_string)).collect::<std::collections::BTreeSet<String>>();
-    s.until("every library read", Duration::from_secs(180), || async { titles(ann.albums().await).len() == 20 }).await;
-    let both = |a: &Value| a["title"] == "Both Shores" && a["copies"].as_array().is_some_and(|c| c.len() == 3);
-    s.until("the record's three copies", Duration::from_secs(120), || async { ann.albums().await.iter().any(both) }).await;
-
-    // The catalogue: the main library's tracks stand, the other two copies on them, and nothing new, nothing else moved. F11.1 (the
-    // owner: "One record, two copies"; RG2): Long Cut's copy in Second, an Incoming here, pairs one for one with Music's, so 0.17's
-    // fold joins it to Music's record, its two tracks on Music's.
-    let db = rusqlite::Connection::open(data.join("catalogue.sqlite")).unwrap();
-    let taken: std::collections::HashMap<i64, i64> = db.prepare("SELECT old, id FROM track_moved").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect();
-    assert_eq!(taken, [(19, 48), (18, 47), (17, 46), (8, 48), (7, 47), (6, 46), (15, 41), (14, 40), (13, 39), (3, 44), (4, 45)].into(), "Music's ids survive, each track by its place");
-    let followed: Vec<(i64, String, i64)> = left.iter().map(|(folder, rel, track)| (*folder, rel.clone(), *taken.get(track).unwrap_or(track))).collect();
-    assert_eq!(tracks_of_files(&db), followed, "nothing new, and nothing moved but what the merge moved");
-    assert_eq!(db.query_row("SELECT count(*) FROM tracks", [], |r| r.get::<_, i64>(0)).unwrap(), left.len() as i64 + 1, "a taken id keeps its row, and the retired one stands");
-    assert_eq!(db.query_row("SELECT count(*) FROM track_moved WHERE followed = 0", [], |r| r.get::<_, i64>(0)).unwrap(), 0, "all followed");
-
-    // The report, and each table's rows told over: what met another is counted, and a row goes nowhere else.
-    let report = ann.get("/api/admin/migration").await;
-    let part = report["parts"]["records"].clone();
-    assert_eq!((part["tracks_merged"].as_u64(), part["bases_on_two_records"].as_u64()), (Some(9), Some(2)), "{part}");
-    assert_eq!(part["copies"].as_u64().unwrap(), part["records"].as_u64().unwrap() + 3, "Both Shores' three copies are one record, and Short Measure's two: {part}");
-    assert!(part["artists"].as_u64().unwrap() >= 4, "{part}");
-    for row in part["tables"].as_array().unwrap() {
-        let (name, before, after, merged) = (&row["name"], row["before"].as_u64().unwrap(), row["after"].as_u64().unwrap(), row["merged"].as_u64().unwrap());
-        // What goes by a base on two records goes to both, and the change log is told or cleared: no row of those can be lost.
-        let more = ["album_tags", "record_overrides", "words: albums", "words_asked: albums", "discogs_facts: albums", "change_log: tracks", "change_log: albums"];
-        if !more.iter().any(|m| name == m) {
-            assert_eq!(before - merged, after, "{row}");
-        }
-    }
-    let unmatched: Vec<&Value> = part["unmatched"].as_array().unwrap().iter().filter(|u| u["count"].as_u64() != Some(0)).collect();
-    assert_eq!(unmatched.len(), 1, "nothing unmatched that should match: {unmatched:?}");
-    assert_eq!((&unmatched[0]["what"], unmatched[0]["count"].as_u64(), &unmatched[0]["sample"]), (&json!("annotation: albums"), Some(1), &json!([ORPHAN])));
-    assert_eq!(table_of(&part, "plays")["moved"], 2, "two plays were on a copy's track");
-    assert_eq!((table_of(&part, "annotation: tracks")["before"].as_u64(), table_of(&part, "annotation: tracks")["after"].as_u64()), (Some(6), Some(5)));
-    // A library that changed place, either way round: what 0.15 left at the folder it had lies at the folder it has.
-    let folder_of = |table: &str, file: &str| db.query_row(&format!("SELECT folder FROM {table} WHERE rel LIKE '%/{file}'"), [], |r| r.get::<_, i64>(0)).unwrap();
-    for table in ["analysis_shape", "beat_this"] {
-        assert_eq!((folder_of(table, "01 Far Bank.flac"), folder_of(table, "01 Just Arrived.mp3")), (2, 1), "{table}");
-    }
-    assert_eq!((part["shapes_moved"].as_u64(), part["beats_moved"].as_u64()), (Some(2), Some(2)), "{part}");
-    assert_eq!(report["parts"]["libraries"]["sources"]["cratarr"], json!({ "main": 1, "incoming": 2 }));
-    assert_eq!((report["parts"]["playlists"]["playlists"].as_u64(), report["parts"]["playlists"]["lines"].as_u64()), (Some(2), Some(4)), "{report}");
-    // The fold joined that one pair and nothing else (Bonus Round's copy in Second holds a track Music's has not: another edition).
-    let cuts: Vec<Value> = ann.albums().await.into_iter().filter(|a| a["title"] == "Long Cut").collect();
-    assert_eq!((cuts.len(), cuts.first().and_then(|c| c["copies"].as_array()).map(Vec::len)), (1, Some(2)), "one record, two copies: {cuts:?}");
-    let folded = &report["parts"]["references: the doubles of one name folded"]["folded"];
-    assert_eq!(folded.as_array().map(Vec::len), Some(1), "{report}");
-    assert!(folded[0].as_str().unwrap().ends_with(&format!(" into {}", cuts[0]["id"].as_str().unwrap())), "{folded}");
-
-    // Every play, heart and rating, by the map as the owner's release run reads it: added up, the better rating, the first star.
-    let moved = ann.get("/api/admin/migration/moved").await;
-    let now = |id: &str| ["albums", "artists", "tracks"].iter().find_map(|kind| moved[*kind][id].as_str()).unwrap_or(id).to_string();
-    let mut told = Held::new();
-    for ((who, kind, item), (played, own, rating, star)) in &held_before {
-        let row = told.entry((who.clone(), kind.clone(), now(item))).or_default();
-        *row = (row.0 + played, row.1 + own, row.2.max(*rating), row.3 || *star);
-    }
-    assert_eq!(held(&data), told, "each account's, told over");
-    let expected: Vec<(String, i64, Option<String>, String)> = plays_before.iter().map(|(who, at, event, song)| (who.clone(), *at, event.clone(), now(song))).collect();
-    assert_eq!(plays(&data), expected, "every play once, on the track it is now");
-
-    // One album's two ids, from before its library changed place and after, either way round: one row of each, with what both held.
-    let user = rusqlite::Connection::open(data.join("userdata.sqlite")).unwrap();
-    for (who, plays, has, had) in [("ann", 4, "al-4iYsod5k8p0gnwEbQmevTB", "al-16xHJujSyQP4kXgPnlrD5a"), ("bob", 3, "al-5CBklbfbpDtbwWYNnJiHHl", "al-5kyy3QkYKUCRrEIvEzhxHQ")] {
-        let record = now(has);
-        assert_eq!(now(had), record, "the place it had");
-        let of_it = |sql: &str| user.query_row(sql, [&record, &who.to_string()], |r| r.get::<_, i64>(0)).unwrap();
-        assert_eq!(of_it("SELECT count(*) FROM annotation WHERE item = ?1 AND user = ?2"), 1);
-        assert_eq!((of_it("SELECT play_count FROM annotation WHERE item = ?1 AND user = ?2"), of_it("SELECT starred FROM annotation WHERE item = ?1 AND user = ?2")), (plays, 1), "the plays of one, the heart of the other");
-        assert_eq!((of_it("SELECT count(*) FROM added WHERE album = ?1 AND ?2 <> ''"), of_it("SELECT at FROM added WHERE album = ?1 AND ?2 <> ''")), (1, 1760880000), "the earlier");
-        assert_eq!((of_it("SELECT count(*) FROM album_complete WHERE album = ?1 AND ?2 <> ''"), of_it("SELECT found IS NULL FROM album_complete WHERE album = ?1 AND ?2 <> ''")), (1, 1), "the look under the id it has now");
-    }
-    drop(user);
-
-    // Nothing that has somewhere to go stays behind, in any table of the user data or any store. Not named here: a scan has no list.
-    let old: Vec<(String, String)> = every_text(&data.join("userdata.sqlite")).into_iter().filter(|(table, _)| table != "migration_report").flat_map(|(table, text)| hashes_in(&text).into_iter().map(move |id| (table.clone(), id))).collect();
-    assert_eq!(old, [("annotation".to_string(), ORPHAN.to_string())], "the one no tag makes, kept");
-    // The bulk queue as the first start moved it, kept by 0.18's step as `track-intake.json.017` once its items are on rows (RN's DM3).
-    for store in ["crates.json", "users/bob/crates.json", "queues.json", "track-intake.json.017", "convert-queue.json"] {
-        let text = std::fs::read_to_string(data.join(store)).unwrap();
-        assert_eq!(hashes_in(&text), Vec::<String>::new(), "{store}");
-    }
-    let picture = format!("x{}.jpg", format!("like:{}", now("al-4Jx9dQszNKgnbo4mZtic7y")).bytes().map(|b| format!("{b:02x}")).collect::<String>());
-    // Then 0.18's step (SCENARIOS-DC1b UG4, CT4): a Sounds like is a fixed crate, so its picture, under the seed it follows, is each
-    // account's own, and the shared folder keeps none.
-    for account in ["ann", "bob"] {
-        assert_eq!(std::fs::read(data.join("crate-images").join(account).join(&picture)).ok().as_deref(), Some(&b"a picture"[..]), "a crate's picture follows its seed, to {account}'s pictures");
-    }
-    assert!(!data.join("crate-images").join(&picture).exists(), "the shared folder holds no picture after the step");
-    assert_eq!(every_text(&data.join("journal.sqlite")).iter().flat_map(|(_, text)| hashes_in(text)).collect::<Vec<_>>(), Vec::<String>::new());
-    let gone = ["tr-19", "tr-18", "tr-17", "tr-8", "tr-7", "tr-6", "tr-15", "tr-14", "tr-13", "tr-3", "tr-4"];
-    let names_one = |text: &str| gone.iter().any(|id| text.split(|c: char| !c.is_ascii_alphanumeric() && c != '-').any(|word| word == *id));
-    // A device told of a heart hears it went, by the id it knew, and a play keeps the event it was told by.
-    let kept = |table: &str, text: &str| table == "migration_report" || table == "change_log" || text.starts_with("backfill:");
-    assert!(!every_text(&data.join("userdata.sqlite")).iter().any(|(table, text)| !kept(table, text) && names_one(text)), "an id the merge took");
-    let sync: String = rusqlite::Connection::open(data.join("playlist-sync.sqlite")).unwrap().query_row("SELECT base FROM links", [], |r| r.get(0)).unwrap();
-    assert_eq!(sync, "[83,48,87]", "an agreed list, place by place");
-
-    // A two-copy record is listed once, on one set of tracks.
-    let shores: Vec<Value> = ann.albums().await.into_iter().filter(|a| a["title"] == "Both Shores").collect();
-    assert_eq!(shores.len(), 1, "{shores:?}");
-    let record = shores[0]["id"].as_str().unwrap().to_string();
-    assert_eq!(now("al-4Jx9dQszNKgnbo4mZtic7y"), record, "Music's id");
-    assert_eq!(now("al-0K3QLxUBwKPLshc0VyNQJ7"), record, "Incoming's");
-    let songs = ann.get(&format!("/api/albums/cratarr/{record}")).await;
-    assert_eq!(songs["rows"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect::<Vec<_>>(), ["tr-48", "tr-47", "tr-46"]);
-
-    // A crate that named both ids has them as one seed, and shows what it is.
-    let def = ann.get("/api/crates/c-shores").await;
-    assert_eq!((&def["conditions"][0]["value"]["of"], &def["names"][&record]["name"]), (&json!([record]), &json!("Both Shores")), "{def}");
-    let left_out = ann.get("/api/crates/c-shores/left-out").await;
-    assert_eq!(left_out["rows"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Neap"], "a line is its track, and reads as one: {left_out}");
-    let bob = s.sign_in("bob", "bob's password").await;
-    let def = bob.get("/api/crates/c-rooms").await;
-    assert!(hashes_in(&def["conditions"].to_string()).is_empty(), "{def}");
-
-    // Playlists come in on the tracks that stood, and a line on what retired stays, missing, saying what it was.
-    let state = ann.get("/api/state").await;
-    let mix = state["playlists"].as_array().unwrap().iter().find(|p| p["name"] == "Mix").cloned().expect("Mix brought in");
-    let lines = ann.get(&format!("/api/playlists/{}/rows", mix["id"].as_str().unwrap())).await;
-    let rows = lines["rows"].as_array().unwrap();
-    assert_eq!(rows.iter().map(|r| r["missing"].as_bool().unwrap()).collect::<Vec<_>>(), [false, false, true]);
-    assert_eq!((rows[1]["id"].as_str(), rows[1]["name"].as_str()), (Some("tr-48"), Some("Landing")));
-    assert!(rows[2]["file"].as_str().unwrap().ends_with("Last Seen.flac"), "{}", rows[2]);
-    let crates = ann.get("/api/crates").await;
-    assert!(crates.as_array().unwrap().iter().any(|c| c["name"] == "Like both shores"), "{crates}");
-
-    // Started again: nothing moves, the report stands as it was, and nothing that was moved reads as old.
-    let (rows_then, plays_then) = (held(&data), plays(&data));
-    let files_then = tracks_of_files(&db);
-    s.stop();
-    let s = Server::start(&data).await;
-    let ann = s.sign_in("ann", "ann's password").await;
-    s.until("the library read again", Duration::from_secs(120), || async { ann.albums().await.iter().any(both) }).await;
-    assert_eq!(ann.get("/api/admin/migration").await["parts"]["records"], part, "written once");
-    assert_eq!((held(&data), plays(&data), tracks_of_files(&db)), (rows_then, plays_then, files_then));
-    s.stop();
-    std::fs::remove_dir_all(&root).ok();
-}
-
-/// A link kept from before 0.16 opens what it named, as the map says: a copy's own id, the id a Keep's album had in Incoming, which
-/// no album has now, and a Sounds like by its seed. One the map does not hold finds its fate as before.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "the end-to-end suite: the Dockerfile's e2e stage"]
-async fn an_old_album_link_opens_the_record_end_to_end() {
-    let root = temp("old-links");
-    let (library, data) = (root.join("library"), root.join("data"));
-    std::fs::create_dir_all(&data).unwrap();
-    make_layout(&library);
-    data_0_15(&library, &data);
-    let s = Server::start(&data).await;
-    let ann = s.sign_in("ann", "ann's password").await;
-    ann.ok(reqwest::Method::PUT, "/api/settings/musicbrainz", json!({ "enabled": false })).await;
-    let both = |a: &Value| a["title"] == "Both Shores" && a["copies"].as_array().is_some_and(|c| c.len() == 3);
-    s.until("the record's three copies", Duration::from_secs(180), || async { ann.albums().await.iter().any(both) }).await;
-    let record = ann.albums().await.into_iter().find(both).unwrap()["id"].as_str().unwrap().to_string();
-
-    let view = ann.get("/api/albums/cratarr/al-0K3QLxUBwKPLshc0VyNQJ7").await;
-    assert_eq!((view["id"].as_str(), view["title"].as_str()), (Some(&*record), Some("Both Shores")), "Incoming's copy: {view}");
-    assert_eq!(view["rows"].as_array().unwrap().len(), 3);
-    let tide = ann.albums().await.into_iter().find(|a| a["title"] == "Tide Tables").unwrap()["id"].as_str().unwrap().to_string();
-    let moved = ann.get("/api/admin/migration/moved").await;
-    let worked_out: Vec<&String> = moved["albums"].as_object().unwrap().iter().filter(|(old, now)| now.as_str() == Some(&*tide) && *old != "al-4FwVmWLNdYpZZSEtkan6Uy").map(|(old, _)| old).collect();
-    assert_eq!(worked_out.len(), 2, "what it would have been in each Incoming: {moved}");
-    let view = ann.get(&format!("/api/albums/cratarr/{}", worked_out[0])).await;
-    assert_eq!((view["id"].as_str(), view["title"].as_str()), (Some(&*tide), Some("Tide Tables")), "a Keep's old id: {view}");
-
-    let def = ann.get("/api/crates/like:al-0K3QLxUBwKPLshc0VyNQJ7@50").await;
-    assert_eq!((def["id"].as_str(), def["name"].as_str()), (Some(&*format!("like:{record}@50")), Some("Sounds like Both Shores")), "{def}");
-    assert_eq!(ann.send(reqwest::Method::GET, "/api/albums/cratarr/al-5vcUvYmuWJAgyxLXEUmaPz", Value::Null).await.1["rows"].as_array().map(Vec::len).unwrap_or(0), 0, "one no map holds opens nothing else");
-    s.stop();
-    std::fs::remove_dir_all(&root).ok();
-}
-
-/// A start that cannot finish ends by itself, and not well: what it said.
-fn start_refused(data: &Path) -> String {
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let mut child = Command::new(BIN)
-        .env("CRATARR_DATA_DIR", data)
-        .env("CRATARR_BIND", format!("127.0.0.1:{port}"))
-        .env("RUST_LOG", "warn")
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("the server starts");
-    let start = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            break status;
-        }
-        if start.elapsed() > Duration::from_secs(60) {
-            child.kill().ok();
-            panic!("it went on as if nothing stopped it");
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    };
-    assert!(!status.success(), "stopped, and said so");
-    let mut said = String::new();
-    std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut said).unwrap();
-    said
-}
-
-/// A real first start stopped at every place one can stop: a library not mounted, then each database and store in turn unreadable
-/// as its step comes to it, part of the stores moved, and the last statement of all refused, so the user data falls back whole. Each
-/// time it says why and goes no further, nothing reads as done, and a start that can finish leaves what one that was never stopped
-/// leaves, its report too.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "the end-to-end suite: the Dockerfile's e2e stage"]
-async fn a_first_start_stopped_at_any_step_finishes_on_restart_end_to_end() {
-    let root = temp("first-start-stops");
-    let (library, straight, data) = (root.join("library"), root.join("straight"), root.join("data"));
-    std::fs::create_dir_all(&straight).unwrap();
-    std::fs::create_dir_all(&data).unwrap();
-    make_layout(&library);
-
-    // What it comes to with nothing in its way: the first start is over by the time the server answers.
-    data_0_15(&library, &straight);
-    let s = Server::start(&straight).await;
-    s.stop();
-    let report = |data: &Path| -> Value {
-        let db = rusqlite::Connection::open(data.join("userdata.sqlite")).unwrap();
-        let text: String = db.query_row("SELECT report FROM migration_report WHERE part = 'records'", [], |r| r.get(0)).unwrap();
-        serde_json::from_str(&text).unwrap()
-    };
-    let done = |data: &Path| -> bool {
-        let db = rusqlite::Connection::open(data.join("userdata.sqlite")).unwrap();
-        db.query_row("SELECT count(*) FROM migration_report WHERE part = 'records'", [], |r| r.get::<_, i64>(0)).unwrap_or(0) > 0
-    };
-    let merged = |data: &Path| -> i64 { rusqlite::Connection::open(data.join("catalogue.sqlite")).unwrap().query_row("SELECT count(*) FROM track_moved", [], |r| r.get(0)).unwrap_or(0) };
-    let expected = report(&straight);
-
-    data_0_15(&library, &data);
-    let (second, away) = (library.join("second"), root.join("away"));
-    std::fs::rename(&second, &away).unwrap();
-    let said = start_refused(&data);
-    assert!(said.contains(&*second.to_string_lossy()), "it says which library: {said}");
-    assert_eq!((done(&data), merged(&data)), (false, 0), "and nothing moved");
-    std::fs::rename(&away, &second).unwrap();
-
-    // Each file unreadable as its step comes to it: the step before is done, and stays done.
-    let unreadable = |file: &str| {
-        let (file, kept) = (data.join(file), std::fs::read(data.join(file)).unwrap());
-        std::fs::write(&file, b"nothing a server could read").unwrap();
-        let said = start_refused(&data);
-        assert_eq!((done(&data), merged(&data)), (false, 9), "{}: {said}", file.display());
-        std::fs::write(&file, kept).unwrap();
-    };
-    unreadable("journal.sqlite");
-    unreadable("playlist-sync.sqlite");
-    unreadable("convert-queue.json");
-    assert!(std::fs::read_to_string(data.join("crates.json")).unwrap().contains("tr-82"), "the stores before it are moved");
-    unreadable("track-intake.json");
-
-    // The last statement of all refused: the whole of the user data's move falls back with it.
-    let user = rusqlite::Connection::open(data.join("userdata.sqlite")).unwrap();
-    user.execute_batch("CREATE TRIGGER no_report BEFORE INSERT ON migration_report WHEN NEW.part = 'records' BEGIN SELECT RAISE(ABORT, 'stopped'); END;").unwrap();
-    let said = start_refused(&data);
-    assert!(said.contains("stopped"), "{said}");
-    assert_eq!(user.query_row("SELECT count(*) FROM annotation WHERE item = 'al-4FwVmWLNdYpZZSEtkan6Uy'", [], |r| r.get::<_, i64>(0)).unwrap(), 1, "still under its old id");
-    assert!(!done(&data));
-    user.execute_batch("DROP TRIGGER no_report").unwrap();
-    drop(user);
-
-    let s = Server::start(&data).await;
-    s.stop();
-    // The stores come as they were moved: a stop part way through them leaves the ones before counted at none on the next go.
-    let plain = |mut part: Value| {
-        for t in part["tables"].as_array_mut().unwrap() {
-            if t["name"].as_str().is_some_and(|n| n.ends_with(".json") || n == "crate-images") {
-                t["moved"] = json!(0);
-            }
-        }
-        part["unmatched"].as_array_mut().unwrap().retain(|u| u["count"].as_u64() != Some(0) && !u["what"].as_str().is_some_and(|n| n.ends_with(".json") || n == "crate-images"));
-        part
-    };
-    assert_eq!(plain(report(&data)), plain(expected), "as if nothing had stopped it");
-    let crates = |data: &Path| std::fs::read_to_string(data.join("crates.json")).unwrap();
-    assert_eq!(crates(&data), crates(&straight));
-    std::fs::remove_dir_all(&root).ok();
 }
 
 /// CR14: who hears what, on real files, by a session and by Subsonic's own sign-in, by the bytes: an account's own copy for its
@@ -1560,7 +1072,7 @@ async fn a_development_instance_signs_in_once_to_switch_sign_in_off_end_to_end()
     let (music, data) = (root.join("music"), root.join("data"));
     std::fs::create_dir_all(&music).unwrap();
     std::fs::create_dir_all(&data).unwrap();
-    settings_0_15(&data, music.to_str().unwrap());
+    settings_no_own(&data, &[(Path::new(&music), "main")]);
     std::fs::write(data.join("subsonic-users.json"), r#"[{ "name": "owner", "password": "0f1e2d3c", "admin": true }]"#).unwrap();
 
     let s = Server::start(&data).await;
@@ -1580,7 +1092,7 @@ async fn a_development_instance_signs_in_once_to_switch_sign_in_off_end_to_end()
     std::fs::remove_dir_all(&root).ok();
 }
 
-/// The harness for who hears what (decision 0101), on every kind of library and settings as 0.16 writes them: two
+/// The harness for who hears what (decision 0101), on every kind of library and settings as `settings` writes them: two
 /// accounts signed in by their sessions. Each is itself to the server, nobody is refused, and a file comes as it lies.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "the end-to-end suite: the Dockerfile's e2e stage"]
@@ -2211,7 +1723,7 @@ async fn a_record_whose_services_are_away_waits_and_blames_no_user_end_to_end() 
     assert!(!fetched.exists());
 
     // slskd gone: nothing listens there.
-    let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let gone = cratarr_core::app::reach::nowhere();
     s.ok(reqwest::Method::PUT, "/api/settings/slskd", json!({ "url": format!("http://{gone}") })).await;
     s.stop();
     soulseek_queue(&data, &name);
@@ -2231,7 +1743,7 @@ async fn types_and_years_into_the_files_end_to_end() {
     let (music, data) = (root.join("music"), root.join("data"));
     std::fs::create_dir_all(&data).unwrap();
     make_fixtures(&music);
-    settings_0_15(&data, &music.to_string_lossy());
+    settings_no_own(&data, &[(Path::new(&music), "main")]);
 
     let s = Server::start(&data).await;
     // Nothing from outside: MusicBrainz off before anything asks it.
@@ -2332,7 +1844,7 @@ async fn a_run_killed_half_way_keeps_to_what_it_wrote_end_to_end() {
     let (music, data) = (root.join("music"), root.join("data"));
     std::fs::create_dir_all(&data).unwrap();
     make_fixtures(&music);
-    settings_0_15(&data, &music.to_string_lossy());
+    settings_no_own(&data, &[(Path::new(&music), "main")]);
 
     let s = Server::start(&data).await;
     s.ok(reqwest::Method::PUT, "/api/settings/musicbrainz", json!({ "enabled": false })).await;
@@ -2393,7 +1905,7 @@ async fn a_cover_killed_part_way_is_put_back_by_its_undo_end_to_end() {
     let (music, data) = (root.join("music"), root.join("data"));
     std::fs::create_dir_all(&data).unwrap();
     make_fixtures(&music);
-    settings_0_15(&data, &music.to_string_lossy());
+    settings_no_own(&data, &[(Path::new(&music), "main")]);
 
     let s = Server::start(&data).await;
     s.ok(reqwest::Method::PUT, "/api/settings/musicbrainz", json!({ "enabled": false })).await;
@@ -2475,7 +1987,7 @@ async fn on_the_fixtures(name: &str) -> (Server, PathBuf, PathBuf, PathBuf) {
     let (music, data) = (root.join("music"), root.join("data"));
     std::fs::create_dir_all(&data).unwrap();
     make_fixtures(&music);
-    settings_0_15(&data, &music.to_string_lossy());
+    settings_no_own(&data, &[(Path::new(&music), "main")]);
     let s = Server::start(&data).await;
     s.ok(reqwest::Method::PUT, "/api/settings/musicbrainz", json!({ "enabled": false })).await;
     s.until("the fixture library read", Duration::from_secs(120), || async { s.albums().await.len() == 12 }).await;
@@ -4493,13 +4005,13 @@ impl Shelves {
         self.list.iter().map(|s| (s.at.as_path(), s.kind)).collect()
     }
 
-    /// The settings file as they stand: a person's edit while the server is down. Before any start, 0.16's file, which the start
-    /// turns to ids; after, 0.18's as it is, each library by its id with its folder's path now (LI5: a start replays a moved folder),
-    /// one with no id yet by its path.
+    /// The settings file as they stand: a person's edit while the server is down. The file `settings` writes at first; after, the
+    /// file as it is, each library by its id with its folder's path now (LI5: a start replays a moved folder), one with no id yet
+    /// given one (`by_id`).
     fn write(&self) {
         let file = self.data.join("settings.json");
         let read: Option<Value> = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok());
-        let Some(mut v) = read.filter(|v| v["version"].as_u64().is_some_and(|n| n >= 6)) else {
+        let Some(mut v) = read else {
             return settings(&self.data, &self.libraries(), &self.root.join("no-own-music"));
         };
         let source = v["sources"].as_array_mut().unwrap().iter_mut().find(|s| s["id"] == "cratarr").unwrap();
@@ -4514,7 +4026,7 @@ impl Shelves {
                     l["kind"] = json!(s.kind);
                     l
                 }
-                None => json!({ "id": s.at.to_string_lossy(), "kind": s.kind }),
+                None => by_id(&self.data, &[(s.at.as_path(), s.kind)])[0].clone(),
             })
             .collect();
         source["libraries"] = json!(libraries);
@@ -4879,8 +4391,6 @@ async fn held_by(who: &Caller<'_>, shelves: &Shelves, mine: &Mine) -> Value {
         "covers": covers,
         "rows": rows_kept(&shelves.data),
         // What says something went wrong: nothing new may turn up in any of these.
-        "moved": who.get("/api/admin/migration/moved").await,
-        "report": without_folder_ids(who.get("/api/admin/migration").await),
         "repairs": who.get("/api/repairs").await,
         "catalogue": only(&catalogue, &["tags_failed", "issues"]),
         "problems": catalogue["progress"]["problems"],
@@ -4957,7 +4467,7 @@ fn kept_while_away(held: &Value, gone: &[String], lacking: &[String]) -> Value {
     let albums: serde_json::Map<String, Value> = held["albums"].as_object().unwrap().iter().filter(|(id, _)| !gone.contains(id)).map(|(id, a)| (id.clone(), album(a))).collect();
     let lines = |p: &Value| -> Vec<Value> { p["rows"].as_array().unwrap().iter().map(|r| only(r, &["entry_id", "name"])).collect() };
     let playlists: serde_json::Map<String, Value> = held["playlists"].as_object().unwrap().iter().map(|(id, p)| (id.clone(), json!(lines(p)))).collect();
-    json!({ "albums": albums, "playlists": playlists, "conditions": held["crate"]["def"]["conditions"], "left_out": held["crate"]["left_out"], "rows": held["rows"], "moved": held["moved"], "report": held["report"] })
+    json!({ "albums": albums, "playlists": playlists, "conditions": held["crate"]["def"]["conditions"], "left_out": held["crate"]["left_out"], "rows": held["rows"] })
 }
 
 /// The albums of `want` lying in `library` alone.
@@ -5011,15 +4521,6 @@ fn retold(held: &Value, was: &str, is: &str) -> Value {
 }
 
 /// The server stopped and started again on what it has.
-/// The migration report less CU17's part's `ids`: each folder's id by its path at the conversion, a record of that moment that a folder
-/// renamed since never changes (what it says of the libraries is asked of them, by id, everywhere else).
-fn without_folder_ids(mut report: Value) -> Value {
-    if let Some(part) = report["parts"].get_mut("library ids").and_then(Value::as_object_mut) {
-        part.remove("ids");
-    }
-    report
-}
-
 async fn restarted(s: Server, data: &Path) -> Server {
     s.stop();
     Server::start(data).await
@@ -5110,12 +4611,11 @@ async fn a_library_changing_place_changes_nothing_a_listener_owns_end_to_end() {
     let first_light = album_id(&ann, "First Light", &landed).await;
     s.until("First Light in the crate", SETTLES * 2, || async { the_crate_holds(&ann, &mine, &first_light).await }).await;
     let got = held_by(&ann, &shelves, &mine).await;
-    // What was added is what changes: the library with a number of its own, the new album, the copy on its record, what the copy's new
-    // files were taken by, and a crate that draws on every library.
+    // What was added is what changes: the library with a number of its own, the new album, the copy on its record, and a crate that
+    // draws on every library.
     taking(&mut want, &got, "/folders/landed");
     taking(&mut want, &got, &format!("/albums/{first_light}"));
     taking(&mut want, &got, &format!("/albums/{shores}/copies"));
-    growing(&mut want, &got, "/moved/tracks", &mut findings);
     growing(&mut want, &got, "/crate/rows", &mut findings);
     say(&mut findings, "a library added", settled(&ann, &shelves, &mine, from_at_once(&want)).await);
     let s = restarted(s, &shelves.data).await;
@@ -5344,7 +4844,7 @@ async fn copy_in(who: &Caller<'_>, id: &str, library: &Path) -> Option<Value> {
 /// How long a change made by hand in a library's folder may take to be read: the folder pass's own period (ten seconds in this
 /// build, five minutes in a release: the owner, 2026-12-07), and a minute's margin for the build its end wakes.
 fn by_the_next_pass() -> Duration {
-    cratarr_store::catalogue::PASS_EVERY + Duration::from_secs(60)
+    cratarr_catalogue::catalogue_ext::folders::PASS_EVERY + Duration::from_secs(60)
 }
 
 /// A record's songs as an account reads them, their ids its tracks'.
@@ -5548,45 +5048,76 @@ async fn a_short_own_copy_is_never_offered_and_refused_if_asked_end_to_end() {
 /// RY01.4: with the sheet open, Bob's copy changes before the tap: (1) Bob deletes it; (2) a FLAC of his is swapped by hand for an
 /// MP3, read so (no longer better); (3) it is renamed on disk, not read yet; (4) a fourth file is put in it by hand. Each tap carries
 /// what its sheet showed and is refused (409), Music as it was, Bob's trash and folder untouched by the refusal; a fresh preview
-/// says what is true now. Each on a fresh shape.
+/// says what is true now. Each on a fresh shape, a test of its own: case 2 waits for the folder pass, so the four together outlast
+/// nextest's ten minutes.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "the end-to-end suite: the Dockerfile's e2e stage"]
-async fn a_replace_from_a_copy_that_changed_since_the_sheet_is_refused_end_to_end() {
-    for case in 1..=4 {
-        let (s, root, p, id) = bobs_flac_beside_musics_mp3(&format!("ry01-changed{case}")).await;
-        let (admin, bob) = (s.sign_in("root", "root pw").await, s.sign_in("bob", "bob pw").await);
-        let (path, preview_path) = ry01_paths(&id, &p);
-        let preview = admin.get(&preview_path).await;
-        assert!(preview["refused"].is_null(), "case {case}: {preview}");
-        let mine = p.bob.join(SHORES);
-        match case {
-            1 => {
-                bob.ok(reqwest::Method::POST, &format!("/api/albums/cratarr/{id}/delete"), json!({ "from": id_of(&p.bob) })).await;
-            }
-            2 => {
-                let first = audio_under(&mine)[0].clone();
-                let mp3 = p.ann.join(SHORES).join(&audio_under(&p.ann.join(SHORES))[0]);
-                std::fs::remove_file(mine.join(&first)).unwrap();
-                std::fs::copy(&mp3, mine.join(first.replace(".flac", ".mp3"))).unwrap();
-                let better = |c: &Value| c["replace_into"].as_array().is_some_and(|r| !r.is_empty());
-                s.until("the swap read: no longer better", by_the_next_pass(), || async { copy_in(&admin, &id, &p.bob).await.is_some_and(|c| !better(&c) && c["format"] != "FLAC") }).await;
-            }
-            3 => std::fs::rename(&mine, p.bob.join("Salt Meridian/Both Shores (moved)")).unwrap(),
-            _ => {
-                let other = p.ann.join("Salt Meridian").join(std::fs::read_dir(p.ann.join("Salt Meridian")).unwrap().flatten().map(|e| e.file_name()).find(|n| n.to_string_lossy().starts_with("Own Room")).unwrap());
-                std::fs::copy(other.join(&audio_under(&other)[0]), mine.join("04 Own Room.mp3")).unwrap();
-            }
+async fn a_replace_from_a_copy_deleted_since_the_sheet_is_refused_end_to_end() {
+    replace_from_a_copy_changed_since_the_sheet(1).await;
+}
+
+/// RY01.4, case 2: a FLAC of Bob's swapped by hand for an MP3, read so.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "the end-to-end suite: the Dockerfile's e2e stage"]
+async fn a_replace_from_a_copy_made_worse_since_the_sheet_is_refused_end_to_end() {
+    replace_from_a_copy_changed_since_the_sheet(2).await;
+}
+
+/// RY01.4, case 3: Bob's copy renamed on disk, not read yet.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "the end-to-end suite: the Dockerfile's e2e stage"]
+async fn a_replace_from_a_copy_renamed_since_the_sheet_is_refused_end_to_end() {
+    replace_from_a_copy_changed_since_the_sheet(3).await;
+}
+
+/// RY01.4, case 4: a fourth file put in Bob's copy by hand.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "the end-to-end suite: the Dockerfile's e2e stage"]
+async fn a_replace_from_a_copy_grown_since_the_sheet_is_refused_end_to_end() {
+    replace_from_a_copy_changed_since_the_sheet(4).await;
+}
+
+/// RY01.4's one case on a fresh shape: the change, the tap refused, nothing touched, a fresh preview true.
+async fn replace_from_a_copy_changed_since_the_sheet(case: u32) {
+    let (s, root, p, id) = bobs_flac_beside_musics_mp3(&format!("ry01-changed{case}")).await;
+    let (admin, bob) = (s.sign_in("root", "root pw").await, s.sign_in("bob", "bob pw").await);
+    let (path, preview_path) = ry01_paths(&id, &p);
+    let preview = admin.get(&preview_path).await;
+    assert!(preview["refused"].is_null(), "case {case}: {preview}");
+    change_since_the_sheet(case, &s, &admin, &bob, &p, &id).await;
+    let (music, bobs) = (as_it_lies(&p.music), times_under(&p.bob));
+    let (status, answer) = admin.send(reqwest::Method::POST, &path, tap_of(&preview, &p)).await;
+    assert_eq!(status, 409, "case {case}: {answer}");
+    assert!(as_it_lies(&p.music) == music && in_the_trash(&p.music) == 0, "case {case}: Music as it was");
+    assert!(times_under(&p.bob) == bobs, "case {case}: Bob's trash and folder untouched by the refusal");
+    assert!(album_events(&p.data).iter().all(|(kind, _)| kind != "album_replaced_from_copy"), "case {case}: no entry");
+    let (status, fresh) = admin.send(reqwest::Method::GET, &preview_path, Value::Null).await;
+    assert!(status == 409 || !fresh["refused"].is_null() || fresh["files"] != preview["files"], "case {case}: a fresh preview says what is true now: {status} {fresh}");
+    s.stop();
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// RY01.4's change by case, made between the sheet and the tap: (1) Bob deletes his copy; (2) a FLAC swapped for an MP3, read so;
+/// (3) the folder renamed; (4) a fourth file put in.
+async fn change_since_the_sheet(case: u32, s: &Server, admin: &Caller<'_>, bob: &Caller<'_>, p: &Places, id: &str) {
+    let mine = p.bob.join(SHORES);
+    match case {
+        1 => {
+            bob.ok(reqwest::Method::POST, &format!("/api/albums/cratarr/{id}/delete"), json!({ "from": id_of(&p.bob) })).await;
         }
-        let (music, bobs) = (as_it_lies(&p.music), times_under(&p.bob));
-        let (status, answer) = admin.send(reqwest::Method::POST, &path, tap_of(&preview, &p)).await;
-        assert_eq!(status, 409, "case {case}: {answer}");
-        assert!(as_it_lies(&p.music) == music && in_the_trash(&p.music) == 0, "case {case}: Music as it was");
-        assert!(times_under(&p.bob) == bobs, "case {case}: Bob's trash and folder untouched by the refusal");
-        assert!(album_events(&p.data).iter().all(|(kind, _)| kind != "album_replaced_from_copy"), "case {case}: no entry");
-        let (status, fresh) = admin.send(reqwest::Method::GET, &preview_path, Value::Null).await;
-        assert!(status == 409 || !fresh["refused"].is_null() || fresh["files"] != preview["files"], "case {case}: a fresh preview says what is true now: {status} {fresh}");
-        s.stop();
-        std::fs::remove_dir_all(&root).ok();
+        2 => {
+            let first = audio_under(&mine)[0].clone();
+            let mp3 = p.ann.join(SHORES).join(&audio_under(&p.ann.join(SHORES))[0]);
+            std::fs::remove_file(mine.join(&first)).unwrap();
+            std::fs::copy(&mp3, mine.join(first.replace(".flac", ".mp3"))).unwrap();
+            let better = |c: &Value| c["replace_into"].as_array().is_some_and(|r| !r.is_empty());
+            s.until("the swap read: no longer better", by_the_next_pass(), || async { copy_in(admin, id, &p.bob).await.is_some_and(|c| !better(&c) && c["format"] != "FLAC") }).await;
+        }
+        3 => std::fs::rename(&mine, p.bob.join("Salt Meridian/Both Shores (moved)")).unwrap(),
+        _ => {
+            let other = p.ann.join("Salt Meridian").join(std::fs::read_dir(p.ann.join("Salt Meridian")).unwrap().flatten().map(|e| e.file_name()).find(|n| n.to_string_lossy().starts_with("Own Room")).unwrap());
+            std::fs::copy(other.join(&audio_under(&other)[0]), mine.join("04 Own Room.mp3")).unwrap();
+        }
     }
 }
 
@@ -5915,9 +5446,9 @@ async fn a_replace_from_a_tagged_copy_over_an_untagged_one_keeps_the_record_end_
     std::fs::remove_dir_all(&root).ok();
 }
 
-/// A data folder as 0.16.2 left it (FX01, `tests/fixtures/0.16`), as the server's own tests make it (`fixtures::data_0_16`).
-fn data_0_16(data: &Path) {
-    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/0.16");
+/// A data folder as 0.18.12 leaves it (FX18, `tests/fixtures/0.18`), as the server's own tests make it (`records::data_0_18`).
+fn data_0_18(data: &Path) {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/0.18");
     std::fs::create_dir_all(data).unwrap();
     for name in ["catalogue", "userdata"] {
         let sql = std::fs::read_to_string(here.join(format!("{name}.sql"))).unwrap();
@@ -5977,7 +5508,7 @@ fn briefly(args: &[&str], data: &Path, bind: &str) -> (Option<i32>, String, Stri
     (status.code(), out, said)
 }
 
-/// P4.1 (W4): `--version` prints "cratarr-server <version>", one line, and leaves at once: on a data folder 0.16.2 left, nothing
+/// P4.1 (W4): `--version` prints "cratarr-server <version>", one line, and leaves at once: on a data folder 0.18.12 left, nothing
 /// opened, written or added there (no `-wal`, no `-shm`, no diagnostics), and the port never taken. Until 0.17 it started a
 /// second server on the data folder.
 #[test]
@@ -5985,7 +5516,7 @@ fn briefly(args: &[&str], data: &Path, bind: &str) -> (Option<i32>, String, Stri
 fn the_version_flag_prints_and_starts_nothing_end_to_end() {
     let root = temp("version-flag");
     let data = root.join("data");
-    data_0_16(&data);
+    data_0_18(&data);
     let (before, whole) = (as_it_lies(&data), every_file(&data));
     let bind = free_bind();
     let (code, out, said) = briefly(&["--version"], &data, &bind);
@@ -6005,7 +5536,7 @@ fn the_version_flag_prints_and_starts_nothing_end_to_end() {
 async fn an_unknown_argument_starts_nothing_end_to_end() {
     let root = temp("unknown-argument");
     let data = root.join("data");
-    data_0_16(&data);
+    data_0_18(&data);
     let (before, whole) = (as_it_lies(&data), every_file(&data));
     for args in [&["--versoin"][..], &["-v"], &["version"], &["--version", "extra"], &["--version extra"]] {
         let bind = free_bind();
@@ -6022,7 +5553,7 @@ async fn an_unknown_argument_starts_nothing_end_to_end() {
     let (music, fresh) = (root.join("music"), root.join("fresh"));
     std::fs::create_dir_all(&music).unwrap();
     std::fs::create_dir_all(&fresh).unwrap();
-    settings_0_15(&fresh, music.to_str().unwrap());
+    settings_no_own(&fresh, &[(Path::new(&music), "main")]);
     let s = Server::start(&fresh).await;
     assert_eq!(s.send(reqwest::Method::GET, "/api/health", json!({})).await.0, 200, "no argument: the server");
     s.stop();
@@ -6283,7 +5814,7 @@ async fn short_of_space_is_a_flag_and_a_health_item_end_to_end() {
     let report = s.get("/api/health/report").await;
     assert!(!report["findings"].as_array().unwrap().iter().any(|f| f["key"] == "server:short-of-space"), "the finding gone: {report}");
     // Cratarr calls no one for it (Q6): what it may reach is reach's purposes (O1), and none is Home Assistant's (K6: read as values).
-    for purpose in cratarr_store::app::reach::Purpose::ALL {
+    for purpose in cratarr_core::app::reach::Purpose::ALL {
         for host in purpose.hosts() {
             for word in ["homeassistant", "hass", ":8123", "nabu.casa"] {
                 assert!(!host.contains(word), "{purpose:?} reaches {host}");
@@ -6510,15 +6041,20 @@ async fn a_want_of_an_album_whose_copy_went_is_fetched_end_to_end() {
     std::fs::remove_dir_all(&root).ok();
 }
 
-/// Settings' Incoming library `incoming` set to take Soulseek's records (its fetcher `soulseek`), as an administrator sets it.
+/// Settings' Incoming library `incoming` set to take Soulseek's records (its fetcher `soulseek`), as an administrator sets it: the
+/// library at that path (by its id since CU17, its path beside it), asserted found, so a library named otherwise is no silent miss.
 fn soulseek_takes_incoming(data: &Path, incoming: &Path) {
     let p = data.join("settings.json");
     let mut s: Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+    let at = incoming.to_string_lossy().trim_end_matches('/').to_string();
+    let mut found = 0;
     for l in s["sources"][0]["libraries"].as_array_mut().unwrap() {
-        if l["id"].as_str() == Some(&*incoming.to_string_lossy()) {
+        if l["path"].as_str().map(|p| p.trim_end_matches('/')) == Some(at.as_str()) {
             l["fetcher"] = json!("soulseek");
+            found += 1;
         }
     }
+    assert_eq!(found, 1, "one library at {at}: {s}");
     std::fs::write(&p, serde_json::to_vec_pretty(&s).unwrap()).unwrap();
 }
 
@@ -7050,59 +6586,13 @@ async fn a_folder_with_only_clipping_a_click_and_a_pop_passes_with_notes_end_to_
     std::fs::remove_dir_all(&root).ok();
 }
 
-/// 0.18's upgrade, one real start (SCENARIOS-RN DM6; DC2's KE7 joins it with its `soulseek` part): a data folder with what 0.17 kept
-/// of RN's, its bulk queue (`track-intake.json`, the 0.17 fixture) and its sources' holds in the user data's server choices, started
-/// as 0.18. RN's asserts: the `bulk queue` and `sources' holds` parts of `/api/admin/migration` agree with DM1 and DM5;
-/// `/api/track-intake` lists the 12; Activity lists each of the queue's jobs once; the old file kept as `.017`. Never a part failed,
-/// nor an item listed twice.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "the end-to-end suite: the Dockerfile's e2e stage"]
-async fn a_017_data_folder_upgrades_to_018_end_to_end() {
-    let root = temp("rn-upgrade");
-    let (library, data) = (root.join("library"), root.join("data"));
-    std::fs::create_dir_all(&library).unwrap();
-    std::fs::create_dir_all(&data).unwrap();
-    settings(&data, &[(&library, "main")], &root.join("own"));
-    // A first start makes the data folder's stores; stopped, it is given what 0.17 kept of RN's.
-    Server::start(&data).await.stop();
-    let fixture = include_bytes!("fixtures/0.17/track-intake.json");
-    std::fs::write(data.join("track-intake.json"), fixture).unwrap();
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
-    {
-        let ud = rusqlite::Connection::open(data.join("userdata.sqlite")).unwrap();
-        for (source, until) in [("musicbrainz", now + 600), ("bandcamp", now + 80_000), ("lastfm", now + 200_000), ("discogs", now - 10)] {
-            ud.execute("INSERT OR REPLACE INTO import_choices (source, choice) VALUES (?1, ?2)", rusqlite::params![format!("{source}:held_until"), until.to_string()]).unwrap();
-        }
-        // As 0.17 left it: the step's marks are 0.18's own.
-        let j = rusqlite::Connection::open(data.join("journal.sqlite")).unwrap();
-        j.execute("DELETE FROM intake_marks WHERE name LIKE 'step_018:%'", []).unwrap();
-    }
-    let s = Server::start(&data).await;
-    let parts = s.get("/api/admin/migration").await["parts"].clone();
-    let bulk = &parts["bulk queue"];
-    assert_eq!(bulk["moved"], 12, "{bulk}");
-    assert_eq!(bulk["said"], "Bulk queue: 12 moved (2 queued, 1 searched again, 2 found, 1 not found, 1 failed, 1 to fetch, 2 back to its tick, 1 added, 1 refused); 0 dropped");
-    let holds = &parts["sources' holds"];
-    assert_eq!(holds["moved"], 3, "MusicBrainz, Bandcamp, Last.fm cut to its cap; Discogs past: {holds}");
-    assert!(!data.join("track-intake.json").exists() && std::fs::read(data.join("track-intake.json.017")).unwrap() == fixture.to_vec(), "kept as .017, byte for byte");
-    let items = s.get("/api/track-intake").await["items"].as_array().cloned().unwrap_or_default();
-    let ids: std::collections::BTreeSet<String> = items.iter().map(|i| i["id"].as_str().unwrap().to_string()).collect();
-    assert_eq!((items.len(), ids.len()), (12, 12), "the 12, each once");
-    let jobs = s.get("/api/activity").await["jobs"].as_array().cloned().unwrap_or_default();
-    let queue_jobs: Vec<String> = jobs.iter().filter_map(|j| j["id"].as_str().filter(|id| id.starts_with("intake:")).map(str::to_string)).collect();
-    let once: std::collections::BTreeSet<&String> = queue_jobs.iter().collect();
-    assert_eq!(once.len(), queue_jobs.len(), "each of the queue's jobs once: {queue_jobs:?}");
-    assert!(queue_jobs.iter().all(|j| ids.contains(j.trim_start_matches("intake:"))), "every job an item of the queue");
-    s.stop();
-    std::fs::remove_dir_all(&root).ok();
-}
-
-/// Settings as 0.16 writes them, these libraries in order, each (folder, kind), and no own-music folder: CU19's tests count what
-/// these libraries hold, no account's own music among them.
+/// Settings as `settings` writes them, these libraries in order, each (folder, kind), and no own-music folder: CU19's tests
+/// count what these libraries hold, no account's own music among them.
 fn settings_no_own(data: &Path, libraries: &[(&Path, &str)]) {
     let mut source = own_source(libraries, Path::new(""));
     source["values"].as_object_mut().unwrap().remove("own_music");
-    let settings = json!({ "version": 4, "music_folder": libraries[0].0.to_string_lossy(), "sources": [source] });
+    source["libraries"] = by_id(data, libraries);
+    let settings = json!({ "version": cratarr_store::settings::VERSION, "music_folder": libraries[0].0.to_string_lossy(), "sources": [source] });
     std::fs::write(data.join("settings.json"), serde_json::to_vec_pretty(&settings).unwrap()).unwrap();
 }
 
@@ -7231,7 +6721,7 @@ async fn same_answers(name: &str) -> (Server, PathBuf) {
     let (music, data) = (root.join("music"), root.join("data"));
     std::fs::create_dir_all(&data).unwrap();
     make_fixtures(&music);
-    settings_0_15(&data, &music.to_string_lossy());
+    settings_no_own(&data, &[(Path::new(&music), "main")]);
     let s = Server::start(&data).await;
     s.ok(reqwest::Method::PUT, "/api/settings/musicbrainz", json!({ "enabled": false })).await;
     s.until("the fixture library read", Duration::from_secs(120), || async { s.albums().await.len() == 12 }).await;
@@ -7297,6 +6787,30 @@ async fn a_tracks_place_is_one_answer_at_every_door_end_to_end() {
         }
     }
     assert_eq!(second_disc, [json!("Two Rooms")], "the two discs' case is read as two discs");
+    s.stop();
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// A word merged writes only the alias list (decision 0097, a word's menu): the libraries' folders and servers are not checked again, so a library whose
+/// folder lies outside every mount (here a temporary folder, as a mount gone since) refuses no merge, and the settings file still
+/// names that folder after it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "the end-to-end suite: the Dockerfile's e2e stage"]
+async fn a_word_merged_is_kept_while_a_librarys_folder_is_unseen_end_to_end() {
+    let root = temp("merge-unseen");
+    let (music, data) = (root.join("music"), root.join("data"));
+    std::fs::create_dir_all(&music).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    settings_no_own(&data, &[(music.as_path(), "main")]);
+    let s = Server::start(&data).await;
+    s.ok(reqwest::Method::POST, "/api/users", json!({ "name": ANN.0, "password": ANN.1, "admin": true })).await;
+    let ann = s.sign_in(ANN.0, ANN.1).await;
+    let (status, said) = ann.send(reqwest::Method::POST, "/api/words/genre/merge", json!({ "from": "Electronica", "into": "Electronic" })).await;
+    assert_eq!(status, 200, "a merge with a library's folder unseen: {said}");
+    assert!(said.to_string().contains("Electronica"), "the merge answers its alias list: {said}");
+    let file: Value = serde_json::from_slice(&std::fs::read(data.join("settings.json")).unwrap()).unwrap();
+    assert!(file["tag_rules"].to_string().contains("Electronica"), "the merge is kept in the settings file: {file}");
+    assert!(file.to_string().contains(&*music.to_string_lossy()), "the library's folder is still saved: {file}");
     s.stop();
     std::fs::remove_dir_all(&root).ok();
 }

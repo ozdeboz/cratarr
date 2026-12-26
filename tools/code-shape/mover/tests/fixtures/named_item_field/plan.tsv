@@ -1,0 +1,6 @@
+unit	from	to	lines	why
+crates/a/src/util.rs#util/song().	a	b	4	to its owner
+crates/a/src/util.rs#util/Changes#	a	b	2	to its owner
+crates/a/src/util.rs#util/impl#[Changes]apply().	a	b	4	with its type
+crates/a/src/util.rs#util/impl#[Changes]credit().	a	b	3	with its type
+crates/a/src/util.rs#util/impl#[Changes]size().	a	b	3	with its type

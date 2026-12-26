@@ -1,9 +1,9 @@
-// A track's "Exclude this track everywhere" switch (the owner, 2026-10-31; lib/excludedIds): it shows only what its
+// A track's "Exclude this track everywhere" switch (the owner, 2026-10-31; lib/crates/excludedIds): it shows only what its
 // source's list says, and each change keeps the list true both ways.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { excludedIn, withExcluded } = await import('../src/lib/excludedIds.ts');
+const { excludedIn, withExcluded } = await import('../src/lib/crates/excludedIds.ts');
 
 test('a track reads as excluded only from its own source, and unknown while that list is not read', () => {
   const lists = { cratarr: ['a', 'b'] };
@@ -32,7 +32,7 @@ test('an unread list stays unread: no switch is shown on a guess', () => {
 // "Salamanda (1)" is the row of the artist opened; a row this device made by a name before the answer, by that name. Red first:
 // rows were found by name alone.
 test("UPG.4: an artist's Out row by its id where known, a row made by a name by that name", async () => {
-  const { rowOf } = (await import('../src/lib/excludedRows.ts').catch(() => ({}))) as {
+  const { rowOf } = (await import('../src/lib/crates/excludedRows.ts').catch(() => ({}))) as {
     rowOf?: (rows: { key: string; name: string }[] | null, name: string, id?: string | null) => { key: string } | undefined;
   };
   assert.equal(typeof rowOf, 'function', 'excludedRows.rowOf');
@@ -46,6 +46,6 @@ test("UPG.4: an artist's Out row by its id where known, a row made by a name by 
   assert.equal(rowOf!(rows, 'Kettel', 'ar-283')?.key, 'kettel', "a row made by a name, by that name");
   assert.equal(rowOf!(rows, 'Salamanda (1)')?.key, 'ar-221', 'a row taken back by its own shown name');
   assert.equal(rowOf!(null, 'Kettel', 'ar-283'), undefined);
-  const menu = (await import('node:fs')).readFileSync(new URL('../src/lib/ArtistMenu.svelte', import.meta.url), 'utf8');
+  const menu = (await import('node:fs')).readFileSync(new URL('../src/lib/records/ArtistMenu.svelte', import.meta.url), 'utf8');
   assert.ok(menu.includes('excludedEverywhere(name, id)') && menu.includes('notInThisCrate(crate, name, id)'), "the artist's menu asks by id");
 });

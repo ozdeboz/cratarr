@@ -1,4 +1,4 @@
-// The page's addresses (lib/addresses; shared/addresses.json, the owner 2026-11-02: one address a page, a coherent and
+// The page's addresses (lib/core/addresses; shared/addresses.json, the owner 2026-11-02: one address a page, a coherent and
 // robust whole): the page's table checked against the one the server's and the app's tests read, read and built the
 // same way round, and nothing else in the page writing one by hand.
 import { test } from 'node:test';
@@ -9,7 +9,7 @@ import { join } from 'node:path';
 const shared = JSON.parse(readFileSync(new URL('../../shared/addresses.json', import.meta.url), 'utf8'));
 const at = (hash: string) => ((globalThis as { location?: unknown }).location = { hash, origin: 'https://cratarr.example' });
 at('');
-const r = await import('../src/lib/addresses.ts');
+const r = await import('../src/lib/core/addresses.ts');
 
 test("the page's table is the shared one", () => {
   assert.deepEqual([...r.PAGES], shared.pages);
@@ -62,7 +62,7 @@ test("a page's own words are kept, the panel's are not", () => {
 });
 
 test("the links the server and the app make lead to a page and a Settings part that are there", () => {
-  const sections = readFileSync(new URL('../src/lib/settingsSections.svelte.ts', import.meta.url), 'utf8');
+  const sections = readFileSync(new URL('../src/lib/settings/settingsSections.svelte.ts', import.meta.url), 'utf8');
   for (const [name, link] of Object.entries(shared.links) as [string, { page: string; view?: string; word?: string }][]) {
     assert.ok(r.isPage(link.page), name);
     if (link.word) assert.ok(r.PAGE_WORDS[link.page as 'settings']?.includes(link.word), `${name}: ${link.word} is the page's own`);
@@ -71,12 +71,12 @@ test("the links the server and the app make lead to a page and a Settings part t
   }
 });
 
-test('nothing but lib/addresses writes or reads an address by hand', () => {
+test('nothing but lib/core/addresses writes or reads an address by hand', () => {
   const src = new URL('../src/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
   const files = (d: string): string[] => readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirectory() ? files(join(d, f)) : /\.(ts|svelte)$/.test(f) ? [join(d, f)] : []));
   const by: string[] = [];
   for (const f of files(src)) {
-    if (f.replace(/\\/g, '/').endsWith('lib/addresses.ts')) continue;
+    if (f.replace(/\\/g, '/').endsWith('lib/core/addresses.ts')) continue;
     readFileSync(f, 'utf8')
       // Either line ending (a checkout on Windows has \r\n: the \r left on a line kept its comment from being seen).
       .split(/\r?\n/)

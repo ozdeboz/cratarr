@@ -12,6 +12,7 @@ use serde::Deserialize;
 
 use cratarr_store::userdata::UserData;
 use cratarr_store::userdata::offline::KEEP_SECS;
+use crate::app::listening_data::ListeningData;
 
 /// Where the ids counted were kept before 0.12 (in the data folder): taken into the user data once, then gone.
 const OLD_FILE: &str = "plays-seen.json";
@@ -82,6 +83,24 @@ impl PlayEvent {
     }
 }
 
+/// An account's plays as Listening keeps them (the user data's annotations): what the playlist service reads through base's
+/// `AccountPlays` (OWN-1 S5), as the top hands it over.
+pub struct KeptPlays(pub Arc<UserData>);
+
+impl cratarr_base::app::listening_base::AccountPlays for KeptPlays {
+    fn plays_print(&self, account: &cratarr_domain::ids::AccountId) -> anyhow::Result<(i64, i64, i64)> {
+        self.0.plays_print(account)
+    }
+
+    fn song_plays(&self, account: &cratarr_domain::ids::AccountId) -> anyhow::Result<HashMap<String, (u32, Option<i64>)>> {
+        self.0.song_plays(account)
+    }
+
+    fn play_stats(&self, account: &cratarr_domain::ids::AccountId, songs: &[String]) -> anyhow::Result<HashMap<String, (u32, Option<i64>)>> {
+        self.0.play_stats(account, songs)
+    }
+}
+
 pub struct Plays {
     /// Counted ids and when they came (epoch seconds): a cache of those kept in the user data. One writer at a time, so
     /// a play sent twice at once counts once.
@@ -100,7 +119,7 @@ fn take_in_old_file(file: &Path, kept: &UserData) {
     let old: HashMap<String, i64> = serde_json::from_str(&text).unwrap_or_default();
     let at = now();
     let rows: Vec<(String, i64)> = old.into_keys().map(|id| (id, at)).collect();
-    match kept.add_plays_seen(&rows) {
+    match kept.file().write_blocking(|ud_tx| kept.add_plays_seen(ud_tx, &rows)) {
         Ok(()) => {
             if let Err(e) = std::fs::remove_file(file) {
                 tracing::warn!("{} taken in but not removed: {e}", file.display());
@@ -161,7 +180,7 @@ impl Plays {
         if !counted.is_empty() {
             seen.retain(|_, at| now - *at < KEEP_SECS);
             if let Some(ud) = self.kept.clone() {
-                let saved = cratarr_core::run::spawn_blocking(move || ud.add_plays_seen(&counted)).await;
+                let saved = cratarr_core::run::spawn_blocking(move || ud.file().write_blocking(|ud_tx| ud.add_plays_seen(ud_tx, &counted))).await;
                 if !matches!(saved, Ok(Ok(()))) {
                     tracing::warn!("the plays counted could not be kept: a play sent again after a restart may count twice");
                 }

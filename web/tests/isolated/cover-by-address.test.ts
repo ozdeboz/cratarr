@@ -6,8 +6,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
 
-const { setAlbumCover, ApiError } = await import('../../src/lib/api.ts');
-const { emit } = await import('../../src/lib/events.svelte.ts');
+const { ApiError } = await import('../../src/lib/core/api.ts');
+const { setAlbumCover } = await import('../../src/lib/records/calls.ts');
+const { emit } = await import('../../src/lib/core/events.svelte.ts');
 
 const task = (id: number, finished: number | null = null, error: string | null = null, result: unknown = null) => ({
   id,

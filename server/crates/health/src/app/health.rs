@@ -10,14 +10,20 @@ use cratarr_domain::issues::{Service, ServiceKind, Trouble};
 use serde::Serialize;
 
 use super::health_host::HealthHost;
-use cratarr_base::{app::health_base::clock, app::health_base::short_cause, app::health_base::SHORT_SLACK_MS, app::health_findings::Finding, app::health_findings::IssuePage, app::health_findings::IssueSubject, app::health_findings::Item, app::health_findings::Open};
+use cratarr_catalogue::app::health_base::clock;
+use cratarr_catalogue::app::health_base::short_cause;
+use cratarr_catalogue::app::health_base::SHORT_SLACK_MS;
+use cratarr_domain::app::health_findings::Finding;
+use cratarr_domain::app::health_findings::IssuePage;
+use cratarr_domain::app::health_findings::IssueSubject;
+use cratarr_domain::app::health_findings::Item;
+use cratarr_domain::app::health_findings::Open;
 use cratarr_domain::issues::Level;
-use cratarr_base::{
-    app::health_findings::finding, app::health_findings::ITEMS, app::health_findings::n, app::health_findings::thousands,
+use cratarr_domain::{
+    app::health_findings::finding, app::health_findings::ITEMS, app::health_findings::n, count::thousands,
 };
-#[cfg(test)]
-use cratarr_base::app::health_findings::label_of;
-use cratarr_requests::{app::health_requests::check_requests, app::health_requests::short_of_space};
+use cratarr_domain::app::health_findings::queue_set_aside;
+use super::health_host::{Arrived, LibraryNamed};
 
 /// At most this many files an item names.
 const FILES: usize = 30;
@@ -27,8 +33,8 @@ const FILES: usize = 30;
 /// as the rest is nobody's loss. A track's row says where it lay, and takes a person's word for what it is now (`Catalogue::reconnect`).
 /// `rules`: the install's tag rules, which a retired track's artist, kept as its file wrote it, is read by (the 0.19 foundation's
 /// "List values split": its folder is no longer known).
-fn missing_list(m: cratarr_store::catalogue::Missing, held: &std::collections::HashSet<String>, rules: &cratarr_domain::list_values::Rules) -> Option<Finding> {
-    let track = |t: cratarr_store::catalogue::MissingTrack| {
+fn missing_list(m: cratarr_catalogue::catalogue_ext::folders::Missing, held: &std::collections::HashSet<String>, rules: &cratarr_domain::list_values::Rules) -> Option<Finding> {
+    let track = |t: cratarr_catalogue::catalogue_ext::folders::MissingTrack| {
         let artist = t.artist.as_deref().and_then(|a| {
             let names = rules.values("artist", &[a.to_string()]);
             cratarr_domain::credits::credit_line(a, &names, t.title.as_deref(), &rules.encoding.artist_keep)
@@ -43,7 +49,7 @@ fn missing_list(m: cratarr_store::catalogue::Missing, held: &std::collections::H
     let libraries = m.parked.into_iter().map(|l| Item { line: Some(n(l.files, "file, its library out of use", "files, their library out of use")), since: l.since, title: l.path, ..Item::default() });
     // A retired track shows while it holds plays or favourites and anything of it is kept to look for: one with nothing kept (no
     // title, artist, album or file: S4.14's orphans, the bare ones from before 0.16) never shows (the owner, 2026-12-03).
-    let kept = |t: &cratarr_store::catalogue::MissingTrack| t.title.is_some() || t.artist.is_some() || t.album.is_some() || t.rel.is_some();
+    let kept = |t: &cratarr_catalogue::catalogue_ext::folders::MissingTrack| t.title.is_some() || t.artist.is_some() || t.album.is_some() || t.rel.is_some();
     let retired = m.retired.into_iter().filter(|t| kept(t) && held.contains(&cratarr_rules::ids::song(t.track)));
     let items: Vec<Item> = libraries.chain(m.gone.into_iter().chain(retired).map(track)).collect();
     if items.is_empty() {
@@ -75,7 +81,7 @@ pub struct RecordHealth {
 
 /// The albums of Cratarr's own these items are about, each once (GOTO.S1).
 fn own_albums<'a>(items: impl Iterator<Item = &'a Item>) -> Vec<String> {
-    let mut ids: Vec<String> = items.filter_map(|i| i.album.as_ref().filter(|(s, _)| s == cratarr_base::source::cratarr::KIND.id).map(|(_, a)| a.clone())).collect();
+    let mut ids: Vec<String> = items.filter_map(|i| i.album.as_ref().filter(|(s, _)| s == cratarr_core::source::cratarr::KIND.id).map(|(_, a)| a.clone())).collect();
     ids.sort();
     ids.dedup();
     ids
@@ -83,7 +89,7 @@ fn own_albums<'a>(items: impl Iterator<Item = &'a Item>) -> Vec<String> {
 
 /// An item with its record's type, where it is about one of Cratarr's own (GOTO.S1).
 fn typed(i: &mut Item, types: &HashMap<String, (Option<String>, Vec<String>)>) {
-    if let Some((kind, secondary)) = i.album.as_ref().filter(|(s, _)| s == cratarr_base::source::cratarr::KIND.id).and_then(|(_, a)| types.get(a)) {
+    if let Some((kind, secondary)) = i.album.as_ref().filter(|(s, _)| s == cratarr_core::source::cratarr::KIND.id).and_then(|(_, a)| types.get(a)) {
         (i.album_type, i.album_secondary) = (kind.clone(), secondary.clone());
     }
 }
@@ -210,11 +216,11 @@ pub fn record_findings(issued: Vec<super::record_issues::Issued>, marks: Option<
             .map(|i| Item {
                 title: i.issue.title.clone(),
                 line: Some(i.issue.line.clone()),
-                album: Some((cratarr_base::source::cratarr::KIND.id.to_string(), i.record.clone())),
+                album: Some((cratarr_core::source::cratarr::KIND.id.to_string(), i.record.clone())),
                 missing: i.issue.missing.clone(),
                 request: marks.and_then(|m| cratarr_base::app::requests_base::mark_of(m, i.release_group.as_deref(), &i.artist, &i.issue.title)),
                 release_group: i.release_group.clone(),
-                asked: i.asked.iter().map(|(source, answered)| cratarr_base::app::health_findings::Asked { source: source.clone(), answered: *answered }).collect(),
+                asked: i.asked.iter().map(|(source, answered)| cratarr_domain::app::health_findings::Asked { source: source.clone(), answered: *answered }).collect(),
                 ..Item::default()
             })
             .collect();
@@ -223,13 +229,13 @@ pub fn record_findings(issued: Vec<super::record_issues::Issued>, marks: Option<
     out
 }
 
-/// Records arrived in Incoming and waiting to be added (W4; 0.14's "Records waiting for you", `intake_card::waiting`): an item each,
+/// Records arrived in Incoming and waiting to be added (W4; 0.14's "Records waiting for you", the intake cards' list): an item each,
 /// its intake card opened from it ("Before adding" in it). Those a verdict names (an upgrade, a duplicate) are on that verdict's
 /// item. None waiting, no finding. Pure.
-pub fn arrived(waiting: &[cratarr_requests::app::intake_card::Waiting]) -> Option<Finding> {
+pub fn arrived(waiting: &[Arrived]) -> Option<Finding> {
     let items: Vec<Item> = waiting
         .iter()
-        .filter(|w| w.verdict.is_none())
+        .filter(|w| !w.judged)
         .map(|w| Item { title: w.title.clone(), line: Some(w.artist.clone()).filter(|a| !a.is_empty()), album: Some((w.source.clone(), w.album.clone())), ..Item::default() })
         .collect();
     if items.is_empty() {
@@ -277,33 +283,33 @@ pub fn conversion_queue(aside: &[(String, Option<i64>)], frozen: bool) -> Vec<Fi
         );
         out.push(f);
     }
-    if let Some((latest, _)) = aside.first() {
-        let count = aside.len() as u64;
-        let mut f = finding("incoming", "incoming:conversions-set-aside", Level::Warning, count, "The conversion queue was set aside");
-        f.detail = Some(format!(
+    out.extend(queue_set_aside("incoming", "incoming:conversions-set-aside", "The conversion queue was set aside", aside, |latest| {
+        format!(
             "It could not be read at a start, so Cratarr set it aside as {latest} and began an empty queue. A record converted just \
              before may need it to go back to its originals. To put it back: stop Cratarr, rename {latest} in the data folder to \
              convert-queue.json, and start Cratarr. Or remove {latest}."
-        ));
-        f.items = aside.iter().map(|(name, at)| Item { title: name.clone(), line: Some("set aside".into()), since: *at, ..Item::default() }).collect();
-        out.push(f);
-    }
+        )
+    }));
     out
 }
 
 /// The gap items' rule is the domain's (RI.9): the pin's tests read it there.
 #[cfg(test)]
 use cratarr_domain::issues::gaps_in;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_catalogue::catalogue_folder_rules::CatalogueFolderRules;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
 
 /// Where an Incoming copy's kept copy is, for an item's line: its library as named.
-fn paired_in<'a>(v: &cratarr_store::source::Against, libraries: &'a [cratarr_incoming::app::albums::LibraryView]) -> &'a str {
+fn paired_in<'a>(v: &cratarr_core::source::Against, libraries: &'a [LibraryNamed]) -> &'a str {
     libraries.iter().find(|l| l.id == v.library).map_or("another library", |l| l.name.as_str())
 }
 
 /// Incoming's copies of records kept elsewhere, as Health's two items list them (C37a): the better copies Replace can take, and
 /// the records in two libraries at once, by their stand against the copy that plays the record for most (`AlbumCopy.against`).
 /// Each item opens the record, its line naming the kept copy's library and folder, and why; by title. Pure.
-fn standing<'a>(sources: impl Iterator<Item = (&'a str, &'a [cratarr_incoming::app::albums::LibraryView], &'a [cratarr_store::source::Album])>) -> (Vec<Item>, Vec<Item>) {
+fn standing<'a>(sources: impl Iterator<Item = (&'a str, &'a [LibraryNamed], &'a [cratarr_core::source::Album])>) -> (Vec<Item>, Vec<Item>) {
     let (mut better, mut twice) = (Vec::new(), Vec::new());
     for (source, libraries, albums) in sources {
         for a in albums {
@@ -328,14 +334,15 @@ fn standing<'a>(sources: impl Iterator<Item = (&'a str, &'a [cratarr_incoming::a
 /// times in a row, or for a quarter of an hour, with no answer since; a switched-off one says nothing. Each a warning:
 /// it retries by itself (the owner, 2026-11-04, "broken or blind"; MusicBrainz was critical until then, as the
 /// background pass and Find more music stop while it fails).
-pub fn check_connections(outside: &cratarr_outside::app::outside::Outside, at: i64) -> Vec<Finding> {
-    connection_rows(outside, at).into_iter().map(|(_, f)| f).collect()
+/// `down`: the fetchers out of reach past their hour, each since when (`HealthHost::fetchers_down`).
+pub fn check_connections(outside: &cratarr_outside::app::outside::Outside, down: &[(&'static str, i64)], at: i64) -> Vec<Finding> {
+    connection_rows(outside, down, at).into_iter().map(|(_, f)| f).collect()
 }
 
 /// Settings › Connections' list (HS01 HL.1's One state, T-HS01-10): every service it names (`issues::CONNECTIONS`) with the state word
 /// Health's own row for it says, read from `check_connections`' rows; none where Health holds none. One state, by construction.
-pub fn connection_states(outside: &cratarr_outside::app::outside::Outside, at: i64) -> Vec<(&'static str, Option<String>)> {
-    let rows = connection_rows(outside, at);
+pub fn connection_states(outside: &cratarr_outside::app::outside::Outside, down: &[(&'static str, i64)], at: i64) -> Vec<(&'static str, Option<String>)> {
+    let rows = connection_rows(outside, down, at);
     let said: Vec<(&str, &str)> = rows.iter().filter_map(|(name, f)| Some(((*name)?, f.state.as_deref()?))).collect();
     cratarr_domain::issues::connections(&said).into_iter().map(|(name, word)| (name, word.map(str::to_string))).collect()
 }
@@ -343,8 +350,8 @@ pub fn connection_states(outside: &cratarr_outside::app::outside::Outside, at: i
 /// Health's connection rows (`check_connections`), each with the service it is of: none for the house's own (background reading
 /// paused).
 /// `outside`: the App's outside services, whose turns' holds are read.
-fn connection_rows(outside: &cratarr_outside::app::outside::Outside, at: i64) -> Vec<(Option<&'static str>, Finding)> {
-    let tz = cratarr_store::app::moment::tz(cratarr_store::app::moment::told(at).as_ref());
+fn connection_rows(outside: &cratarr_outside::app::outside::Outside, down: &[(&'static str, i64)], at: i64) -> Vec<(Option<&'static str>, Finding)> {
+    let tz = cratarr_crates::app::moment::tz(cratarr_crates::app::moment::told(at).as_ref());
     let clock = |t: i64| {
         let s = (t + tz).rem_euclid(86_400);
         format!("{:02}:{:02}", s / 3600, (s % 3600) / 60)
@@ -383,7 +390,7 @@ fn connection_rows(outside: &cratarr_outside::app::outside::Outside, at: i64) ->
     // `issues::service_in_trouble` decides (IS.10): Health only reads it. Lidarr's row is `check_servers`'.
     let mut services: BTreeMap<&'static str, Service> = BTreeMap::new();
     // From its first unanswered request (TP7): "not answering" (Info) until reach's failing (`issues::failing`), then a Warning.
-    for (name, s, failing) in cratarr_store::app::reach::troubled(at) {
+    for (name, s, failing) in cratarr_core::app::reach::troubled(at) {
         let trouble = Trouble { since: s.failing_since, failing, error: s.last_error.map(|(_, why)| why) };
         services.insert(name, service(name, ServiceKind::Reach, Some(trouble)));
     }
@@ -396,7 +403,7 @@ fn connection_rows(outside: &cratarr_outside::app::outside::Outside, at: i64) ->
         }
     }
     // slskd, by reach's rule (T-HS01-10): its "out of reach" past the fetchers' hour, as `requests:fetcher-down` said it (folded here).
-    for (fetcher, since) in cratarr_requests::app::requests::fetchers_down(at) {
+    for &(fetcher, since) in down {
         if fetcher == "slskd" {
             services.insert("slskd", service("slskd", ServiceKind::Fetcher, Some(Trouble { since, failing: true, error: None })));
         }
@@ -422,7 +429,7 @@ pub fn lastfm_pro_row(refused: bool) -> Option<Finding> {
 /// A service as HL.1's rule reads it (`issues::Service`): its name, its label, its kind, switched on (a switched-off one is left out
 /// before), its trouble.
 fn service(name: &str, kind: ServiceKind, trouble: Option<Trouble>) -> Service {
-    Service { name: name.to_string(), label: cratarr_store::app::reach::label(name).to_string(), kind, on: true, trouble }
+    Service { name: name.to_string(), label: cratarr_core::app::reach::label(name).to_string(), kind, on: true, trouble }
 }
 
 /// A service's Health row: the issue `issues::service_in_trouble` decides (IS.10), said as a finding: its key `<kind>:<name>`, its
@@ -570,18 +577,6 @@ pub fn artists_alike(rows: &[(String, String, Option<String>, u32)], apart: &[(S
     Some(f)
 }
 
-/// The catalogue's compaction waiting for room (SCENARIOS-AN2, Q-AN2-4): a warning while it waits, how much room it needs, tried
-/// again at the next start. Pure.
-pub fn compaction(waits: Option<u64>) -> Option<Finding> {
-    let needs = waits?;
-    let mut f = finding("library", "library:compaction", Level::Warning, 0, "The catalogue isn't compacted yet");
-    f.detail = Some(format!(
-        "It needs {:.1} GB free in the data folder; it is tried again at the next start.",
-        needs as f64 / (1024.0 * 1024.0 * 1024.0)
-    ));
-    Some(f)
-}
-
 /// The crate facts failing to build three times in a row or more (SCENARIOS-FB FB4, the owner 12-04): a warning with how many tries,
 /// the last error's first line, and that the version before is still in use; gone at a build that succeeds. Pure.
 pub fn facts_failing(failing: Option<&cratarr_domain::facts_due::Failing>) -> Option<Finding> {
@@ -627,19 +622,19 @@ pub fn changes_stuck(stuck: &[cratarr_base::app::commands::Stuck]) -> Option<Fin
 
 /// A record's files' own problems, of every copy, each by its kind: a file wrong in one copy is that record's, whichever
 /// plays. Blocking.
-pub fn files_wrong(served: &cratarr_served::serve::Serve, id: &str) -> anyhow::Result<Vec<(String, Item)>> {
-    let (tracks, files) = (served.library.album_tracks(id)?, served.library.files_of_record(id)?);
+pub fn files_wrong(library: &cratarr_index::serve::library::Library, catalogue: &cratarr_store::catalogue::Catalogue, id: &str) -> anyhow::Result<Vec<(String, Item)>> {
+    let (tracks, files) = (library.album_tracks(id)?, library.files_of_record(id)?);
     let folders: std::collections::BTreeSet<i64> = files.iter().map(|f| f.1).collect();
     let mut out = Vec::new();
     for folder in folders {
         let rels: Vec<String> = files.iter().filter(|f| f.1 == folder).map(|f| f.2.clone()).collect();
-        for p in served.catalogue().problems_in(cratarr_domain::ids::FolderKey::of_row(folder), &rels)? {
+        for p in catalogue.problems_in(cratarr_domain::ids::FolderKey::of_row(folder), &rels)? {
             let Some((song, ..)) = files.iter().find(|f| f.1 == folder && f.2 == p.rel) else { continue };
             let file = p.rel.rsplit('/').next().unwrap_or(&p.rel).to_string();
             let item = Item {
                 title: tracks.iter().find(|t| t.0 == *song).map_or_else(|| file.clone(), |t| t.3.clone()),
                 line: p.detail,
-                album: Some((cratarr_base::source::cratarr::KIND.id.to_string(), id.to_string())),
+                album: Some((cratarr_core::source::cratarr::KIND.id.to_string(), id.to_string())),
                 files: vec![file],
                 track: Some(song.clone()),
                 ..Item::default()
@@ -656,7 +651,7 @@ pub struct Checks<'a>(pub &'a dyn HealthHost);
 
 impl Checks<'_> {
     /// Every domain's findings now (decision 0063), worst first, the most recent first among equals.
-    pub async fn health_report(&self, acting: &cratarr_core::serve::who::Acting) -> Report {
+    pub async fn health_report(&self, acting: &cratarr_domain::serve::who::Acting) -> Report {
         let (mut findings, checked) = self.whole(acting).await;
         for f in &mut findings {
             f.items.truncate(ITEMS);
@@ -668,7 +663,7 @@ impl Checks<'_> {
 
     /// Every domain's findings now, each with every item its check found (T-HS01-6: only the report's answer cuts), and when each
     /// domain was checked.
-    async fn whole(&self, acting: &cratarr_core::serve::who::Acting) -> (Vec<Finding>, BTreeMap<&'static str, i64>) {
+    async fn whole(&self, acting: &cratarr_domain::serve::who::Acting) -> (Vec<Finding>, BTreeMap<&'static str, i64>) {
         let at = now();
         let (files, playlists, incoming, analysis, servers, library) = tokio::join!(
             self.check_files(),
@@ -693,13 +688,13 @@ impl Checks<'_> {
         checked.insert("changes", at);
         findings.extend(or_failed("library", self.check_missing().await));
         findings.extend(or_failed("library", self.check_held().await));
-        for (domain, found) in [("sign-in", check_sign_in(at)), ("server", check_server(at, self.0.served().as_deref())), ("requests", check_requests(self.0.soulseek(), self.0.served().as_deref()).map(|mut v| {
+        let down = self.0.fetchers_down(at);
+        for (domain, found) in [("sign-in", check_sign_in(at)), ("server", check_server(at, self.0.short_of_space())), ("requests", self.0.requests_findings().map(|mut v| {
             // HL.1 (TP5): its fetchers out of reach are their own service rows (slskd in `check_connections`, Lidarr in
             // `check_servers`), never a second row.
             v.retain(|f| f.key != "requests:fetcher-down");
-            v.extend(bulk_queue_set_aside(self.0.served().as_deref().and_then(|s| s.data_dir.as_deref())));
             v
-        })), ("connections", Ok(check_connections(self.0.soulseek().outside(), at)))] {
+        })), ("connections", Ok(check_connections(self.0.outside(), &down, at)))] {
             findings.extend(or_failed(domain, found));
             checked.insert(domain, at);
         }
@@ -708,9 +703,9 @@ impl Checks<'_> {
 
     /// These items, each about a record of Cratarr's own, with its record's type (GOTO.S1, F31.1), one read for them all.
     async fn typed(&self, mut items: Vec<&mut Item>) {
-        let Some(served) = self.0.served().clone() else { return };
+        let Some((library, catalogue)) = self.0.index().cloned().zip(self.0.cat().cloned()) else { return };
         let ids = own_albums(items.iter().map(|i| &**i));
-        let types = cratarr_core::run::spawn_blocking(move || served.record_types(&ids)).await.unwrap_or_default();
+        let types = cratarr_core::run::spawn_blocking(move || cratarr_discography::facts::record_types(&library, &catalogue, &ids)).await.unwrap_or_default();
         for i in &mut items {
             typed(i, &types);
         }
@@ -718,7 +713,7 @@ impl Checks<'_> {
 
     /// An issue's own read (RI.3, T-HS01-6): the finding `key` as its check found it, every subject, paged (`offset`, `limit`) and
     /// searched (`q`: a subject whose title or line holds it, any case). None where the report holds no such finding now.
-    pub async fn issue(&self, key: &str, offset: usize, limit: usize, q: Option<&str>, acting: &cratarr_core::serve::who::Acting) -> Option<IssuePage> {
+    pub async fn issue(&self, key: &str, offset: usize, limit: usize, q: Option<&str>, acting: &cratarr_domain::serve::who::Acting) -> Option<IssuePage> {
         let (findings, _) = self.whole(acting).await;
         let f = ordered(findings, now()).into_iter().find(|f| f.key == key)?;
         let q = q.map(str::trim).filter(|q| !q.is_empty()).map(str::to_lowercase);
@@ -734,11 +729,13 @@ impl Checks<'_> {
     /// same reader and rule as Health's: `record_findings`), the checks that name records as the report runs them, and its tracks'
     /// files as the catalogue read them. Not the report's other domains, and not through `ordered`: what the report found first
     /// stays its own.
-    pub async fn record_health(&self, source: &str, album: &str, acting: &cratarr_core::serve::who::Acting) -> anyhow::Result<RecordHealth> {
-        let own = self.0.served().clone().filter(|_| source == cratarr_base::source::cratarr::KIND.id);
+    pub async fn record_health(&self, source: &str, album: &str, acting: &cratarr_domain::serve::who::Acting) -> anyhow::Result<RecordHealth> {
+        let library = self.0.index().cloned().filter(|_| source == cratarr_core::source::cratarr::KIND.id);
+        let catalogue = self.0.cat().cloned().filter(|_| source == cratarr_core::source::cratarr::KIND.id);
+        let userdata = self.0.userdata().cloned().filter(|_| source == cratarr_core::source::cratarr::KIND.id);
         let issues = async {
-            match &own {
-                Some(served) => self.record_findings(served, Some(album)).await,
+            match library.as_ref().zip(catalogue.as_ref()).zip(userdata.as_ref()) {
+                Some(((library, catalogue), userdata)) => self.record_findings(library, catalogue, userdata, Some(album)).await,
                 None => Ok(Vec::new()),
             }
         };
@@ -746,9 +743,9 @@ impl Checks<'_> {
         let found = [short?, incoming?, issues?].concat();
         let mut wrong = Vec::new();
         // Its files' problems: only the own library's records have files Cratarr read.
-        if let Some(served) = own {
+        if let Some((library, catalogue)) = library.zip(catalogue) {
             let id = album.to_string();
-            wrong = cratarr_core::run::spawn_blocking(move || files_wrong(&served, &id)).await??;
+            wrong = cratarr_core::run::spawn_blocking(move || files_wrong(&library, &catalogue, &id)).await??;
         }
         let mut health = record(&found, &(source.to_string(), album.to_string()), &wrong);
         // Its items with their record's type (GOTO.S1, F31.1).
@@ -758,9 +755,9 @@ impl Checks<'_> {
 
     /// Health's Missing list, the report's alone: a record's own page has no use for it (`record_health`).
     async fn check_missing(&self) -> anyhow::Result<Vec<Finding>> {
-        let Some(served) = self.0.served().clone() else { return Ok(Vec::new()) };
-        let (c, ud) = (self.0.library().catalogue(), served.userdata.clone());
-        let rules = served.rules();
+        let Some((catalogue, userdata)) = self.0.cat().cloned().zip(self.0.userdata().cloned()) else { return Ok(Vec::new()) };
+        let (c, ud) = (self.0.library().catalogue(), userdata.clone());
+        let rules = catalogue.folder_rules();
         let (missing, held) = cratarr_core::run::spawn_blocking(move || -> anyhow::Result<_> { Ok((c.missing()?, ud.songs_held()?)) }).await??;
         Ok(missing_list(missing, &held, rules.install()).into_iter().collect())
     }
@@ -796,17 +793,17 @@ impl Checks<'_> {
     ///   breaks off.
     async fn check_short(&self) -> anyhow::Result<Vec<Finding>> {
         let c = self.0.library().catalogue();
-        let served = self.0.served().clone();
+        let library = self.0.index().cloned();
         let found = cratarr_core::run::spawn_blocking(move || -> anyhow::Result<Vec<(&'static str, Item, i64)>> {
             let mut out = Vec::new();
             for (folder, rel, path, given, heard) in c.shorter_than_heard(SHORT_SLACK_MS)? {
                 let cause = short_cause(&path, heard);
-                let song = served.as_ref().and_then(|s| s.library.song_at(cratarr_domain::ids::FolderKey::of_row(folder), &rel).ok().flatten());
+                let song = library.as_ref().and_then(|library| library.song_at(cratarr_domain::ids::FolderKey::of_row(folder), &rel).ok().flatten());
                 let (dir, file) = rel.rsplit_once('/').unwrap_or(("", rel.as_str()));
                 let item = Item {
                     title: song.as_ref().map_or_else(|| file.to_string(), |s| s.2.clone()),
                     line: Some(format!("Sounds {} of {} · {dir}", clock(heard), clock(given))),
-                    album: song.as_ref().map(|s| (cratarr_base::source::cratarr::KIND.id.to_string(), s.1.clone())),
+                    album: song.as_ref().map(|s| (cratarr_core::source::cratarr::KIND.id.to_string(), s.1.clone())),
                     track: song.map(|s| s.0),
                     files: vec![file.to_string()],
                     ..Item::default()
@@ -841,8 +838,8 @@ impl Checks<'_> {
     /// SE1b: the changes whose steps are stuck, and those waiting behind them (`changes_stuck`).
     /// The Wants' hand-overs (DW6, DW17): Lidarr's refusals on its row, the Wants nothing fetches; nothing without Cratarr's library.
     async fn check_handovers(&self) -> anyhow::Result<Vec<Finding>> {
-        let Some(serve) = self.0.served().clone() else { return Ok(Vec::new()) };
-        cratarr_requests::app::requests::handover_findings(self.0, &serve).await
+        let Some(((library, catalogue), userdata)) = self.0.index().cloned().zip(self.0.cat().cloned()).zip(self.0.userdata().cloned()) else { return Ok(Vec::new()) };
+        self.0.handover_findings(&library, &catalogue, &userdata).await
     }
 
     async fn check_changes(&self) -> anyhow::Result<Vec<Finding>> {
@@ -853,18 +850,18 @@ impl Checks<'_> {
 
     /// The library's own findings: its track ids lost, and every record's issues (`record_findings`).
     async fn check_library(&self) -> anyhow::Result<Vec<Finding>> {
-        let Some(served) = self.0.served().clone() else { return Ok(Vec::new()) };
-        let mut out: Vec<Finding> = track_ids(served.catalogue().ids_lost())
+        let Some(((library, catalogue), userdata)) = self.0.index().cloned().zip(self.0.cat().cloned()).zip(self.0.userdata().cloned()) else { return Ok(Vec::new()) };
+        let mut out: Vec<Finding> = track_ids(catalogue.ids_lost())
             .into_iter()
-            .chain(compaction(cratarr_store::catalogue::signals::compaction_waits()))
-            .chain(facts_failing(served.catalogue().facts_failing().as_ref()))
+            .chain(facts_failing(catalogue.facts_failing().as_ref()))
             .collect();
         // The artists whose list's MusicBrainz id and files' disagree, no reference settling it (the owner, 2026-12-08).
-        let s = served.clone();
+        let library2 = library.clone();
+        let catalogue2 = catalogue.clone();
         let unsettled = cratarr_core::run::spawn_blocking(move || -> anyhow::Result<Vec<(String, String, String)>> {
             let mut rows = Vec::new();
-            for (artist, listed) in s.catalogue().artists_listed_unsettled()? {
-                if let Some(a) = s.library.artist(&cratarr_library::ids::artist(artist))?
+            for (artist, listed) in catalogue2.artists_listed_unsettled()? {
+                if let Some(a) = library2.artist(&cratarr_domain::ids::served::artist(artist))?
                     && let Some(files) = a.music_brainz_id.filter(|m| !m.is_empty())
                 {
                     rows.push((a.name, listed, files));
@@ -875,32 +872,34 @@ impl Checks<'_> {
         .await??;
         out.extend(artist_ids_unsettled(&unsettled));
         // The artists whose names fold alike, perhaps one (class 1 of the 0.19.1 artist audit, the owner 2026-12-08).
-        let s = served.clone();
+        let library2 = library.clone();
+        let catalogue2 = catalogue.clone();
         type Alike = (Vec<(String, String, Option<String>, u32)>, Vec<(String, String)>);
         let (every, apart) = cratarr_core::run::spawn_blocking(move || -> anyhow::Result<Alike> {
-            let every = s.library.artists_every()?.into_iter().map(|a| (a.id, a.name, a.music_brainz_id, a.album_count)).collect();
-            let apart = s.catalogue().kept_apart()?.into_iter().map(|(a, b)| (cratarr_library::ids::artist(a), cratarr_library::ids::artist(b))).collect();
+            let every = library2.artists_every()?.into_iter().map(|a| (a.id, a.name, a.music_brainz_id, a.album_count)).collect();
+            let apart = catalogue2.kept_apart()?.into_iter().map(|(a, b)| (cratarr_domain::ids::served::artist(a), cratarr_domain::ids::served::artist(b))).collect();
             Ok((every, apart))
         })
         .await??;
         out.extend(artists_alike(&every, &apart));
-        out.extend(self.record_findings(&served, None).await?);
+        out.extend(self.record_findings(&library, &catalogue, &userdata, None).await?);
         Ok(out)
     }
 
     /// Every record's issues (IS.10: decided by `cratarr_domain::issues::record_issues` alone, `record_issues::of` only reading the
     /// stores), a finding per kind with every record it names, none cut (T-HS01-6); `only`: one record's. An open request's mark on
     /// a record missing tracks rides along.
-    async fn record_findings(&self, served: &std::sync::Arc<cratarr_served::serve::Serve>, only: Option<&str>) -> anyhow::Result<Vec<Finding>> {
-        let (s, only) = (served.clone(), only.map(str::to_string));
-        let issued = cratarr_core::run::spawn_blocking(move || super::record_issues::of(&s, only.as_deref())).await??;
-        let marks = if issued.iter().any(|i| i.issue.key == "library:incomplete") { self.0.request_marks(served).await.ok() } else { None };
+    async fn record_findings(&self, library: &std::sync::Arc<cratarr_index::serve::library::Library>, catalogue: &std::sync::Arc<cratarr_store::catalogue::Catalogue>, userdata: &std::sync::Arc<cratarr_store::userdata::UserData>, only: Option<&str>) -> anyhow::Result<Vec<Finding>> {
+        let (short, held) = (self.0.records_still_short(library, userdata).await?, self.0.records_held_complete(userdata).await?);
+        let (library2, catalogue2, userdata2, only) = (library.clone(), catalogue.clone(), userdata.clone(), only.map(str::to_string));
+        let issued = cratarr_core::run::spawn_blocking(move || super::record_issues::of(&library2, &catalogue2, &userdata2, only.as_deref(), &short, &held)).await??;
+        let marks = if issued.iter().any(|i| i.issue.key == "library:incomplete") { self.0.request_marks(library, catalogue, userdata).await.ok() } else { None };
         let found = record_findings(issued, marks.as_deref());
         Ok(found)
     }
 
     /// One's own playlists' tracks whose file is gone (the Repair view, one playlist at a time).
-    async fn check_playlists(&self, acting: &cratarr_core::serve::who::Acting) -> anyhow::Result<Vec<Finding>> {
+    async fn check_playlists(&self, acting: &cratarr_domain::serve::who::Acting) -> anyhow::Result<Vec<Finding>> {
         let lists = self.0.playlists().view(None, acting).await?;
         let broken: Vec<_> = lists.iter().filter(|p| p.mine && p.dead > 0).collect();
         let missing: u64 = broken.iter().map(|p| p.dead as u64).sum();
@@ -920,15 +919,15 @@ impl Checks<'_> {
         Ok(vec![f])
     }
 
-    async fn check_incoming(&self, acting: &cratarr_core::serve::who::Acting) -> anyhow::Result<Vec<Finding>> {
-        let view = self.0.albums(None, acting).await;
+    async fn check_incoming(&self, acting: &cratarr_domain::serve::who::Acting) -> anyhow::Result<Vec<Finding>> {
+        let copies = self.0.incoming_copies(acting).await;
         // Every copy waiting stood against the library's, off the async workers (SCENARIOS-S3 (d)).
         let (mut better, mut twice) = cratarr_core::run::spawn_blocking(move || {
             cratarr_core::run::noted("health standing");
-            standing(view.sources.iter().map(|s| (s.id.as_str(), s.library_info.as_slice(), s.albums.as_slice())))
+            standing(copies.iter().map(|s| (s.source.as_str(), s.libraries.as_slice(), s.albums.as_slice())))
         })
         .await?;
-        let jobs: Vec<_> = self.0.incoming().jobs().into_iter().filter(|j| serde_json::to_value(&j.state).ok().and_then(|v| v.as_str().map(|s| s == "failed")) == Some(true)).collect();
+        let jobs = self.0.conversions_failed();
         let mut out = incoming(better.len() as u64, twice.len() as u64, jobs.len() as u64);
         // Each copy waiting, with the copy it stands against; each conversion failed, with why.
         for f in &mut out {
@@ -938,16 +937,16 @@ impl Checks<'_> {
                 "incoming:failed" => {
                     f.items = jobs
                         .iter()
-                        .map(|j| Item { title: j.title.clone(), line: j.why.clone(), album: Some((j.source.clone(), j.album_id.clone())), ..Item::default() })
+                        .map(|j| Item { title: j.title.clone(), line: j.why.clone(), album: Some((j.source.clone(), j.album.clone())), ..Item::default() })
                         .collect();
                 }
                 _ => {}
             }
         }
-        out.extend(arrived(&self.0.intake_waiting().await));
+        out.extend(arrived(&self.0.arrived().await));
         // The conversion queue set aside or not kept (server outside 7), from its folder: said after a restart too.
-        let queue = self.0.incoming();
-        out.extend(conversion_queue(&queue.conversion_queues_set_aside(), queue.conversion_queue_frozen()));
+        let (aside, frozen) = self.0.conversion_queue_aside();
+        out.extend(conversion_queue(&aside, frozen));
         Ok(out)
     }
 
@@ -955,9 +954,9 @@ impl Checks<'_> {
     async fn check_analysis(&self) -> anyhow::Result<Vec<Finding>> {
         let cat = self.0.library().catalogue();
         // The last complete version (SCENARIOS-S3.1); before the first, no analysis finding yet rather than a wait.
-        let facts = match cratarr_core::run::spawn_blocking(move || cratarr_crates::app::facts_job::facts_for_request(&cat)).await? {
+        let facts = match cratarr_core::run::spawn_blocking(move || cratarr_catalogue::app::facts_job::facts_for_request(&cat)).await? {
             Ok(facts) => facts,
-            Err(cratarr_store::app::error::ToggleError::Preparing) => return Ok(Vec::new()),
+            Err(cratarr_core::app::error::ToggleError::Preparing) => return Ok(Vec::new()),
             Err(e) => return Err(e.into()),
         };
         let tracks = facts.iter().filter(|f| f.track.is_some()).count() as u64;
@@ -1001,7 +1000,7 @@ impl Checks<'_> {
 
     /// Each server switched on that cannot be reached, and Lidarr; and settings that cannot be saved (no data folder:
     /// About showed it until the owner, 2026-10-24).
-    async fn check_servers(&self, acting: &cratarr_core::serve::who::Acting) -> anyhow::Result<Vec<Finding>> {
+    async fn check_servers(&self, acting: &cratarr_domain::serve::who::Acting) -> anyhow::Result<Vec<Finding>> {
         let view = self.0.settings().view(acting).await?;
         let mut out = Vec::new();
         if view.settings_file.is_none() {
@@ -1017,7 +1016,7 @@ impl Checks<'_> {
             out.extend(service_row(&server));
         }
         // Lidarr: its settings check's error, or out of reach past the fetchers' hour (`requests:fetcher-down`'s Lidarr, folded here).
-        let down = cratarr_requests::app::requests::fetchers_down(at).into_iter().find(|(f, _)| *f == "lidarr").map(|(_, since)| since);
+        let down = self.0.fetchers_down(at).into_iter().find(|(f, _)| *f == "lidarr").map(|(_, since)| since);
         let error = view.lidarr.as_ref().and_then(|l| l.error.clone());
         if error.is_some() || down.is_some() {
             let trouble = Trouble { since: down.unwrap_or(at), failing: true, error };
@@ -1033,7 +1032,7 @@ impl Checks<'_> {
     /// of Lidarr's Incoming, the library it fetches into: what it fetches comes to Incoming only from there. Nothing to
     /// say while Lidarr is off or no library is Lidarr's.
     async fn check_lidarr_root(&self) -> anyhow::Result<Option<Finding>> {
-        let (cfg, client) = self.0.incoming().lidarr_state();
+        let (cfg, client) = self.0.lidarr();
         let (Some(cfg), Some(client)) = (cfg.filter(|c| c.enabled), client) else { return Ok(None) };
         let live = self.0.library().live();
         let incoming = live.iter().find_map(|a| {
@@ -1051,10 +1050,10 @@ impl Checks<'_> {
 
     /// Cratarr's own players: a sound held back, one of the app's not heard from for a day (but within a month: one long
     /// gone is no news), and one Cratarr stopped on a run-out link of its own in the last hour (0.19.2), each by its name.
-    fn check_players(&self, acting: &cratarr_core::serve::who::Acting) -> Vec<Finding> {
+    fn check_players(&self, acting: &cratarr_domain::serve::who::Acting) -> Vec<Finding> {
         let at = now();
         let mut out = Vec::new();
-        let players = self.0.play_on().list(acting);
+        let players = self.0.players(acting);
         for p in &players {
             if let Some(why) = &p.held {
                 let mut f = finding("players", format!("players:held:{}", p.name), Level::Warning, 1, format!("{} held back a play", p.name));
@@ -1095,7 +1094,7 @@ fn last_hour(area: &str, what: &str, at: i64) -> anyhow::Result<u64> {
 /// finding a player, by its name, counting its stops (0.19.2, the owner 2026-12-10: Health naming the device). Pure.
 fn stuck_players(rows: &[cratarr_core::diagnostics::Row]) -> Vec<Finding> {
     let mut stops: BTreeMap<&str, u64> = BTreeMap::new();
-    for r in rows.iter().filter(|r| r.area == "playon" && r.what == cratarr_playing::app::kodi::STOPPED_STUCK) {
+    for r in rows.iter().filter(|r| r.area == "playon" && r.what == cratarr_base::app::playon_base::STOPPED_STUCK) {
         *stops.entry(r.place.as_str()).or_default() += u64::try_from(r.count).unwrap_or(0).max(1);
     }
     stops
@@ -1160,10 +1159,11 @@ fn check_sign_in(at: i64) -> anyhow::Result<Vec<Finding>> {
 }
 
 /// The server's own: slow answers and runaway clients (decision 0045, amended 2026-10-23), and the disk floor (AL03): short of space.
-fn check_server(at: i64, served: Option<&cratarr_served::serve::Serve>) -> anyhow::Result<Vec<Finding>> {
+/// `short`: the disk floor's finding, where Cratarr's own library is short of space (`HealthHost::short_of_space`).
+fn check_server(at: i64, short: Option<Finding>) -> anyhow::Result<Vec<Finding>> {
     let slow = last_hour("server", "slow response", at)?;
     let runaway = last_hour("server", "client requests too often", at)?;
-    let mut out: Vec<Finding> = served.and_then(|s| short_of_space(s, &cratarr_requests::app::room::TheDisks)).into_iter().collect();
+    let mut out: Vec<Finding> = short.into_iter().collect();
     if slow > 0 {
         let mut f = finding("server", "server:slow", Level::Info, slow, format!("{} in the last hour", n(slow, "slow answer", "slow answers")));
         f.detail = Some("Answers that took longer than a second, by page: how often, the slowest, and who asked.".into());
@@ -1181,16 +1181,24 @@ fn check_server(at: i64, served: Option<&cratarr_served::serve::Serve>) -> anyho
 /// What AudioMuse's row says it is (AC5): AudioMuse's sound of the tracks, imported from the PC, not Cratarr's own analysis.
 pub const AUDIOMUSE: &str = "AudioMuse's analysis, imported from the PC. Cratarr's own analysis pass is in Activity.";
 
-/// RN's DM4: the bulk queue 0.18's step could not read, set aside whole: said while the file lies there, its detail how to try again.
-pub fn bulk_queue_set_aside(data: Option<&std::path::Path>) -> Option<Finding> {
-    let aside = cratarr_incoming::app::step_018::queues_set_aside(data?);
-    let (latest, _) = aside.first()?;
-    let mut f = finding("requests", "requests:bulk-set-aside", Level::Warning, aside.len() as u64, "The bulk queue was set aside");
-    f.detail = Some(format!(
-        "It could not be read at the upgrade, so nothing of it was moved and it was set aside as {latest}. To try again: stop Cratarr,          rename {latest} in the data folder to track-intake.json, and start Cratarr. Or remove {latest}."
-    ));
-    f.items = aside.iter().map(|(name, at)| Item { title: name.clone(), line: Some("set aside".into()), since: *at, ..Item::default() }).collect();
-    Some(f)
+/// Test support, for the tests here and the crates' above (SPLIT-PLAN 5.4).
+#[cfg(any(test, feature = "test-utils"))]
+pub mod testing {
+    /// A data folder of the test's own.
+    pub fn data_folder(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("cratarr-health-{name}-{}", std::process::id()));
+        std::fs::remove_dir_all(&d).ok();
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// The queue's files set aside in a data folder, by name.
+    pub fn set_aside_in(d: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<String> =
+            std::fs::read_dir(d).unwrap().flatten().filter_map(|e| e.file_name().to_str().map(str::to_string)).filter(|n| n.starts_with("soulseek.json.unreadable-")).collect();
+        names.sort();
+        names
+    }
 }
 
 #[cfg(test)]
@@ -1277,9 +1285,10 @@ mod tests {
         let f = artists_alike(&three, &[pair("ar-3", "ar-4")]).expect("a third alike");
         assert_eq!(f.items[0].artists.len(), 3);
     }
-            use cratarr_base::{app::health_base::name_of, app::health_findings::Finding, app::health_findings::Item, app::health_findings::Open};
+            use cratarr_domain::{app::health_findings::Item, app::health_findings::Open};
             use cratarr_domain::issues::Level;
             use cratarr_requests::app::health_requests::soulseek_queue;
+    use super::testing::{data_folder, set_aside_in};
 
     /// SCENARIOS-LF LF.3: a Last.fm key refused its reads is one connections row, Info, that says scrobbling still works.
     #[test]
@@ -1289,86 +1298,6 @@ mod tests {
         assert_eq!((f.key.as_str(), f.title.as_str()), ("connections:lastfm-pro", "Last.fm reads need a Pro account. Scrobbling still works."));
         assert_eq!((f.level, f.state.as_deref(), f.name.as_str()), (Level::Info, Some("reads off"), "Last.fm"));
         assert_eq!(f.open.as_ref().and_then(|o| o.thing), Some("lastfm"));
-    }
-
-    /// A data folder of the test's own.
-    fn data_folder(name: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("cratarr-health-{name}-{}", std::process::id()));
-        std::fs::remove_dir_all(&d).ok();
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
-
-    /// The queue's files set aside in a data folder, by name.
-    fn set_aside_in(d: &std::path::Path) -> Vec<String> {
-        let mut names: Vec<String> =
-            std::fs::read_dir(d).unwrap().flatten().filter_map(|e| e.file_name().to_str().map(str::to_string)).filter(|n| n.starts_with("soulseek.json.unreadable-")).collect();
-        names.sort();
-        names
-    }
-
-    /// P7.1, P7.3 (W7): a queue cut short is set aside at a start, a new empty one begun in its place, and Health's report says so:
-    /// one warning of the requests by a key of its own, naming the file and its time, its detail saying the queue began empty and
-    /// how to put the old one back. After a restart it is said still, as it reads the data folder; once the file is removed, no
-    /// more. No queue, an empty one and 0.16's (copied aside) say nothing.
-    #[test]
-    fn a_queue_set_aside_is_on_health_until_it_is_dealt_with() {
-        use cratarr_requests::app::soulseek::load_for_tests;
-        let d = data_folder("set-aside");
-        let serve = cratarr_served::serve::Serve::open(Some(&d), cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
-        serve.attach_catalogue(std::sync::Arc::new(cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap()));
-        let sk = cratarr_requests::app::soulseek::Soulseek::of(&serve);
-        let said = || -> Vec<Finding> {
-            check_requests(&sk, Some(serve.as_ref())).unwrap().into_iter().filter(|f| ["requests:soulseek-set-aside", "requests:soulseek-frozen"].contains(&f.key.as_str())).collect()
-        };
-        let p = d.join("soulseek.json");
-        let cut = br#"{"next": 3, "items": ["#;
-        std::fs::write(&p, cut).unwrap();
-
-        // The start.
-        assert_eq!(load_for_tests(&p), (0, false), "a new empty queue, not frozen");
-        let aside = set_aside_in(&d);
-        assert_eq!(aside.len(), 1, "set aside");
-        assert_eq!(std::fs::read(d.join(&aside[0])).unwrap(), cut, "whole");
-        let at: i64 = aside[0].strip_prefix("soulseek.json.unreadable-").unwrap().parse().unwrap();
-        // The new queue written in its place, as the start's first write leaves it.
-        std::fs::write(&p, br#"{"next":0,"items":[],"dropped_records":[]}"#).unwrap();
-
-        let found = said();
-        assert_eq!(found.len(), 1, "{found:#?}");
-        let f = &found[0];
-        assert_eq!((f.domain, f.key.as_str(), f.level), ("requests", "requests:soulseek-set-aside", Level::Warning));
-        assert_eq!(f.items.iter().map(|i| (i.title.as_str(), i.since)).collect::<Vec<_>>(), [(aside[0].as_str(), Some(at))], "the file and its time");
-        let detail = f.detail.as_deref().unwrap_or_default();
-        let rename = format!("rename {} in the data folder to soulseek.json", aside[0]);
-        for words in ["began an empty queue", "stop Cratarr", rename.as_str(), "and start Cratarr"] {
-            assert!(detail.contains(words), "{words:?} in {detail:?}");
-        }
-
-        // A restart: the queue begun in its place is read; the finding is said still, from the data folder.
-        assert_eq!(load_for_tests(&p), (0, false));
-        assert_eq!(set_aside_in(&d), aside, "nothing more set aside");
-        assert_eq!(said(), found, "said after a restart while the file is there");
-
-        // Dealt with: the file removed by hand.
-        std::fs::remove_file(d.join(&aside[0])).unwrap();
-        assert!(said().is_empty(), "gone with the file");
-        drop(serve);
-        std::fs::remove_dir_all(&d).ok();
-
-        // P7.3: nothing to say.
-        let of_016 = r#"{"next":3,"items":[{"id":"ss-3","record":{"artist":"Air","album":"Moon Safari","release_group":"rg","request":7},"state":"waiting"}]}"#;
-        for (name, queue) in [("none", None), ("empty", Some(r#"{"next":0,"items":[]}"#)), ("of-016", Some(of_016))] {
-            let d = data_folder(name);
-            let p = d.join("soulseek.json");
-            if let Some(q) = queue {
-                std::fs::write(&p, q).unwrap();
-            }
-            assert!(!load_for_tests(&p).1, "{name}");
-            assert_eq!(d.join("soulseek.json.016").exists(), name == "of-016", "{name}");
-            assert_eq!(soulseek_queue(&d, false), Vec::new(), "{name}");
-            std::fs::remove_dir_all(&d).ok();
-        }
     }
 
     /// P7.2 (W7): a queue that can be neither read nor set aside, its data folder refusing the rename, is frozen as before, nothing
@@ -1392,7 +1321,7 @@ mod tests {
                 let done = unsafe { libc::syscall(libc::SYS_setresuid, nobody, nobody, nobody) };
                 assert_eq!(done, 0, "another account: {}", std::io::Error::last_os_error());
             }
-            cratarr_requests::app::soulseek::load_for_tests(&q)
+            cratarr_requests::app::soulseek_list::load_for_tests(&q)
         })
         .join()
         .unwrap();
@@ -1449,7 +1378,7 @@ mod tests {
     #[test]
     fn background_reading_paused_shows_on_health() {
         let _one = cratarr_store::app::switches::TEST_STATE.blocking_write();
-        let shown = || check_connections(&cratarr_outside::app::outside::Outside::for_tests(), cratarr_store::app::moment::now_secs()).into_iter().find(|f| f.key == "connections:background-paused");
+        let shown = || check_connections(&cratarr_outside::app::outside::Outside::for_tests(), &[], cratarr_core::app::moment::now_secs()).into_iter().find(|f| f.key == "connections:background-paused");
         let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BACKGROUND, false);
         let paused = shown();
         cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BACKGROUND, true);
@@ -1464,10 +1393,10 @@ mod tests {
     #[test]
     fn a_service_not_answering_has_its_row_before_failing() {
         let _one = cratarr_store::app::switches::TEST_STATE.blocking_write();
-        let rows = || check_connections(&cratarr_outside::app::outside::Outside::for_tests(), cratarr_store::app::moment::now_secs()).into_iter().filter(|f| f.key == "connections:wikimedia").collect::<Vec<_>>();
-        cratarr_store::app::reach::failed("wikimedia", "Wikimedia did not answer in time".into());
+        let rows = || check_connections(&cratarr_outside::app::outside::Outside::for_tests(), &[], cratarr_core::app::moment::now_secs()).into_iter().filter(|f| f.key == "connections:wikimedia").collect::<Vec<_>>();
+        cratarr_core::app::reach::failed("wikimedia", "Wikimedia did not answer in time".into());
         let once = rows();
-        cratarr_store::app::reach::answered_for_tests("wikimedia");
+        cratarr_core::app::reach::answered_for_tests("wikimedia");
         let answered = rows();
         assert_eq!(once.len(), 1, "its first unanswered request: one row");
         assert_eq!((once[0].level, once[0].state.as_deref()), (Level::Info, Some("not answering")));
@@ -1483,7 +1412,7 @@ mod tests {
         let _one = cratarr_store::app::switches::TEST_STATE.blocking_write();
         let shared = cratarr_outside::app::outside::Outside::for_tests();
         let turn = shared.turn(cratarr_outside::app::outside::Source::MusicBrainz);
-        let rows = || check_connections(&cratarr_outside::app::outside::Outside::for_tests(), cratarr_store::app::moment::now_secs()).into_iter().filter(|f| f.key == "connections:musicbrainz").collect::<Vec<_>>();
+        let rows = || check_connections(&cratarr_outside::app::outside::Outside::for_tests(), &[], cratarr_core::app::moment::now_secs()).into_iter().filter(|f| f.key == "connections:musicbrainz").collect::<Vec<_>>();
         let held = (0..3).filter_map(|_| turn.heard_unreachable()).count();
         let shown = rows();
         turn.lift(None);
@@ -1511,7 +1440,7 @@ mod tests {
         let _one = cratarr_store::app::switches::TEST_STATE.blocking_write();
         let shared = cratarr_outside::app::outside::Outside::for_tests();
         let turn = shared.turn(cratarr_outside::app::outside::Source::Spotify);
-        let rows = || check_connections(&cratarr_outside::app::outside::Outside::for_tests(), cratarr_store::app::moment::now_secs()).into_iter().filter(|f| f.key == "connections:spotify").count();
+        let rows = || check_connections(&cratarr_outside::app::outside::Outside::for_tests(), &[], cratarr_core::app::moment::now_secs()).into_iter().filter(|f| f.key == "connections:spotify").count();
         turn.heard(true, None);
         let shown = rows();
         turn.lift(None);
@@ -1522,18 +1451,11 @@ mod tests {
     /// adding" in it); those an upgrade's or a duplicate's verdict names stay on those items.
     #[test]
     fn health_lists_arrivals_waiting_to_be_added() {
-        let w = |album: &str, verdict: Option<&'static str>| cratarr_requests::app::intake_card::Waiting {
-            source: "cratarr".into(),
-            album: album.into(),
-            title: format!("Title {album}"),
-            artist: "Glass Harbour".into(),
-            library: Some("incoming".into()),
-            verdict,
-        };
-        let f = arrived(&[w("al-1", None), w("al-2", Some("duplicate")), w("al-3", None)]).unwrap();
+        let w = |album: &str, judged: bool| Arrived { source: "cratarr".into(), album: album.into(), title: format!("Title {album}"), artist: "Glass Harbour".into(), judged };
+        let f = arrived(&[w("al-1", false), w("al-2", true), w("al-3", false)]).unwrap();
         assert_eq!((f.key.as_str(), f.count), ("incoming:arrived", 2));
         assert_eq!(f.items.iter().filter_map(|i| i.album.clone()).map(|(_, id)| id).collect::<Vec<_>>(), ["al-1", "al-3"]);
-        assert!(arrived(&[w("al-2", Some("upgrade"))]).is_none(), "none waiting but those");
+        assert!(arrived(&[w("al-2", true)]).is_none(), "none waiting but those");
     }
 
     #[test]
@@ -1554,38 +1476,16 @@ mod tests {
         assert!(none.detail.unwrap().contains("Add that folder in Lidarr"), "Lidarr has no root folder there");
     }
 
-    #[test]
-    fn counts_are_grouped_by_thousands() {
-        assert_eq!((thousands(7), thousands(2264), thousands(31263), thousands(1_000_000)), ("7".into(), "2,264".into(), "31,263".into(), "1,000,000".into()));
-    }
-
-    #[test]
-    fn every_finding_has_a_short_name() {
-        for key in ["files:broken", "library:cover", "library:track-numbers", "library:discs", "incoming:upgrades", "server:slow", "servers:jellyfin", "players:away:Tablet", "library:check"] {
-            assert_ne!(name_of(key), "Finding", "{key}");
-        }
-        assert_eq!(finding("library", "library:genre", Level::Warning, 12, "12 records without a genre").name, "Missing genres");
-    }
-
-    #[test]
-    fn every_finding_has_a_row_of_thing_and_state() {
-        for key in ["files:broken", "files:no_tags", "library:incomplete", "incoming:failed", "server:slow", "servers:jellyfin", "players:held:Tablet", "players:away:Tablet", "library:check"] {
-            assert!(label_of(key).is_some(), "{key}");
-        }
-        let f = finding("library", "library:cover", Level::Warning, 3, "3 records without a cover");
-        assert_eq!((f.thing.as_deref(), f.state.as_deref()), (Some("Covers"), Some("missing")));
-        assert_eq!(label_of("files:something-new"), None, "the page falls back on the name");
-    }
-
-    fn a_track(track: i64, title: Option<&str>) -> cratarr_store::catalogue::MissingTrack {
-        cratarr_store::catalogue::MissingTrack { track, title: title.map(str::to_string), artist: Some("A".into()), album: Some("B".into()), rel: Some("A - B/01 One.flac".into()), since: 100 }
+    fn a_track(track: i64, title: Option<&str>) -> cratarr_catalogue::catalogue_ext::folders::MissingTrack {
+        cratarr_catalogue::catalogue_ext::folders::MissingTrack { track, title: title.map(str::to_string), artist: Some("A".into()), album: Some("B".into()), rel: Some("A - B/01 One.flac".into()), since: 100 }
     }
 
     /// A4: a library, a track gone and a retired one that holds something, each with where it lay and since when. A retired track nobody
     /// holds anything on is nobody's loss, and with nothing left the list is no finding.
     #[test]
     fn the_missing_list_holds_what_someone_would_miss() {
-        use cratarr_store::{catalogue::Missing, catalogue::ParkedLibrary};
+        use cratarr_catalogue::catalogue_ext::folders::Missing;
+        use cratarr_catalogue::catalogue_ext::folders::ParkedLibrary;
         let m = Missing {
             parked: vec![ParkedLibrary { path: "/media/drive".into(), since: Some(50), files: 3 }],
             gone: vec![a_track(1, Some("Gone"))],
@@ -1606,7 +1506,8 @@ mod tests {
     /// holds: there is nothing to look for. One with anything kept still shows, and its plays stay kept either way.
     #[test]
     fn a_retired_track_with_nothing_kept_is_never_shown_in_missing() {
-        use cratarr_store::{catalogue::Missing, catalogue::MissingTrack};
+        use cratarr_catalogue::catalogue_ext::folders::Missing;
+        use cratarr_catalogue::catalogue_ext::folders::MissingTrack;
         let bare = MissingTrack { track: 38757, title: None, artist: None, album: None, rel: None, since: 100 };
         let held: std::collections::HashSet<String> = ["tr-38757".to_string(), "tr-2".to_string()].into();
         assert!(missing_list(Missing { retired: vec![bare.clone()], ..Missing::default() }, &held, &Default::default()).is_none(), "nothing kept of it: not shown");
@@ -1620,7 +1521,8 @@ mod tests {
     /// stays.
     #[test]
     fn missings_by_line_is_the_artists_credit_never_the_joined_text() {
-        use cratarr_store::{catalogue::Missing, catalogue::MissingTrack};
+        use cratarr_catalogue::catalogue_ext::folders::Missing;
+        use cratarr_catalogue::catalogue_ext::folders::MissingTrack;
         let t = |track: i64, artist: &str| MissingTrack { track, title: Some("One".into()), artist: Some(artist.into()), album: Some("Night".into()), rel: None, since: 100 };
         let held: std::collections::HashSet<String> = ["tr-1".to_string(), "tr-2".to_string()].into();
         let m = Missing { retired: vec![t(1, "Rowan Fell; Oda Brenn"), t(2, "Rowan Fell feat. Oda Brenn")], ..Missing::default() };
@@ -1709,37 +1611,23 @@ mod tests {
     /// stand against the copy that plays the record for most; each item names that copy's library and folder, and why.
     #[test]
     fn an_incoming_album_says_which_library_its_other_copy_is_in() {
-        let v = |library: &str, better: bool, replaces: bool| cratarr_store::source::Against {
+        let v = |library: &str, better: bool, replaces: bool| cratarr_core::source::Against {
             better,
             replaces,
             library: library.into(),
             dir: "Arp/Zebra".into(),
             why: "lossless, yours is 320 kbps".into(),
         };
-        let library = |id: &str, name: &str, kind: cratarr_store::settings::LibraryKind| cratarr_incoming::app::albums::LibraryView {
-            id: id.into(),
-            name: name.into(),
-            kind,
-            fetcher: None,
-            owner: None,
-            mine: false,
-            colour: None,
-            quality: cratarr_store::settings::Quality::None,
-            seen: true,
-            seen_why: None,
-            naming: None,
-            cant_add: None,
-            cant_remove: None,
-        };
+        let library = |id: &str, name: &str| LibraryNamed { id: id.into(), name: name.into() };
         // Libraries are equal (0101 point 1): a main library is named by its own name, as any other.
-        let libraries = [library("music", "Music", cratarr_store::settings::LibraryKind::Main), library("new", "New music", cratarr_store::settings::LibraryKind::Incoming), library("own", "Your music", cratarr_store::settings::LibraryKind::Own)];
-        let album = |id: &str, title: &str, against: Option<cratarr_store::source::Against>| cratarr_store::source::Album {
+        let libraries = [library("music", "Music"), library("new", "New music"), library("own", "Your music")];
+        let album = |id: &str, title: &str, against: Option<cratarr_core::source::Against>| cratarr_core::source::Album {
             id: id.into(),
             title: title.into(),
             artist: Some("Glass Harbour".into()),
             copies: vec![
-                cratarr_store::source::AlbumCopy { library: "music".into(), ..Default::default() },
-                cratarr_store::source::AlbumCopy { library: "new".into(), against, ..Default::default() },
+                cratarr_core::source::AlbumCopy { library: "music".into(), ..Default::default() },
+                cratarr_core::source::AlbumCopy { library: "new".into(), against, ..Default::default() },
             ],
             ..Default::default()
         };
@@ -1760,7 +1648,7 @@ mod tests {
 
     #[test]
     fn a_kodi_stopped_on_a_run_out_link_is_named_in_health() {
-        use cratarr_playing::app::kodi::STOPPED_STUCK;
+        use cratarr_base::app::playon_base::STOPPED_STUCK;
         let row = |place: &str, what: &str, count: i64| cratarr_core::diagnostics::Row {
             id: 0,
             at: 0,
@@ -1780,18 +1668,6 @@ mod tests {
         assert_eq!(seen, [("players:stuck:Hall Kodi", Some("Hall Kodi"), 3, Level::Warning)], "the player named, its stops counted");
         assert_eq!(found[0].title, "Hall Kodi stopped on an expired link");
         assert_eq!(found[0].state.as_deref(), Some("stopped on an expired link"));
-    }
-}
-
-#[cfg(test)]
-mod compaction_tests {
-    /// Q-AN2-4: a compaction waiting for room is a warning naming how much it needs; none waiting, no finding.
-    #[test]
-    fn a_compaction_waiting_for_room_says_how_much() {
-        assert!(super::compaction(None).is_none());
-        let f = super::compaction(Some(3 * 1024 * 1024 * 1024 / 2)).expect("waiting");
-        assert_eq!((f.key.as_str(), f.title.as_str()), ("library:compaction", "The catalogue isn't compacted yet"));
-        assert!(f.detail.as_deref().is_some_and(|d| d.contains("1.5 GB")), "{:?}", f.detail);
     }
 }
 

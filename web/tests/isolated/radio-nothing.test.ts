@@ -6,8 +6,8 @@ import { fromRest, player, settle, track } from '../harness/fakeStream.ts';
 // owner's words, one `playback` warning with the server's why, and the track not asked again while it plays (a seek, a queue
 // change); the next own track is asked once in its turn. Red first: the empty answer is dropped silently.
 const { local, playOnCommand } = player;
-const { toast } = await import('../../src/lib/toast.svelte.ts');
-const { logLines } = await import('../../src/lib/deviceLog.ts');
+const { toast } = await import('../../src/lib/core/toast.svelte.ts');
+const { logLines } = await import('../../src/lib/core/deviceLog.ts');
 let asks = 0;
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (input: string, init?: RequestInit) => {

@@ -1,9 +1,9 @@
-// The deck's words when the tape cannot do what it was turned to (lib/tape/words.ts): the reason, the way it was to go;
+// The deck's words when the tape cannot do what it was turned to (lib/playing/tape/words.ts): the reason, the way it was to go;
 // nothing for a reason it does not know.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { refusedText } = await import('../src/lib/tape/words.ts');
+const { refusedText } = await import('../src/lib/playing/tape/words.ts');
 
 test('backwards, and a wind forwards, each with its reason', () => {
   assert.equal(refusedText('unreachable', 'back'), "Can't play backwards: Cratarr isn't reachable");

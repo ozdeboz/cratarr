@@ -32,7 +32,7 @@ From: [decision 0024](../../decisions/0024-crates.md).
 
 ### CRT-4 A crate answers from its kept selection
 
-Planned: 0.19.
+Planned: 0.21.
 
 A crate's selection and order are kept per account, crate and look (the source, favorites only, the libraries switched off, a
 filter), in the database, and built by a job when the crates' facts, the crate's conditions or the account's taste change. A
@@ -50,6 +50,25 @@ SQL).
 
 Also: S3.4.
 
+### CRT-5 A crate's panel is the Library's table
+
+A crate's panel shows its records in the Library's table, with the Library's orders and columns. A record's Tracks there says how
+many of the album the crate holds (10/10). The Library's filters are not in the panel: the heart and the disc stay the crate's
+own. The builder opens a grabbed crate on its Conditions cards, with the sentence one tap away. A saved crate's panel stays as it
+is. The crate's calls (its look and order, its cover, Undo, the builder's save and preview) come off 0.19's typed-contract
+ratchet with it.
+
+Planned: 0.20.x.
+
+- **Given:** a crate holding 7 of an album's 10 tracks, and 3 more records.
+- **When:** its panel opens.
+- **Then:** four rows in the Library's table, in the order last chosen there, the album's Tracks reading 7/10.
+- **When:** the person grabs the crate and opens it in the builder.
+- **Then:** it opens on the Conditions cards.
+- **Never:** a second table built for crates; a Library filter in a crate's panel; a crate's call left hand-copied.
+
+From: [0.20](../../versions/0.20.md)'s "A crate's panel as the Library" (the owner, 2026-12-07).
+
 ## Playlists
 
 ### PLS-1 A playlist is a list a person keeps
@@ -62,7 +81,7 @@ From: [decision 0096](../../decisions/0096-libraries-equal.md).
 
 ### PLS-2 A playlist's similar playlists are kept
 
-Planned: 0.19.
+Planned: 0.21.
 
 Each playlist's similar playlists are kept, and built by a job when its tracks or the crates' facts change. Asking for them
 answers from what is kept.
@@ -80,3 +99,4 @@ Also: S3.5.
 - [Decision 0024](../../decisions/0024-crates.md) (crates) and [decision 0096](../../decisions/0096-libraries-equal.md)
   (playlists in the database).
 - The plan's scenarios S3.4 and S3.5, and J1's store (2026-11-30).
+- CRT-5: [0.20](../../versions/0.20.md)'s crate's panel as the Library.

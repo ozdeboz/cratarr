@@ -11,11 +11,11 @@ import { fileURLToPath } from 'node:url';
 import { join, posix } from 'node:path';
 import '../harness/pageGlobals.ts';
 
-const { ApiError, UNREACHED } = await import('../../src/lib/api.ts');
-const { toast } = await import('../../src/lib/toast.svelte.ts');
-const { ServerError } = await import('../../src/lib/servers/server.ts');
-const { ScrobbleError } = await import('../../src/lib/scrobbleDevice.ts');
-const rule = await import('../../src/lib/said.ts').catch(() => null);
+const { ApiError, UNREACHED } = await import('../../src/lib/core/api.ts');
+const { toast } = await import('../../src/lib/core/toast.svelte.ts');
+const { ServerError } = await import('../../src/lib/core/servers/server.ts');
+const { ScrobbleError } = await import('../../src/lib/listening/scrobbleDevice.ts');
+const rule = await import('../../src/lib/core/said.ts').catch(() => null);
 
 const SRC = fileURLToPath(new URL('../../src/', import.meta.url));
 const sources = (dir: string): string[] =>
@@ -26,7 +26,7 @@ const sources = (dir: string): string[] =>
 const FAILED = "The users couldn't be read.";
 
 test('a failure says the words written for the user, else what failed: never a bare status or a script error', async () => {
-  assert.ok(rule, 'lib/said.ts: one rule for what a failure says');
+  assert.ok(rule, 'lib/core/said.ts: one rule for what a failure says');
   const { Said, errorWords } = rule!;
   // The guest page's own (its fields given in its constructor: loaded once the rule is there).
   const { GuestError } = await import('../../src/guest/api.ts');
@@ -48,7 +48,7 @@ test('a failure says the words written for the user, else what failed: never a b
 });
 
 test("a toast says the same: the page's own words too, a script error never", () => {
-  assert.ok(rule, 'lib/said.ts: one rule for what a failure says');
+  assert.ok(rule, 'lib/core/said.ts: one rule for what a failure says');
   toast.fail(new rule!.Said('Those albums have no tracks.'), 'Could not start playing');
   assert.equal(toast.current?.text, 'Those albums have no tracks.');
   toast.fail(new TypeError('Failed to fetch'), 'Could not start playing');
@@ -61,7 +61,7 @@ test("no place shows an error's own message as it came", () => {
   // script's error too. The words on screen go through `errorWords`; a log line keeps all of it (`errorDetail`).
   const RAW = /instanceof\s+\w*Error\s*(?:&&\s*[\w.?!]+\.message\s*)?\?\s*[\w.?!]+\.message\b/;
   const raw = sources('.')
-    .filter((f) => f !== 'lib/said.ts')
+    .filter((f) => f !== 'lib/core/said.ts')
     .flatMap((f) =>
       readFileSync(join(SRC, f), 'utf8')
         .split(/\r?\n/)

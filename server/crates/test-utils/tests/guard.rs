@@ -15,8 +15,19 @@ use std::path::Path;
 const GATES: [&str; 3] = [concat!("cfg", "(test"), concat!("cfg", "(any(test"), concat!("mod ", "tests")];
 const CUTS: [&str; 8] = [".split(", ".find(", ".rfind(", ".split_once(", ".rsplit_once(", ".rsplit(", ".split_terminator(", ".match_indices("];
 /// The reads of a data file, not code, a scan makes beside the code: (its file, its read's own words, why).
-const DATA: [(&str, &str, &str); 1] =
-    [("src/lookups_scan.rs", concat!(".join(\"tests\")", ".join(file)"), "LK.0's lists of routes, tests/get_lookups.txt and tests/write_lookups.txt")];
+const DATA: [(&str, &str, &str); 2] = [
+    ("src/lookups_scan.rs", concat!(".join(\"tests\")", ".join(file)"), "LK.0's lists of routes, tests/get_lookups.txt and tests/write_lookups.txt"),
+    ("src/lookups_scan.rs", concat!("tests/fixtures/recorded/", "recorded.tsv"), "0.20's answers recorded from the outside services, whose shape the scan's stand-ins answer in"),
+];
+
+/// Whether `line` includes a source as it is: an `include_str!` of a .rs file not handed to `code::production`, alone or
+/// in a `concat!` of includes handed to it whole (a file the 0.20 move cut, read as its pieces).
+fn included_as_is(line: &str) -> bool {
+    let include = concat!("include", "_str!(\"");
+    let produced = [concat!("production(", "include", "_str!("), concat!("production(concat!(", "include", "_str!(")];
+    let rs = line.contains(".rs\"") || line.contains(".rs\")");
+    line.contains(include) && rs && !produced.iter().any(|p| line.contains(p))
+}
 
 #[test]
 fn no_check_reads_the_sources_but_through_this_crate() {
@@ -25,8 +36,6 @@ fn no_check_reads_the_sources_but_through_this_crate() {
     // root as it is given.
     let server = here.join("../..").canonicalize().unwrap();
     let own = here.join("src").canonicalize().unwrap();
-    let include = concat!("include", "_str!(\"");
-    let produced = concat!("production(", "include", "_str!(");
     let old = [concat!("read", "_source("), concat!("without", "_test_items(")];
     let (read, manifest) = (concat!("read", "_to_string("), concat!("CARGO", "_MANIFEST_DIR"));
     let mut found = Vec::new();
@@ -55,7 +64,7 @@ fn no_check_reads_the_sources_but_through_this_crate() {
                 continue;
             }
             let rs = |s: &str| s.contains(".rs\"") || s.contains(".rs\")");
-            if line.contains(include) && rs(line) && !line.contains(produced) {
+            if included_as_is(line) {
                 found.push(format!("{at}: a source included as it is, not as its production code: {code}"));
             }
             if old.iter().any(|o| line.contains(o)) {
@@ -72,4 +81,16 @@ fn no_check_reads_the_sources_but_through_this_crate() {
         }
     }
     assert!(found.is_empty(), "{} places read the code another way than cratarr_test_utils::code (production, file, module, walk):\n{}", found.len(), found.join("\n"));
+}
+
+/// A file the 0.20 move cut is read as its pieces: a `concat!` of their includes handed to `code::production` whole is its
+/// production code, as one include is; an include alone is not.
+#[test]
+fn a_concat_of_includes_handed_to_production_is_its_production_code() {
+    let one = concat!("let c = code::production(", "include", "_str!(\"a.rs\"));");
+    let pieces = concat!("let c = code::production(concat!(", "include", "_str!(\"a.rs\"), ", "include", "_str!(\"../b/b.rs\")));");
+    let alone = concat!("let c = ", "include", "_str!(\"a.rs\");");
+    assert!(!included_as_is(one), "one include handed to production");
+    assert!(included_as_is(alone), "an include alone");
+    assert!(!included_as_is(pieces), "a cut file's pieces handed to production whole");
 }

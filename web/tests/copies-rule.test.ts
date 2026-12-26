@@ -1,4 +1,4 @@
-// A record and its copies (lib/copiesRule.ts, docs/explanation/records-and-copies.md): a record shows when any copy is in a library
+// A record and its copies (lib/library/copiesRule.ts, docs/explanation/records-and-copies.md): a record shows when any copy is in a library
 // switched on; its card has a dot for each library foreign to home, the first kept library; the copy that plays is the
 // first on in the server's order, an Incoming one only when the server says so; a record of several copies has a line
 // each in its panel.
@@ -6,9 +6,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import type { AlbumCopy, LibraryInfo } from '../src/lib/api.ts';
+import type { AlbumCopy, LibraryInfo } from '../src/lib/core/api.ts';
 
-const { dotsOf, librariesOf, recordOn } = await import('../src/lib/copiesRule.ts');
+const { dotsOf, librariesOf, recordOn } = await import('../src/lib/library/copiesRule.ts');
 
 const library = (id: string, kind: LibraryInfo['kind'], colour: string | null = `#${id}`) => ({ id, name: id.toUpperCase(), kind, colour }) as LibraryInfo;
 const INFO = [library('music', 'main'), library('more', 'main'), library('in', 'incoming'), library('own', 'own')];
@@ -195,11 +195,11 @@ test('an administrator may edit any record, and nobody else one in a main librar
 test("a record only in people's own music is the owner's of the copy added first", () => {
   assert.equal(edit("had only in OWN-A, alice's first", 'alice'), 'yes');
   assert.equal(edit("had only in OWN-A, alice's first", 'bob'), 'no: right', "not another's");
-  assert.ok(!/\bmayEdit\b/.test(readFileSync(new URL('../src/lib/copiesRule.ts', import.meta.url), 'utf8')), 'the page decides it no more');
+  assert.ok(!/\bmayEdit\b/.test(readFileSync(new URL('../src/lib/library/copiesRule.ts', import.meta.url), 'utf8')), 'the page decides it no more');
 });
 
 // The panel's use of the lines, read from the source, as the view does not run here.
-const view = readFileSync(new URL('../src/lib/PlaylistView.svelte', import.meta.url), 'utf8');
+const view = readFileSync(new URL('../src/lib/playlists/PlaylistView.svelte', import.meta.url), 'utf8');
 
 test("a line's tap goes through the record's own Play and names its copy, as the menu's entry does", () => {
   assert.match(view, /onclick=\{\(\) => playCopy\(tap\.fields\?\.from \?\? ''\)\}/);
@@ -215,7 +215,7 @@ test("where lines show, the details say no copy's quality and carry no dots, and
 
 // RF10 (the review of runs 11 and 12, RA9, RA10; the owner's "writes nothing the sheet doesn't show"): a tap carries what its sheet
 // showed, the copy named by its folder.
-const { moveSheet, replaceShown } = await import('../src/lib/copiesRule.ts');
+const { moveSheet, replaceShown } = await import('../src/lib/library/copiesRule.ts');
 
 test("a move's and Copy to's tap carries its sheet: where it goes, how many files, and the copy's own folder", () => {
   const preview = { folder: 'A/Two Rooms', files: 12, from_dir: 'A/Two Rooms (FLAC)' };
@@ -234,8 +234,8 @@ test("Replace from someone's own music carries its sheet and the own copy's fold
 
 test('every move, copy and Replace tap sends its sheet', () => {
   // The record's one sheet (RS01) and several records' entries.
-  const menu = readFileSync(new URL('../src/lib/sheet/Record.svelte', import.meta.url), 'utf8');
-  const several = readFileSync(new URL('../src/lib/SeveralAlbums.svelte', import.meta.url), 'utf8');
+  const menu = readFileSync(new URL('../src/lib/records/sheet/Record.svelte', import.meta.url), 'utf8');
+  const several = readFileSync(new URL('../src/lib/files/SeveralAlbums.svelte', import.meta.url), 'utf8');
   assert.match(menu, /await moveAlbum\(OWN, rid, from, into, year\.trim\(\) \|\| undefined, moveSheet\(keep\)\)/, "the record sheet's");
   assert.match(menu, /const shown = asks\.shown \? replaceShown\(swap\) : undefined;/, "Replace's");
   assert.match(several, /await moveAlbum\(x\.s\.id, x\.a\.id, x\.from, x\.to\.id, undefined, moveSheet\(p\)\)/, "a group's, each its own preview's");

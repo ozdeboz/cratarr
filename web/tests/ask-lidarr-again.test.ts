@@ -3,10 +3,10 @@
 // takes the old one's place; a refusal is said as Take back's is; no toast says it went.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { RequestStory } from '../src/lib/api.ts';
+import type { RequestStory } from '../src/lib/generated/RequestStory.ts';
 
-const { requestStory } = await import('../src/lib/requestStory.ts');
-const { withAnswer } = await import('../src/lib/requestLists.ts');
+const { requestStory } = await import('../src/lib/requests/requestStory.ts');
+const { withAnswer } = await import('../src/lib/requests/requestLists.ts');
 
 const ROW = {
   id: 7, user: 'alice', album_key: 'quiet lanes', artist_key: 'rowan fell', release_group: null, album: 'Quiet Lanes', artist: 'Rowan Fell',

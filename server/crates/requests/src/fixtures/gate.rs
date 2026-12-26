@@ -8,7 +8,7 @@
 //!
 //! Each file is FLAC, 16-bit 44.1 kHz stereo (`convert::to_cd_flac`, as the gate's own tests make theirs), its length exact to
 //! the sample, and tagged as the fixture library's are. The sounds are the gate's unit tests' recipes (`track_fetch`'s tests:
-//! `noise`, `sweep`, `tones`, and `analysis::tests::wav`'s samples), here for the generator; `the_gate_cases_are_heard_as_named`
+//! `noise`, `sweep`, `tones`, and `analysis::testing::wav`'s samples), here for the generator; `the_gate_cases_are_heard_as_named`
 //! pins what each file is heard as, so the cases cannot drift under the end-to-end suite.
 
 use std::f64::consts::TAU;
@@ -135,7 +135,7 @@ fn recipe(sound: Sound, secs: f64) -> Box<dyn Fn(f64) -> f64> {
     }
 }
 
-/// `f` over `secs` as a 16-bit stereo WAV at `path`, as the gate's tests write theirs (`analysis::tests::wav`): the same sample in
+/// `f` over `secs` as a 16-bit stereo WAV at `path`, as the gate's tests write theirs (`analysis::testing::wav`): the same sample in
 /// both channels, cut at full scale.
 fn wav(path: &Path, secs: u32, f: &dyn Fn(f64) -> f64) -> Result<()> {
     let frames = (RATE * secs) as usize;
@@ -218,7 +218,6 @@ pub fn gate_cases_once() -> &'static Path {
 /// slskd sharing folders, the end-to-end suite's fake (`tests/sk6_harness`), compiled here too so its answers are read by the real
 /// client (`the_sharing_slskd_answers_the_client_as_slskd_does`).
 #[cfg(test)]
-#[allow(dead_code)]
 #[path = "../../../../tests/sk6_harness/slskd_sharing.rs"]
 mod slskd_sharing;
 

@@ -9,10 +9,10 @@ repository.workspace = true
 
 [features]
 # Test helpers and hooks, for the tests of the crates above: only dev-dependencies turn it on (SPLIT-PLAN 5.4).
-test-utils = ["cratarr-incoming/test-utils"]
+# Nothing of Health's own yet; the crates above still name it.
+test-utils = []
 
 [dependencies]
-cratarr-incoming.workspace = true
 # The pure core's rules Health reads (HL.1's service rows: `cratarr_domain::issues`, IS.10).
 cratarr-domain.workspace = true
 anyhow.workspace = true
@@ -25,23 +25,27 @@ cratarr-outside.workspace = true
 cratarr-core.workspace = true
 cratarr-crates.workspace = true
 cratarr-listening.workspace = true
-cratarr-playing.workspace = true
 cratarr-playlists.workspace = true
 cratarr-records.workspace = true
-cratarr-requests.workspace = true
 cratarr-rules.workspace = true
 cratarr-runner.workspace = true
-cratarr-served.workspace = true
 cratarr-store.workspace = true
-cratarr-library.workspace = true
+cratarr-index.workspace = true
+cratarr-catalogue.workspace = true
+cratarr-discography.workspace = true
+cratarr-file-changes.workspace = true
+cratarr-media.workspace = true
 
 [dev-dependencies]
-cratarr-incoming = { workspace = true, features = ["test-utils"] }
+cratarr-playing = { workspace = true, features = ["test-utils"] }
+cratarr-requests = { workspace = true, features = ["test-utils"] }
 # The page's types: Health's report and a record's (ts-rs, test only), of base's findings.
 cratarr-base = { workspace = true, features = ["test-utils"] }
 ts-rs.workspace = true
 libc.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+cratarr-domain = { workspace = true, features = ["test-utils", "ts"] }
+cratarr-analyses.workspace = true
 
 [lints]
 workspace = true

@@ -30,6 +30,7 @@ ts-rs.workspace = true
 cratarr-test-utils.workspace = true
 cratarr-store = { workspace = true, features = ["test-utils"] }
 tokio = { workspace = true, features = ["test-util"] }
+cratarr-discography = { workspace = true, features = ["test-utils"] }
 
 [lints]
 workspace = true

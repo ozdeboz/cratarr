@@ -1,0 +1,7 @@
+[package]
+name = "oddity"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+odd-derive = { path = "../odd" }

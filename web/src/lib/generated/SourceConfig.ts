@@ -11,6 +11,6 @@ id: string,
  */
 kind: string, enabled: boolean, 
 /**
- * Its libraries in use, in order (0101 point 1; their roles before, decision 0009).
+ * Its libraries in use, in order (0101 point 1).
  */
 libraries: Array<LibrarySetting>, values: Record<string, string | Array<string>>, };

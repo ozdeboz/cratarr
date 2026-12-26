@@ -6,15 +6,9 @@ import { beforeEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../harness/pageGlobals.ts';
 import '../harness/fakeIdb.ts';
+import '../harness/pageWindow.ts';
+import { nothingNew } from '../harness/pageCratarr.ts';
 
-const g = globalThis as Record<string, unknown>;
-g.window = globalThis;
-g.matchMedia = () => ({ matches: false, addEventListener() {} });
-g.screen = { width: 1000, height: 800 };
-Object.defineProperty(globalThis, 'navigator', {
-  value: { onLine: true, storage: { persist: async () => true }, serviceWorker: { addEventListener() {} } },
-  configurable: true,
-});
 localStorage.setItem('cratarr-who', '"ann"');
 mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_000_000 });
 
@@ -35,22 +29,17 @@ globalThis.fetch = (async (input: string) => {
     if (!answers) throw new TypeError('Failed to fetch');
     return new Response(JSON.stringify({ addable: true, album_id: null, favorite: true, playlists: [], info: null }));
   }
-  if (url.startsWith('/api/changes')) {
-    logReads++;
-    return new Response(JSON.stringify({ rev: 1, changes: [], more: false }));
-  }
-  if (url.startsWith('/api/capabilities')) return new Response(JSON.stringify({ capabilities: ['changes'], version: '1' }));
-  if (url.startsWith('/api/index')) return new Response(null, { status: 204 });
-  return new Response('{}', { headers: { 'content-type': 'application/json' } });
+  if (url.startsWith('/api/changes')) logReads++;
+  return nothingNew(url);
 }) as typeof fetch;
 /** What the loop guard said. */
 const held: string[] = [];
 console.error = (...said: unknown[]) => void held.push(said.join(' '));
 
-const { reached } = await import('../../src/lib/reach.svelte.ts');
-const { loadCapabilities } = await import('../../src/lib/capabilities.svelte.ts');
-await import('../../src/lib/changes.svelte.ts');
-const { followTrack, localState } = await import('../../src/lib/player/localState.svelte.ts');
+const { reached } = await import('../../src/lib/core/reach.svelte.ts');
+const { loadCapabilities } = await import('../../src/lib/core/capabilities.svelte.ts');
+await import('../../src/lib/core/changes.svelte.ts');
+const { followTrack, localState } = await import('../../src/lib/playing/player/localState.svelte.ts');
 
 /** `ms` go by, Cratarr answering something every half second (or nothing). */
 const passes = async (ms: number, answering = true) => {

@@ -1,10 +1,10 @@
-// A hold's window on the waveform (lib/waveView; 0.10.1): continuous by construction, the crosshair converged on to
+// A hold's window on the waveform (lib/playing/waveView; 0.10.1): continuous by construction, the crosshair converged on to
 // exactly the middle, the edge a direction does not need pinned (the owner: "Wherever a direction doesn't need the
 // neighbour, it's not shown, and the edge never moves").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { holdWalls, place, ease, settleOf, offsetOf, easeOffset, shownOf, waveColours, stepWindow, ZOOM_S, ZOOM_MIN_S, ZOOM_KEEP_MS, CAP_SOFT } = await import('../src/lib/waveView.ts');
+const { holdWalls, place, ease, settleOf, offsetOf, easeOffset, shownOf, waveColours, stepWindow, ZOOM_S, ZOOM_MIN_S, ZOOM_KEEP_MS, CAP_SOFT } = await import('../src/lib/playing/waveView.ts');
 
 const LEN = 240;
 const FRAME = 1000 / 60;
@@ -16,7 +16,7 @@ type Frame = { at: number; aim: number; from: number; to: number; rel: number; w
 const placeOf = (x: number, w: { from: number; to: number }) => (x - w.from) / (w.to - w.from);
 
 /**
- * A hold as lib/SeekWave runs it, 60 frames a second, in s from this track's start (the queue's tracks before at
+ * A hold as lib/playing/SeekWave runs it, 60 frames a second, in s from this track's start (the queue's tracks before at
  * negative places): the tape from `at0` at `speed` (signed, track s per s), the crosshair `lead` s ahead of it the way
  * it goes; the window from the whole track to `width` wide. Through the queue it is the wide view, from the whole
  * track by an offset eased away; else the zoom on this track, walled at both its edges.
@@ -201,7 +201,7 @@ test("the waveform's colours: each track its cover's whichever is shown, the pla
   assert.deepEqual(waveColours(['a', 'b', 'c'], 'a', false, accent), [null, null, null]);
 });
 
-// The window as lib/SeekWave runs it, frame by frame (stepWindow), over a queue of tracks.
+// The window as lib/playing/SeekWave runs it, frame by frame (stepWindow), over a queue of tracks.
 type Run = { pos: number; along: number; len: number; idx: number; from: number; to: number; w: number; off: boolean } | null;
 /**
  * A hold through `lens` (the queue's tracks), from `at0` s into track `idx0`, its speed each frame by `speedAt` (s from
@@ -290,7 +290,7 @@ test('on one track (Start and stop at its edges): no wider than the track, both 
 });
 
 test('held forward from 0: never the track before; the start the left edge only at the 1× window, else the crosshair in the middle', () => {
-  // 0.13 (lib/waveView wallCap): the window no wider than centring by the wall allows, so the zoom never pushes the far
+  // 0.13 (lib/playing/waveView wallCap): the window no wider than centring by the wall allows, so the zoom never pushes the far
   // edge on ahead of the crosshair; at the least the 1× window (ZOOM_MIN_S), resting on the start.
   const f = run([240, 200], 0, 0, () => 6, 5, 5, true, 12).slice(0, 5 * 60);
   for (const x of f) assert.ok(x!.from >= 0, 'never the track before');

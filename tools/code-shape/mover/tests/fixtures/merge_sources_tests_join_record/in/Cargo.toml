@@ -1,0 +1,16 @@
+# A fixture of the mover's tests: a testing module of its crate's helpers alone, read through the trait's testing.
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+fix-store = { path = "crates/store" }
+fix-listening = { path = "crates/listening" }
+fix-app = { path = "crates/app" }
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"

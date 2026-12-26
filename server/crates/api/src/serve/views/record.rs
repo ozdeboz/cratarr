@@ -50,7 +50,7 @@ pub fn answered(found: Option<Entity<RecordProperties>>) -> Response {
 /// `files@<library>` by it too).
 pub fn libraries(app: &App, serve: &std::sync::Arc<cratarr_served::serve::Serve>, account: &str) -> Vec<cratarr_domain::record::LibraryOf> {
     let mut used = Vec::new();
-    for (a, _) in app.library.connected().into_iter().filter(|(a, _)| a.cfg.kind == cratarr_base::source::cratarr::KIND.id) {
+    for (a, _) in app.library.connected().into_iter().filter(|(a, _)| a.cfg.kind == cratarr_core::source::cratarr::KIND.id) {
         for u in a.libraries() {
             let name = a.placement.libraries.iter().find(|p| p.id == u.id).map_or_else(|| u.id.clone(), |p| p.name.clone());
             let fetcher = a.cfg.libraries.get(&u.id).and_then(|s| s.fetcher.clone());
@@ -65,19 +65,19 @@ pub fn libraries(app: &App, serve: &std::sync::Arc<cratarr_served::serve::Serve>
 /// they have off (`off`, RG6).
 pub async fn around(app: &App, serve: &std::sync::Arc<cratarr_served::serve::Serve>, account: &str, record: i64, off: &[i64]) -> Around {
     let libraries = libraries(app, serve, account);
-    let album = cratarr_library::ids::record(record);
+    let album = cratarr_domain::ids::served::record(record);
     let jobs = app
         .incoming
         .jobs()
         .into_iter()
-        .filter(|j| j.source == cratarr_base::source::cratarr::KIND.id && j.album_id == album && j.at_work())
+        .filter(|j| j.source == cratarr_core::source::cratarr::KIND.id && j.album_id == album && j.at_work())
         .map(|j| (j.place.0, j.id))
         .collect();
-    let requests = cratarr_requests::app::requests::open_of(serve, record).await.into_iter().map(|r| (r.user.to_string() /* I2: api next */, r.id)).collect();
-    let (s, lib, a) = (serve.clone(), app.library.clone(), album.clone());
+    let requests = cratarr_requests::app::requests::open_of(&serve.library, &serve.catalogue, &serve.userdata, record).await.into_iter().map(|r| (r.user.to_string() /* I2: api next */, r.id)).collect();
+    let (s, lib, a, asked) = (serve.clone(), app.library.clone(), album.clone(), app.requesters.clone());
     let read = cratarr_core::run::spawn_blocking(move || {
-        let asked = (*cratarr_requests::app::requests::requesters(&s)).clone();
-        let editions = cratarr_records::app::editions::of_record(&lib, &s, &a).unwrap_or_default();
+        let asked = asked.map(|r| (*r.read()).clone()).unwrap_or_default();
+        let editions = cratarr_records::app::editions::of_record(&lib, &s.library, &a).unwrap_or_default();
         (asked, editions)
     })
     .await
@@ -88,7 +88,7 @@ pub async fn around(app: &App, serve: &std::sync::Arc<cratarr_served::serve::Ser
         .into_iter()
         .filter(|e| e.album != album)
         .filter_map(|e| {
-            let id = cratarr_library::ids::record_number(&e.album)?;
+            let id = cratarr_domain::ids::served::record_number(&e.album)?;
             let first = e.copies.first();
             let library = first.and_then(|c| libraries.iter().find(|l| FolderKey::in_use(l.folder) == c.folder)).map(|l| l.name.clone());
             let quality = first.map(|c| cratarr_domain::words::quality(c.format.as_deref(), c.kbps.map(i64::from)));
@@ -102,14 +102,14 @@ pub async fn around(app: &App, serve: &std::sync::Arc<cratarr_served::serve::Ser
 /// its route and body name (`action_of`, the view's address read back). A refusal in the table's words: a right a 403, a state a
 /// 409, an upload hidden a 404. Another server's album is no record (nothing to decide here); an action `action_of` cannot name
 /// (no copy said of several, a target not made yet) is the handler's own to answer.
-pub async fn decided(ctx: &Ctx, source: &str, album: &str, handler: Handler, from: Option<&str>, to: Option<&str>, acting: &cratarr_core::serve::who::Acting) -> Result<(), cratarr_store::app::error::ToggleError> {
-    use cratarr_store::app::error::ToggleError;
+pub async fn decided(ctx: &Ctx, source: &str, album: &str, handler: Handler, from: Option<&str>, to: Option<&str>, acting: &cratarr_domain::serve::who::Acting) -> Result<(), cratarr_core::app::error::ToggleError> {
+    use cratarr_core::app::error::ToggleError;
     use cratarr_domain::can::{Decision, Why, decide};
-    if source != cratarr_base::source::cratarr::KIND.id {
+    if source != cratarr_core::source::cratarr::KIND.id {
         return Ok(());
     }
-    let (Ok(serve), Some(number)) = (ctx.serve(), cratarr_library::ids::record_number(album)) else { return Ok(()) };
-    let mut viewer = cratarr_base::app::requests_base::viewer(&serve, acting);
+    let (Ok(serve), Some(number)) = (ctx.serve(), cratarr_domain::ids::served::record_number(album)) else { return Ok(()) };
+    let mut viewer = cratarr_base::app::requests_base::viewer(&serve.accounts, acting);
     let around = around(&ctx.app, &serve, &viewer.account, number, &[]).await;
     // No library of Cratarr's own in use: nothing names a copy here.
     if around.libraries.is_empty() {
@@ -133,11 +133,11 @@ pub async fn decided(ctx: &Ctx, source: &str, album: &str, handler: Handler, fro
 
 /// `GET /api/records/{id}`: the record's entity for the viewer asking, from the place asked (RV1).
 pub async fn record(ctx: Ctx, Path(id): Path<String>, RawQuery(raw): RawQuery) -> Response {
-    let Ok(serve) = ctx.serve() else { return refused(StatusCode::CONFLICT, "Cratarr's own library is not open.") };
-    let Some(number) = cratarr_library::ids::record_number(&id) else { return answered(None) };
+    let (Ok(serve), Ok(reader)) = (ctx.serve(), ctx.record_reader()) else { return refused(StatusCode::CONFLICT, "Cratarr's own library is not open.") };
+    let Some(number) = cratarr_domain::ids::served::record_number(&id) else { return answered(None) };
     let (from, opener, without) = asked(raw.as_deref());
     let Some(place) = Place::of(&from, &[], opener.as_deref()) else { return refused(StatusCode::BAD_REQUEST, "No place is called that.") };
-    let mut viewer = cratarr_base::app::requests_base::viewer(&serve, &ctx.acting);
+    let mut viewer = cratarr_base::app::requests_base::viewer(&serve.accounts, &ctx.acting);
     let off = ctx.app.library.folders_off(&without);
     let around = around(&ctx.app, &serve, &viewer.account, number, &off).await;
     viewer.own = around.libraries.iter().find(|l| matches!(&l.library, cratarr_rules::holding::Library::Own(o) if *o == viewer.account)).map(|l| l.folder);
@@ -147,12 +147,12 @@ pub async fn record(ctx: Ctx, Path(id): Path<String>, RawQuery(raw): RawQuery) -
         Ok(Ok(Some(mut entity))) => {
             // ENT.12: each artist's picture with the record, so its chips ask nothing of their own.
             for a in entity.properties.artists.value.iter_mut() {
-                if let Some(artist) = cratarr_library::ids::artist_number(&a.id) {
+                if let Some(artist) = cratarr_domain::ids::served::artist_number(&a.id) {
                     a.picture = Some(crate::api::artist_picture(&ctx.app, &serve, cratarr_domain::ids::ArtistId::from_raw(artist)).await);
                 }
             }
             // RN2.3: its pending reads, as the runner and the stores hold them (nothing begun, nothing asked).
-            match cratarr_records::app::references::pending_reads(&serve, number).await {
+            match cratarr_records::app::references::pending_reads(reader, number).await {
                 // Beside what the view says of it itself (its files being read).
                 Ok(pending) => entity.pending = Some(entity.pending.take().unwrap_or_default().into_iter().chain(pending).collect()).filter(|p: &Vec<_>| !p.is_empty()),
                 Err(e) => tracing::warn!(target: "server", record = %id, reason = %format!("{e:#}"), "a record's pending reads were not read"),
@@ -209,9 +209,9 @@ pub async fn several(ctx: Ctx, Json(ask): Json<SeveralAsk>) -> Response {
     let off = ctx.app.library.folders_off(&[]);
     let mut records = Vec::new();
     for id in ask.ids {
-        let Some(number) = cratarr_library::ids::record_number(&id) else { continue };
+        let Some(number) = cratarr_domain::ids::served::record_number(&id) else { continue };
         // As `record` reads one from the Library: the same viewer, place and libraries, so the same `decide`.
-        let mut viewer = cratarr_base::app::requests_base::viewer(&serve, &ctx.acting);
+        let mut viewer = cratarr_base::app::requests_base::viewer(&serve.accounts, &ctx.acting);
         let around = around(&ctx.app, &serve, &viewer.account, number, &off).await;
         viewer.own = around.libraries.iter().find(|l| matches!(&l.library, cratarr_rules::holding::Library::Own(o) if *o == viewer.account)).map(|l| l.folder);
         let (s, off) = (serve.clone(), off.clone());
@@ -348,8 +348,7 @@ mod tests {
     /// RV4: a record never made, or forgotten, answers 404 with the table's words; never an empty entity.
     #[test]
     fn a_record_gone_answers_404_with_the_tables_words() {
-        let serve = cratarr_served::serve::Serve::open(None, cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
-        serve.attach_catalogue(std::sync::Arc::new(cratarr_store::catalogue::Catalogue::open(None, Vec::new()).unwrap()));
+        let serve = cratarr_served::serve::Serve::open_on(None, &|_| None, std::sync::Arc::new(cratarr_store::catalogue::Catalogue::open(None).unwrap())).unwrap();
         let cat = serve.catalogue();
         let gone = cat.record_for_tests("Night Ferry", 0);
         cat.db_for_tests().execute("DELETE FROM records WHERE id = ?1", [gone]).unwrap();
@@ -385,7 +384,7 @@ mod tests {
         assert_eq!(epoch(&alice, &Place::Library, &[MORE.number(), MUSIC.number()]), epoch(&alice, &Place::Library, &[MUSIC.number(), MORE.number()]), "one set, one epoch");
     }
 
-    /// TY3: one id, one name: a record is `al-<n>` under `id` in its entity, row, card and chip; its title under `title`; revs and
+    /// TY3: one id, one name: a record is `al-<n>` under `id` in its entity, row and card; its title under `title`; revs and
     /// times are numbers. Never `album`, `subject` or a bare number for its id.
     #[test]
     fn a_record_is_named_one_way() {
@@ -396,7 +395,6 @@ mod tests {
             serde_json::to_value(entity(&facts, &seen)).unwrap(),
             serde_json::to_value(cratarr_domain::record::row(&facts, &seen)).unwrap(),
             serde_json::to_value(cratarr_domain::record::card(&facts, &seen)).unwrap(),
-            serde_json::to_value(cratarr_domain::record::chip(&facts)).unwrap(),
         ];
         for v in &shapes {
             assert_eq!(v["id"], "al-42");
@@ -405,7 +403,7 @@ mod tests {
             }
         }
         assert_eq!(shapes[0]["properties"]["title"]["value"], "Night Ferry");
-        for v in &shapes[1..3] {
+        for v in &shapes[1..] {
             assert_eq!(v["title"], "Night Ferry");
             assert!(v["rev"].is_number());
         }
@@ -509,9 +507,9 @@ mod tests {
     }
 
     /// The types the record's answers are written in, each as the page imports it from `generated/`.
-    const TYPES: [&str; 18] = [
+    const TYPES: [&str; 17] = [
         "Entity", "RecordProperties", "FactView", "Named", "RecordIs", "Shown", "ActionView", "ActionFields", "PlayWhat", "Method",
-        "EntryGroup", "LinkView", "Section", "Version", "VersionKind", "RecordRow", "RecordCard", "RecordChip",
+        "EntryGroup", "LinkView", "Section", "Version", "VersionKind", "RecordRow", "RecordCard",
     ];
 
     fn generated() -> std::path::PathBuf {
@@ -524,7 +522,6 @@ mod tests {
         Entity::<RecordProperties>::export_all(&cfg).unwrap();
         cratarr_domain::view::Row::export_all(&cfg).unwrap();
         cratarr_domain::view::Card::export_all(&cfg).unwrap();
-        cratarr_domain::view::Chip::export_all(&cfg).unwrap();
     }
 
     /// TY1: the record's view types are generated (ts-rs), each its own file under `web/src/lib/generated`, for the page to import.

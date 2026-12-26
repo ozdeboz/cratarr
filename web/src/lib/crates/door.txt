@@ -1,0 +1,24 @@
+# crates' door: the files owners above it may import (APP-5; scripts/gate/fronts.mjs wrote it from the imports of the day).
+AvoidLine.svelte
+CoverPlay.svelte
+CrateEditor.svelte
+CrateHead.svelte
+CrateMenu.svelte
+ExcludedList.svelte
+ExcludedSheet.svelte
+NotForSheet.svelte
+QuickTermSheet.svelte
+RecordSheet.svelte
+SnippetRows.svelte
+artistCredits.ts
+calls.ts
+cratePrefs.ts
+crateRecords.ts
+crates.svelte.ts
+excludedArtists.svelte.ts
+excludedLabels.svelte.ts
+exclusions.svelte.ts
+labelActions.ts
+panelWork.svelte.ts
+quickCrates.svelte.ts
+wordMerge.ts

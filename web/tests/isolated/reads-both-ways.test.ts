@@ -1,4 +1,4 @@
-// The door (lib/api's `read`, the real one): a read run both ways on the same data. The index is what the rules crate wrote of the
+// The door (lib/core/api's `read`, the real one): a read run both ways on the same data. The index is what the rules crate wrote of the
 // small library in server/rules/tests/vectors/index, read by the real index.wasm; Cratarr here answers that library as its lists and a
 // record's view say it, field by field. So a page cannot tell them apart, but for what `LEFT_OUT` names: what an index does not hold.
 import { beforeEach, test } from 'node:test';
@@ -7,12 +7,14 @@ import { readFileSync } from 'node:fs';
 import '../harness/pageGlobals.ts';
 import { databases } from '../harness/fakeIdb.ts';
 
-const { accountForgotten, accountLearnt, whoOf } = await import('../../src/lib/account.ts');
-const { albumView, artistView, getAlbums, read, search, UNREACHED } = await import('../../src/lib/api.ts');
-const { library, readLibrary } = await import('../../src/lib/albums.svelte.ts');
-const { closeReads, readsNow } = await import('../../src/lib/deviceIndex.svelte.ts');
-const { writePart } = await import('../../src/lib/indexStore.ts');
-const { networkSaid, reach, reached, unreached } = await import('../../src/lib/reach.svelte.ts');
+const { accountForgotten, accountLearnt, whoOf } = await import('../../src/lib/core/account.ts');
+const { albumView, artistView, read, UNREACHED } = await import('../../src/lib/core/api.ts');
+const { getAlbums } = await import('../../src/lib/library/calls.ts');
+const { search } = await import('../../src/lib/lists/calls.ts');
+const { library, readLibrary } = await import('../../src/lib/library/albums.svelte.ts');
+const { closeReads, readsNow } = await import('../../src/lib/core/deviceIndex.svelte.ts');
+const { writePart } = await import('../../src/lib/core/indexStore.ts');
+const { networkSaid, reach, reached, unreached } = await import('../../src/lib/core/reach.svelte.ts');
 
 const vector = (name: string) => new Uint8Array(readFileSync(new URL(`../../../server/rules/tests/vectors/index/${name}`, import.meta.url)));
 const wasm = readFileSync(new URL('../../src/lib/wasm/index.wasm', import.meta.url));

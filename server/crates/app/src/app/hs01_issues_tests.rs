@@ -7,9 +7,14 @@ use std::sync::Arc;
 use cratarr_domain::facts::{RefTrack, Reference};
 
 use super::App;
-use cratarr_store::catalogue::records::Ref;
-use cratarr_library::ids;
-use cratarr_store::serve::copies::Kind;
+use cratarr_catalogue::catalogue::identity::Ref;
+use cratarr_domain::ids::served as ids;
+use cratarr_domain::settings::LibraryKind as Kind;
+use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_base::app::base_data::BaseData;
+use crate::app::app_serve::AppServe;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_discography::discography_data::DiscographyData;
 
 const MUSIC: i64 = 0;
 const IN: i64 = 1;
@@ -54,18 +59,20 @@ impl Fx {
 
     async fn open_in(name: &str, on_disk: &[&str]) -> Fx {
         let root = cratarr_catalogue::tags::fixtures::dir(&format!("hs01-{name}"));
-        std::fs::create_dir_all(root.join(cratarr_store::playlists::PLAYLIST_DIR)).unwrap();
+        std::fs::create_dir_all(root.join(cratarr_playlists::playlists::PLAYLIST_DIR)).unwrap();
         std::fs::create_dir_all(root.join("music")).unwrap();
-        let serve = cratarr_served::serve::Serve::open(None, cratarr_domain::list_values::Rules::default(), &|_| None).unwrap();
-        serve.library.set_kinds(vec![(MUSIC, Kind::Main), (IN, Kind::Incoming), (OWN_A, Kind::Own), (MORE, Kind::Main)]);
         let folders: Vec<std::path::PathBuf> = on_disk.iter().map(|f| root.join(f)).collect();
         for f in &folders {
             std::fs::create_dir_all(f).unwrap();
         }
-        serve.attach_catalogue(Arc::new(cratarr_store::catalogue::Catalogue::open(None, folders).unwrap()));
+        let cat = Arc::new(cratarr_catalogue::catalogue::testing::open_with_folders(None, folders).unwrap());
+        let serve = cratarr_served::serve::Serve::open_on(None, &|_| None, cat.clone()).unwrap();
+        serve.library.set_kinds(vec![(MUSIC, Kind::Main), (IN, Kind::Incoming), (OWN_A, Kind::Own), (MORE, Kind::Main)]);
+        // Its facts built at once where due, as the start's watcher builds them (none runs here).
+        crate::app::testing::served_at_once(&cat, &serve);
         let cfg = cratarr_core::config::Config::from_lookup(|_| None).unwrap();
         let saved = cratarr_store::settings::Saved { music_folder: Some(root.to_string_lossy().into_owned()), ..Default::default() };
-        let app = App::new(cfg, saved, cratarr_store::settings::Origin::Env, Some(serve.clone())).await.unwrap();
+        let app = App::new(cfg, saved, cratarr_store::settings::Origin::Env, Some(serve.clone()), cratarr_discography::discography_catalogue::open_steps::testing::open_as_top(None), cratarr_store::userdata::open_steps::testing::for_tests()).await.unwrap();
         Fx { serve, app, root }
     }
 
@@ -103,17 +110,17 @@ impl Fx {
     }
 
     fn refer(&self, record: i64, source: &str, kind: &str, value: &str, how: &str) {
-        assert!(self.cat().set_reference(&ids::record(record), &Ref::new(source, kind, value), how).unwrap(), "{source} {value} kept");
+        assert!({ let cat = self.cat(); cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &ids::record(record), &Ref::new(source, kind, value), how)) }.unwrap(), "{source} {value} kept");
     }
 
     fn keep(&self, record: i64, source: &str, kind: &str, value: &str, tracks: &[(String, Option<i64>)]) {
         let list: Vec<RefTrack> = tracks.iter().zip(1..).map(|((title, ms), position)| RefTrack { side: None, disc: 1, position, title: title.clone(), length_ms: *ms, recording: None }).collect();
-        self.cat().keep_list(record, &Reference::new(source, kind, value), &list, 1).unwrap();
+        { let cat = self.cat(); cat.file().write_blocking(|cat_tx| cat.keep_list(cat_tx, record, &Reference::new(source, kind, value), &list, 1)) }.unwrap();
     }
 
     fn words(&self, record: i64, source: &str, words: &[&str], ok: bool, at: i64) {
         let words: Vec<cratarr_store::userdata::words::RawWord> = words.iter().map(|w| cratarr_store::userdata::words::RawWord { word: w.to_string(), kind: "tag".into(), weight: 1.0 }).collect();
-        self.serve.userdata.set_words(&format!("album:{}", ids::record(record)), source, &words, ok, at).unwrap();
+        self.serve.userdata.file().write_blocking(|ud_tx| self.serve.userdata.set_words(ud_tx, &format!("album:{}", ids::record(record)), source, &words, ok, at)).unwrap();
     }
 
     fn built(&self) {
@@ -142,7 +149,7 @@ impl Fx {
                     t.insert_text(key, value.to_string());
                 }
             };
-            cratarr_gate::retag::rewrite(&cratarr_gate::turn::Turn::for_tests(), &dir.join(format!("{stem}.flac")), set, |_| Ok(())).unwrap();
+            cratarr_file_changes::retag::rewrite(&cratarr_base::turn::Turn::for_tests(), &dir.join(format!("{stem}.flac")), set, |_| Ok(())).unwrap();
         }
     }
 
@@ -151,7 +158,7 @@ impl Fx {
         let cat = self.cat();
         cat.walk_all();
         cat.reread(&walkdir(&self.root.join("music"))).unwrap();
-        cat.identify().unwrap();
+        cat.file().write_blocking(|cat_tx| cat.identify(cat_tx)).unwrap();
         self.built();
         titles
             .iter()
@@ -161,7 +168,7 @@ impl Fx {
 
     /// Health's finding `key` as the report has it: each item's (record, line).
     async fn lines(&self, key: &str) -> Vec<(String, String)> {
-        let report = self.app.health_report(&cratarr_core::serve::who::Acting::Cratarr).await;
+        let report = self.app.health_report(&cratarr_domain::serve::who::Acting::Cratarr).await;
         let mut out: Vec<(String, String)> = report
             .findings
             .iter()
@@ -175,7 +182,7 @@ impl Fx {
 
     /// A record's own Health (RS9's section): each issue of its record (`library:*`) as (key, line).
     async fn own(&self, record: i64) -> Vec<(String, String)> {
-        let h = self.app.record_health("cratarr", &ids::record(record), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
+        let h = self.app.record_health("cratarr", &ids::record(record), &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
         let mut out: Vec<(String, String)> = h
             .findings
             .iter()
@@ -242,7 +249,7 @@ async fn references_missing_by_agreement_with_its_two_lines() {
     fx.refer(al405, "musicbrainz", "release", "R405", "search");
     let al406 = r("Grey Pier");
     fx.salt_copy(al406, MUSIC, 10);
-    fx.cat().set_checked_by_hand(al406, true).unwrap();
+    { let cat = fx.cat(); cat.file().write_blocking(|cat_tx| cat.set_checked_by_hand(cat_tx, al406, true)) }.unwrap();
     let al407 = r("Field Recordings");
     fx.salt_copy(al407, MUSIC, 10);
     fx.refer(al407, "musicbrainz", "release", "R407", "search");
@@ -299,7 +306,7 @@ async fn references_missing_by_agreement_with_its_two_lines() {
     };
     let level = |fx: &Fx| {
         let fx = fx.app.clone();
-        async move { fx.health_report(&cratarr_core::serve::who::Acting::Cratarr).await.findings.into_iter().find(|f| f.key == "library:references").map(|f| (f.level, f.count)) }
+        async move { fx.health_report(&cratarr_domain::serve::who::Acting::Cratarr).await.findings.into_iter().find(|f| f.key == "library:references").map(|f| (f.level, f.count)) }
     };
     for on in [true, false] {
         set_for_tests(MUSICBRAINZ, on);
@@ -329,7 +336,7 @@ async fn references_missing_by_agreement_with_its_two_lines() {
     assert_eq!(fx.lines("library:references").await, want(NO_REFERENCE, NO_REFERENCE, NO_LIST), "(iv)");
     // (v) al-407's guessed list read and kept, tracks 4 and 7 off by 5 s and 9 s: not known whole.
     fx.keep(al407, "musicbrainz", "release", "R407", &(1..=10).map(|i| (format!("S{i}"), Some(ms(i) + if i == 4 { 5_000 } else if i == 7 { 9_000 } else { 0 }))).collect::<Vec<_>>());
-    fx.cat().list_read(al407).unwrap();
+    { let cat = fx.cat(); cat.file().write_blocking(|cat_tx| cat.list_read(cat_tx, al407)) }.unwrap();
     for on in [true, false] {
         set_for_tests(MUSICBRAINZ, on);
         assert_eq!(fx.lines("library:references").await, want(NO_REFERENCE, NO_LIST, NO_LIST), "(v), MusicBrainz on: {on}");
@@ -352,19 +359,19 @@ async fn a_records_line_is_found_among_all() {
     }
     let bulk = fx.walked(&titles.iter().map(String::as_str).collect::<Vec<_>>());
     let last = *bulk.last().unwrap();
-    let report = fx.app.health_report(&cratarr_core::serve::who::Acting::Cratarr).await;
+    let report = fx.app.health_report(&cratarr_domain::serve::who::Acting::Cratarr).await;
     let f = report.findings.iter().find(|f| f.key == "library:references").expect("References missing");
     assert_eq!(f.count, 120, "the row counts 120");
     assert!(f.items.len() <= 100, "the report's answer may cut its items");
     assert!(fx.own(last).await.contains(&("library:references".to_string(), NO_REFERENCE.to_string())), "Bulk 120's own Health shows its line");
-    let first = fx.app.health_issue("library:references", 0, 100, None, &cratarr_core::serve::who::Acting::Cratarr).await.expect("the issue's own read");
+    let first = fx.app.health_issue("library:references", 0, 100, None, &cratarr_domain::serve::who::Acting::Cratarr).await.expect("the issue's own read");
     assert_eq!((first.count, first.matched, first.items.len()), (120, 120, 100));
-    let rest = fx.app.health_issue("library:references", 100, 100, None, &cratarr_core::serve::who::Acting::Cratarr).await.expect("its second page");
+    let rest = fx.app.health_issue("library:references", 100, 100, None, &cratarr_domain::serve::who::Acting::Cratarr).await.expect("its second page");
     assert_eq!(rest.items.len(), 20, "all 120 reached");
     assert_eq!(rest.items.last().and_then(|i| i.album.clone()).map(|a| a.1), Some(ids::record(last)), "Bulk 120 last, by artist then title");
-    let found = fx.app.health_issue("library:references", 0, 100, Some("bulk 120"), &cratarr_core::serve::who::Acting::Cratarr).await.unwrap();
+    let found = fx.app.health_issue("library:references", 0, 100, Some("bulk 120"), &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
     assert_eq!((found.matched, found.items.iter().map(|i| i.title.as_str()).collect::<Vec<_>>()), (1, vec!["Bulk 120"]), "Health's search finds it");
-    assert!(fx.app.health_issue("library:nothing", 0, 100, None, &cratarr_core::serve::who::Acting::Cratarr).await.is_none(), "no such issue now");
+    assert!(fx.app.health_issue("library:nothing", 0, 100, None, &cratarr_domain::serve::who::Acting::Cratarr).await.is_none(), "no such issue now");
 }
 
 /// RI.2 (21:37, GEN.58): "MusicBrainz ids missing" goes: no finding and no record line for a record whose files hold no MusicBrainz
@@ -378,15 +385,15 @@ async fn no_issue_for_musicbrainz_ids() {
     fx.salt_copy(al400, MUSIC, 3);
     fx.refer(al400, "musicbrainz", "release", "R400", "files");
     fx.built();
-    let report = fx.app.health_report(&cratarr_core::serve::who::Acting::Cratarr).await;
+    let report = fx.app.health_report(&cratarr_domain::serve::who::Acting::Cratarr).await;
     assert!(!report.findings.iter().any(|f| f.key == "library:musicbrainz"), "{:?}", report.findings.iter().map(|f| &f.key).collect::<Vec<_>>());
     for rec in [al401, al400] {
         assert!(!fx.own(rec).await.iter().any(|(k, _)| k == "library:musicbrainz"));
     }
-    let refused = cratarr_incoming::app::fix_plans::plan(&fx.app, "fix:library:musicbrainz", None, &cratarr_core::serve::who::Acting::Cratarr, cratarr_outside::app::outside::By::for_tests()).await.unwrap_err();
+    let refused = crate::app::fix_plans::plan(&fx.app, "fix:library:musicbrainz", None, &cratarr_domain::serve::who::Acting::Cratarr, cratarr_outside::app::outside::By::for_tests()).await.unwrap_err();
     assert_eq!(refused.to_string(), cratarr_incoming::app::incoming::QUIET);
-    assert_ne!(cratarr_base::app::health_base::name_of("library:musicbrainz"), "Missing MusicBrainz ids");
-    assert!(cratarr_base::app::health_findings::label_of("library:musicbrainz").is_none(), "no MusicBrainz ids in the words");
+    assert_ne!(cratarr_domain::app::health_base::name_of("library:musicbrainz"), "Missing MusicBrainz ids");
+    assert!(cratarr_domain::app::health_findings::label_of("library:musicbrainz").is_none(), "no MusicBrainz ids in the words");
 }
 
 /// RI.4 (GEN.65): No genre by the genres a record shows. (b) Bare Room: no words, Last.fm and Discogs asked and answered with none:
@@ -404,11 +411,11 @@ async fn no_genre_is_judged_by_the_words_a_record_shows() {
         fx.words(bare, source, &[], true, 1);
     }
     fx.words(lone, "lastfm", &["Hauntology"], true, 1);
-    fx.serve.userdata.set_overrides(&[ids::record(shown)], &[("genres".to_string(), Some(serde_json::json!(["Electronic"])))], 1).unwrap();
+    fx.serve.userdata.file().write_blocking(|ud_tx| fx.serve.userdata.set_overrides(ud_tx, &[ids::record(shown)], &[("genres".to_string(), Some(serde_json::json!(["Electronic"])))], 1)).unwrap();
     let genre = |fx: &Fx| {
         let app = fx.app.clone();
         async move {
-            let report = app.health_report(&cratarr_core::serve::who::Acting::Cratarr).await;
+            let report = app.health_report(&cratarr_domain::serve::who::Acting::Cratarr).await;
             report.findings.into_iter().filter(|f| f.key == "library:genre").flat_map(|f| f.items).map(|i| (i.album.unwrap().1, i.asked.iter().map(|a| (a.source.clone(), a.answered)).collect::<Vec<_>>())).collect::<Vec<_>>()
         }
     };
@@ -417,9 +424,57 @@ async fn no_genre_is_judged_by_the_words_a_record_shows() {
     assert_eq!(of(bare), Some(vec![("discogs".to_string(), true), ("lastfm".to_string(), true)]), "(b) No genre, both said to have answered with none");
     assert!(of(lone).is_some(), "(c) a style linked to no genre gives none");
     assert_eq!(of(shown), None, "a record that shows a genre has no line");
-    fx.serve.userdata.set_overrides(&[ids::record(bare)], &[("genres".to_string(), Some(serde_json::json!(["Electronic"])))], 2).unwrap();
+    fx.serve.userdata.file().write_blocking(|ud_tx| fx.serve.userdata.set_overrides(ud_tx, &[ids::record(bare)], &[("genres".to_string(), Some(serde_json::json!(["Electronic"])))], 2)).unwrap();
     assert!(!genre(&fx).await.iter().any(|(a, _)| *a == ids::record(bare)), "the line leaves once the hand sets a genre");
     assert!(!fx.own(bare).await.iter().any(|(k, _)| k == "library:genre"), "and from its own Health with it");
+}
+
+/// What a plan gathers, held before it is cut by kind (0.20's B1b): an album's sheet has its year, then its genre, each as kept; a
+/// finding's has every record that lacks it, the certain first whatever their ids. Passed when written, on the code before the cut.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_gathers_each_kind_and_a_finding_the_certain_first() {
+    use cratarr_domain::serve::who::Acting;
+    use cratarr_outside::app::outside::{By, Outside};
+    let _state = cratarr_records::app::references::TestState::set().await;
+    let fx = Fx::with_music("gather").await;
+    for album in ["Harbour Ledger", "Quiet Engines"] {
+        fx.real(album, &[(1, "S1")], 1);
+        // Each names its release.
+        let named = |t: &mut lofty::tag::Tag| {
+            t.insert_text(lofty::tag::ItemKey::MusicBrainzReleaseId, format!("R-{album}"));
+        };
+        cratarr_file_changes::retag::rewrite(&cratarr_base::turn::Turn::for_tests(), &fx.root.join("music").join(album).join("01 S1.flac"), named, |_| Ok(())).unwrap();
+    }
+    // By their ids alone `likely` comes first, whichever of the two the disk listed first.
+    let ids: [i64; 2] = fx.walked(&["Harbour Ledger", "Quiet Engines"]).try_into().unwrap();
+    let (likely, certain, release) = if ids[0] < ids[1] { (ids[0], ids[1], "R-Quiet Engines") } else { (ids[1], ids[0], "R-Harbour Ledger") };
+    // `certain`'s release alone has its first year kept.
+    let ud = &fx.serve.userdata;
+    ud.file().write_blocking(|ud_tx| ud.set_original_years(ud_tx, &[(release.to_string(), Some(1998))], 1)).unwrap();
+    // One source says `likely`'s genre, two say `certain`'s. The library is as built before them.
+    fx.words(likely, "lastfm", &["Jazz"], true, 1);
+    fx.words(certain, "lastfm", &["Electronic"], true, 1);
+    fx.words(certain, "discogs", &["Electronic"], true, 1);
+    // The words count from the next build on (else five minutes later): the crates' facts were built as the walk ended.
+    fx.serve.library.build_passed_for_tests();
+    // Nothing outside answers: a cover is looked for and none found.
+    let fake = cratarr_outside::app::fake::Fake::new(Arc::new(|_: &cratarr_core::app::reach::stand_ins::Asked| Some((404, String::new()))));
+    let outside = Outside::faked(fake);
+    let sheet = |kind: String| {
+        let (app, by) = (fx.app.clone(), By::for_tests().of(&outside));
+        async move {
+            let view = crate::app::fix_plans::plan(&app, &kind, None, &Acting::Cratarr, by).await.unwrap();
+            view.records.into_iter().map(|r| (r.album, r.fields.into_iter().map(|f| (f.field, f.after.join("; "))).collect::<Vec<_>>())).collect::<Vec<_>>()
+        }
+    };
+    let said = |fields: &[(&str, &str)]| fields.iter().map(|(f, v)| (f.to_string(), v.to_string())).collect::<Vec<_>>();
+    assert_eq!(sheet(format!("intake:{}", ids::record(certain))).await, [(ids::record(certain), said(&[("date", "1998"), ("genre", "Electronic")]))]);
+    assert_eq!(
+        sheet("fix:library:genre".to_string()).await,
+        [(ids::record(certain), said(&[("genre", "Electronic")])), (ids::record(likely), said(&[("genre", "Jazz")]))],
+        "the certain first"
+    );
+    assert_eq!(sheet("fix:library:year".to_string()).await, [(ids::record(certain), said(&[("date", "1998")]))], "none without a year kept");
 }
 
 /// RI.5 (T-HS01-1, T-HS01-22; FA13, FA14): No year, No cover and No artist by what the database knows. al-412: its year 2011 by its
@@ -446,7 +501,7 @@ async fn missing_facts_are_judged_by_what_the_database_knows() {
     let rows = |fx: &Fx| {
         let app = fx.app.clone();
         async move {
-            let report = app.health_report(&cratarr_core::serve::who::Acting::Cratarr).await;
+            let report = app.health_report(&cratarr_domain::serve::who::Acting::Cratarr).await;
             let mut out: Vec<(String, String)> = report
                 .findings
                 .into_iter()
@@ -462,7 +517,7 @@ async fn missing_facts_are_judged_by_what_the_database_knows() {
     want.sort();
     assert_eq!(rows(&fx).await, want);
     assert!(fx.own(al418).await.contains(&("library:album-artist".to_string(), "No artist".to_string())), "No artist, its line");
-    fx.serve.userdata.set_overrides(&[ids::record(al413)], &[("year".to_string(), Some(serde_json::json!(2009)))], 2).unwrap();
+    fx.serve.userdata.file().write_blocking(|ud_tx| fx.serve.userdata.set_overrides(ud_tx, &[ids::record(al413)], &[("year".to_string(), Some(serde_json::json!(2009)))], 2)).unwrap();
     fx.sql("INSERT INTO record_covers (record, bytes, mime, source, who, at, how) VALUES (?1, x'00', 'image/jpeg', 'hand', 'root', 2, 'hand')", [al414]);
     let after = rows(&fx).await;
     assert!(!after.contains(&k("library:year", al413)), "the hand's year takes al-413 off");
@@ -478,7 +533,7 @@ async fn files_that_differ_raise_nothing() {
     let fx = Fx::with_music("ri6").await;
     fx.real("Harbour Ledger", &[(1, "S1"), (4, "S2"), (4, "S3")], 3);
     let r = fx.walked(&["Harbour Ledger"])[0];
-    let keys: Vec<String> = fx.app.health_report(&cratarr_core::serve::who::Acting::Cratarr).await.findings.into_iter().map(|f| f.key).collect();
+    let keys: Vec<String> = fx.app.health_report(&cratarr_domain::serve::who::Acting::Cratarr).await.findings.into_iter().map(|f| f.key).collect();
     for gone in ["library:track-numbers", "library:discs", "library:rules", "library:musicbrainz"] {
         assert!(!keys.contains(&gone.to_string()), "{gone}: {keys:?}");
     }
@@ -495,7 +550,7 @@ async fn gap_items_stay_by_the_files_numbers() {
     let fx = Fx::with_music("ri9").await;
     fx.real("Gap Rows", &[(1, "S1"), (2, "S2"), (4, "S4")], 4);
     let gap = fx.walked(&["Gap Rows"])[0];
-    let report = fx.app.health_report(&cratarr_core::serve::who::Acting::Cratarr).await;
+    let report = fx.app.health_report(&cratarr_domain::serve::who::Acting::Cratarr).await;
     let item = report.findings.iter().filter(|f| f.key == "library:incomplete").flat_map(|f| &f.items).find(|i| i.album.as_ref().map(|a| a.1.as_str()) == Some(ids::record(gap).as_str())).expect("a gap item");
     assert_eq!((item.missing.clone(), item.line.as_deref()), (vec!["03".to_string()], Some(cratarr_domain::issues::NO_LIST_JUDGES)));
     let own = fx.own(gap).await;
@@ -530,7 +585,7 @@ async fn health_and_the_sheet_read_one_rule() {
     fx.keep(a, "discogs", "release", "D401", &salt(4));
     let before = same(&fx, [a, b, c, d]).await;
     assert_eq!(before, 4, "each shows no genre");
-    fx.serve.userdata.set_overrides(&[ids::record(c)], &[("genres".to_string(), Some(serde_json::json!(["Electronic"])))], 2).unwrap();
+    fx.serve.userdata.file().write_blocking(|ud_tx| fx.serve.userdata.set_overrides(ud_tx, &[ids::record(c)], &[("genres".to_string(), Some(serde_json::json!(["Electronic"])))], 2)).unwrap();
     assert_eq!(same(&fx, [a, b, c, d]).await, 3, "No genre leaves the record and Health's count together");
     assert!(!fx.own(c).await.iter().any(|(k, _)| k == "library:genre"));
 }
@@ -560,7 +615,7 @@ async fn every_subjects_issue_is_decided_by_the_one_rule() {
     let fx = Fx::with_more("is10-subjects").await;
     // MORE held: the walk found its files gone at once.
     fx.sql("INSERT OR REPLACE INTO meta (key, value) VALUES ('held:4', '{\"missing\":2475,\"since\":1800000000}')", []);
-    let report = fx.app.health_report(&cratarr_core::serve::who::Acting::Cratarr).await;
+    let report = fx.app.health_report(&cratarr_domain::serve::who::Acting::Cratarr).await;
     let held: Vec<(Option<String>, String, Option<String>, Option<i64>)> =
         report.findings.iter().filter(|f| f.key == "library:held").flat_map(|f| &f.items).map(|i| (i.folder.clone(), i.title.clone(), i.line.clone(), i.since)).collect();
     let libraries: Vec<(Option<String>, String, Option<String>, Option<i64>)> =
@@ -569,20 +624,20 @@ async fn every_subjects_issue_is_decided_by_the_one_rule() {
     assert_eq!(held.iter().map(|h| h.0.as_deref()).collect::<Vec<_>>(), [Some("4")], "MORE's alone");
     // Discogs failing: Health's row and Settings › Connections say one word.
     for _ in 0..5 {
-        cratarr_store::app::reach::failed("discogs", "Discogs did not answer in time".into());
+        cratarr_core::app::reach::failed("discogs", "Discogs did not answer in time".into());
     }
-    let at = cratarr_store::app::moment::now_secs() + 3_600;
-    let rows = cratarr_health::app::health::check_connections(&cratarr_outside::app::outside::Outside::for_tests(), at);
+    let at = cratarr_core::app::moment::now_secs() + 3_600;
+    let rows = cratarr_health::app::health::check_connections(&cratarr_outside::app::outside::Outside::for_tests(), &cratarr_requests::app::requests::fetchers_down(at), at);
     let row = rows.iter().find(|f| f.key.ends_with(":discogs")).map(|f| f.state.clone());
-    let said = cratarr_health::app::health::connection_states(&cratarr_outside::app::outside::Outside::for_tests(), at).into_iter().find(|(n, _)| *n == "discogs").and_then(|(_, w)| w);
-    cratarr_store::app::reach::answered_for_tests("discogs");
+    let said = cratarr_health::app::health::connection_states(&cratarr_outside::app::outside::Outside::for_tests(), &cratarr_requests::app::requests::fetchers_down(at), at).into_iter().find(|(n, _)| *n == "discogs").and_then(|(_, w)| w);
+    cratarr_core::app::reach::answered_for_tests("discogs");
     assert!(row.is_some(), "Discogs failing has its row: {rows:?}");
     assert_eq!(row.flatten(), said, "Health's row and Settings › Connections say one word");
 }
 
 /// IS.10's equivalence: for each record, its own Health's issues are exactly Health's items naming it, words alike; No genre's count.
 async fn same(fx: &Fx, records: [i64; 4]) -> u64 {
-    let report = fx.app.health_report(&cratarr_core::serve::who::Acting::Cratarr).await;
+    let report = fx.app.health_report(&cratarr_domain::serve::who::Acting::Cratarr).await;
     for rec in records {
         let mut named: Vec<(String, String)> = report
             .findings
@@ -600,6 +655,6 @@ async fn same(fx: &Fx, records: [i64; 4]) -> u64 {
 /// (`IssueAsked`), as the server writes them.
 #[test]
 fn the_issue_read_is_typed() {
-    super::core::generated::current::<cratarr_base::app::health_findings::IssuePage>("issue-page");
+    super::core::generated::current::<cratarr_domain::app::health_findings::IssuePage>("issue-page");
     super::core::generated::pinned(&[("IssuePage", &["count: number", "matched: number", "items: Array<IssueSubject>"]), ("IssueSubject", &["asked: Array<IssueAsked>", "album?: [string, string]"])]);
 }

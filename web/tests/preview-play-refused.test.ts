@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 test("a record not had's preview Play asks the server's preview and shows its refusal", () => {
-  const page = readFileSync(new URL('../src/lib/PlaylistView.svelte', import.meta.url), 'utf8');
+  const page = readFileSync(new URL('../src/lib/playlists/PlaylistView.svelte', import.meta.url), 'utf8');
   const play = page.slice(page.indexOf('async function playPreview('), page.indexOf('// A genre shows all its tracks'));
   assert.match(play, /await previewBandcamp\(page\)/);
   assert.doesNotMatch(play, /new Error\(/, 'no words of its own in place of the server\'s');

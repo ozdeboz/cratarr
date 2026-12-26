@@ -7,7 +7,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use super::library::{Active, Library};
-use cratarr_store::source::Source;
+use cratarr_core::source::Source;
+use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
 /// Which catalogue folders hold a list's albums: the Music folder (catalogue folder 0) or the Incoming ones (1 on).
 /// Both can hold an album directory of the same name, so a list looks only at its own.
@@ -18,12 +20,12 @@ pub enum Shelf {
 }
 
 /// What the catalogue says of each album directory, by catalogue folder.
-type Seen = HashMap<FolderKey, HashMap<String, cratarr_store::source::AlbumDetails>>;
+type Seen = HashMap<FolderKey, HashMap<String, cratarr_core::source::AlbumDetails>>;
 
 /// The details of the album at a server's `path`, among these catalogue folders' directories: the server's paths and
 /// Cratarr's differ in front, so the longest ending that is one.
-fn details_at(seen: &Seen, folders: &[FolderKey], path: &str) -> Option<cratarr_store::source::AlbumDetails> {
-    let dirs: Vec<&HashMap<String, cratarr_store::source::AlbumDetails>> = folders.iter().filter_map(|f| seen.get(f)).collect();
+fn details_at(seen: &Seen, folders: &[FolderKey], path: &str) -> Option<cratarr_core::source::AlbumDetails> {
+    let dirs: Vec<&HashMap<String, cratarr_core::source::AlbumDetails>> = folders.iter().filter_map(|f| seen.get(f)).collect();
     path.match_indices('/').find_map(|(i, _)| dirs.iter().find_map(|d| d.get(&path[i + 1..]))).cloned()
 }
 
@@ -31,7 +33,7 @@ fn details_at(seen: &Seen, folders: &[FolderKey], path: &str) -> Option<cratarr_
 pub struct ShelfRead {
     /// False when the server cannot list albums at all.
     pub supported: bool,
-    pub albums: Vec<cratarr_store::source::Album>,
+    pub albums: Vec<cratarr_core::source::Album>,
     pub error: Option<String>,
 }
 
@@ -39,7 +41,7 @@ pub struct ShelfRead {
 pub struct Shelves {
     lib: Arc<Library>,
     /// Album details asked of a source, by source and album id: (the source's stamp then, details).
-    details: Mutex<HashMap<String, (Option<String>, cratarr_store::source::AlbumDetails)>>,
+    details: Mutex<HashMap<String, (Option<String>, cratarr_core::source::AlbumDetails)>>,
     /// Where `details` is kept between restarts.
     details_file: Option<PathBuf>,
 }
@@ -71,7 +73,7 @@ impl Shelves {
             }
         }
         let mut albums = self.with_details(a, s, listed, shelf).await;
-        albums.sort_by_key(|a: &cratarr_store::source::Album| std::cmp::Reverse(a.added.unwrap_or(0)));
+        albums.sort_by_key(|a: &cratarr_core::source::Album| std::cmp::Reverse(a.added.unwrap_or(0)));
         ShelfRead { supported, albums, error }
     }
 
@@ -79,7 +81,7 @@ impl Shelves {
     /// album's folder (no request), else as kept from before while the source has not saved the album since, else asked
     /// of the source, one album at a time. Asking is costly for Jellyfin (all 246 albums at once after a restart took it to
     /// 280% CPU and made it time out, 2026-10-13), so what was asked is kept, also across restarts.
-    async fn with_details(&self, a: &Active, s: &dyn Source, listed: Vec<cratarr_store::source::Listed>, shelf: Shelf) -> Vec<cratarr_store::source::Album> {
+    async fn with_details(&self, a: &Active, s: &dyn Source, listed: Vec<cratarr_core::source::Listed>, shelf: Shelf) -> Vec<cratarr_core::source::Album> {
         let source_id = a.cfg.id.as_str();
         let c = self.lib.catalogue();
         let in_use = c.folders();
@@ -98,7 +100,7 @@ impl Shelves {
                     }
                     let format = (f.formats.len() == 1).then(|| f.formats.iter().next().cloned()).flatten();
                     let duration_secs = f.duration_ms.map(|ms| ms as f64 / 1000.0);
-                    out.entry(folder).or_default().insert(f.dir, cratarr_store::source::AlbumDetails { tracks: f.tracks, format, bitrate_kbps: f.min_kbps, duration_secs });
+                    out.entry(folder).or_default().insert(f.dir, cratarr_core::source::AlbumDetails { tracks: f.tracks, format, bitrate_kbps: f.min_kbps, duration_secs });
                 }
             }
             out
@@ -114,7 +116,7 @@ impl Shelves {
         let key = |id: &str| format!("{source_id}\n{id}");
         let mut albums = Vec::with_capacity(listed.len());
         let mut asked = false;
-        for cratarr_store::source::Listed { mut album, stamp } in listed {
+        for cratarr_core::source::Listed { mut album, stamp } in listed {
             // Cratarr's own lists each copy as it is: what is kept and what it says of an album are by record, so the row copy's.
             let own = !album.copies.is_empty();
             let kept = self.details.lock().unwrap_or_else(|p| p.into_inner()).get(&key(&album.id)).filter(|(s, _)| !own && *s == stamp).map(|(_, d)| d.clone());
@@ -172,8 +174,8 @@ mod tests {
     /// other's format and bitrate, and the card's quality would be a copy that does not play.
     #[test]
     fn two_libraries_with_one_folder_name_keep_their_own_details() {
-        let details = |format: &str| cratarr_store::source::AlbumDetails { tracks: 2, format: Some(format.into()), bitrate_kbps: None, duration_secs: None };
-        let dir = |d: cratarr_store::source::AlbumDetails| HashMap::from([("A/Album".to_string(), d)]);
+        let details = |format: &str| cratarr_core::source::AlbumDetails { tracks: 2, format: Some(format.into()), bitrate_kbps: None, duration_secs: None };
+        let dir = |d: cratarr_core::source::AlbumDetails| HashMap::from([("A/Album".to_string(), d)]);
         let seen: Seen = HashMap::from([(FolderKey::of_row(0), dir(details("MP3"))), (FolderKey::of_row(1), dir(details("FLAC")))]);
         let at = |folders: &[i64], path: &str| details_at(&seen, &folders.iter().copied().map(FolderKey::of_row).collect::<Vec<_>>(), path).and_then(|d| d.format);
         assert_eq!(at(&[0], "/music/A/Album").as_deref(), Some("MP3"));

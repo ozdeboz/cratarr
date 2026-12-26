@@ -1,3 +1,4 @@
+// e2e: both (the real server's run and the stand-in's)
 // A header's chips flow around its profile (the owner, by question: "Flow around"): on a wide panel the profile stands at the
 // header's right and what the header says runs beside it, the lines short there, then below it the whole width, again on a
 // fold or a resize. Red first: the header was two columns, so its chips wrapped in the narrow one all the way down.
@@ -87,7 +88,7 @@ test('a short profile: the rows below it run the whole width of the header', asy
   await page.goto(`${PAGE}/#/library?view=album%3Acratarr%2F${FEW_ID}`);
   await page.reload();
   // The record over the page, as wide as the window (the owner's: no sidebar).
-  await inModule(page, '/src/lib/prefs.svelte.ts', (m) => void (m.prefs.sidebar = false));
+  await inModule(page, '/src/lib/core/prefs.svelte.ts', (m) => void (m.prefs.sidebar = false));
   // The record over the page is the dialog; the panel it was in may still be on its way out, so only the dialog is read.
   const over = page.getByRole('dialog', { name: 'Playlist' });
   await over.locator('header.meta .head-spread .profile').waitFor({ timeout: 15_000 });

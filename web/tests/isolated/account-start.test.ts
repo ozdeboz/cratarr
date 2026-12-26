@@ -1,4 +1,4 @@
-// Whose a page is from its first line (lib/account, the real one; decision 0101): every store opens under that name
+// Whose a page is from its first line (lib/core/account, the real one; decision 0101): every store opens under that name
 // before anything has been asked, so a name kept from before must never be taken for the one who just came.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -24,7 +24,7 @@ async function opened(kept: string | null) {
   worker.length = 0;
   if (kept === null) localStorage.removeItem(WHO);
   else localStorage.setItem(WHO, kept);
-  return (await import(`../../src/lib/account.ts?page=${++round}`)) as typeof import('../../src/lib/account.ts');
+  return (await import(`../../src/lib/core/account.ts?page=${++round}`)) as typeof import('../../src/lib/core/account.ts');
 }
 const fire = (type: string, e: unknown) => {
   for (const f of listeners[type] ?? []) f(e);
@@ -43,8 +43,8 @@ test('signed out is kept too: nobody, never the one before, whatever an older co
 });
 
 test("Cratarr's sign-in page says nobody in the page's own words, and that no sign-out is left to tell", () => {
-  const server = readFileSync(new URL('../../../server/crates/served/src/serve/signin.rs', import.meta.url), 'utf8');
-  const account = readFileSync(new URL('../../src/lib/account.ts', import.meta.url), 'utf8');
+  const server = readFileSync(new URL('../../../server/crates/api/src/serve/signin.rs', import.meta.url), 'utf8');
+  const account = readFileSync(new URL('../../src/lib/core/account.ts', import.meta.url), 'utf8');
   const script = server.slice(server.indexOf('<script nonce='), server.indexOf('</script>'));
   assert.ok(script.includes(`localStorage.setItem('${WHO}', 'null')`));
   assert.ok(account.includes(`const LS = '${WHO}';`), 'the same name');
@@ -104,8 +104,8 @@ test("a page back from history after its own sign-out starts over: its stores ar
 });
 
 test('Cratarr asking for its sign-in is nobody from then on, before the page leaves, the worker told', async () => {
-  const { accountKey, accountLearnt } = await import('../../src/lib/account.ts');
-  const { onSignInAsked, toSignIn } = await import('../../src/lib/reach.svelte.ts');
+  const { accountKey, accountLearnt } = await import('../../src/lib/core/account.ts');
+  const { onSignInAsked, toSignIn } = await import('../../src/lib/core/reach.svelte.ts');
   accountLearnt('ann');
   worker.length = 0;
   onSignInAsked(() => true);
