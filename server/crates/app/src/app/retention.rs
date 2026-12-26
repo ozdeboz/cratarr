@@ -19,6 +19,10 @@
 //!   until it has been built whole at its layout, and while it credits nobody though the catalogue holds live tracks
 //!   (`credits_kept`). One of another layout, or library.sqlite deleted as a repair, holds no credit until its first build ends;
 //!   a restart with it built waits for nothing. Records not had and kept lists go as ever.
+//! - **Records wait for Soulseek's list** (P7): where it could not be read, an empty one stands in its place and names none of what it
+//!   kept. While a copy set aside lies in the data folder, a restart later too, or the list is frozen, no record not had is forgotten
+//!   and no kept list let go of (`SoulseekList::lacks`); the file put back or removed, as Health says, the next pass forgets as ever.
+//!   Artists and labels wait for nothing here: that list keeps none.
 //! - **Seen** is a list read: each sees what it lists (`Catalogue::keep_listing`), Bandcamp's too (Z4, the owner's rule: an
 //!   artist page's reads refresh what they show), and MusicBrainz's or Discogs' the artist's records only Bandcamp knows
 //!   (`Catalogue::bandcamp_only_seen`), as Bandcamp's lists only its search box's first answers (O4). A page showing a record sees
@@ -57,10 +61,10 @@ const REREAD_MONTH: i64 = 30 * DAY;
 
 use cratarr_requests::{app::retention_protected::protected_here, app::retention_protected::stores_name, app::soulseek_list::SoulseekList};
 use crate::app::app_library::AppLibrary;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueTags, CatalogueTracks};
 use crate::app::app_data::AppData;
 use cratarr_discography::app::discography_db::DiscographyDb;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueArtistLists, CatalogueForgetting};
 use cratarr_catalogue::catalogue_folder_rules::CatalogueFolderRules;
 
 /// Whether the pass is due at `now`: never run, last run a day ago or more, or noted more than a day ahead of now (U9: a clock that
@@ -127,6 +131,11 @@ impl cratarr_discography::serve::services::Protected for Kept {
     fn protected_records(&self) -> Result<BTreeSet<i64>> {
         protected(&self.userdata, self.data.as_deref(), &self.soulseek)
     }
+
+    /// Soulseek's list alone can lack what it held (`SoulseekList::lacks`): a store that cannot be read is an error.
+    fn protects_more(&self) -> Option<&'static str> {
+        self.soulseek.lacks()
+    }
 }
 
 /// What keeps an artist with no record from outside the catalogue (RT01b): a track's credit (`credited`, what Cratarr's own library
@@ -188,6 +197,8 @@ pub struct Reread {
 pub struct Passed {
     pub reread: Reread,
     pub waits: bool,
+    /// Why the records and their kept lists waited for Soulseek's list, where they did (P7).
+    pub list_waits: Option<&'static str>,
     pub records: Vec<i64>,
     pub lists: usize,
     pub artists: Vec<ArtistId>,
@@ -306,8 +317,11 @@ async fn pass_reading(parts: Forgetting, now: i64, sources: &[Arc<dyn ArtistList
         let Forgetting { library, userdata, data_dir, records: handle, .. } = parts;
         // What keeps a record, as the top gathers it (Records' handle), Soulseek's list among it: where it cannot be read, nothing goes.
         let kept = handle.protected_records()?;
-        let records = if waits { Vec::new() } else { cat.file().write_blocking(|cat_tx| cat.forget_quiet(cat_tx, now, &kept))? };
-        let lists = cat.file().write_blocking(|cat_tx| cat.forget_quiet_lists(cat_tx, now, &kept))?;
+        // An empty answer is not the whole of it: while Soulseek's list lacks what it held (P7), no record goes, nor a kept list, which
+        // its items are judged by.
+        let list_waits = handle.protects_more();
+        let records = if waits || list_waits.is_some() { Vec::new() } else { cat.file().write_blocking(|cat_tx| cat.forget_quiet(cat_tx, now, &kept))? };
+        let lists = if list_waits.is_some() { 0 } else { cat.file().write_blocking(|cat_tx| cat.forget_quiet_lists(cat_tx, now, &kept))? };
         let credited = credits_kept(&library, &cat)?;
         let artists_wait = credited.is_none();
         let artists = match credited {
@@ -327,11 +341,14 @@ async fn pass_reading(parts: Forgetting, now: i64, sources: &[Arc<dyn ArtistList
         let labels_kept = protected_labels(&userdata, data_dir.as_deref())?;
         let labels = cat.file().write_blocking(|cat_tx| cat.forget_quiet_labels(cat_tx, now, &labels_kept))?;
         cat.set_meta(RAN_AT, &now.to_string());
-        Ok(Passed { reread, waits, records, lists, artists, artists_wait, label_rows, artist_rows, labels })
+        Ok(Passed { reread, waits, list_waits, records, lists, artists, artists_wait, label_rows, artist_rows, labels })
     })
     .await??;
     if done.waits {
         tracing::info!(target: "library", "records not had: none forgotten until a month of re-reads has passed, the last pass long ago");
+    }
+    if let Some(why) = done.list_waits {
+        tracing::info!(target: "library", "records not had: none forgotten while {why}");
     }
     if done.artists_wait {
         tracing::info!(target: "library", "artists: none forgotten until the library is built");
@@ -394,8 +411,8 @@ pub mod testing {
     use super::*;
     use cratarr_requests::app::retention::testing::NOW;
     use cratarr_discography::serve::served_library::ServedLibrary;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_catalogue::catalogue_ext::CatalogueTracks;
+    use cratarr_discography::discography_catalogue::CatalogueArtists;
 
     pub const MONTH: i64 = 30 * 86_400;
 
@@ -492,15 +509,15 @@ mod tests {
     use cratarr_requests::app::retention::testing::references;
     use cratarr_requests::app::retention::testing::tide_tables;
     use cratarr_requests::app::retention::testing::FERRO_ID;
-    use cratarr_requests::app::requests_data::RequestsData;
+    use cratarr_requests::app::requests_data::UserDataRequests;
     use cratarr_requests::app::retention::testing::NOW;
     use crate::app::app_library::AppLibrary;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueTracks};
+    use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueArtistLists, CatalogueLabels, CatalogueReferences, CatalogueTracklists, CatalogueRecordRows, CatalogueForgetting};
     use cratarr_discography::serve::served_library::ServedLibrary;
     use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
     use crate::app::app_data::AppData;
-    use cratarr_listening::app::listening_data::ListeningData;
+    use cratarr_listening::app::listening_data::UserDataAnnotations;
 
     /// Cratarr's own library, in `dir` where given (else in memory), its catalogue in memory with ids of its own above `floor`:
     /// Soulseek's list is one to the process, other tests' items on it.
@@ -863,26 +880,160 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// A record not had nobody saw for seven months, its kept list read forty-five days before and unopened since: a pass forgets both.
+    fn quiet_with_a_list(cat: &Catalogue) -> i64 {
+        let record = unseen(cat, "Undertow");
+        let list = [cratarr_domain::facts::RefTrack { side: None, disc: 1, position: 1, title: "Neap".into(), length_ms: Some(180_000), recording: None }];
+        cat.file().write_blocking(|cat_tx| cat.set_reference_tracks(cat_tx, record, "musicbrainz", &list)).unwrap();
+        cat.db_for_tests().execute("UPDATE reference_tracks SET at = ?1", [NOW - 45 * DAY]).unwrap();
+        record
+    }
+
+    /// `record` and its kept list are there still, and the pass said once that it waits, and for what.
+    fn waited(cat: &Catalogue, record: i64, (done, lines): (Passed, Vec<String>), why: &str) {
+        assert_eq!((done.records, done.lists), (Vec::new(), 0), "nothing Soulseek's list may hold is let go of");
+        assert!(cat.record(record).unwrap().is_some());
+        assert_eq!(cat.reference_tracks(record).unwrap().len(), 1);
+        assert_eq!(lines.iter().filter(|l| **l == format!("library: records not had: none forgotten while {why}")).count(), 1, "{lines:#?}");
+    }
+
+    const LIES_ASIDE: &str = "Soulseek's list, which keeps its records, lies set aside in the data folder";
+
+    /// RT01, P7: Soulseek's list could not be read, was set aside, and an empty one stands in its place: what only the old one holds
+    /// is not known, so no record not had is forgotten.
+    #[test]
+    fn no_record_is_forgotten_while_soulseeks_list_is_set_aside() {
+        let dir = data_dir("list-aside");
+        std::fs::write(dir.join("soulseek.json"), b"{\"next\": 3, \"items\": [ not json").unwrap();
+        let served = served(Some(&dir), 82_100);
+        let cat = served.catalogue().clone();
+        let quiet = quiet_with_a_list(&cat);
+        waited(&cat, quiet, logged_pass(&served, NOW), LIES_ASIDE);
+        assert!(!dir.join("soulseek.json").exists(), "set aside by this pass's own read of it");
+        drop((cat, served));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// RT01, P7: a start later the new list reads fine, the old one still set aside beside it: none is forgotten yet.
+    #[test]
+    fn no_record_is_forgotten_a_restart_after_soulseeks_list_was_set_aside() {
+        let dir = data_dir("list-aside-restart");
+        std::fs::write(dir.join("soulseek.json.unreadable-1766000000"), b"{\"next\": 3, \"items\": [ not json").unwrap();
+        std::fs::write(dir.join("soulseek.json"), br#"{"next":0,"items":[]}"#).unwrap();
+        let served = served(Some(&dir), 82_200);
+        let cat = served.catalogue().clone();
+        let quiet = quiet_with_a_list(&cat);
+        waited(&cat, quiet, logged_pass(&served, NOW), LIES_ASIDE);
+        drop((cat, served));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// RT01, P7: dealt with as Health says, the file set aside removed or put back, the next pass forgets as ever, but what the list
+    /// put back holds.
+    #[test]
+    fn soulseeks_list_put_back_or_removed_lets_the_pass_forget() {
+        let aside = "soulseek.json.unreadable-1766000000";
+        for (name, floor, put_back) in [("list-removed", 82_350, false), ("list-put-back", 82_400, true)] {
+            let dir = data_dir(name);
+            std::fs::write(dir.join(aside), b"[ not json").unwrap();
+            let first = served(Some(&dir), floor);
+            let cat = first.catalogue().clone();
+            let quiet = quiet_with_a_list(&cat);
+            assert_eq!(logged_pass(&first, NOW).0.records, Vec::<i64>::new(), "{name}: it waits first");
+            drop(first);
+            std::fs::remove_file(dir.join(aside)).unwrap();
+            if put_back {
+                let k = cratarr_requests::app::soulseek::Kept { next: 1, items: vec![cratarr_requests::app::soulseek::found_item_for_tests("ss-1", quiet)], ..Default::default() };
+                std::fs::write(dir.join("soulseek.json"), serde_json::to_vec(&k).unwrap()).unwrap();
+            }
+            let again = Serve::open_on(Some(&dir), &|_| None, cat.clone()).unwrap();
+            let (done, _) = logged_pass(&again, NOW + DAY);
+            assert_eq!((done.list_waits, done.records), (None, if put_back { vec![] } else { vec![quiet] }), "{name}");
+            drop((cat, again));
+            std::fs::remove_dir_all(&dir).ok();
+        }
+    }
+
+    /// RT01, P7: the list could be neither read nor set aside (`frozen`): no file set aside says so, the list itself does.
+    #[test]
+    fn no_record_is_forgotten_while_soulseeks_list_is_frozen() {
+        let served = served(None, 82_300);
+        let cat = served.catalogue().clone();
+        let quiet = quiet_with_a_list(&cat);
+        let list = SoulseekList::of(&served.outside, &served.data_dir);
+        list.kept(|k| k.frozen = true);
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let mut done = None;
+        let lines = cratarr_core::diagnostics::testing::logged_lines(|| {
+            let pass = pass_reading(Forgetting::of(&served, crate::app::discography_db::testing::with_list(&served, list)), NOW, &[], || false, cratarr_core::run::job::Job::for_tests());
+            done = runtime.block_on(pass).unwrap();
+        });
+        waited(&cat, quiet, (done.expect("due"), lines), "Soulseek's list, which keeps its records, can be neither read nor set aside");
+    }
+
+    /// Discogs' list of an artist, these rows of it, known by a reference of theirs.
+    struct DiscogsLists(fn() -> Vec<cratarr_discography::discography_catalogue::records::Listing>);
+
+    impl ArtistList for DiscogsLists {
+        fn source(&self) -> &'static str {
+            "discogs"
+        }
+        fn read<'a>(&'a self, _: &'a ArtistAsked, _by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, cratarr_discover::app::discover::ListRead> {
+            Box::pin(async { Ok(Some((cratarr_catalogue::catalogue::identity::Ref::new("discogs", "artist", "7"), None, (self.0)()))) })
+        }
+    }
+
+    /// A1.1, P7: a record an earlier read of Discogs' list credited to an artist, which the list leaves out now (a row of no type), keeps
+    /// that credit while Soulseek's list lies set aside, as it may be on it; the file dealt with, the next read lets go of it.
+    #[tokio::test]
+    async fn a_discogs_list_lets_go_of_no_credit_while_soulseeks_list_is_set_aside() {
+        use cratarr_catalogue::catalogue::identity::Ref;
+        let dir = data_dir("credit-aside");
+        let aside = dir.join("soulseek.json.unreadable-1766000000");
+        std::fs::write(&aside, b"[ not json").unwrap();
+        let served = served(Some(&dir), 82_800);
+        let cat = served.catalogue().clone();
+        let artist = library_artists(&cat, 1)[0];
+        let record = cat.record_for_tests("Undertow", 0);
+        cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &ids::record(record), &Ref::new("discogs", "release", "500"), "listing")).unwrap();
+        cat.db_for_tests().execute("INSERT INTO record_artists (record, artist, position, how) VALUES (?1, ?2, 0, 'listing')", rusqlite::params![record, artist]).unwrap();
+        let single = || {
+            vec![cratarr_discography::discography_catalogue::records::Listing {
+                title: "Undertow".into(),
+                artist: "Artist 0".into(),
+                year: None,
+                kind: None,
+                released: None,
+                genres: Vec::new(),
+                cover: None,
+                refs: vec![Ref::new("discogs", "release", "500")],
+                says: Vec::new(),
+            }]
+        };
+        let begun_for = BegunFor { userdata: served.userdata.clone(), records: handle_of(&served) };
+        let (asked, source) = (ArtistAsked::of(artist, "Artist 0".into(), Vec::new()), DiscogsLists(single));
+        let read = || cratarr_discover::app::discover::reread_one(&cat, Some(&begun_for), &asked, &source, cratarr_outside::app::outside::By::for_tests());
+        let credited = || count(&cat, &format!("SELECT count(*) FROM record_artists WHERE record = {record} AND artist = {artist}"));
+        assert!(read().await.unwrap());
+        assert_eq!(credited(), 1, "it may be on the list set aside: its credit stays");
+        std::fs::remove_file(&aside).unwrap();
+        assert!(read().await.unwrap());
+        assert_eq!(credited(), 0, "nothing keeps it: left out, as ever");
+        drop((cat, served));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// A1.1: Discogs' list of an artist read while what keeps a record cannot be: the read fails and nothing of it is kept, as the
     /// list lets go of the credits it no longer holds; read again, it is kept.
     #[tokio::test]
     async fn a_discogs_list_is_not_kept_where_what_keeps_a_record_cannot_be_read() {
-        struct Empty;
-        impl ArtistList for Empty {
-            fn source(&self) -> &'static str {
-                "discogs"
-            }
-            fn read<'a>(&'a self, _: &'a ArtistAsked, _by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, cratarr_discover::app::discover::ListRead> {
-                Box::pin(async { Ok(Some((cratarr_catalogue::catalogue::identity::Ref::new("discogs", "artist", "7"), None, Vec::new()))) })
-            }
-        }
         let dir = data_dir("list-unread");
         let served = served(Some(&dir), 82_700);
         let cat = served.catalogue().clone();
         let artist = library_artists(&cat, 1)[0];
         let asked = ArtistAsked::of(artist, "Artist 0".into(), Vec::new());
         let begun_for = BegunFor { userdata: served.userdata.clone(), records: handle_of(&served) };
-        let read = || cratarr_discover::app::discover::reread_one(&cat, Some(&begun_for), &asked, &Empty, cratarr_outside::app::outside::By::for_tests());
+        let read = || cratarr_discover::app::discover::reread_one(&cat, Some(&begun_for), &asked, &DiscogsLists(Vec::new), cratarr_outside::app::outside::By::for_tests());
         let queues = unreadable_queues(&dir);
         assert!(format!("{:#}", read().await.unwrap_err()).contains("queues.json cannot be read"));
         assert_eq!(count(&cat, "SELECT count(*) FROM artist_list_reads"), 0, "nothing kept");

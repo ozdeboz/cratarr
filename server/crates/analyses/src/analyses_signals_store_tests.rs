@@ -52,7 +52,7 @@ mod tests {
     use cratarr_store::catalogue::signals::file_beside;
     use crate::analyses_signals_store::AnalysesSignalsStore;
     use crate::analyses_catalogue::AnalysesCatalogue;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::CatalogueTracks;
 
     /// SE1 (SCENARIOS-S3: writes only inside `write(|tx| …)`, atomic by construction), a statement in a loop (`sweep`: a
     /// DELETE for each file gone). The fault hook fails the second. RED before SE1: the first file's signals are gone, the

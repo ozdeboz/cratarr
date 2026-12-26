@@ -81,8 +81,8 @@ give them your server's address. Once releases are published, each will carry a 
 - **Search** finds everywhere at once: the library, what Cratarr knows of elsewhere, and MusicBrainz
   ([0076](docs/decisions/0076-search-three-universes.md)).
 - With [AudioMuse-AI](https://github.com/NeptuneHub/AudioMuse-AI)'s analysis (optional, separate software; see
-  [Optional analysis](#optional-analysis)), mood, energy, danceability and style for every track, and similarity that
-  knows how things sound ([0054](docs/decisions/0054-audiomuse-import.md)).
+  [how to add it](docs/how-to/add-analysis-from-audiomuse-ai-or-beat-this.md)), mood, energy, danceability and style for
+  every track, and similarity that knows how things sound ([0054](docs/decisions/0054-audiomuse-import.md)).
 - **Insights**: your collection, your listening, and a map of your playlists
   ([0064](docs/decisions/0064-one-listening-history.md), [0065](docs/decisions/0065-insights-collection-listening-map.md));
   scrobbling to ListenBrainz or Last.fm ([0068](docs/decisions/0068-one-way-in-for-listening.md)).
@@ -102,73 +102,15 @@ give them your server's address. Once releases are published, each will carry a 
 
 ## Running it for good
 
-With Docker Compose:
+One task a page, in the [how-to guides](docs/how-to/README.md):
 
-```yaml
-services:
-  cratarr:
-    image: cratarr                 # built as in Try it; ghcr.io/ozdeboz/cratarr:latest once releases are published
-    user: "1000:1000"              # the user and group that own your music files
-    ports:
-      - "8080:8080"                # the web app, Cratarr's API and OpenSubsonic (/rest)
-      - "1704:1704"                # playing in step, for players on your network
-    volumes:
-      - /srv/music:/music          # writable: the folder that holds your music folders (Music, Incoming, ...)
-      - /srv/cratarr:/data         # settings and databases: back it up
-    mem_limit: 768m
-    restart: unless-stopped
-```
+- [Run Cratarr with Docker Compose](docs/how-to/run-cratarr-with-docker-compose.md): the mounts, the user, memory and the first
+  account.
+- [Reach Cratarr from outside your home](docs/how-to/reach-cratarr-from-outside-your-home.md), behind a reverse proxy with HTTPS.
+- [Back up Cratarr's data](docs/how-to/back-up-cratarrs-data.md).
+- [Add analysis from AudioMuse-AI or Beat This!](docs/how-to/add-analysis-from-audiomuse-ai-or-beat-this.md), both optional.
 
-- **One writable mount for your music.** Cratarr writes playlists and their backups into your music folder, and moves
-  albums between Incoming and Music. When those folders share one mount, a move is a rename: instant, with nothing
-  copied ([0010](docs/decisions/0010-writable-libraries.md)). When their parent also holds other media, mount the parent
-  read-only and each music folder over it writable (`/srv/media:/media:ro`, then `/srv/media/Music:/media/Music`); a
-  move then copies the album first.
-- **The same owner as your music**: the container's `user` owns what Cratarr writes. No `PUID` or `UMASK` is needed.
-- **Memory**: the process uses tens of MB, but a container's limit also counts the cache of the files it reads, its
-  catalogue among them (about 6 KB per track). About 768 MB suits 30,000 tracks.
-- **From outside your home**: put it behind a reverse proxy with HTTPS (which also makes the web app installable).
-  Every request needs a sign-in already; a proxy can ask Cratarr to check sign-ins for it (`/api/auth/check`, for
-  Caddy's `forward_auth`, Traefik's `forwardAuth` or nginx's `auth_request`). Cratarr believes the client's address that
-  a proxy forwards (`X-Forwarded-For`) only from a proxy on a local address (the same computer, its Docker network or
-  your home network); a proxy anywhere else is named in Settings → Authentication → Trusted proxies (or `CRATARR_PROXIES`).
-  What counts as your home network (for shared devices and the guest page) is the local addresses, and any named in
-  Settings → Authentication → Home networks.
-- **The data folder** holds `settings.json` (secrets: readable by its owner only) and SQLite databases.
-  `library.sqlite` is rebuilt when it is missing; the others are worth backing up.
-
-### Optional analysis
-
-Cratarr analyses every track itself: loudness, tempo, waveform, and what the visuals move to. Two outside projects add
-more. Neither is part of Cratarr or needed to run it. Each runs as its own software, usually on a stronger computer,
-and its results are handed to Cratarr as files in the data folder. What they add is missing without them; everything
-else works as usual.
-
-| | Adds | Without it | How it runs |
-|---|---|---|---|
-| [AudioMuse-AI](https://github.com/NeptuneHub/AudioMuse-AI) | Mood, energy, danceability, style and key per track; similarity by sound for radio, crates and Home | Those filters and sections are empty; radio and similarity go by tags, tempo and listening | AudioMuse-AI analyses the library on its own; `tools/audiomuse_export.py` writes its results to `<data>/audiomuse/` ([0054](docs/decisions/0054-audiomuse-import.md)) |
-| [Beat This!](https://github.com/CPJKU/beat_this) | Beats and downbeats as the model hears them, for the visuals | The visuals keep the beat grid of Cratarr's own analysis | `tools/beat_this_pass.py` hears the files Cratarr lists in `<data>/beats/wanted.jsonl` and returns them to `<data>/beats/in/`; on a server with memory to spare (about 650 MB while it hears), `CRATARR_BEAT_THIS=on` lets Cratarr hear new music itself ([0049](docs/decisions/0049-pulse.md)) |
-
-### Configuration
-
-Almost everything is set in Settings. The environment covers what has to be known before the page opens, and seeds a
-few settings Settings can change later (what Settings saves wins):
-
-| Variable | Default | |
-|---|---|---|
-| `CRATARR_BIND` | `0.0.0.0:8080` | The address and port the server listens on. |
-| `CRATARR_DATA_DIR` | `/data` in the image | Settings and databases. Without it nothing is kept between starts. |
-| `CRATARR_WEB_DIR` | `/web` in the image | The built web app (`web/dist`). Unset outside the image: `../web/dist` beside the source. |
-| `CRATARR_SNAPCAST_BIND` | `0.0.0.0:1704` | The port for playing in step; empty turns it off. |
-| `CRATARR_SNAPCAST_HOST` | none | The local address players reach that port on (and a Kodi box reaches Cratarr on), when it is not the one they open Cratarr's pages at. Also in Settings → Devices. |
-| `CRATARR_BEAT_THIS` | off | `on`: the server hears new music's beats with the Beat this! model itself (about 650 MB while it runs). Off, they come from `tools/beat_this_pass.py` on another computer. Also in Settings → Libraries. |
-| `CRATARR_ANALYSIS` | `keep` | The server's own analysis of the music (waveforms, tempo, loudness, the visuals' signals): `keep` analyses new music once half the library has an analysis (a first pass elsewhere, or all of it here), `all` analyses everything here, `off` none. Also in Settings → Libraries. |
-| `CRATARR_PROXIES` | local addresses | The proxies whose forwarded client address is believed, as addresses or ranges, comma-separated (`172.19.0.0/16, 192.168.1.5`). Unset: a proxy on a local address (loopback, private ranges, link-local, IPv6 unique local); one elsewhere must be named. Also in Settings → Authentication. |
-| `CRATARR_PLAYLIST_DIR` | none | The playlists' folder until a music folder is chosen in Settings. |
-| `CRATARR_SUBSONIC_USER`, `CRATARR_SUBSONIC_PASSWORD` | none | An account made at the first start with them. Its password is then the account's: changed in Account, it stays. |
-| `JELLYFIN_URL`, `JELLYFIN_API_KEY`, `CRATARR_PLAYER_CLIENT` | none | A Jellyfin source on the first start, until one is saved in Settings. |
-| `LIDARR_URL`, `LIDARR_API_KEY` | none | Lidarr until it is saved or removed in Settings. |
-| `RUST_LOG` | `info` | What the server logs. Settings → Diagnostics can log more for a while. |
+Every port, mount and environment variable is in the [configuration](docs/reference/configuration.md).
 
 ### Apps
 

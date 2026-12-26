@@ -170,7 +170,6 @@ crates/requests/src/app/track_fetch.rs | fs::write( | 1 | music write: a fetched
 crates/requests/src/fixtures/gate.rs | ::read_from( | 1 | fixtures: the gate's fixture files
 crates/requests/src/fixtures/gate.rs | File::open( | 1 | fixtures: the gate's fixture files
 crates/requests/src/fixtures/gate.rs | fs::remove_file( | 1 | fixtures: the gate's fixture files
-crates/requests/src/fixtures/gate.rs | fs::write( | 1 | fixtures: the gate's fixture files
 crates/playing/src/files.rs | File::open( | 1 | music read: serve, a track's file sent as it is
 crates/store/src/data_file.rs | File::create( | 1 | state: a data folder file written whole (a temporary file beside it, renamed over it) and one that cannot be read set aside (data_file: Soulseek's queue, the bulk queue, the conversion queue)
 crates/store/src/data_file.rs | fs::remove_file( | 1 | state: a data folder file written whole (a temporary file beside it, renamed over it) and one that cannot be read set aside (data_file: Soulseek's queue, the bulk queue, the conversion queue)

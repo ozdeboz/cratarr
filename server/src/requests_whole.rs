@@ -10,8 +10,8 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::whole_router::Whole;
-use cratarr_requests::app::requests_data::RequestsData;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_requests::app::requests_data::UserDataRequests;
+use cratarr_discography::discography_catalogue::{CatalogueArtistLists, CatalogueArtists, CataloguePlacing, CatalogueReferences, CatalogueTracklists};
 
 /// A request taken back by its asker (`POST /api/requests/{id}/cancel`): it is kept as cancelled, and taking it back again is
 /// refused, as it is no more open.
@@ -114,6 +114,35 @@ async fn a_request_whose_copy_arrived_short_is_accepted_as_delivered() {
     assert!(accepted["undo"].as_str().is_some_and(|u| u.ends_with(&format!("{id}:{}", before.decided_at.map(|at| at.to_string()).unwrap_or_default()))), "its undo: {accepted}");
     let after = w.served.userdata.request(id).unwrap().expect("the request kept");
     assert_eq!(after.status, cratarr_requests::app::requests::DELIVERED, "{after:?}");
+}
+
+/// An edition asked for stays on its artist's page (`GET /api/artists/missing`) while the request stands, though the house has the album
+/// in another pressing: a request asks for that edition itself (R26, N8), so the page never says it is here. Before the Want and once it
+/// is taken back, the page's own rule: another pressing of a had album is not missing.
+#[tokio::test]
+async fn an_edition_asked_for_stays_on_its_artists_page() {
+    let w = Whole::open("req-edition").await;
+    let _quiet = quiet().await;
+    let me = w.session("me");
+    let cat = w.served.catalogue();
+    let artist = cat.file().write_blocking(|cat_tx| cat.artist_for(cat_tx, "Glass Harbour")).unwrap();
+    let (had, asked) = (cat.record_for_tests("Long Pier", 3), cat.record_for_tests("Long Pier", 0));
+    for (record, release) in [(had, "11"), (asked, "21")] {
+        let subject = cratarr_domain::ids::served::record(record);
+        assert!(cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &subject, &cratarr_catalogue::catalogue::identity::Ref::new("discogs", "release", release), "link")).unwrap());
+    }
+    assert!(cat.file().write_blocking(|cat_tx| cat.credit_listed(cat_tx, asked, cratarr_domain::ids::ArtistId::from_raw(artist))).unwrap());
+    let page = async || {
+        let (status, v) = w.json(&me, Method::GET, &format!("/api/artists/missing?id=ar-{artist}"), Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        v["albums"].as_array().into_iter().flatten().filter_map(|a| a["id"].as_str().map(str::to_string)).collect::<Vec<_>>()
+    };
+    assert_eq!(page().await, Vec::<String>::new(), "had in another pressing");
+    let id = want(&w, &me, asked).await;
+    assert_eq!(page().await, [cratarr_domain::ids::served::record(asked)], "asked for: listed while the request stands");
+    let (status, answer) = w.json(&me, Method::POST, &format!("/api/requests/{id}/cancel"), Value::Null).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    assert_eq!(page().await, Vec::<String>::new(), "taken back: the page's rule again");
 }
 
 /// The stand-ins held refusing, while kept: no outside service is asked.

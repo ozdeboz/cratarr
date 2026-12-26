@@ -15,7 +15,7 @@ use cratarr_domain::settings::LibraryKind as CopyKind;
 use cratarr_index::serve::view::{ServeView, StandInForTests};
 
 use crate::app::testing::watched_at_once;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueLinks, CatalogueTracks, CatalogueCrateFacts};
 
 /// `cat`'s facts watched at once by a stand-in server, which the test holds while they read it.
 fn watched(cat: &Catalogue) -> Arc<dyn ServeView> {

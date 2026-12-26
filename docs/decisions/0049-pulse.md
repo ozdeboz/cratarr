@@ -1,8 +1,8 @@
 # 0049: The visuals' beat, downbeat and tempo from a local pulse
 
-- Status: accepted, amended 2026-10-19 (Beat this! directly; proposed 2026-10-18; the owner asked for it after "drum hits are sometimes recognized while no
-  beat signal is showing", and for the web's authoritative insight on better beat and downbeat signals, "possibly
-  utilizing other signals we already have")
+- Status: accepted, amended 2026-10-19 (Beat this! directly; proposed 2026-10-18; the owner asked for it after "drum
+  hits are sometimes recognized while no beat signal is showing", and for the web's authoritative insight on better beat
+  and downbeat signals, "possibly utilizing other signals we already have")
 - Date: 2026-10-18
 - Builds on: 0035 (tempo: taktus and its confidence gate, the beats amendment), 0046 (the visuals' signals)
 
@@ -160,3 +160,10 @@ hears beats only with `CRATARR_BEAT_THIS=on` (for a server with the memory for i
 `<data>/beats/wanted.jsonl` for the PC's next run, as the library did, and plays meanwhile with the analysis' grid.
 Every file decode on the server now also takes one turn at a time (`app::analysis_pass`, `HEAVY`), held by the work
 itself rather than by the request that asked.
+
+## Amended (2026-10-26, recorded 2026-12-24): Beat This! is a switch in Settings
+
+"The server hears beats only with `CRATARR_BEAT_THIS=on`" no longer holds as said: Beat This! on the server is a
+switch in Settings › Libraries ("Beats with Beat This!"), off by default, the environment giving only its first value
+(agreed by the owner for 0.9.8, 2026-10-26: plans.md at 98fb3f577; built in 23d1b9453). Settings refuses it where it
+can never fit, and says why (the owner's answer to Q-AN1-8, 2026-11-25, in the plan's SCENARIOS-AN1; app/runtime.rs).

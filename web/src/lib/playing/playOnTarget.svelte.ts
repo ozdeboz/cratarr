@@ -14,7 +14,7 @@ import { type PlayerReport } from '../core/api';
 import { getPlayers } from './calls';
 import { me } from '../core/me.svelte';
 import { inApp } from '../core/app.svelte';
-import { canPlayHere, heardDeckSpeed, local, pageVolume, playOnCommand, queueTold, rewindNow, sought, stop } from './localPlayer.svelte';
+import { canPlayHere, heardDeckSpeed, local, namesUnheld, pageVolume, playOnCommand, queueTold, rewindNow, sought, stop } from './localPlayer.svelte';
 import { holdNow, ramping, tapeDir } from './ramping.svelte';
 import { measure, type Measured } from './drivenCourse';
 import { followGroup, leaveGroup, listening } from './groupListen.svelte';
@@ -31,6 +31,9 @@ import { errorDetail } from '../core/said';
 
 /** Every so often a report, even with nothing changed: the position, and that the page is still there. */
 const HEARTBEAT_MS = 5_000;
+/** What this page tells Cratarr is given up after this long without an answer: they go one at a time, so one never answered would hold
+ *  back every one after it. As long as the app waits (PlayOnLink), well inside the 75 s Cratarr takes a player to be there. */
+const ANSWER_MS = 10_000;
 /** While the tape winds or a hold runs: a report this often (one on its way at a time), as the app reports its deck, so
  *  a device driving this one follows the wind as it goes, not only its start and its end (the owner, 2026-10-30). */
 const WIND_REPORT_MS = 250;
@@ -164,11 +167,11 @@ const LOG_MS = 30_000;
 async function sendLogNow(player: string) {
   const base = route('/api/players/{name}/log', player);
   try {
-    const held = await fetch(`${base}?log=${encodeURIComponent(LOG)}`);
+    const held = await fetch(`${base}?log=${encodeURIComponent(LOG)}`, { signal: AbortSignal.timeout(ANSWER_MS) });
     if (!held.ok) return;
     const last = ((await held.json()) as { last?: number }).last ?? 0;
     const out = logLines.filter((l) => l.seq > last);
-    if (out.length && (await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ log: LOG, lines: out }) })).ok)
+    if (out.length && (await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ log: LOG, lines: out }), signal: AbortSignal.timeout(ANSWER_MS) })).ok)
       logged = out[out.length - 1].seq;
   } catch {
     /* sent with the next connection */
@@ -267,6 +270,7 @@ async function sendReport(withQueue = false) {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(ANSWER_MS),
     });
     if (res.ok && queue) sentQueue = key;
     if (res.ok && body.announce) announceTold.key = `${body.announce.id}:${body.announce.state}`;
@@ -354,6 +358,8 @@ function connect() {
       if (m.command !== 'play' && m.command !== 'add') return reportSoon();
       hereAgain();
     }
+    // Read before the command is carried out: an add brings its entries, a remove takes its own.
+    const apart = namesUnheld(m);
     if (m.command === 'sleep') {
       const atMs = typeof m.at_ms === 'number' ? m.at_ms : null;
       setOwnSleep(atMs === null && m.end_of_track !== true ? null : { at_ms: atMs, end_of_track: m.end_of_track === true });
@@ -368,7 +374,8 @@ function connect() {
       if (touched === false) target.tapToPlay = true;
       else setTimeout(() => (target.tapToPlay = local.paused && local.index >= 0), 1500);
     }
-    reportSoon(m.command === 'play');
+    // An edit of an entry not held here: the two queues differ, and this one is told whole, once.
+    reportSoon(m.command === 'play' || apart);
   });
   es.onerror = () => {
     // Refused or gone for good (an error answer ends an EventSource): again later, never in a rush (a proxy bans

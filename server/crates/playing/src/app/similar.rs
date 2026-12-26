@@ -16,7 +16,7 @@ use cratarr_crates::{app::crates::CrateLook, app::crates::CrateService};
 use cratarr_core::app::error::ToggleError;
 use cratarr_rules::{crates::GENRE, crates::LIKE};
 use cratarr_index::index_data::IndexData;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueChanges;
 
 /// How many of a crate's tracks stand for it: one page.
 const SAMPLE: usize = 500;

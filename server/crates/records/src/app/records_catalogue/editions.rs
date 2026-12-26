@@ -88,7 +88,7 @@ pub(super) fn groups_of(facts: &[Facts], mut tracks_of: impl FnMut(i64) -> Resul
 mod tests {
     use super::*;
     use cratarr_catalogue::catalogue::identity::Ref;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueReferences, CatalogueHoldings, CatalogueRecordRows};
     use crate::app::records_catalogue::RecordsCatalogue;
 
     /// A had record of `title`, credited to `artist`, its tracks `titles` in order, each a file in catalogue folder `folder` tagged

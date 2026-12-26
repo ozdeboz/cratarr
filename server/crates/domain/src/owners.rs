@@ -223,6 +223,7 @@ impl Claims<'_> {
 
     /// What breaks the claims' own rules, said: a table claimed by two owners, and a declared read of a table no one claims, of
     /// the owner's own, or of a higher owner's.
+    #[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
     pub fn faults(&self) -> Vec<String> {
         let mut out = Vec::new();
         for (i, (owner, tables)) in self.owned.iter().enumerate() {

@@ -7,7 +7,7 @@ use axum::http::{Method, StatusCode};
 use serde_json::Value;
 
 use crate::lists_dc1b::{send, world};
-use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_listening::app::listening_data::UserDataPlays;
 
 /// A song's record id (`al-<n>`).
 fn record_of(l: &crate::lists_dc1b::Late, song: &str) -> String {

@@ -84,6 +84,17 @@ impl SoulseekList {
         self.list.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|k| k.frozen)
     }
 
+    /// Why it may lack items it had, where it may (P7): a copy that could not be read lies set aside in the data folder, this start's
+    /// or an earlier one's, an empty list begun in its place; or it can be neither read nor set aside (`frozen`). None: it is whole.
+    /// Read first, where nothing read it yet, as its read is what finds that out. Blocking.
+    pub fn lacks(&self) -> Option<&'static str> {
+        if self.looked(|k| k.frozen) {
+            return Some("Soulseek's list, which keeps its records, can be neither read nor set aside");
+        }
+        let folder = self.file.as_deref()?.parent()?;
+        (!queues_set_aside(folder).is_empty()).then_some("Soulseek's list, which keeps its records, lies set aside in the data folder")
+    }
+
     /// It was written once more (`keep_in`): what a test counts.
     fn wrote(&self) {
         #[cfg(any(test, feature = "test-utils"))]

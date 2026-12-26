@@ -19,7 +19,7 @@ use crate::analysis::Heard;
 use cratarr_store::catalogue::Catalogue;
 use crate::analyses_catalogue::analyses::BeatThisRow;
 use crate::analyses_catalogue::AnalysesCatalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueFiles};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
 /// The list of files without Beat this!'s beats, in Cratarr's data folder: what the PC's pass hears.
@@ -130,6 +130,7 @@ pub fn write_wanted(cat: &Catalogue, data: &Path) -> Result<Option<usize>> {
 
 /// New music to hear here: files first seen or changed since Cratarr first looked for it (noted then, so what was
 /// there before is the PC's), without Beat this!'s beats; newest first, at most `limit`. Blocking.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub fn new_music(cat: &Catalogue, limit: usize) -> Result<Vec<(i64, String, PathBuf, u64, i64)>> {
     let since = match cat.meta(SINCE).and_then(|s| s.parse::<i64>().ok()) {
         Some(s) => s,
@@ -441,7 +442,7 @@ mod tests {
         let sound: Vec<f32> = (0..n)
             .map(|i| {
                 let beat = i % (RATE as usize / 2);
-                let gain = if (i / (RATE as usize / 2)) % 4 == 0 { 0.9 } else { 0.4 };
+                let gain = if (i / (RATE as usize / 2)).is_multiple_of(4) { 0.9 } else { 0.4 };
                 if beat < 200 { gain * (1.0 - beat as f32 / 200.0) * ((i as f32 * 0.37).sin()) } else { 0.0 }
             })
             .collect();

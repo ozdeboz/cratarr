@@ -12,7 +12,7 @@ use serde::Serialize;
 use cratarr_store::catalogue::Catalogue;
 use cratarr_discography::discography_catalogue::records::Requested;
 use cratarr_domain::settings::LibraryKind;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueTracklists, CatalogueHoldings, CatalogueRecordRows};
 
 const MUSIC: i64 = 0;
 const IN: i64 = 1;

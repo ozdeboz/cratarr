@@ -3,6 +3,7 @@
 Exact facts to look up:
 
 - the [specification](spec/README.md): what Cratarr does now, area by area, one rule at a time;
+- the [configuration](configuration.md): the container's ports, mounts, user and environment;
 - the [server's API](api.md): how a client talks to the server, signs in and reads its answers;
 - the [glossary](glossary.md): each word with its one meaning;
 - the [interface conventions](../ui-conventions.md): how pages are built and worded.

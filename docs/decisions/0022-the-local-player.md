@@ -34,8 +34,9 @@ true gapless about 3,000 lines and at least two listening evenings):
 - **Plays count**: when a track has played (the media server's rule: most of it), Cratarr marks it played for the
   account it plays as (play count, last played). That account (also for favourites) is the Jellyfin connection's
   "Plays as" setting; left on Automatic it is the followed player's account, else the server's only account or its
-  administrator (2026-10-14: before, nothing was counted and the hearts went when no Finamp session was open). Nothing else is reported in this stage: the media server and Home
-  Assistant do not see the local player (decision 0019, stage 1).
+  administrator (2026-10-14: before, nothing was counted and the hearts went when no Finamp session was open).
+  Nothing else is reported in this stage: the media server and Home Assistant do not see the local player (decision
+  0019, stage 1).
 - **Output switch** as decided in 0019: the player's output button, "This device" and the media server's players;
   switching moves the queue and the position and stops the other side.
 - **The lock screen and media keys** work through the Media Session API (title, artist, cover, play/pause, next,
@@ -79,3 +80,12 @@ The owner, by question, after the repository audit of 2026-12-10 found a seek pa
 counts as the scrobble services count one, once half the track or four minutes of it have actually played, whichever comes
 first. A seek, forward or back, a wind and a pause are never listening. One rule, `rules::plays` in the rules crate, for the
 page (rules.wasm) and the app (rules-ffi); shared/rules.json's `plays` holds the rows each checks against.
+
+## Amended (recorded 2026-12-24): whose plays, and other forms for phones and browsers
+
+- 2026-10-19: with Cratarr as its own source, a play counts for the account signed in, not for a Jellyfin connection's
+  "Plays as": plays and favourites are each user's own ([0051](0051-several-users.md)).
+- 2026-10-24, the owner: "no transcoding" no longer holds on a phone, where the page gets a lossless track as Opus in
+  fragmented MP4 (the local player's own note, `localPlayer.svelte.ts`).
+- 2026-10-26, the owner's go for 0.9.8: a browser whose media source takes neither FLAC nor Opus in MP4 (iOS) gets a
+  lossless track as ALAC in fragmented MP4, or as MP3 at 320 kb/s, made as it is sent.

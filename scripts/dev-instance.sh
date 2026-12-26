@@ -14,7 +14,7 @@
 #
 # Fenced off: one account, the owner's, with sign-in switched off at its first start (nobody signs in; it is for the
 # machine's own network: what is an account's own, Home's shelves and an artist's page, needs an account to be,
-# 2026-11-02), MusicBrainz switched off then too, no service keys, no Lidarr, slskd or Jellyfin. 768 MB, as production.
+# 2026-11-02), MusicBrainz switched off then too, no service keys, no Lidarr, slskd or Jellyfin. 1024 MB, as production.
 set -eu
 DIR=${1:?usage: scripts/dev-instance.sh <folder> [port]}
 PORT=${2:-8095}
@@ -38,7 +38,7 @@ H=$(host "$DIR")
 # takes a file's place: there the instance runs as root. Elsewhere, as the image's own user.
 case "$H" in /mnt/*) AS="--user 0:0" ;; *) AS="" ;; esac
 echo "building $IMAGE from $REPO"
-(cd "$REPO" && docker build -q -t "$IMAGE" .) > /dev/null
+(cd "$REPO" && sh scripts/timed.sh dev-instance image docker build -q -t "$IMAGE" .) > /dev/null
 
 if [ ! -d "$DIR/fixtures/library" ]; then
   echo "making the fixture library"
@@ -50,7 +50,7 @@ fi
 if [ -z "$(ls -A "$DIR/data")" ]; then FIRST=1; else FIRST=0; fi
 
 docker rm -f "$NAME" > /dev/null 2>&1 || true
-docker run -d --name "$NAME" --restart unless-stopped --memory 768m $AS \
+docker run -d --name "$NAME" --restart unless-stopped --memory 1024m $AS \
   -p "$PORT:8080" \
   -v "$H/data:/data" -v "$H/music:/music" -v "$H/fixtures:/fixtures" \
   "$IMAGE" > /dev/null

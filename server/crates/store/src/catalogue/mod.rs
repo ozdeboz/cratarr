@@ -117,6 +117,7 @@ pub struct Catalogue {
     facts_hook: std::sync::OnceLock<FactsWake>,
     /// What lets go of results kept over the facts' version before, each by its name, told once a new version is swapped in
     /// (`on_facts_swapped`; the radio's index, the alike layers).
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     facts_swapped: Mutex<Vec<(&'static str, Box<dyn Fn() + Send + Sync>)>>,
     /// Each folder's tag rules (OQ-GEN-22), as the library last set them (`set_folder_rules`): how the crates' facts split a
     /// file's words fields, by its library's encoding.
@@ -179,6 +180,7 @@ impl Catalogue {
     }
 
     /// Its `facts_swapped`, read by a handle's method (an accessor the move made).
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     pub fn facts_swapped(&self) -> &Mutex<Vec<(&'static str, Box<dyn Fn() + Send + Sync>)>> {
         &self.facts_swapped
     }

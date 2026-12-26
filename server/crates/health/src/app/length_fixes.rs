@@ -19,7 +19,7 @@ use anyhow::{Context, Result, bail};
 
 use cratarr_base::app::fixes_base::Fix;
 use cratarr_catalogue::{app::health_base::clock, app::health_base::short_cause, app::health_base::SHORT_SLACK_MS};
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueFiles, CatalogueProblems};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
 /// The fields these fixes have (`<field>:<catalogue folder>:<path in it>`: a length is one file's, and copies differ in it, so

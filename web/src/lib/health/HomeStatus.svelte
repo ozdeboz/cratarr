@@ -14,12 +14,13 @@ import { getHealthReport } from './calls';
   import Notice from '../ui/Notice.svelte';
   import SectionHead from '../ui/SectionHead.svelte';
   import { errorWords } from '../core/said';
+  import type { Ask } from '../core/viewAsks';
 
   /** At most this many rows. */
   const MOST = 4;
 
-  /** `onsettled`: once its answer is in (or there is none to ask for), so Home can show it in its turn. */
-  let { onsettled, failed = $bindable(false) }: { onsettled?: () => void; failed?: boolean } = $props();
+  /** `ask`: Home's (lib/core/viewAsks), let go of while it is searched. `onsettled`: once its answer is in (or there is none to ask for), so Home can show it in its turn. */
+  let { ask, onsettled, failed = $bindable(false) }: { ask: Ask; onsettled?: () => void; failed?: boolean } = $props();
   // Its failure told to Home, whose one line says it out of reach (its own Notice says nothing there).
 
   let findings = $state<HealthFinding[]>([]);
@@ -37,7 +38,7 @@ import { getHealthReport } from './calls';
     }
     void readAgain;
     let gone = false;
-    getHealthReport().then(
+    ask(getHealthReport).then(
       (r) => {
         if (gone) return;
         findings = r.findings;

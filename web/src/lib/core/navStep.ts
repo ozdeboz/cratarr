@@ -52,6 +52,14 @@ export function arm(p: Pending | null, leave: Leave, here: Where, now: number, m
   return out;
 }
 
+/** The search opened while where a step goes is still on its way (APP-7): for the words that is the arrival. The step's part in them
+ *  is let go now (emptied, or back's brought), and no more when the page shows, which would take what was typed meanwhile. */
+export function wordsArrive(p: Pending): { pending: Pending; apply: Leave | null } {
+  const { search, restore, ...leave } = p.leave;
+  if (!p.to || (!search && !restore)) return { pending: p, apply: null };
+  return { pending: { ...p, leave }, apply: { ...(search ? { search } : {}), ...(restore ? { restore } : {}) } };
+}
+
 /** Where a step stands with the page asked and shown: let go (`apply`) once all that is asked shows; dropped (both
  *  null) when it went back to where it began before showing, or nothing moved in MOVE_MS; else still on its way. */
 export function step(p: Pending, asked: Where, shown: Where, now: number): { pending: Pending | null; apply: Leave | null } {

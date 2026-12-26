@@ -24,6 +24,7 @@ pub fn placed_for(placed: &HashMap<(i64, String), i64>, files: &[(i64, String)])
 /// The judgement of an arrival of `files` (an album's, in its order) placed for `record` (WM.8): its copy, each file to the record's
 /// track it pairs with; or its edition; none where the record is gone, or retired (C50: a retired record is never joined, OQ16).
 /// In the record pass's transaction.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub fn judged_in(tx: &Connection, files: &[(i64, String)], release: Option<&str>, artist: &str, record: i64) -> Result<Option<Placed>> {
     // SE2: the records' tables read here, made as the records.
     let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();

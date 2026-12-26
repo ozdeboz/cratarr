@@ -14,6 +14,7 @@ fn kept(rows: &[(&str, bool, &str)]) -> BTreeMap<String, (bool, String)> {
 /// CT6: the crates a write tells. alice's Dub (`c1`) and Night (`c2`), her own; Unlisted, a fixed crate, kept only as what she added
 /// to it.
 #[test]
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn a_write_tells_each_crate_it_changed() {
     let at_first = kept(&[("c1", true, "Dub: style is Dub"), ("c2", true, "Night: Glass Harbour"), ("unlisted", false, "added: artist is not Beckon")]);
     let table: [(&str, BTreeMap<String, (bool, String)>, Vec<(&str, Told)>); 7] = [

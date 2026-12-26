@@ -218,6 +218,7 @@ impl Reader<'_> {
 
     /// A string at `"`: its escapes read (a pair of `\u` surrogates as one character, a lone one as U+FFFD), its bytes
     /// UTF-8 or none.
+    #[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
     fn string(&mut self) -> Option<String> {
         self.at += 1;
         let mut out: Vec<u8> = Vec::new();

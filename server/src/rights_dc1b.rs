@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use crate::whole_router::Whole;
 use cratarr_index::index_data::IndexData;
 use cratarr_playlists::app::playlists_data::PlaylistsData;
-use cratarr_listening::app::listening_data::ListeningData;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_listening::app::listening_data::UserDataAnnotations;
+use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueTracks, CatalogueLines};
 use cratarr_app::app::app_serve::AppServe;
 
 const PLAYLISTS: &str = "Changing playlists is not on for this account.";

@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use cratarr_catalogue::{catalogue_data::CatalogueData, catalogue_ext::CatalogueExt, catalogue_in_use::CatalogueInUse};
+use cratarr_catalogue::{catalogue_data::CatalogueData, catalogue_ext::CatalogueFolders, catalogue_ext::CatalogueLinks, catalogue_in_use::CatalogueInUse};
 use cratarr_core::{source::AlbumRef, source::Fut, source::Source, source::TrackData};
 use cratarr_domain::ids::{AccountId, FolderKey};
 use cratarr_index::serve::library::Library;
@@ -29,7 +29,7 @@ use cratarr_store::{catalogue::Catalogue, userdata::ImportChange, userdata::Impo
 use super::import_base::{Decision, Seen, decide};
 use super::import_job::{Counts, Importer, Request, Step};
 use crate::app::import::{Matcher, Track};
-use crate::app::listening_data::ListeningData;
+use crate::app::listening_data::UserDataImports;
 
 /// Taking away more stars at once than this share (percent) of those an import brought in, and more than
 /// `UNSTAR_FLOOR`, looks like the server lost track rather than a person unstarring: they are left as they are.
@@ -318,6 +318,7 @@ fn groups(library: &Arc<Library>, catalogue: &Arc<cratarr_store::catalogue::Cata
 }
 
 /// A page of albums' added dates: found, and set where earlier than the one known (`known` follows along). Blocking.
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 fn added_page(
     library: &Arc<Library>, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &cratarr_store::userdata::UserData,
     req: &Request,
@@ -537,9 +538,10 @@ mod tests {
     use cratarr_core::{source::ArtistRef, source::FavoriteGroups};
     use cratarr_store::userdata::Annotation;
     use super::super::import_job::{Job, What};
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueLinks, CatalogueTracks};
+    use cratarr_discography::discography_catalogue::CatalogueArtists;
     use cratarr_catalogue::catalogue_data::CatalogueData;
+    use crate::app::listening_data::UserDataAnnotations;
 
     fn seen(plays: Option<(u32, Option<i64>)>, star: Option<bool>, rating: Option<u8>) -> Seen {
         Seen { server_item: "s1".into(), plays, star: star.map(|on| (on, None)), rating }

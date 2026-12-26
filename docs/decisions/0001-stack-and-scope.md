@@ -17,9 +17,9 @@ track that is playing, and no way to keep playlist entries valid when library fi
   only for speed.
 - **Core in Rust** (axum, reqwest, serde, SQLite): small memory footprint, a single static binary, and a strict
   compiler that acts as a reviewer for generated or rarely touched code.
-- **UI in Svelte 5 with Vite**, built to static files and embedded in the binary (since 0.11 served from a folder beside it, so a page-only fix needs no
-  Rust build): fine-grained reactivity suits
-  a page of many chips that flip as the track changes, and there is no UI runtime to maintain.
+- **UI in Svelte 5 with Vite**, built to static files and embedded in the binary (since 0.11 served from a folder
+  beside it, so a page-only fix needs no Rust build): fine-grained reactivity suits a page of many chips that flip as
+  the track changes, and there is no UI runtime to maintain.
 - **Tests from the start:** matching rules, the incoming-path exclusion, the Jellyfin client against saved real
   responses, and a startup self-check that fails loudly when Jellyfin's API shape changes.
 
@@ -28,3 +28,11 @@ track that is playing, and no way to keep playlist entries valid when library fi
 - One small container; a Jellyfin API key is the only credential it needs.
 - Slower iteration than a scripting language; accepted for the type safety and footprint.
 - Jellyfin API changes are the main long-term risk; the saved-response tests and startup check target it.
+
+## Amended (recorded 2026-12-24): playlists and Jellyfin
+
+- 2026-10-12: "Playlists stay in Jellyfin" no longer holds: the `.m3u` files became the truth
+  ([0002](0002-playlists-are-m3u-files.md)), and since 2026-11-02 playlists live in Cratarr's database, the `.m3u` files
+  an export ([0096](0096-libraries-equal.md)).
+- 2026-10-15: "a Jellyfin API key is the only credential it needs" no longer holds: Cratarr is its own source, and a
+  media server is optional ([0032](0032-cratarr-is-its-own-source.md)).

@@ -141,20 +141,6 @@ test('code shared between or after attribute and annotation lines is still a clo
   assert.ok(first <= 5 && last >= 17, `one clone over the first test to the third, not cut at the attributes: lines ${first}-${last}`);
 });
 
-// A mover fixture is a tree as it is and the tree the mover should make of it (tools/code-shape/mover/tests/fixtures/<name>/
-// in and out): its files are copies by design, each a test's input and answer, so a fixture's files are not read for
-// duplicated code. The same code anywhere else still is.
-test("a mover fixture's trees are no clone; the same code elsewhere still is", () => {
-  const fixture = 'tools/code-shape/mover/tests/fixtures/moves';
-  const found = clones({
-    [`${fixture}/in/crates/a/src/util.rs`]: steps('a'),
-    [`${fixture}/out/crates/b/src/util.rs`]: steps('a'),
-    'server/crates/a/src/kept.rs': steps('a'),
-    'server/crates/b/src/held.rs': steps('a'),
-  });
-  assert.deepEqual(found.map((c) => c.files).sort(), ['held.rs kept.rs']);
-});
-
 // A .svelte file is read three ways: its script as TypeScript, its markup as html, its style as css. The markup's reading
 // keeps a script's and a style's tags but nothing between them, so two different scripts, or two different styles, read
 // alike there, and a clone of shared markup ran on through the script above it or the style below it (two panels' 314

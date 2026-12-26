@@ -9,7 +9,7 @@
 use cratarr_catalogue::catalogue::identity::Ref;
 
 use crate::whole_router::with_stand_ins::*;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueReferences;
 
 /// The release MusicBrainz' search guessed, and the master Discogs' did.
 const RELEASE: &str = "c1d2e3f4-0000-4000-8000-000000000071";

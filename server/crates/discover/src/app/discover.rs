@@ -8,7 +8,9 @@
 //! - **Last.fm** (the user it scrobbles as, else the one it imported from; asked as the import asks, `lastfm::Auth`;
 //!   without one, with the server's own key, `server_lastfm_key`): the account's most played artists in Cratarr and on
 //!   Last.fm, the artists like them (`artist.getSimilar`), and of each such artist the library has not got their best
-//!   known album (`artist.getTopAlbums`).
+//!   known album (`artist.getTopAlbums`). Only with a key Last.fm still answers reads for.
+//! - **ListenBrainz's similar artists** (`from_related`): the artists like the account's most played, by MusicBrainz id,
+//!   needing no Last.fm.
 //! - **The library's artists' discographies** (0.9, no service needed): each artist's albums and EPs on MusicBrainz the
 //!   library has none of, the account's most played first (`from_discographies`, read a few artists a look and kept).
 //! - **ListenBrainz's fresh releases** for its user: new albums and EPs by artists they listen to (`from_fresh`).
@@ -51,10 +53,10 @@ use cratarr_records::app::discover::next_offset;
 use cratarr_records::app::discover::quoted;
 use cratarr_outside::app::discover::server_lastfm_key;
 use crate::discover_data::DiscoverData;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueServedRows};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
-use cratarr_listening::app::listening_data::ListeningData;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_listening::app::listening_data::{UserDataAnnotations, UserDataLeftOut, UserDataScrobbles};
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueArtistLists, CatalogueRecordRows, CatalogueReferences};
 use cratarr_index::index_data::IndexData;
 use crate::discover_catalogue::DiscoverCatalogue;
 
@@ -537,6 +539,7 @@ fn number(v: &serde_json::Value) -> f64 {
 
 /// The best known album of each artist like the account's most played that the library has none of: its most played
 /// in Cratarr (`own`, the most first; 0069 amended, 0.9) and, where it has a Last.fm `user`, there.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 async fn from_lastfm(user: Option<&str>, auth: &Auth, own: &[String], artists_had: &HashSet<String>, progress: &Progress, by: cratarr_outside::app::outside::By) -> Result<Vec<Candidate>> {
     progress("Asking Last.fm", 0, None);
     let mut top: Vec<String> = own.iter().take(OWN_SEEDS).cloned().collect();
@@ -879,7 +882,7 @@ pub async fn from_related(catalogue: &Arc<cratarr_store::catalogue::Catalogue>, 
 /// (`theirs`) not among them, each once by id.
 pub fn similar_seeds(artists: &[OwnArtist], theirs: &[(String, String)]) -> Vec<(String, String)> {
     let mut played: Vec<&OwnArtist> = artists.iter().filter(|a| a.plays > 0 && a.mbid.as_deref().is_some_and(cratarr_store::userdata::is_mbid)).collect();
-    played.sort_by(|a, b| b.plays.cmp(&a.plays));
+    played.sort_by_key(|p| std::cmp::Reverse(p.plays));
     let mut out: Vec<(String, String)> = Vec::new();
     let own = played.into_iter().take(OWN_SEEDS).filter_map(|a| Some((a.name.clone(), a.mbid.clone()?)));
     for (name, mbid) in own.chain(theirs.iter().cloned()) {
@@ -1135,6 +1138,7 @@ pub fn excluded_everywhere(s: &Suggestion, out: &Everywhere) -> bool {
 /// The candidates as one list: the library's albums and the ones answered left out (and every album of an artist said
 /// no to twice), the same album once with every reason, ranked by its sources' scores (a second source counting
 /// extra), the most `MOST`.
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 pub fn one_list(candidates: Vec<Candidate>, have: &dyn Fn(&Candidate) -> bool, artists_had: &HashSet<String>, answered: &HashSet<String>, no_artists: &HashSet<String>) -> Vec<Suggestion> {
     let mut by: HashMap<AlbumKey, (Suggestion, HashSet<&'static str>)> = HashMap::new();
     let mut order = Vec::new();
@@ -1492,6 +1496,7 @@ const ALBUMS_KEPT: i64 = 86_400;
 
 /// The counts kept (`begin_albums`' job's), by the artist's key (`albums_key`): when read, and the count (none: MusicBrainz not sure
 /// who they are).
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn albums_kept() -> std::sync::MutexGuard<'static, HashMap<String, (i64, Option<u32>)>> {
     static KEPT: std::sync::OnceLock<std::sync::Mutex<HashMap<String, (i64, Option<u32>)>>> = std::sync::OnceLock::new();
     KEPT.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner())
@@ -1577,6 +1582,7 @@ async fn mb_release_group(artist: &str, album: &str, by: cratarr_outside::app::o
 const AUDIODB_PAUSE: Duration = Duration::from_millis(1100);
 
 /// Looks up the account's suggestions now (blocking parts apart) and keeps them.
+#[expect(clippy::too_many_lines, clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 pub async fn look(
     library: &Arc<cratarr_index::serve::library::Library>, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, data_dir: &Option<std::path::PathBuf>,
     records: &Arc<cratarr_discography::app::discography_db::DiscographyDb>,
@@ -1645,10 +1651,8 @@ pub async fn look(
     // The masonry's artists are Around's own (0.9.7, `app::around`): the look waits on none of their seeds.
     // Albums named without their MusicBrainz id (Last.fm's mostly): looked up there.
     let unknown = candidates.iter().filter(|c| c.release_group.is_none()).count() as u64;
-    let mut n = 0;
-    for c in candidates.iter_mut().filter(|c| c.release_group.is_none()) {
+    for (n, c) in (0..).zip(candidates.iter_mut().filter(|c| c.release_group.is_none())) {
         progress("Finding albums on MusicBrainz", n, Some(unknown));
-        n += 1;
         if let Ok(Some((g, year))) = mb_release_group(&c.artist, &c.album, by.clone()).await {
             if c.cover.is_none() {
                 c.cover = Some(format!("/api/covers/release-group/{g}"));
@@ -2646,9 +2650,10 @@ async fn read_one(cat: &Arc<cratarr_store::catalogue::Catalogue>, told: Option<&
         // A1.1: of Discogs' list, the records of their own alone (`Catalogue::discogs_own`); what it no longer keeps lets go of its credit.
         let listings = if known.source == "discogs" {
             // What keeps a record not had, as the top gathers it (Records' handle): where it cannot be read, no list is kept, as nothing
-            // may be let go of then. A test's bare catalogue has nothing outside it to ask.
-            let kept = records.as_ref().map(|r| r.protected_records()).transpose()?.unwrap_or_default();
-            cat.file().write_blocking(|cat_tx| cat.discogs_own(cat_tx, ArtistId::from_raw(id), listings, cratarr_core::app::moment::now_secs(), &kept))?
+            // may be let go of then; where more may have to be kept than is known (P7), no credit goes. A test's bare catalogue has
+            // nothing outside it to ask.
+            let kept = records.as_ref().map_or_else(|| Ok(Some(std::collections::BTreeSet::new())), |r| r.all_protected())?;
+            cat.file().write_blocking(|cat_tx| cat.discogs_own(cat_tx, ArtistId::from_raw(id), listings, cratarr_core::app::moment::now_secs(), kept.as_ref()))?
         } else {
             listings
         };
@@ -2701,6 +2706,9 @@ pub struct ArtistMissing {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(any(test, feature = "test-utils"), ts(optional))]
     pub artist: Option<String>,
+    /// Whether they have a list of their own (Z1): none for "Various Artists", nor for an artist not known here.
+    #[serde(skip)]
+    pub listed: bool,
     #[serde(flatten)]
     #[cfg_attr(any(test, feature = "test-utils"), ts(flatten))]
     pub read: cratarr_records::app::references::ListRead,
@@ -2709,7 +2717,7 @@ pub struct ArtistMissing {
 impl Default for ArtistMissing {
     fn default() -> Self {
         let (place, kind) = cratarr_domain::artist_rows::LIST_PLACE;
-        ArtistMissing { place, kind, albums: Vec::new(), artist: None, read: cratarr_records::app::references::ListRead::default() }
+        ArtistMissing { place, kind, albums: Vec::new(), artist: None, listed: false, read: cratarr_records::app::references::ListRead::default() }
     }
 }
 
@@ -2794,8 +2802,34 @@ async fn missing_in(
     let rows = cratarr_core::run::spawn_blocking(move || c.not_had_of(artist)).await??;
     let mut out: Vec<Missing> = rows.into_iter().map(|n| Missing::of_not_had(n, &asked.name)).collect();
     shown_missing(&cat, &mut out).await;
-    out.sort_by(|a, b| b.year.cmp(&a.year).then_with(|| a.title.cmp(&b.title)));
-    Ok(ArtistMissing { albums: out, read: cratarr_records::app::references::ListRead { looking, reading, no_list }, ..ArtistMissing::default() })
+    newest_first(&mut out);
+    Ok(ArtistMissing { albums: out, listed: true, read: cratarr_records::app::references::ListRead { looking, reading, no_list }, ..ArtistMissing::default() })
+}
+
+/// `missing`, `artist`'s, with those of their records that are asked for (`asked`, the open requests' records) back on it where the
+/// list leaves them out for another pressing the house has (`had_as_listed`): a request asks for its own edition (R26, N8), so by the
+/// strict rule (`Catalogue::missing_of`) the record is not had while it stands. None for an artist with no list of their own (Z1).
+pub async fn with_asked(cat: Arc<cratarr_store::catalogue::Catalogue>, artist: ArtistId, mut missing: ArtistMissing, asked: Vec<i64>) -> Result<ArtistMissing> {
+    if asked.is_empty() || !missing.listed {
+        return Ok(missing);
+    }
+    let c = cat.clone();
+    let wanted = cratarr_core::run::spawn_blocking(move || -> Result<Vec<Missing>> {
+        // As merged now: a request names the record it was made for.
+        let asked: std::collections::BTreeSet<i64> = c.requested(&asked)?.into_values().map(|q| q.row.id).collect();
+        Ok(c.missing_of(artist)?.into_iter().filter(|q| asked.contains(&q.row.id)).map(Missing::of).collect())
+    })
+    .await??;
+    let mut back: Vec<Missing> = wanted.into_iter().filter(|m| !missing.albums.iter().any(|a| a.record == m.record)).collect();
+    shown_missing(&cat, &mut back).await;
+    missing.albums.extend(back);
+    newest_first(&mut missing.albums);
+    Ok(missing)
+}
+
+/// An artist's page's order: newest first, one year's by title.
+fn newest_first(albums: &mut [Missing]) {
+    albums.sort_by(|a, b| b.year.cmp(&a.year).then_with(|| a.title.cmp(&b.title)));
 }
 
 /// What an artist's list reads say at `now`, at one look (F8): whether one is being read (`looking`) and the first such in the
@@ -2940,7 +2974,7 @@ pub fn exclusions(userdata: &cratarr_store::userdata::UserData, account: &str) -
             artists.push(LeftOutArtist { artist: r.artist.clone().unwrap_or_else(|| r.artist_key.clone()), key: r.artist_key.clone(), at: r.at });
         }
     }
-    artists.sort_by(|a, b| b.at.cmp(&a.at));
+    artists.sort_by_key(|a| std::cmp::Reverse(a.at));
     Ok((albums, artists))
 }
 
@@ -3008,7 +3042,7 @@ pub async fn musicbrainz_found(q: &str, limit: usize, by: cratarr_outside::app::
             ))
         })
         .collect();
-    albums.sort_by(|a, b| b.0.cmp(&a.0));
+    albums.sort_by_key(|a| std::cmp::Reverse(a.0));
     let mut artists: Vec<(u64, FoundArtist)> = ar["artists"]
         .as_array()
         .into_iter()
@@ -3025,7 +3059,7 @@ pub async fn musicbrainz_found(q: &str, limit: usize, by: cratarr_outside::app::
             ))
         })
         .collect();
-    artists.sort_by(|a, b| b.0.cmp(&a.0));
+    artists.sort_by_key(|a| std::cmp::Reverse(a.0));
     let (albums, artists): (Vec<FoundAlbum>, Vec<FoundArtist>) = (albums.into_iter().map(|x| x.1).collect(), artists.into_iter().map(|x| x.1).collect());
     kept.lock().unwrap_or_else(|p| p.into_inner()).insert(query, (now, albums.clone(), artists.clone()));
     Ok((albums, artists))
@@ -3198,13 +3232,13 @@ pub mod testing {
     use cratarr_records::app::discover::testing::THEIR_GROUPS;
     use cratarr_records::app::discover::testing::THEIR_PAGES;
     use cratarr_records::app::discover::testing::THEIR_TITLES;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::CatalogueArtistLists;
     use crate::discover_catalogue::DiscoverCatalogue;
 
     /// Their Discogs list kept as `read_one` keeps it (A1.1; ENT.14 (e): as their list rows): the titles of their own alone.
     pub fn kept(cat: &Catalogue, artist: i64, rows: &[cratarr_records::app::discogs::Listed], protected: &std::collections::BTreeSet<i64>) -> Vec<String> {
         let listings: Vec<Listing> = rows.iter().map(discogs_listing).map(|l| Listing { artist: "Kite Theory".into(), ..l }).collect();
-        let own = cat.file().write_blocking(|cat_tx| cat.discogs_own(cat_tx, ArtistId::from_raw(artist), listings, cratarr_core::app::moment::now_secs(), protected)).unwrap();
+        let own = cat.file().write_blocking(|cat_tx| cat.discogs_own(cat_tx, ArtistId::from_raw(artist), listings, cratarr_core::app::moment::now_secs(), Some(protected))).unwrap();
         cat.file().write_blocking(|cat_tx| cat.keep_artist_rows(cat_tx, ArtistId::from_raw(artist), "discogs", &own, true)).unwrap();
         own.into_iter().map(|l| l.title).collect()
     }
@@ -3332,7 +3366,7 @@ mod missing_tests {
     use cratarr_catalogue::catalogue::identity::Ref;
     use cratarr_records::app::discover::FoundBy;
     use cratarr_records::app::discover::LIST_RETRY_SECS;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueArtistLists, CatalogueReferences};
 
     const GROUP_1: &str = "00000000-0000-4000-8000-000000000170";
     const GROUP_2: &str = "00000000-0000-4000-8000-000000000171";
@@ -3885,7 +3919,7 @@ mod discogs_own_tests {
     use cratarr_catalogue::catalogue::identity::Ref;
     use super::testing::{kept, not_had, titles};
     use cratarr_records::app::discover::testing::listed;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueArtistLists};
     use cratarr_records::app::records_catalogue::RecordsCatalogue;
 
     /// A1.1.1: release rows of role Main by their format words: "LP, Album", "CD, Album, RE" and "12\", EP" are theirs; "CD, Comp",
@@ -4004,7 +4038,7 @@ mod links_tests {
     use cratarr_catalogue::catalogue::identity::Ref;
     use cratarr_records::app::discover::FoundBy;
     use cratarr_records::app::discover::LIST_RETRY_SECS;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueArtistLists, CatalogueReferences};
 
     const A1: &str = "00000000-0000-4000-8000-000000000b01";
     const PAGE: &str = "https://kitetheory.bandcamp.com/album/night-walks";
@@ -4240,11 +4274,12 @@ mod by_name_tests {
     use cratarr_records::app::discover::mb_artist_by_name;
     use cratarr_records::app::discover::mb_artist_search;
     use cratarr_records::app::discover::mb_name_match;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueReferences};
 
     const A6: &str = "00000000-0000-4000-8000-000000000a66";
 
     /// A source of the test's own that finds artists by a name (`finds`): who it finds, and its list of anyone.
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     struct Finder(&'static str, fn(&str) -> Result<Option<(Ref, bool)>>, fn(&ArtistAsked) -> Result<ListRead>);
 
     impl ArtistList for Finder {
@@ -4493,7 +4528,7 @@ mod tests {
     use cratarr_records::app::discover::MB_BUSY_PAUSE;
     use cratarr_records::app::discover::VARIOUS_ARTISTS;
     use cratarr_records::app::discover::mb_page;
-    use cratarr_listening::app::listening_data::ListeningData;
+    use cratarr_listening::app::listening_data::UserDataPlays;
 
     /// K6: how an id was found is a type, kept as its word.
     #[test]
@@ -4698,7 +4733,7 @@ mod tests {
         one_list(candidates, &|_: &Candidate| false, &HashSet::new(), &HashSet::new(), &HashSet::new())
     }
 
-    fn mode_of<'a>(found: &'a Found, album: &str) -> (Option<Mode>, f64) {
+    fn mode_of(found: &Found, album: &str) -> (Option<Mode>, f64) {
         let s = found.albums.iter().find(|s| s.album == album).unwrap();
         (s.mode, s.score)
     }

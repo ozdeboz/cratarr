@@ -66,7 +66,58 @@ person's language, never by hand.
 
 From: the owner, 2026-12-02 (the catalog's foundation).
 
+### TX-5 The docs' reference is made from the catalog
+
+Planned: later (Interface text).
+
+What the page explains beside a control (a setting's (i), a visuals setting's help, a Health finding's detail) is a catalog
+message, and the documentation never writes it again: the reference pages for the settings, the visuals and Health's findings are
+generated from the default catalog when the documentation is built. A rule in this specification names the catalog key that shows
+it, and a check fails on a key the catalog lacks. Until the catalog exists, those pages are not written by hand: each setting is
+explained where it is set.
+
+- **Given:** the message `settings.proxies.more`, the (i) text of Trusted proxies.
+- **When:** the documentation is built.
+- **Then:** the settings' reference shows that text under Trusted proxies; a change to the message changes both.
+- **Never:** a documentation page holding its own copy of a catalog message; a rule naming a key the catalog lacks.
+
+From: the owner, 2026-12-24 (by question: the catalog is the one source and the documentation is generated from it; until then
+those pages wait, their empty pages out of the documentation's contents).
+
+### TX-6 An (i) leads to the page that says more
+
+Planned: later (Interface text).
+
+Where a documentation page goes further than an (i) sheet (a how-to guide, a rule), the sheet ends with one "Learn more" to that
+page, and only there: most sheets have none. Every such link is built by one helper from the page's path and heading, never
+written out by hand, and a check fails on a link whose page or heading is missing. "Learn more" is a catalog message itself.
+
+- **Given:** Trusted proxies' (i), and the guide "How to reach Cratarr from outside your home".
+- **When:** the sheet opens.
+- **Then:** it shows its text, then "Learn more", which opens that guide.
+- **Never:** a link written out by hand; a link to a page or heading that does not exist; a "Learn more" where no page says more
+  than the sheet.
+
+From: the owner, 2026-12-24 (by question: one "Learn more" at the end of MoreInfo's sheet, cleared as an extension of it).
+
+### TX-7 The server serves its own version's documentation
+
+Planned: later (Interface text).
+
+The image carries the documentation built for its version (mdBook's static pages), and the server serves it at `/docs`, so a
+"Learn more" opens the page written for the version running, on the home network too, with no internet.
+
+- **Given:** an install running a release whose settings differ from the newest release's.
+- **When:** a "Learn more" is followed.
+- **Then:** `/docs` shows the page as it was written for the running release.
+- **Never:** a "Learn more" that leaves the server; another version's documentation.
+
+From: the owner, 2026-12-24 (by question: the documentation the server serves, as a self-hosted GitLab serves `/help`).
+
 ## History
 
 - The owner, 2026-12-02: asked for American spelling everywhere, chose to start with this foundation, so that American English is
   the default catalog's content and other languages come as files.
+- The owner, 2026-12-24 (by question, after the documentation's in-app overlap was mapped: 113 (i) texts in 37 components, the
+  visuals' help, Health's details, and the trusted proxies' rule already written in four places): TX-5 to TX-7, and Interface
+  text first after 0.22.

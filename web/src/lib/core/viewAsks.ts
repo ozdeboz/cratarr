@@ -22,6 +22,43 @@ export class OneAsk {
   }
 }
 
+/** An ask as a view that gives way makes it: `of` asks, its signal what lets go of it. */
+export type Ask = <T>(of: (signal: AbortSignal) => Promise<T>) => Promise<T>;
+
+/** The asks of a view that gives way to something more wanted (Home to a search, APP-7). Giving way, those on their way are let go
+ *  of and none starts; after it each is asked again. Whoever asked waits meanwhile and hears nothing: an ask let go is no failure. */
+export class GivingWay {
+  #out = new AbortController();
+  #giving = false;
+  #over: Promise<void> = Promise.resolve();
+  #goOn = () => {};
+
+  /** Whether it gives way now. */
+  give(way: boolean) {
+    if (way === this.#giving) return;
+    this.#giving = way;
+    if (way) {
+      this.#over = new Promise((done) => (this.#goOn = done));
+      this.#out.abort();
+    } else {
+      this.#out = new AbortController();
+      this.#goOn();
+    }
+  }
+
+  ask: Ask = async (of) => {
+    for (;;) {
+      while (this.#giving) await this.#over;
+      const { signal } = this.#out;
+      try {
+        return await of(signal);
+      } catch (e) {
+        if (!signal.aborted) throw e;
+      }
+    }
+  };
+}
+
 /** Whether an error is an aborted ask's: no failure, so nothing shows it and nothing logs it. */
 export const wasAborted = (e: unknown): boolean => (e as { name?: string } | null)?.name === 'AbortError';
 

@@ -1,7 +1,7 @@
 // What the browser tests that open a record or an artist bring with them: the stand-in (e2e/standin.mjs) lists no records of
 // its own (its /api/albums is empty), so a test opens what the device keeps (the index it serves, read with Cratarr gone, as
 // e2e/offline does), or answers the few asks a view makes itself (page.route).
-import { inModule, PAGE } from './browser.mjs';
+import { fileDevice, inModule, PAGE, signedInPage } from './browser.mjs';
 
 /** The stand-in gone (`down`: every ask of it fails, as Cratarr out of reach) or back (`up`). */
 export const standin = (page, what) => page.evaluate((w) => fetch(`/api/standin/${w}`).then((r) => r.json()), what);
@@ -100,3 +100,72 @@ export async function discoverAlike(page) {
   await inModule(page, '/src/lib/core/prefs.svelte.ts', (m) => void (m.prefs.discoverMode = 'alike'));
   return card;
 }
+
+/** The Library is the test's own `records` (the shape of the album list's), each with its one track; the rest of Cratarr answers as
+ *  it is. */
+export async function onlyRecords(context, records) {
+  await context.route(/\/api\/albums(\?|$)/, (route) =>
+    route.fulfill({ json: { whose: 'ann', albums: [], sources: [{ id: 'cratarr', label: 'Cratarr', supported: true, albums: records, error: null, as_of: 1, library_info: [] }], trash_days: 14, music: null } }),
+  );
+  await context.route(/\/api\/albums\/cratarr\/[^/?]+(\?|$)/, (route) => {
+    const r = records.find((x) => new URL(route.request().url()).pathname.endsWith(`/${x.id}`));
+    if (!r) return route.continue();
+    const rows = [{ entry: 'e-0', file: 'Noon.mp3', id: `tr-${r.id}`, name: 'Noon', artist: 'Orbit Lane', album: r.title, duration_secs: 200, missing: false, album_id: r.id }];
+    return route.fulfill({ json: { source: 'cratarr', id: r.id, title: r.title, artist: r.artist, year: r.year, genres: [], format: r.format, bitrate_kbps: r.bitrate_kbps, rows } });
+  });
+}
+
+/** Every search finds `record` alone, nothing beyond the library. */
+export async function searchFinds(context, record) {
+  const hit = { kind: 'album', subject: `album:cratarr/${record.id}`, title: record.title, artist: record.artist, score: 1, matched: [] };
+  await context.route(/\/api\/search\?/, (route) => {
+    const q = new URL(route.request().url()).searchParams.get('q') ?? '';
+    return route.fulfill({ json: { q, groups: { album: { total: 1, items: [hit] } }, top: [hit] } });
+  });
+  await context.route(/\/api\/search\/beyond(\?|$)/, (route) => route.fulfill({ json: { albums: [], artists: [] } }));
+}
+
+/** A record of one track, Noon, for a test that needs any record. */
+export const LATE_TRAIN = { id: 'al-9001', title: 'Late Train OST', artist: 'Orbit Lane', year: 2005, added: null, path: null, tracks: 1, format: 'MP3', bitrate_kbps: 320, tags: [] };
+
+/** A file's one page, signed in, its Library the test's own `records`: the file's device (browser.mjs), its `context` and `page`
+ *  that page's; `then` what else the file needs before its tests. */
+export const recordsPage = (records, then = async () => {}, width = 1280) =>
+  fileDevice(undefined, async (d) => {
+    Object.assign(d, await signedInPage(d, { viewport: { width, height: 900 }, serviceWorkers: 'block' }, 'ann'));
+    await onlyRecords(d.context, records);
+    await then(d);
+  });
+
+/** A queue kept on the device: two songs, paused at the first. */
+const song = (id) => ({ entry: `e-${id}`, source: 'cratarr', id, name: `Song ${id}`, artist: 'Orbit Lane', album: null, album_id: null, duration_secs: 200 });
+const QUEUE = { id: 'q-kept', name: 'On the road', renamed: false, updated: 1, tracks: [song('a'), song('b')], index: 0, position: 42, playing: false, shuffled: false, repeat: 'off', radio: false, radioBy: 'track', radioCount: 5, skipFavourites: false, autoplay: null, ahead: true };
+/** `recordsPage` on a wide window, the panel beside the Library and the player on a queue kept on the device. */
+export const playerAndPanel = (record) =>
+  recordsPage(
+    [record],
+    async ({ page }) => {
+      await page.evaluate((q) => localStorage.setItem('cratarr-queue-now@ann', JSON.stringify(q)), QUEUE);
+      await page.goto(`${PAGE}/#/library`);
+      await page.reload();
+      await page.locator('aside.player-side').waitFor({ state: 'visible', timeout: 20_000 });
+    },
+    1400,
+  );
+
+/** Where things are: the panel beside the page (its label, its width), over it (its layer), the mini-player, the player over
+ *  everything, and whether the panel's track row marked at the start is still the one shown (never drawn again). */
+export const where = (page) =>
+  page.evaluate(() => {
+    const side = document.querySelector('aside.player-side');
+    const row = [...document.querySelectorAll('aside.player-side li, .playlist-layer li')].find((li) => li.textContent?.includes('Noon'));
+    return {
+      beside: side ? side.getAttribute('aria-label') : null,
+      width: side ? Math.round(side.getBoundingClientRect().width) : null,
+      layer: !!document.querySelector('.playlist-layer'),
+      mini: !!document.querySelector('.mini-dock'),
+      over: [...document.querySelectorAll('.player')].some((p) => !p.classList.contains('in-sidebar') && p.getBoundingClientRect().width > 0),
+      playerBeside: !!document.querySelector('aside.player-side .player.in-sidebar'),
+      same: !!row && row === window.__row && row.isConnected,
+    };
+  });

@@ -39,3 +39,27 @@ mere aggregation.
 - The app loads Cratarr's pages from the server, as Jellyfin's app does; the web app is not built into the APK.
 - Jellyfin's copyright notices stay; Cratarr's own changes to the app are GPL-2.0 as well.
 
+## Amended (2026-10-30, recorded 2026-12-24): the app carries its own copy of the page
+
+"The app loads Cratarr's pages from the server, as Jellyfin's app does; the web app is not built into the APK" no longer
+holds: the APK holds the web app's build and opens it at once, anywhere, taking the server's pages where they are newer
+([0085](0085-offline-first.md) point 1).
+
+## Amended (2026-12-25): the app is to become AGPL too, and stays in the house until then
+
+Two of the lines above no longer hold, so the argument that rests on them does not either: "No code moves between
+`android/` and the rest, in either direction", and "they are separate programs that talk over the network". The app has
+Cratarr's rules crate (AGPL-3.0-or-later) compiled in, called from Kotlin (`server/rules-ffi`,
+[0101](0101-own-music-one-track-id-library-on-the-device.md)), and carries the web app's build
+([0085](0085-offline-first.md)). The Free Software Foundation lists the AGPL as
+[not compatible with GPL-2.0](https://www.gnu.org/licenses/license-list.html#AGPLv3.0), and takes modules linked together in
+one address space as [almost surely one program](https://www.gnu.org/licenses/gpl-faq.html#MereAggregation).
+
+The owner, 2026-12-25:
+
+- What is left of Jellyfin's code in `android/` is written anew, and the app then becomes AGPL-3.0-or-later like the rest.
+  By a comparison of lines that day it is about 60 lines in the four files credited to Jellyfin, most of them Android's own
+  method signatures; the build files, the manifest and a few resources are still to be read the same way.
+- Until then the app is given to no one outside the house. No release on GitHub has carried it.
+- Not taken: offering Cratarr's own code under GPL-2.0 as well. The web app holds AGPL code from others (Hydra's) and an
+  outside contribution, which are not Cratarr's to offer so.

@@ -63,3 +63,9 @@ The owner, by question set: a library's "Albums moved in" (CD format or as they 
 - Lowering a library's limit converts nothing already there: Health points out the albums above their library's
   limit, each with its fix.
 - Built in 0.14, before the rest of this decision.
+
+## Amended (2026-12-25): Health's part of the quality limit is still to be built
+
+"Health points out the albums above their library's limit, each with its fix" is not built. It went to 0.16 on 2026-11-02
+and fell out of the runway when that was rewritten on 2026-11-27, with no ruling against it. It is back in
+[Plans](../plans.md), under *Writing to files*.

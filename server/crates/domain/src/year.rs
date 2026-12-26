@@ -27,6 +27,7 @@ mod tests {
     /// The rule's vectors: (what, hand, files' original, group's first, edition) → (shown, edition). FINDINGS-SF's four records
     /// among them, as production read them.
     #[test]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn a_records_year_is_its_original_the_edition_as_detail() {
         let cases: [(&str, Option<u32>, Option<u32>, Option<u32>, Option<u32>, Option<u32>, Option<u32>); 11] = [
             ("a reissue: the files' original before their date", None, Some(1998), None, Some(2013), Some(1998), Some(2013)),

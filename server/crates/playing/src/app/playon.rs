@@ -31,8 +31,8 @@ use cratarr_core::app::error::ToggleError;
 
 mod along;
 use cratarr_base::{app::along_base::FollowTarget, app::playon_base::AnnounceState, app::playon_base::Announcing, app::playon_base::AutoplayView, app::playon_base::Command, app::playon_base::Landing, app::playon_base::LinkView, app::playon_base::MovedTo, app::playon_base::Notice, app::playon_base::Output, app::playon_base::PlayerView, app::playon_base::PlayFrom, app::playon_base::QueueItem, app::playon_base::QueueTrack, app::playon_base::ReportedLink, app::playon_base::Sleep, app::playon_base::TrackIds};
-use cratarr_base::app::playon_base::present;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_base::app::playon_base::{STRAYED, present};
+use cratarr_catalogue::catalogue_ext::CatalogueLinks;
 use cratarr_index::index_data::IndexData;
 use crate::app::playing_catalogue::PlayingCatalogue;
 
@@ -251,6 +251,10 @@ pub struct RadioState {
     pub within: Option<Within>,
 }
 
+/// How many of the tracks a queue let go of are remembered. Past them the oldest is forgotten: a player that plays such a one on is
+/// shown at no track, and its queue is not sent, as it may be the player's own new queue, not told here yet.
+const GONE_KEPT: usize = 50;
+
 /// How many tracks `play {library}` picks when not told.
 const LIBRARY_PICK: usize = 100;
 
@@ -340,6 +344,10 @@ pub struct Entry {
     fresh: bool,
     /// The queue's version in the last edit told to the player: what a report must have seen to be taken.
     told: u64,
+    /// Tracks its queue let go of by an edit, the latest last (at most `GONE_KEPT`): what a player that plays one on is known by.
+    gone: Vec<QueueTrack>,
+    /// The queue's version sent again to a player that played on a track let go of: once a version.
+    sent_again: Option<u64>,
     /// Its queue was given back on this connection, and it has not reported since with the version that came with it.
     giving_back: bool,
     /// The entries of a queue handed over from it while it was offline (the handover's stop could not reach it): back
@@ -383,7 +391,7 @@ pub struct Entry {
 }
 
 /// What a player is: the app; a Kodi (driven by Cratarr, app::kodi); a page in a browser, a player while it is open
-/// (decision 0033; 0031 amended): it plays on its own, never in a group (no sync play there).
+/// (decision 0033; 0031 amended). In a group a Kodi and a page follow, never lead (decision 0037).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PlayerKind {
     #[default]
@@ -425,6 +433,8 @@ impl Entry {
             at: Instant::now(),
             fresh: false,
             told: 0,
+            gone: Vec::new(),
+            sent_again: None,
             giving_back: false,
             moved: Vec::new(),
             leader: None,
@@ -505,10 +515,70 @@ impl Entry {
         playing.into_iter().chain(kept).collect()
     }
 
-    /// The place of the entry that plays: found by its entry where the player says it, else as the player counts.
+    /// Whether its last report was made with the latest edit told to it: what it says then is so, no edit is on its way.
+    fn caught_up(&self) -> bool {
+        self.report.version.is_some_and(|v| v >= self.told)
+    }
+
+    /// The place of the entry that plays: found by its entry where the player says it. An entry the queue does not hold is at no
+    /// place (-1) once the player has the latest edit: never what stands at its number. While an edit is on its way, and for an app
+    /// that says no entry, as the player counts.
     fn index(&self) -> i64 {
-        let found = self.report.entry.as_deref().and_then(|e| self.queue.at(e));
-        found.map_or(self.report.index, |i| i as i64)
+        match self.report.entry.as_deref() {
+            Some(e) => self.queue.at(e).map_or_else(|| if self.caught_up() { -1 } else { self.report.index }, |i| i as i64),
+            None => self.report.index,
+        }
+    }
+
+    /// The track let go of that it plays on, by its own word (`index` at no place); none where it plays one of its queue.
+    fn strays_on(&self) -> Option<&QueueTrack> {
+        let entry = self.report.entry.as_deref().filter(|e| self.caught_up() && self.queue.at(e).is_none())?;
+        self.gone.iter().rev().find(|t| t.entry == entry)
+    }
+
+    /// The track it plays: its queue's, or the one let go of that it plays on.
+    fn playing_track(&self) -> Option<&QueueTrack> {
+        usize::try_from(self.index()).ok().and_then(|i| self.queue.tracks.get(i)).or_else(|| self.strays_on())
+    }
+
+    /// The place its queue has played up to, for an edit: where it is, or before the one that follows a track let go of.
+    fn reached(&self) -> Option<usize> {
+        let index = if self.strays_on().is_some() { self.report.index - 1 } else { self.index() };
+        usize::try_from(index).ok()
+    }
+
+    /// The tracks an edit took out of its queue (`after`), remembered.
+    fn let_go(&mut self, after: &Queue) {
+        self.gone.extend(self.queue.tracks.iter().filter(|t| !t.entry.is_empty() && after.at(&t.entry).is_none()).cloned());
+        let over = self.gone.len().saturating_sub(GONE_KEPT);
+        self.gone.drain(..over);
+    }
+
+    /// Its queue as a play of it, for a player that lost it or does not follow it: from the track at `index`, at a version of its own.
+    /// What the player was told before (its group, as it connected, carries the queue's version too) must not count as having this
+    /// queue (the tablet's queue was taken as empty at 00:36, 2026-10-18, by a report with its group's version).
+    fn whole_again(&mut self, index: usize, position_ms: u64, paused: bool) -> Command {
+        self.queue.version += 1;
+        let (queue_id, queue_name) = ((!self.queue.id.is_empty()).then(|| self.queue.id.clone()), (!self.queue.name.is_empty()).then(|| self.queue.name.clone()));
+        Command::Play { from: PlayFrom::default(), tracks: Some(self.queue.tracks.clone()), index, position_ms, shuffle: false, paused, queue_id, queue_name }
+    }
+
+    /// What brings a player that plays on a track let go of back to its queue, once a version: the queue again from the track that came
+    /// next, paused at the last where none did; a stop where nothing is left.
+    fn brought_back(&mut self) -> Option<Command> {
+        self.strays_on()?;
+        if self.sent_again == Some(self.queue.version) {
+            return None;
+        }
+        let (at, len) = (usize::try_from(self.report.index).unwrap_or(0), self.queue.tracks.len());
+        let command = if len == 0 {
+            self.queue.version += 1;
+            Command::Stop { moved_to: None, kept: false }
+        } else {
+            self.whole_again(at.min(len - 1), 0, !self.report.playing || at >= len)
+        };
+        self.sent_again = Some(self.queue.version);
+        Some(command)
     }
 
     fn online(&self) -> bool {
@@ -586,7 +656,7 @@ impl Entry {
         let r = &self.report;
         let position_ms = self.position_now();
         let index = self.index();
-        let track = usize::try_from(index).ok().and_then(|i| self.queue.tracks.get(i)).cloned().map(|mut t| {
+        let track = self.playing_track().cloned().map(|mut t| {
             if t.album_id.is_none() {
                 t.album_id = self.album_ids.get(&format!("{}\n{}", t.source, t.id)).cloned();
             }
@@ -911,6 +981,7 @@ struct Saved {
 /// The players' saved queues from `queues.json`'s text (decision 0033: a player's queue outlasts a restart), each read on its
 /// own: one that will not read (a word no player writes, a field gone) is left out for its player alone and named, so it is
 /// logged, never every player's queue lost with it. Err: the file is not a map of players at all.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn saved_queues(text: &str) -> serde_json::Result<(HashMap<String, Saved>, Vec<(String, String)>)> {
     let all: serde_json::Map<String, serde_json::Value> = serde_json::from_str(text)?;
     let (mut saved, mut unread) = (HashMap::with_capacity(all.len()), Vec::new());
@@ -1213,7 +1284,7 @@ impl PlayOn {
         let online = entries.iter().filter(|(_, e)| e.online() && whose.as_ref().map(AccountId::as_str).is_none_or(|u| belongs_to(e, u, first.as_deref())));
         let best = online
             .clone()
-            .filter(|(_, e)| e.index() >= 0)
+            .filter(|(_, e)| e.index() >= 0 || e.strays_on().is_some())
             .max_by_key(|(_, e)| (e.report.playing, std::cmp::Reverse(e.at.elapsed())))
             .or_else(|| online.max_by_key(|(_, e)| std::cmp::Reverse(e.heard.elapsed())));
         let mut v = best.and_then(|(n, _)| view_in(&entries, n, true, self.first_owner()));
@@ -1462,7 +1533,7 @@ impl PlayOn {
             }
             crate::app::describe::fill_view(&self.lib, v);
         }
-        out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        out.sort_by_key(|a| a.name.to_lowercase());
         out
     }
 
@@ -1689,6 +1760,7 @@ impl PlayOn {
     }
 
     /// What a player says it plays. Blocking (its SQLite): from a request, [`PlayOn::report_off`].
+    #[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
     pub fn report(self: &Arc<Self>, name: &str, report: Report, acting: &cratarr_domain::serve::who::Acting) -> Result<(), ToggleError> {
         valid_name(name)?;
         let mut entries = self.entries();
@@ -1732,15 +1804,7 @@ impl PlayOn {
         let came_back_empty = std::mem::take(&mut e.fresh) && report.index < 0 && !e.queue.tracks.is_empty() && e.kind != PlayerKind::Kodi;
         let plays_on = before.playing && last_heard.elapsed().is_ok_and(|gone| gone <= PLAY_ON_WITHIN);
         let given = came_back_empty.then(|| (e.queue.tracks.len(), plays_on));
-        let give_back = came_back_empty.then(|| {
-            // A version of its own: what the player was told before (its group, as it connected, carries the queue's
-            // version too) must not count as having this queue (the tablet's queue was taken as empty at 00:36,
-            // 2026-10-18, by a report with its group's version).
-            e.queue.version += 1;
-            let (index, position_ms, paused) = (before.index.max(0) as usize, before.position_ms, !plays_on);
-            let (queue_id, queue_name) = ((!e.queue.id.is_empty()).then(|| e.queue.id.clone()), (!e.queue.name.is_empty()).then(|| e.queue.name.clone()));
-            Command::Play { from: PlayFrom::default(), tracks: Some(e.queue.tracks.clone()), index, position_ms, shuffle: false, paused, queue_id, queue_name }
-        });
+        let give_back = came_back_empty.then(|| e.whole_again(before.index.max(0) as usize, before.position_ms, !plays_on));
         // Back after its music was handed away (its stop could not reach it): still playing that music, it stops now, as
         // it would have then; what was started on it since is its own.
         let stop_moved = e.connection.is_some() && !e.moved.is_empty() && {
@@ -1834,12 +1898,27 @@ impl PlayOn {
                 e.queue.heard(PlayedOn { player: name.to_string(), kind: out.as_ref().map(|o| o.kind.clone()), name: out.and_then(|o| o.name) });
             }
         }
+        // It has the latest edit and plays on a track that edit took out: its queue again, and what it says from before that is not
+        // judged, as at a return.
+        let strays = e.strays_on().map(|t| t.id.clone());
+        let brought_back = if e.connection.is_some() && !stop_moved { e.brought_back() } else { None };
+        if brought_back.is_some() {
+            (e.giving_back, e.told) = (true, e.queue.version);
+        }
         let track = e.view(name, false).track;
         let new_track = key(track.as_ref()) != e.ids.0;
         drop(entries);
         if let (Some(c), Some((tracks, playing))) = (give_back, given) {
             tracing::info!(target: "playon", player = name, tracks, playing, "queue given back");
             // Not sent, nothing is on its way: its reports count as they come.
+            if self.send(name, &c).is_err()
+                && let Some(e) = self.entries().get_mut(name)
+            {
+                e.giving_back = false;
+            }
+        }
+        if let Some(c) = brought_back {
+            tracing::warn!(target: "playon", player = name, track = strays.as_deref(), "{STRAYED}");
             if self.send(name, &c).is_err()
                 && let Some(e) = self.entries().get_mut(name)
             {
@@ -1940,6 +2019,7 @@ impl PlayOn {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
     async fn answer_now(&self, name: &str, command: Command, acting: &cratarr_domain::serve::who::Acting, by: cratarr_outside::app::outside::By) -> Result<Option<Command>, ToggleError> {
         // One's own players only, and only with one's own (decision 0051).
         self.reached(name, acting)?;
@@ -2044,7 +2124,7 @@ impl PlayOn {
                 // queue moved or taken up again comes with its own id and stays a queue of its own.
                 let replaces = queue_id.is_none()
                     && !from.whole
-                    && self.entries().get(name).is_some_and(|e| usize::try_from(e.index()).is_ok_and(|i| i < e.queue.tracks.len()));
+                    && self.entries().get(name).is_some_and(|e| e.playing_track().is_some());
                 let queue_id = Some(queue_id.unwrap_or_else(super::queue::new_entry));
                 let from = PlayFrom { whole: from.whole, replaces, clear: from.clear, ..PlayFrom::default() };
                 Command::Play { from, tracks: Some(tracks), index, position_ms, shuffle: false, paused, queue_id, queue_name: Some(queue_name) }
@@ -2128,7 +2208,7 @@ impl PlayOn {
             e.moved_to = None;
         }
         let mut queue = e.queue.clone();
-        let current = usize::try_from(e.index()).ok();
+        let current = e.reached();
         let start = cratarr_rules::upcoming_start(current, queue.tracks.len());
         // What was to come, for the Undo of a shuffle or a clear.
         let before = matches!(command, Command::Shuffle { on: true } | Command::Clear).then(|| queue.tracks[start..].to_vec());
@@ -2168,6 +2248,10 @@ impl PlayOn {
             }
         }
         let undo = before.filter(|b| !b.is_empty() && queue.tracks.get(start..) != Some(&b[..])).map(|tracks| Command::Restore { tracks });
+        // A play and a stop leave the whole queue behind, and the player starts or ends at once: nothing of it is played on.
+        if !leaves {
+            e.let_go(&queue);
+        }
         e.queue = queue;
         drop(entries);
         if edited {
@@ -2638,6 +2722,7 @@ impl PlayOn {
 
     /// `name` plays alone again. A leader's music goes on with the others, the longest-joined leading (a handover, as
     /// decision 0033's); the last one left plays alone.
+    #[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
     async fn leave(&self, name: &str, acting: &cratarr_domain::serve::who::Acting) -> Result<(), ToggleError> {
         let Some(leader) = self.leader_of(name) else { return Ok(()) };
         if let Some(e) = self.entries().get_mut(name) {

@@ -1,16 +1,17 @@
 # Specification
 
 What Cratarr does now, one file an area: the one place to look up a rule. Each rule cites the decision it comes from. A rule not
-built yet is written here too, marked with its target version ("Planned: 0.20"), or its theme while that is not yet
-numbered ("Planned: later (Interface text)"), and the mark goes when it ships: there are no
-separate scenario files. Older scenarios and amendments are history, linked from each area, never the place to look a rule up.
+built yet is written here too, marked with its target version ("Planned: 0.20"), its point release ("Planned: 0.20.1", named in
+that release's entry of the runway's point-release list), or its theme while that is not yet numbered ("Planned: later (Interface
+text)"), and the mark goes when it ships: there are no separate scenario files. Older scenarios and amendments are history, linked
+from each area, never the place to look a rule up.
 
 - [Library](library.md): the music folders, their files, the files' tags and words, genres, names, classical works, search.
 - [Records and copies](records-and-copies.md): records and their copies, versions, matching, Incoming, writing into files.
 - [Artists and labels](artists-and-labels.md): artists' and labels' identity, credits, relations, their pages.
 - [Crates and playlists](crates-and-playlists.md): crates and playlists.
-- [Playing](playing.md): the players, Play On, the queue, the tape engine, Snapcast.
-- [Listening history](listening.md): the listening history and scrobbling.
+- [Playing](playing.md): the players, Play On, the queue, winding, the tape engine, Snapcast.
+- [Listening history](listening.md): the listening history, Insights' listening, scrobbling and imports.
 - [Discover](discover.md): Discover and its suggestions.
 - [Requests and fetching](requests.md): requests, fetching through Soulseek, the bulk queue.
 - [Outside sources](outside-sources.md): MusicBrainz, Discogs, Bandcamp, YouTube, AcoustID, Spotify, Last.fm, Wikidata: what
@@ -57,6 +58,15 @@ tells them apart.
 | LBL | Labels | [Artists and labels](artists-and-labels.md#labels) |
 | CRT | Crates | [Crates and playlists](crates-and-playlists.md#crates) |
 | PLS | Playlists | [Crates and playlists](crates-and-playlists.md#playlists) |
+| QUE | The queue | [Playing](playing.md#the-queue) |
+| MORE | More music: Radio and Autoplay | [Playing](playing.md#more-music) |
+| PON | Play On | [Playing](playing.md#play-on) |
+| SYNC | Playing in step | [Playing](playing.md#playing-in-step) |
+| WIND | Winding | [Playing](playing.md#winding) |
+| LH | The listening history | [Listening history](listening.md#the-history) |
+| SCR | Scrobbling | [Listening history](listening.md#scrobbling) |
+| IMP | Imports | [Listening history](listening.md#imports) |
+| HA | Home Assistant | [Home Assistant](home-assistant.md) |
 | WNT | Want | [Requests and fetching](requests.md#want) |
 | SRC | Every outside source | [Outside sources](outside-sources.md#every-source) |
 | MB | MusicBrainz | [Outside sources](outside-sources.md#musicbrainz) |

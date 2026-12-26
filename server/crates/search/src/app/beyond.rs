@@ -35,9 +35,9 @@ use cratarr_domain::ids::served as ids;
 use cratarr_records::app::beyond::LISTED_KEEP;
 use cratarr_records::app::beyond::mbid;
 use cratarr_records::app::beyond::with_listed;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueOwed, CatalogueReferences};
 use crate::app::search_catalogue::SearchCatalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueChanges;
 
 /// An album Beyond lists (C57).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -453,7 +453,7 @@ pub struct Searched {
 impl Searched {
     /// A typed search's found (LK.D8, A1.3): what MusicBrainz and Discogs answered of `q`, its page (`limit` from `offset`), and
     /// what each source asked (`asks`) said where it failed: never a failed source silent.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     pub fn of(
         q: &str,
         mb: Result<(Vec<FoundAlbum>, Vec<FoundArtist>)>,
@@ -587,7 +587,7 @@ mod tests {
     use cratarr_records::app::beyond::testing::person;
     use cratarr_records::app::beyond::testing::record;
     use cratarr_records::app::beyond::testing::{ARTIST_1, GROUP_1, GROUP_2, GROUP_3};
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueArtistLists, CatalogueCredits, CatalogueLabels, CatalogueReferences, CatalogueRecordRows};
 
     const ARTIST_2: &str = "00000000-0000-4000-8000-000000000582";
     const ARTIST_3: &str = "00000000-0000-4000-8000-000000000583";

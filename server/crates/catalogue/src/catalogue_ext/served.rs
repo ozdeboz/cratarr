@@ -388,6 +388,7 @@ pub fn served_rows(db: &Connection, folder: FolderKey, gains: Option<&dyn cratar
 }
 
 /// `Catalogue::album_tags` on the caller's connection.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub(super) fn album_tags_in(db: &Connection, folder: FolderKey, dir: &str) -> Result<Vec<(String, Vec<(String, String)>)>> {
     let prefix = format!("{}/", dir.trim_end_matches('/'));
     let mut out: Vec<(String, Vec<(String, String)>)> = Vec::new();
@@ -468,6 +469,7 @@ fn mark_placed(db: &Connection, folder: FolderKey, rows: &mut [ServedRow], index
 
 /// `served_rows_in`, of the files `which` says, a condition on `files` as `f`; the albums' gains with their analyses where
 /// `gains` is given (the analyses' reader, `Catalogue::attach_gains`).
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 pub(crate) fn rows_in(db: &Connection, folder: FolderKey, dir: Option<&str>, which: &str, gains: Option<&dyn cratarr_core::gains::AlbumGains>) -> Result<Vec<ServedRow>> {
     let range = rel_range(dir);
     let (lo, hi) = range.clone().unzip();

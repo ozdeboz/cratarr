@@ -11,7 +11,7 @@ use cratarr_domain::ids::served as ids;
 
 use crate::app::testing::{arrival, release_id, served};
 use super::testing::{answering, asked_of, read};
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueReferences;
 
 /// O7 (a), (b) (red first): a first start's read of a record holding one release asks MusicBrainz once (today twice: the works'
 /// question and the group's); incoming's covers asking the release's group after it ask nothing.

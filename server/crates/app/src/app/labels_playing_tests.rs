@@ -8,7 +8,7 @@ use cratarr_records::{app::labels::testing::discogs_row, app::labels::testing::o
 use cratarr_store::catalogue::Catalogue;
 use cratarr_catalogue::catalogue::identity::Ref;
 use cratarr_domain::ids::served as ids;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueLabels, CatalogueReferences, CatalogueTracklists, CatalogueRecordRows};
 
 /// F15.1: a label's kept Discogs rows "Two Rooms" by Glass Harbour, releases 3600001 and 3600002, no master on the rows; each
 /// release's read names master 5000001. Each row opened, each page's read settled: one live record holding both releases and the

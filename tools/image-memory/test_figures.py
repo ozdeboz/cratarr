@@ -100,5 +100,49 @@ class Figures(unittest.TestCase):
         self.assertFalse(figures.at_rest([*log, (677.0, 'the folder pass begins why="timer"')], flat, 699.0, 25))
 
 
+ROOM = '2026-12-25T15:20:16.817075Z  INFO memory: waiting for room mb=440 charged_mb=409 limit_mb=768 need_mb=134'
+JOBS = ('2026-12-25T15:20:21.106648Z  INFO memory: memory mb=441 charged_mb=410 limit_mb=768 threads=22 requests=0 oldest_s=0 waiting= '
+        'jobs=artists 12s, crate:facts 5s kept=alike 15 MB')
+GOES = '2026-12-25T15:35:17.036012Z  INFO memory: room without the reserve: the job goes mb=429 charged_mb=397 need_mb=134 waited_s=900'
+
+
+class Waits(unittest.TestCase):
+    """A job held back for want of memory: the server's own rule, a quarter of an hour at most."""
+
+    def test_a_wait_names_its_job_its_need_and_what_was_in_use(self):
+        self.assertTrue(hasattr(figures, 'waits_of'), 'no wait for memory is on the record')
+        self.assertEqual(figures.waits_of([BUILT, ROOM, JOBS, GOES]), [{'job': 'crate:facts', 'need': 134, 'used': 440, 'seconds': 900}])
+        # A run ended meanwhile, and a version whose log names no jobs.
+        self.assertEqual(figures.waits_of([ROOM, JOBS]), [{'job': 'crate:facts', 'need': 134, 'used': 440, 'seconds': None}])
+        self.assertEqual(figures.waits_of([ROOM, GOES]), [{'job': None, 'need': 134, 'used': 440, 'seconds': 900}])
+        # A short job that began in the same second is over by the wait's last line.
+        both = JOBS.replace('15:20:21', '15:20:17').replace('artists 12s, crate:facts 5s', 'folder pass (walking the folders) 0.1s, crate:facts 0s')
+        self.assertEqual(figures.waits_of([ROOM, both, JOBS, GOES])[0]['job'], 'crate:facts')
+        # A job that began at another time is not the one that waits.
+        self.assertIsNone(figures.waits_of([ROOM, JOBS.replace('crate:facts 5s', 'crate:facts 50s')])[0]['job'])
+        self.assertEqual(figures.waits_of([BUILT, JOBS]), [])
+
+    def test_two_waits_are_each_told_how_long_by_their_need(self):
+        other = ROOM.replace('need_mb=134', 'need_mb=108').replace('15:20:16', '15:35:23')
+        self.assertEqual([w['seconds'] for w in figures.waits_of([ROOM, JOBS, GOES, other])], [900, None])
+
+    def test_a_run_s_record_holds_its_waits(self):
+        run = Run(samples((10, 250), (10, 300)), 110.0, 120.0, 112.0, True, [], [ROOM, GOES])
+        self.assertEqual(len(figures.of(run).get('waits', [])), 1)
+
+    def test_a_run_ends_a_minute_into_a_wait_where_told_to_and_at_its_ceiling(self):
+        self.assertTrue(hasattr(figures, 'cut'), 'nothing ends a run that hangs')
+        log = [(100.0, BUILT), (280.0, ROOM)]
+        cut = lambda now, **over: figures.cut(**{'log': log, 'now': now, 'since': 0, 'ceiling': 700, 'at_wait': True, **over})  # noqa: E731
+        self.assertIsNone(cut(344.0))
+        self.assertEqual(cut(346.0), 'at the wait')
+        # Told to run out: the wait's quarter of an hour is no part of the ceiling.
+        self.assertIsNone(cut(1599.0, at_wait=False))
+        self.assertEqual(cut(1661.0, at_wait=False), 'at the ceiling')
+        self.assertIsNone(cut(699.0, log=log[:1]))
+        self.assertEqual(cut(701.0, log=log[:1]), 'at the ceiling')
+        self.assertIsNone(cut(9999.0, log=log[:1], ceiling=None))
+
+
 if __name__ == '__main__':
     unittest.main()

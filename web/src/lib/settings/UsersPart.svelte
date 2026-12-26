@@ -52,7 +52,7 @@ import { moveAlbum } from '../records/calls';
     { key: 'offline', label: 'Download in apps' },
     { key: 'playlists', label: 'Change playlists in apps' },
     { key: 'share', label: 'Share playlists' },
-    { key: 'request', label: 'Request albums' },
+    { key: 'request', label: 'Request records' },
     { key: 'manage_requests', label: 'Answer requests' },
   ];
   let users = $state<AccountView[] | null>(null);

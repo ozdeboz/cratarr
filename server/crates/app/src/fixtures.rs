@@ -61,6 +61,7 @@ struct Album {
     lengths: &'static [u32],
 }
 
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 fn albums() -> Vec<Album> {
     let t = |n: u32, title: &'static str| (1, n, title, None);
     vec![
@@ -425,9 +426,9 @@ fn write_album(root: &Path, n: u32, a: &Album) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::CatalogueRecordRows;
     use cratarr_base::app::base_data::BaseData;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueScan, CatalogueTracks, CatalogueServedRows};
     use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
     use crate::app::app_catalogue::AppCatalogue;
 

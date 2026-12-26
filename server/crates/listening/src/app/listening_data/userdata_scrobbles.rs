@@ -68,7 +68,7 @@ pub(super) const FROM_DEVICE: &str = "coalesce(
 mod tests {
     use super::*;
     use cratarr_index::index_data::IndexData;
-    use crate::app::listening_data::ListeningData;
+    use crate::app::listening_data::{UserDataPlays, UserDataScrobbles};
 
     fn play(id: &str, at: i64) -> Named {
         Named { id: id.into(), at, artist: "Air".into(), title: "Talisman".into(), album: "Moon Safari".into(), album_artist: None, duration_secs: Some(256), mbid: None }

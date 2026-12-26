@@ -7,7 +7,8 @@
 //   not measured  a load has fewer runs that count than it asks for; a void run (`voidBy`) does not
 //   measure       a reference needs runs first: it has too few here (round 1), or this image's runs lie above its last ones
 //                 (`lies`) and the two are to be measured in turn (round 2)
-//   finding       still above in round 2, or a kind of warning not on the list; the go for the release names it
+//   finding       still above in round 2, a kind of warning not on the list, a job that waited for memory where a reference had
+//                 none waiting, or a run ended at its ceiling (`ceilingOf`); the go for the release names it
 //   green         none of these
 // The references are the last release and the anchor, the first release of the series: growth too small to be found from one
 // release to the next is found against the anchor, which moves only when the owner accepts a rise.
@@ -17,6 +18,11 @@
 // orders. Against the reference's highest run alone, more runs found no more: the highest rises with their number. A rise
 // must also matter: from one median to the other the figure's own least (10 MB), or two in a hundred of the older where that
 // is more. One under it stays in the records unnamed; against the anchor such rises add up.
+//
+// A wait is judged by itself, not by its figures: the server holds a job back while memory in use, the job's need and its reserve
+// pass its fill, so an image that holds more has the job's answer a quarter of an hour late with no higher peak to show for it
+// (100 MB more, 2026-12-25: nine of nine busy runs, 18.5 minutes instead of 3.5). A run ended early, at the wait or at its
+// ceiling, counts for what it reached; a peak it did not come to can hide a rise, never make one, and its own finding stands.
 //
 // What it finds, resampled from the runs of 2026-12-24 and 25 (15 busy, 12 quiet; rough, as they are few): with five runs and
 // nobody asking, a rise of 30 MB in 8 of 10 cases, 40 MB in 19 of 20; under the busy load, whose runs lie further apart, with
@@ -32,6 +38,11 @@ const CHANCE = 1 / 12;
 const PART = 0.02;
 /** The seconds between two samples past which a peak may have been missed. */
 export const MOST_GAP = 0.25;
+/** The seconds a run may take where no earlier one says, and how many times the earlier ones' median where they do. */
+const CEILING = 900;
+const TIMES = 3;
+/** What a record says of a run ended at its ceiling. */
+export const AT_CEILING = 'at the ceiling';
 /** The figures every run has, in MB. */
 const ALWAYS = ['most', 'rest'];
 const MARK = '  memory-run ';
@@ -74,7 +85,7 @@ export function voidBy(run, load) {
   if (!run.ended) return ['cut off'];
   return [
     ...(run.refused.length ? [`asks refused or failed: ${run.refused.join(', ')}`] : []),
-    ...(run.rested ? [] : ['never at rest']),
+    ...(run.rested || run.cut ? [] : ['never at rest']),
     ...(run.gap > MOST_GAP ? [`${run.gap} s without a sample`] : []),
     ...(load.trigger && !run.triggered ? ['what it waits for was not seen'] : []),
     ...ALWAYS.filter((f) => typeof run[f] !== 'number').map((f) => `no figure for ${f}`),
@@ -84,6 +95,12 @@ export function voidBy(run, load) {
 const rounded = (x) => Math.round(x * 10) / 10;
 const sorted = (xs) => [...xs].sort((a, b) => a - b);
 const median = (xs) => sorted(xs)[(xs.length - 1) / 2];
+
+/** The seconds a run of `load` may take, by the whole ones among `runs`; a job's wait for memory comes on top (figures.py). */
+export function ceilingOf(runs, load) {
+  const lasted = runs.filter((r) => r.load === load && !r.cut && r.lasted).map((r) => r.lasted);
+  return lasted.length ? TIMES * sorted(lasted)[Math.floor(lasted.length / 2)] : CEILING;
+}
 
 /** The orders of `a` runs among `b` others, by the pairs in which one of the `a` is the higher. */
 function orders(a, b) {
@@ -179,6 +196,27 @@ function against(reference, ours, theirs, { loads, figures, session }) {
   return said;
 }
 
+/** What the waits for memory in `ours` say against each reference's runs in `same`: `{ findings, notes }`, a line a load and job. */
+function waitsIn(ours, same, references) {
+  const said = { findings: [], notes: [] };
+  const waited = ours.flatMap((r) => (r.waits ?? []).map((w) => ({ ...w, load: r.load, run: r })));
+  for (const key of new Set(waited.map((w) => `${w.load}: ${w.job ?? 'a job'}`))) {
+    const its = waited.filter((w) => `${w.load}: ${w.job ?? 'a job'}` === key);
+    const of = (runs) => runs.filter((r) => r.load === its[0].load);
+    // A load alone in its kind is run by this image only: there is no reference to it.
+    const ran = references.map((ref) => ({ ...ref, runs: of(same.filter((r) => r.tree === ref.tree)) })).filter((ref) => ref.runs.length);
+    const none = ran.filter((ref) => ref.runs.every((r) => !r.waits?.length));
+    const most = (field) => Math.max(...its.map((w) => w[field] ?? 0));
+    const how = most('seconds') ? `up to ${most('seconds')} s` : 'not to its end';
+    const what = `${key} waited for room in ${new Set(its.map((w) => w.run)).size} of ${of(ours).length} runs, ${how}, for ${most('need')} MB with up to ${most('used')} MB in use`;
+    const names = (refs) => refs.map((r) => r.name).join(', ');
+    if (none.length) said.findings.push(`${what}; in none of ${names(none)}`);
+    else if (ran.length) said.notes.push(`${what}; as with ${names(ran)}`);
+    else said.findings.push(`${what}; no other release's runs to hold it to`);
+  }
+  return said;
+}
+
 /** The verdict on the image of `tree`: `{ state, why, measure, findings, notes }`. `records` holds this session's runs of it and
  *  every run kept of the `references` (`{ name, tree }`); `series` and `here` are what is measured and where, `figures` those
  *  judged (`{ name, unit, least }`), `warnings` the kinds of warning known; a load is `{ name, runs, trigger, alone }`, `runs`
@@ -191,15 +229,18 @@ export function verdictOf({ records, tree, session, series, here, references, lo
 
   const broken = [...new Set(ours.flatMap((r) => brokenBy(r).map((b) => `${r.load}: ${b}`)))];
   if (broken.length) return verdict('failed', { why: broken });
+  const waits = waitsIn(ours, same, references);
+  const over = ours.filter((r) => r.cut === AT_CEILING).map((r) => `${r.load}: a run was still at it after ${r.lasted} s and was ended`);
+  const alone = [...new Set(over), ...waits.findings];
   const short = loads.map((load) => counted(ours.filter((r) => r.round === 1), load).short).filter(Boolean);
-  if (short.length) return verdict('not measured', { why: short });
+  if (short.length) return verdict('not measured', { why: short, findings: alone, notes: waits.notes });
 
   const compared = { loads: loads.filter((l) => !l.alone), figures, session };
   const said = references.map((ref) => against(ref, ours, same.filter((r) => r.tree === ref.tree), compared));
   const all = (key) => said.flatMap((s) => s[key]);
   const kinds = [...new Set(ours.flatMap((r) => Object.keys(r.warned)))].filter((k) => !warnings.includes(k));
-  const findings = [...all('findings'), ...kinds.map((k) => `a kind of warning not on the list: ${k}`)];
-  const notes = references.length ? all('notes') : ['nothing to compare with: the first of its series'];
+  const findings = [...all('findings'), ...alone, ...kinds.map((k) => `a kind of warning not on the list: ${k}`)];
+  const notes = [...waits.notes, ...(references.length ? all('notes') : ['nothing to compare with: the first of its series'])];
   const more = { findings, notes, measure: all('measure') };
   if (all('short').length) return verdict('not measured', { ...more, why: all('short') });
   if (more.measure.length) return verdict('measure', more);

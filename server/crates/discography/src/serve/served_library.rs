@@ -478,6 +478,7 @@ pub trait ServedLibrary {
 
     /// The marked build's second half (S4.14; OWN-1 S7), once the top kept what its albums' files name: the folders the marks reach
     /// built again, with those whose albums' facts, covers or credited artists changed. How many. Blocking, the build's turn held.
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     fn finish_marked(
         &self,
         cat: &cratarr_store::catalogue::Catalogue,
@@ -945,6 +946,7 @@ impl ServedLibrary for Library {
         self.rebuild_dirs(dirs, &mut |folder, dir| Ok(by_dir.get(&(folder, dir)).map(|rows| rows.iter().map(|r| (*r).clone()).collect()).unwrap_or_default()), &roots, rules, covers)
     }
 
+    #[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
     fn rebuild_dirs(
         &self,
         mut dirs: BTreeSet<(FolderKey, String)>,
@@ -1552,7 +1554,7 @@ pub fn album_copies(folders: &[FolderRows], rules: &FolderRules) -> Vec<cratarr_
                 holding.entry(record).or_default().push(at);
             }
             list.sort_by(|a, b| {
-                let ((ad, an), (bd, bn)) = (place(*a), place(*b));
+                let ((ad, an), (bd, bn)) = (place(a), place(b));
                 (ad.unwrap_or(1), an.unwrap_or(u32::MAX), &a.row.rel).cmp(&(bd.unwrap_or(1), bn.unwrap_or(u32::MAX), &b.row.rel))
             });
             // What its record's facts are read from (T-COU-1, T-COU-12): the files that speak, by majority, a tie to the first in track
@@ -1594,7 +1596,7 @@ pub fn album_copies(folders: &[FolderRows], rules: &FolderRules) -> Vec<cratarr_
                 tracks: list
                     .iter()
                     .filter_map(|s| {
-                        let (disc, number) = place(*s);
+                        let (disc, number) = place(s);
                         Some((s.row.track?, disc, number))
                     })
                     .collect(),
@@ -1638,6 +1640,7 @@ fn album_ids(rows: &[(FolderKey, &ServedRow)], rules: &FolderRules) -> BTreeSet<
 /// and a build of some folders share. A record is one row in `albums` and a row in `songs` for each of its tracks, the file
 /// of the copy that plays for most people where it has one; every file of every copy has its row in `copy_files`. The albums
 /// written, and every artist they credit.
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 fn write_albums(
     tx: &Connection,
     rows: &[(FolderKey, &ServedRow)],
@@ -2031,15 +2034,16 @@ use cratarr_index::serve::library::print_parts;
 use cratarr_index::serve::library::release_type_of;
 use cratarr_index::serve::library::secondaries_of;
 use cratarr_index::serve::library::year_of;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueChanges, CatalogueFolders, CatalogueServedRows};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 use cratarr_catalogue::catalogue_folder_rules::CatalogueFolderRules;
-use crate::discography_catalogue::DiscographyCatalogue;
+use crate::discography_catalogue::{CatalogueArtists, CatalogueCredits, CatalogueOwed, CatalogueReferences, CatalogueRecordRows};
 
 /// One album per folder (Cratarr's music layout, decision 0016; gonic's model): songs of one folder whose tags disagree
 /// (a date or an album artist on some tracks only) would otherwise split it into several albums. The folder's album is
 /// the one most of its songs name, the first in path order on a tie, so its id still comes from the tags and survives
 /// a move.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn one_album_per_folder(songs: &mut [Song]) {
     let dir = |s: &Song| (s.folder, s.row.rel.rsplit_once('/').map_or(String::new(), |(d, _)| d.to_string()));
     // (real votes, files, group, stamped alone): a file whose ALBUM is a site's stamp has no vote (WM.16, T-WM-10), so it never

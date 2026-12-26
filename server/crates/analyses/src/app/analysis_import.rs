@@ -8,7 +8,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use cratarr_store::catalogue::Catalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueFiles};
 use crate::analyses_catalogue::AnalysesCatalogue;
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
@@ -69,7 +69,7 @@ pub fn folder_of(cat: &Catalogue, path: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueFiles};
     use crate::analyses_catalogue::AnalysesCatalogue;
 
     #[test]

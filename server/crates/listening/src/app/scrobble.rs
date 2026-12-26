@@ -33,7 +33,7 @@ use crate::app::listening_data::parts_scrobbles::Queued;
 // the background pause never holds it; Last.fm's with the person's own key (`Source::LastFmAccount`), so its switch never does.
 use cratarr_outside::app::outside::{Source, ask};
 use cratarr_outside::app::scrobble::signature;
-use crate::app::listening_data::ListeningData;
+use crate::app::listening_data::UserDataScrobbles;
 use cratarr_index::index_data::IndexData;
 
 pub const LISTENBRAINZ: &str = "listenbrainz";

@@ -41,3 +41,13 @@ in the device's pixels (`lib/coverSize`, `lib/Cover`'s `whole` for the player an
 and keeps it in decision 0030's disk cache, which Subsonic clients' sizes share, and answers a size no larger than a device's
 small covers (D13) with those. A size made before costs no read of the picture. Only a size made now reads it, one at a time,
 so asks waiting their turn hold nothing.
+
+## Amended (recorded 2026-12-24): the picture in the track, and the record's cover
+
+- 2026-10-19: a folder with no cover file answers with the picture inside the track: a cover lives inside every track
+  as well as beside it ([0053](0053-covers-inside-the-files.md)).
+- 2026-12-08, the owner (0.19.1): one way a cover's address answers, "its record's cover at a list's size, its record's
+  whole, or the picture in the track's own file". A track whose file has none shows its record's cover, and a record
+  whose cover was chosen in Cratarr's store shows that, never a file's own picture. A cover is kept as a record's is:
+  for good where its address carries the cover's stamp ([0107](0107-pictures-are-facts-with-one-picker.md) point 4),
+  else an hour, in place of "public, max-age=86400".

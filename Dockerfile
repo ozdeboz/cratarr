@@ -21,7 +21,7 @@ FROM rust:1.100.1-alpine@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098
 RUN apk add --no-cache musl-dev build-base cmake
 # The page's target, for the test stage. Here and not there, as `COPY server/` below would fetch it again at every commit.
 RUN rustup target add wasm32-unknown-unknown
-# Clippy, which scores the server's functions' cognitive complexity (the complexity stages): the pinned toolchain's own.
+# Clippy, which holds the server's functions to its complexity rules (the complexity stages): the pinned toolchain's own.
 RUN rustup component add clippy
 # sccache (the owner, 2026-11-21): compiles keyed on their content, not their files' times, so `$FRESH` below keeps its
 # guard while the server's own crates that did not change are taken from the cache. Local disk only (no backend features).
@@ -88,7 +88,6 @@ COPY scripts/release-sums.sh /app/scripts/release-sums.sh
 COPY .github/workflows/release.yml /app/.github/workflows/release.yml
 # CI's workflow, which supply_chain.rs reads for its deny job (the gate's first full run, 2026-12-07: missing here).
 COPY .github/workflows/ci.yml /app/.github/workflows/ci.yml
-COPY complexity.txt /app/complexity.txt
 COPY web/eslint.config.js web/eslint-suppressions.json /app/web/
 COPY android/detekt.yml android/detekt-baseline.xml /app/android/
 # The Android app's sources, which player_copies.rs scans for copies of the player's rules beside the page's (the gate's first
@@ -229,18 +228,18 @@ RUN --mount=type=cache,id=cratarr-cargo-registry,target=/usr/local/cargo/registr
 FROM scratch AS edits-report
 COPY --from=edits-run /report /
 
-# Cognitive complexity (0.19, decision 0114), scored per function by the tools, limit 15 (Sonar's): the server's by Clippy's
-# cognitive_complexity alone (server/clippy.toml's threshold), which type-checks every target as it goes, the fast tier's
-# type check; its diagnostics as JSON, its status beside them. scripts/gate/complexity.mjs reads them against complexity.txt.
+# Complexity by the tools' own rules (decision 0117): the server's by Clippy, as the lint table of server/Cargo.toml says (its
+# complexity group and too_many_lines denied; Clippy's other groups are not the gate's), which type-checks every target as it
+# goes, the fast tier's type check; its diagnostics as JSON, its status beside them, the step's answer (scripts/gate/held.mjs).
 # Then production's build checked alone, the tests' feature off, so code only tests call warns as dead there: the server's
 # warnings are read from both reports (scripts/gate/lists.mjs; the owner, 2026-12-16). Its own failure is that reader's.
 FROM proof AS complexity-server
-RUN --mount=type=cache,id=cratarr-cargo-registry,target=/usr/local/cargo/registry     --mount=type=cache,id=cratarr-target,target=/app/server/target     --mount=type=cache,id=cratarr-sccache,target=/sccache     sh -c "$FRESH" && mkdir /report && { cargo clippy --locked --workspace --all-targets --message-format=json -- -A clippy::all -W clippy::cognitive_complexity >/report/server.json; echo $? >/report/server-status; } && { cargo check --locked --workspace --lib --bins --message-format=json >/report/server-production.json || true; }
+RUN --mount=type=cache,id=cratarr-cargo-registry,target=/usr/local/cargo/registry     --mount=type=cache,id=cratarr-target,target=/app/server/target     --mount=type=cache,id=cratarr-sccache,target=/sccache     sh -c "$FRESH" && mkdir /report && { cargo clippy --locked --workspace --all-targets --message-format=json -- -A clippy::correctness -A clippy::suspicious -A clippy::style -A clippy::perf >/report/server.json; echo $? >/report/server-status; } && { cargo check --locked --workspace --lib --bins --message-format=json >/report/server-production.json || true; }
 
 # Android's by detekt's CognitiveComplexMethod (android/detekt.yml), its command-line release from Maven Central, pinned
 # and digest-checked, on a pinned Java runtime; its findings past its baseline (android/detekt-baseline.xml, decision 0117)
 # as SARIF. Exit 2 is "findings past the baseline", an answer. A second run writes a fresh baseline beside the kept one,
-# for scripts/gate/complexity.mjs to fail an entry no longer found.
+# for scripts/gate/held.mjs to fail an entry no longer found.
 FROM eclipse-temurin:21.0.10_7-jre-alpine@sha256:ad0cdd9782db550ca7dde6939a16fd850d04e683d37d3cff79d84a5848ba6a5a AS complexity-android
 ADD --checksum=sha256:3afe89a11120303c73c9bdda3d8fe558dd9070a6937d27819ddc04b275381245 https://repo1.maven.org/maven2/io/gitlab/arturbosch/detekt/detekt-cli/1.23.8/detekt-cli-1.23.8-all.jar /detekt.jar
 COPY android/detekt.yml android/detekt-baseline.xml /app/android/

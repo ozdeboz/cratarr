@@ -637,9 +637,9 @@ use cratarr_fetchers::slskd::{disc_of, is_disc_folder};
 // Whether a file's title (one way its name reads, `titles_of`) is a list track's: the one title rule, X3's, the domain's
 // (PAIR01, OQ-PAIR01-1 (a)), which the holding's copies pair by too.
 use cratarr_domain::identity::titled_as;
-use crate::app::requests_data::RequestsData;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use crate::app::requests_data::UserDataRequests;
+use cratarr_discography::discography_catalogue::{CatalogueReferences, CataloguePlacing, CatalogueRecordRows};
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueScan};
 
 fn format_of(f: &Offered) -> String {
     f.extension.clone().filter(|e| !e.is_empty()).unwrap_or_else(|| cratarr_fetchers::slskd::base_name(&f.filename).rsplit('.').next().unwrap_or("").to_string()).to_lowercase()
@@ -1547,18 +1547,15 @@ fn sweep_hidden(lib: &Path, items: &[Item]) -> Vec<PathBuf> {
     let mut gone = Vec::new();
     for e in std::fs::read_dir(lib).into_iter().flatten().flatten() {
         let p = e.path();
-        if hidden(&*e.file_name().to_string_lossy()) && p.is_dir() && !placing.contains(&p) && std::fs::remove_dir_all(&p).is_ok() {
+        if hidden(&e.file_name().to_string_lossy()) && p.is_dir() && !placing.contains(&p) && std::fs::remove_dir_all(&p).is_ok() {
             gone.push(p);
         }
     }
     gone
 }
 
-/// The approved Requests taken in (decision 0099's amendment: Soulseek never reads Lidarr's Wanted), each by its record
-/// (C51b, `requests::records_of`): one whose record is not on the list yet is added, waiting to be searched; one no longer
-/// approved (cancelled, declined) goes unless it is placed, a fetch, a check or a placing under way cancelled (Y2).
-async fn read_requests(sk: &Soulseek, library: &cratarr_index::serve::library::Library, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, data_dir: &Option<std::path::PathBuf>, app: &dyn RequestsHost) -> Result<()> {
-    // Folders set aside past their 14 days, looked for hourly (X4).
+/// The folders set aside past their 14 days let go, looked for hourly (X4).
+async fn sweep_hourly(sk: &Soulseek, data_dir: &Option<std::path::PathBuf>) {
     static SWEPT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
     let now = sk.now();
     if let Some(data) = data_dir.clone()
@@ -1568,6 +1565,13 @@ async fn read_requests(sk: &Soulseek, library: &cratarr_index::serve::library::L
         let gone = cratarr_core::run::spawn_blocking(move || sweep_set_asides(&data, now)).await.unwrap_or_default();
         forget_set_asides(sk, &gone);
     }
+}
+
+/// The approved Requests taken in (decision 0099's amendment: Soulseek never reads Lidarr's Wanted), each by its record
+/// (C51b, `requests::records_of`): one whose record is not on the list yet is added, waiting to be searched; one no longer
+/// approved (cancelled, declined) goes unless it is placed, a fetch, a check or a placing under way cancelled (Y2).
+async fn read_requests(sk: &Soulseek, library: &cratarr_index::serve::library::Library, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, data_dir: &Option<std::path::PathBuf>, app: &dyn RequestsHost) -> Result<()> {
+    sweep_hourly(sk, data_dir).await;
     let (ud, cat, kinds) = (userdata.clone(), catalogue.clone(), library.kinds());
     // Placed for a record retired meanwhile (X4, D17): its request follows the record its album joined or made, once its folder is
     // read (Y10), which the item then lets go of.
@@ -1581,40 +1585,65 @@ async fn read_requests(sk: &Soulseek, library: &cratarr_index::serve::library::L
     })
     .await??;
     if !moved.is_empty() || !read.is_empty() {
-        kept(sk, |k| {
-            for (request, _, to) in &moved {
-                for i in k.items.iter_mut().filter(|i| i.record.request == *request) {
-                    i.record.record = *to;
-                }
-            }
-            // Once (Y10): its folder read, an item lets go of it, and nothing that comes there later re-points its request.
-            for i in k.items.iter_mut().filter(|i| read.contains(&i.id)) {
-                i.placed = None;
-            }
-        });
+        kept(sk, |k| follow_placed(&mut k.items, &moved, &read));
     }
     // The owner's 6 November order (X1): Lidarr first, Soulseek five minutes after, or at once where Lidarr is not connected or did
     // not take it; an album not out yet waits for its release.
     let lidarr = super::requests::fetcher(app);
-    let firsts = firsts_of(&approved, &of, lidarr.is_some());
-    *sk.not_before.lock().unwrap_or_else(|e| e.into_inner()) = approved.iter().map(|r| r.id).zip(firsts.iter().copied()).collect();
+    let turns = turns_of(&approved, &of, lidarr.is_some());
+    *sk.not_before.lock().unwrap_or_else(|e| e.into_inner()) = approved.iter().map(|r| r.id).zip(turns.firsts.iter().copied()).collect();
     // The first arrival stops the other (X1), and a request that left takes its item with it (Y2): a fetch, a check or a placing
     // under way is cancelled, in slskd and on disk, at once.
-    take_in(sk, &approved, &of, &firsts, super::track_fetch::slskd_ready(sk), data_dir.as_deref()).await;
+    take_in(sk, &approved, &of, &turns.firsts, super::track_fetch::slskd_ready(sk), data_dir.as_deref()).await;
     // Lidarr's grab failed or stalls, or it does not know the album, or does not want it: Soulseek's turn now, its release come.
     if let Some(f) = lidarr {
         let t = sk.now();
-        let waiting: Vec<(String, i64)> = kept(sk, |k| k.items.iter().filter(|i| i.state == State::Waiting && i.due > t && i.misses == 0).map(|i| (i.id.clone(), i.record.request)).collect());
-        let groups: HashMap<i64, String> = approved.iter().zip(&of).filter_map(|(r, o)| Some((r.id, r.release_group.clone().or_else(|| o.as_ref()?.groups.first().cloned())?))).collect();
-        let unreleased: Vec<i64> = approved.iter().zip(&firsts).filter(|(r, first)| **first > r.decided_at.unwrap_or(r.at) + LIDARR_FIRST).map(|(r, _)| r.id).collect();
-        let asked: Vec<String> = waiting.iter().filter(|(_, r)| !unreleased.contains(r)).filter_map(|(_, r)| groups.get(r).cloned()).collect();
+        let asked = kept(sk, |k| asked_of_lidarr(&k.items, &turns, t));
         if !asked.is_empty()
             && let Ok(progress) = f.statuses(&asked).await
         {
-            kept(sk, |k| bring_forward(&mut k.items, &groups, &unreleased, &progress, t));
+            kept(sk, |k| bring_forward(&mut k.items, &turns.groups, &turns.unreleased, &progress, t));
         }
     }
     Ok(())
+}
+
+/// Soulseek's turn for each approved request (X1), worked out from one read of them and their records: Lidarr goes first.
+struct Turns {
+    /// When each one's record may first be searched (`first_search`), in the requests' order.
+    firsts: Vec<i64>,
+    /// The release group Lidarr knows each request's album by: its own, else its record's first. None of a request without one.
+    groups: HashMap<i64, String>,
+    /// The requests whose release is still to come: their turn is never brought forward.
+    unreleased: Vec<i64>,
+}
+
+/// The approved requests' turns, each with its record as `requests_taken` read it, Lidarr connected or not. Pure.
+fn turns_of(approved: &[cratarr_store::userdata::Request], of: &[Option<super::requests::RecordOf>], lidarr: bool) -> Turns {
+    let firsts = firsts_of(approved, of, lidarr);
+    let groups = approved.iter().zip(of).filter_map(|(r, o)| Some((r.id, r.release_group.clone().or_else(|| o.as_ref()?.groups.first().cloned())?))).collect();
+    let unreleased = approved.iter().zip(&firsts).filter(|(r, first)| **first > r.decided_at.unwrap_or(r.at) + LIDARR_FIRST).map(|(r, _)| r.id).collect();
+    Turns { firsts, groups, unreleased }
+}
+
+/// The release groups Lidarr is asked about at `now` (X1): of each item waiting for its first search, its turn not come, whose
+/// release is out. One searched already, or whose turn has come, needs no word of Lidarr's. Pure.
+fn asked_of_lidarr(items: &[Item], turns: &Turns, now: i64) -> Vec<String> {
+    let waiting = items.iter().filter(|i| i.state == State::Waiting && i.due > now && i.misses == 0);
+    waiting.filter(|i| !turns.unreleased.contains(&i.record.request)).filter_map(|i| turns.groups.get(&i.record.request).cloned()).collect()
+}
+
+/// The list after a look at where placed albums went (`repoint`): the items of each request that moved name its record now, and those
+/// whose folder was read let go of it, so nothing that comes there later re-points their request (Y10). Pure.
+fn follow_placed(items: &mut [Item], moved: &[(i64, i64, i64)], read: &[String]) {
+    for i in items.iter_mut() {
+        if let Some((_, _, to)) = moved.iter().rev().find(|(request, ..)| *request == i.record.request) {
+            i.record.record = *to;
+        }
+        if read.contains(&i.id) {
+            i.placed = None;
+        }
+    }
 }
 
 /// When each of these requests' records may first be searched (`first_search`, X1), Lidarr connected or not. Pure.
@@ -1692,6 +1721,7 @@ pub fn items_of(approved: &[cratarr_store::userdata::Request], of: &[Option<supe
 /// that reads the folder, by the files that came to it since its placing alone, and for an approved request only. `placed` is
 /// (item, request, record, the folder its album was placed in, when its placing began); what moved, as (request, from, to), and the
 /// items whose folder was read, which let go of it. Blocking.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn repoint(ud: &cratarr_store::userdata::UserData, cat: &cratarr_store::catalogue::Catalogue, placed: &[(String, i64, i64, String, i64)]) -> Result<(Vec<(i64, i64, i64)>, Vec<String>)> {
     let read = cat.requested(&placed.iter().map(|(_, _, record, ..)| *record).collect::<Vec<_>>())?;
     let (mut moved, mut done) = (Vec::new(), Vec::new());
@@ -2216,6 +2246,7 @@ async fn answers(slskd: &Slskd, q: &str) -> Result<Vec<Answer>> {
 /// whose requests that holds (a user's, AL03.2), the free space of a folder's disk, and the library records are placed in. Read anew
 /// at each look (`Look::read`); the tests' stand-ins (`Look::roomy`).
 #[derive(Clone)]
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub struct Look {
     pub now: i64,
     /// The server below its disk floor.
@@ -2799,6 +2830,7 @@ pub const FILES_GONE: &str = "Its checked files were gone: fetched again";
 /// files gated one at a time, each on the one decode turn (the runner's `DECODE`), then placed. A file that fails sets its folder
 /// aside and fails its user, the next folder after. One whose item left the list meanwhile (SK1.6) is checked no further, and placed
 /// and set aside nowhere.
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 async fn check_one<G, Fut>(sk: &Soulseek, id: &str, slskd: &Slskd, folder: &Path, places: &Places, gate: &G)
 where
     G: Fn(PathBuf, ReleaseTrack) -> Fut,
@@ -2928,7 +2960,7 @@ where
 /// A check's verdict acted on where tracks are held or refused (SKR2.2, SKR2.4, SKR2.6): its passing files moved into the item's
 /// held folder, each with its track; its refused copies kept with their reasons and the folder set aside, no user failed; then the
 /// record placed from the held folder where every track holds a file, else searched for its missing tracks at once.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 async fn hold_checked(sk: &Soulseek, id: &str, f: &Folder, dir: &Path, release: &[ReleaseTrack], checked: &Verdict, data: &Path, places: &Places) {
     let notes = notes_of(sk, &checked.files());
     let mut held = Vec::new();
@@ -4102,10 +4134,10 @@ mod tests {
     use cratarr_fetchers::lidarr::main_artist;
     use super::testing::*;
     use super::testing::two_tracks;
-    use crate::app::requests_data::RequestsData;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use crate::app::requests_data::UserDataRequests;
+    use cratarr_catalogue::catalogue_ext::CatalogueFolders;
     use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::CataloguePlacing;
 
     /// Whose turn it is (round 1.3's review: M3's room and space arm, L3, L4).
     mod turns;
@@ -5153,6 +5185,7 @@ mod tests {
     /// longer than the recording, 2 frames that would not decode, no decode at all, not in slskd's folder.
     #[tokio::test]
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     async fn real_faults_still_set_a_folder_aside() {
         let sk = &Arc::new(Soulseek::without_server());
         let _one = cratarr_store::app::switches::TEST_STATE.read().await; // reads now(), the turns' clock (`moment::PINNED`), which TN's tests move
@@ -5909,6 +5942,56 @@ mod tests {
         assert_eq!(first_search(&r, None, false), 1_000, "no Lidarr");
     }
 
+    /// X1, one read of the approved requests, Lidarr connected: each one's turn is five minutes after it was handed over; one Lidarr
+    /// did not take has it at once; one not out yet, on its release's day, and is told apart. Lidarr knows each album by the
+    /// request's own release group, else by its record's first; one with neither, not at all.
+    #[test]
+    fn one_read_of_the_requests_gives_each_its_turn() {
+        let at = |id: i64, group: Option<&str>| cratarr_store::userdata::Request { decided_at: Some(1_000), ..asked(id, group) };
+        let refused = cratarr_store::userdata::Request { fetched: Some("Not handed over to Lidarr: Lidarr does not know Album 2 by Artist".into()), ..at(2, None) };
+        let grouped = |n: i64| Some(super::super::requests::RecordOf { groups: vec![format!("r{n}"), "another".into()], ..of(n).unwrap() });
+        let to_come = Some(super::super::requests::RecordOf { released: Some("2030-01-02".into()), ..of(103).unwrap() });
+        let day = cratarr_outside::app::requests_turn::release_day("2030-01-02").unwrap();
+        let (approved, records) = ([at(1, Some("g1")), refused, at(3, Some("g3")), at(4, None)], [grouped(101), grouped(102), to_come, None]);
+        let turns = turns_of(&approved, &records, true);
+        assert_eq!(turns.firsts, [1_000 + LIDARR_FIRST, 1_000, day, 1_000 + LIDARR_FIRST]);
+        assert_eq!(turns.unreleased, [3], "its release still to come");
+        assert_eq!(turns.groups, HashMap::from([(1, "g1".to_string()), (2, "r102".into()), (3, "g3".into())]));
+        let alone = turns_of(&approved, &records, false);
+        assert_eq!((alone.firsts, alone.unreleased), (vec![1_000, 1_000, day, 1_000], vec![3]), "no Lidarr: at once, but never before its release");
+    }
+
+    /// X1: Lidarr is asked only where its word can bring a turn forward: for an item waiting for its first search, its turn not come,
+    /// its release out, by a release group. Not for one whose turn has come, one that found nothing once already, one past its
+    /// search, one still to be released, or one Lidarr knows by no release group.
+    #[test]
+    fn lidarr_is_asked_of_the_items_waiting_for_their_first_turn() {
+        let _one = cratarr_store::app::switches::TEST_STATE.blocking_read(); // reads now(), the turns' clock (`moment::PINNED`), which TN's tests move
+        let approved: Vec<_> = (1..=6).map(|id| asked(id, (id != 6).then(|| format!("g{id}")).as_deref())).collect();
+        let records: Vec<_> = (101..=106).map(of).collect();
+        let mut k = Kept::default();
+        take_requests(&mut k, &approved, &records, &[5_000, 900, 5_000, 5_000, 90_000, 5_000]);
+        k.items[2].misses = 1;
+        k.items[3].state = State::Found;
+        let groups = (1..=5).map(|id| (id, format!("g{id}"))).collect();
+        let turns = Turns { firsts: Vec::new(), groups, unreleased: vec![5] };
+        assert_eq!(asked_of_lidarr(&k.items, &turns, 1_000), ["g1"]);
+    }
+
+    /// X4, Y10: a request re-pointed to the record its placed album joined takes its item with it; an item whose folder was read lets
+    /// go of it, moved or not; the others stay as they are.
+    #[test]
+    fn an_item_follows_its_request_and_lets_go_of_its_folder() {
+        let _one = cratarr_store::app::switches::TEST_STATE.blocking_read(); // reads now(), the turns' clock (`moment::PINNED`), which TN's tests move
+        let mut k = Kept::default();
+        take_requests(&mut k, &[asked(1, None), asked(2, None), asked(3, None)], &[of(101), of(102), of(103)], &[]);
+        k.items.iter_mut().for_each(|i| i.placed = Some(format!("/incoming/{}", i.record.record)));
+        let read = [k.items[0].id.clone(), k.items[1].id.clone()];
+        follow_placed(&mut k.items, &[(1, 101, 201)], &read);
+        let now: Vec<_> = k.items.iter().map(|i| (i.record.record, i.placed.as_deref())).collect();
+        assert_eq!(now, [(201, None), (102, None), (103, Some("/incoming/103"))]);
+    }
+
     /// X1: a grab Lidarr reports failed or stalled hands the record to Soulseek at once; one it fetches still waits its turn, as
     /// does one whose release is to come.
     #[test]
@@ -6481,6 +6564,7 @@ mod tests {
     /// batches of one item, never a hold, nobody failed.
     #[tokio::test]
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     async fn a_lost_answer_is_read_back_by_its_batch_and_never_fetched_twice() {
         let sk = &Arc::new(Soulseek::without_server());
         let _one = cratarr_store::app::switches::TEST_STATE.read().await; // reads now(), the turns' clock (`moment::PINNED`), which TN's tests move
@@ -7483,6 +7567,7 @@ mod tests {
     /// are offered for track 2's file alone and are certain as a whole folder is; peer-c's folder of track 2 alone is a part of the
     /// release, offered, said so, and never certain (it waits for a tick). Pure.
     #[test]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn only_the_missing_tracks_are_looked_for() {
         let sk = &Soulseek::without_server();
         let two = |dir: &str| vec![file(&format!(r"{dir}\01 One.flac"), 100), file(&format!(r"{dir}\02 Two.flac"), 200)];

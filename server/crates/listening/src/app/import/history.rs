@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use anyhow::Result;
 
 use crate::{app::import::Counter, app::import::Matcher, app::import::Tally, app::import::Track};
-use crate::app::listening_data::ListeningData;
+use crate::app::listening_data::UserDataPlays;
 
 /// A listen an import brings into the history (decision 0067): its track, when, and its own id there.
 pub struct Listened<'a> {
@@ -24,6 +24,7 @@ const SAME: i64 = 60;
 /// Listens into `account`'s history, logged as heard from `context` (`lastfm`, `file:spotify`, …): finished, not
 /// counted (counts come from a server's import), `player` named. One the history has already, from anywhere (the same
 /// song within a minute), is not added twice. For a preview, nothing written. Blocking.
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 pub fn into_history(
     library: &cratarr_index::serve::library::Library, userdata: &cratarr_store::userdata::UserData,
     songs: &Matcher,

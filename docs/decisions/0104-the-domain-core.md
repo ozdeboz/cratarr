@@ -87,3 +87,13 @@ inventing:
 - **A pure core (2026-11-22).** Every new decision is a pure function in the domain or rules crates, with a hand-written table
   of examples; generated examples only where a second implementation (the page's WebAssembly, the app's Kotlin) reads the same
   rule. Handlers and jobs only read, call and write. Existing logic moves there in 0.19.
+
+## Amended (recorded 2026-12-25): where the page still asks by the clock
+
+"Nothing polls" is the aim, not yet the whole of it. What changes reaches the page over the live channel. The page asks by
+itself:
+
+- what plays, every 2 seconds while the channel is down, and once it has said nothing for 30 seconds; the running tasks,
+  every 2 seconds while it is down;
+- the change log, once a minute while the page is in view ([0087](0087-offline-writes.md));
+- in a few places while they are open: Health's intake, an import, a download and Lidarr's list.

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueLinks, CatalogueFiles};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 use cratarr_domain::ids::FolderKey;
 use cratarr_index::serve::api::Song;

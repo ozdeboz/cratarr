@@ -1429,6 +1429,7 @@ mod tests {
     }
 
     /// A stand-in Jellyfin that answers every request with `[]` after 50 ms: (requests per path, most at once).
+    #[expect(clippy::excessive_nesting, clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     async fn slow_server() -> (String, Arc<Mutex<(HashMap<String, usize>, usize, usize)>>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

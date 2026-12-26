@@ -67,3 +67,10 @@ builds its own undo toast. The owner wants one undo, robust, the same everywhere
 - `crates.json`'s single backup stays as protection against a broken write; it is not part of undo.
 - Two devices: an undo token from one works on the other (the journal is on the server), and the safety check stops it
   where the other device changed the same thing since.
+
+## Amended (2026-11-01, recorded 2026-12-24): changes to files keep their Undo
+
+"there is no history of changes to undo from later" no longer holds for the library's files: every run of changes to
+them is one journal entry, kept as long as the trash keeps what it holds
+([0092](0092-one-way-to-change-files.md) point 4), and Health › Files lists every run, each with its Undo (0092's
+Changes to files, the owner, 2026-11-01).

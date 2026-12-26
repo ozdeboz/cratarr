@@ -1,7 +1,7 @@
 use anyhow::Result;
 use cratarr_store::catalogue::Catalogue;
 use cratarr_catalogue::catalogue_ext::served::FileRow;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueLines, CatalogueServedRows};
 
 /// What playlists asks of the catalogue.
 pub trait PlaylistsCatalogue {

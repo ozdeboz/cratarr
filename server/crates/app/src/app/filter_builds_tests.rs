@@ -8,7 +8,7 @@ use std::time::Duration;
 use super::filter::{Filtered, Request, filter};
 use super::App;
 use cratarr_core::app::error::ToggleError;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueTracks};
 
 /// Long enough for any of these on a slow machine; reached only when a test fails.
 const LONG: Duration = Duration::from_secs(60);

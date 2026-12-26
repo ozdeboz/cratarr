@@ -9,7 +9,7 @@ use cratarr_domain::ids::AccountId;
 use serde_json::{Value, json};
 
 use crate::lists_dc1b::world;
-use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_listening::app::listening_data::UserDataPlays;
 
 /// Until every file import has ended.
 async fn imports_ended() {

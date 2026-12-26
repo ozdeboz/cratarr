@@ -50,3 +50,15 @@ What it cost, seen on 2026-11-03:
 - One engine, one set of numbers everywhere; the seams where guessing lived are gone.
 - Memory and battery while a track is decoded; a long track decoded on an older tablet takes a moment.
 - A real rewrite of both players' sound path; the server's wind code (`wind.rs`, `rewind.rs`) retired.
+
+## Amended (2026-11-07, recorded 2026-12-24): after 0.16, with a switch per device back to the normal player
+
+The owner, 2026-11-07, by question: "one engine which should handle everything. But obviously, if the architecture
+doesn't support that engine, we fall back to something that works." So "for 0.16" no longer holds: 0.16 shipped playing
+as before, and the engine replaces the old player in the first version after it passes its gate. It is the default
+wherever it runs, with a switch back to the normal player in each device's settings; a device that cannot run it plays
+on the normal player, with no switch. It is a later theme in [the runway](../plans.md) (the tape engine on every
+device). Until then the server still makes the winds' sound (its wind and rewind streams:
+[WIND-2](../reference/spec/playing.md#wind-2-the-server-makes-the-wind-each-player-spins-it-up-and-brakes-it)), and the
+page's head is in the code but plays nothing. The engine and the deck's machine are on the branch a5/0102-tape-local,
+with this record's amendments of 2026-11-03 and 2026-11-04.

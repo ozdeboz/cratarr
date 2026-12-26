@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use cratarr_catalogue::catalogue::credits::CreditRow;
-use cratarr_discography::discography_data::DiscographyData;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_data::{UserDataDiscogs, UserDataMusicBrainz, UserDataWorks, UserDataPersons};
+use cratarr_discography::discography_catalogue::CatalogueReferences;
 use crate::app::records_catalogue::RecordsCatalogue;
 
 /// Releases or artists asked about in one pass.
@@ -181,7 +181,7 @@ fn add_performer(into: &mut Vec<Performer>, name: &str, mbid: Option<&str>, role
         (Some(a), Some(b)) => a == b,
         _ => cratarr_rules::names::loose(&p.name) == cratarr_rules::names::loose(name),
     };
-    match into.iter_mut().find(|p| same(&**p)) {
+    match into.iter_mut().find(|p| same(p)) {
         Some(p) => p.role = p.role.min(role),
         None => into.push(Performer { name: name.to_string(), mbid: mbid.map(str::to_string), role }),
     }

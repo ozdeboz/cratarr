@@ -143,6 +143,7 @@ mod tests {
     /// "Cratarr cannot write in both libraries", every folder writable). Red first: every probe took one name,
     /// `.cratarr-write-test-{pid}`, so a second probe found the first's file, or lost it before removing it.
     #[test]
+    #[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
     fn probes_at_once_never_fail_each_other() {
         let d = std::env::temp_dir().join(format!("cratarr-writable-at-once-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();

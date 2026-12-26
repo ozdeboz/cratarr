@@ -5,6 +5,7 @@
 pub mod offline_testing {
     use super::super::*;
 
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     pub fn changes(s: Since) -> (i64, Vec<(i64, &'static str, String, &'static str)>, bool) {
         match s {
             Since::Changes { rev, changes, more } => (rev, changes.into_iter().map(|c| (c.rev, c.kind.as_str(), c.item, c.op.as_str())).collect(), more),

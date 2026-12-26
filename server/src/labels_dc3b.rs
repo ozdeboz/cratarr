@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use cratarr_core::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
 use cratarr_catalogue::catalogue::identity::Ref;
 use crate::whole_router::Whole;
-use cratarr_discography::discography_data::DiscographyData;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_data::UserDataDiscogs;
+use cratarr_discography::discography_catalogue::{CatalogueArtistLists, CatalogueLabels, CatalogueReferences, CatalogueForgetting};
 use cratarr_index::index_data::IndexData;
 use cratarr_app::app::app_serve::AppServe;
 

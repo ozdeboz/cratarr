@@ -109,6 +109,7 @@ pub fn context(from: ImportedFrom) -> String {
 
 /// Imports a file into `account` (decision 0067, step 4), or previews it: its listens into the history, or its
 /// playlist made of the tracks found (named as the file names it, made free among the account's own).
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 pub async fn import(app: &Arc<super::App>, serve: &Arc<cratarr_served::serve::Serve>, account: &AccountId, name: &str, bytes: &[u8], preview: bool, progress: &cratarr_listening::app::lastfm::Progress, acting: &cratarr_domain::serve::who::Acting) -> Result<Brought> {
     progress("Reading the file", 0, None);
     let read = read(name, bytes)?;

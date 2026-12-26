@@ -13,10 +13,10 @@ use serde_json::{Value, json};
 use cratarr_core::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
 use cratarr_catalogue::catalogue::identity::Ref;
 use crate::whole_router::Whole;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueCredits, CatalogueReferences, CatalogueForgetting};
 use cratarr_app::app::app_serve::AppServe;
-use cratarr_discography::discography_data::DiscographyData;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_discography::discography_data::UserDataDiscogs;
+use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueTags, CatalogueTracks};
 use cratarr_records::app::records_catalogue::RecordsCatalogue;
 
 /// ALL's MusicBrainz release (`mb:rel-all`) and release group, and its people's MusicBrainz ids.
@@ -237,6 +237,7 @@ fn row(role: &str, person: &Value, detail: Option<&str>, tracks: &[u32]) -> (Str
 }
 
 /// The answer's credits, each person by role in order: (role, person, detail, tracks) and its `by`, in the order they come.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn credits_of(answer: &Value) -> Vec<((String, Value, Option<String>, Vec<u32>), Vec<String>)> {
     let Some(roles) = answer["properties"]["credits"].as_array() else { panic!("the entity has no credits: {}", answer["properties"]) };
     let mut out = Vec::new();

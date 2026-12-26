@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 use cratarr_store::userdata::UserData;
 use cratarr_store::userdata::offline::KEEP_SECS;
-use crate::app::listening_data::ListeningData;
+use crate::app::listening_data::UserDataPlays;
 
 /// Where the ids counted were kept before 0.12 (in the data folder): taken into the user data once, then gone.
 const OLD_FILE: &str = "plays-seen.json";

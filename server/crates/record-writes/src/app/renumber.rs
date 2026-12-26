@@ -12,7 +12,7 @@ pub(super) use cratarr_base::app::renumber_base::file_name;
 use cratarr_base::{app::renumber_base::files_in, app::renumber_base::ReleaseFacts, app::renumber_base::Track, app::renumber_base::tracks_of_in};
 use cratarr_base::app::renumber_base::{choose, group_releases, keeps_discs, kind_of};
 pub(super) use cratarr_base::{app::renumber_base::discogs_release, app::renumber_base::Release};
-use cratarr_discography::discography_data::DiscographyData;
+use cratarr_discography::discography_data::UserDataReleaseMatches;
 
 /// Discogs releases read at most, the likeliest formats first (Discogs is paced: one a second).
 const DISCOGS_RELEASES: usize = 4;
@@ -219,6 +219,7 @@ pub const KIND: &str = "renumber";
 
 /// The numbers a look's preview gives each track (its JSON, as the task keeps it), with the totals, as the tag reader
 /// names the fields: each track's tracknumber, totaltracks, discnumber and totaldiscs.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn planned(preview: &serde_json::Value) -> (Vec<(String, Vec<(String, u32)>)>, String) {
     let totals = &preview["totals"];
     let discs = totals["discs"].as_u64().unwrap_or(1) as u32;

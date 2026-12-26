@@ -56,13 +56,12 @@ const VECTORS = [
   { what: "the server's own tests", paths: ['server/tests/e2e.rs'], steps: SERVER },
   { what: 'the image reaches every test step', paths: ['Dockerfile'], steps: REACHED },
   { what: 'the toolchain too', paths: ['rust-toolchain.toml'], steps: REACHED },
-  // The gate's own files are read by the server's gate tests (gate.rs), complexity.txt among them.
+  // The gate's own files are read by the server's gate tests (gate.rs).
   { what: "the gate's own checks run in its plan step, and the server tests read them", paths: ['scripts/gate/plan.mjs', 'scripts/gate/reach.test.mjs'], steps: ['server-tests'] },
   { what: "the always-run checks' lists", paths: ['plan-known.txt', 'warnings.txt', 'knip.txt', 'clones.txt'], steps: [] },
-  { what: 'the complexity list, read by the server tests', paths: ['complexity.txt'], steps: ['server-tests'] },
   {
-    what: "the code-shape tool's tests run in the plan step, always",
-    paths: ['tools/code-shape/judge.py', 'tools/code-shape/rules/moves.tsv'],
+    what: "the image-memory tool's tests run in the plan step, always",
+    paths: ['tools/image-memory/measure.py', 'tools/image-memory/more-100mb.patch'],
     steps: [],
   },
   { what: 'the ignore list reaches nothing', paths: ['.gitignore'], steps: [] },

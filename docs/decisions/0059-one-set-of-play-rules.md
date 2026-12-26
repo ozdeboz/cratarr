@@ -59,3 +59,13 @@ local mode runs in the page).
 - A change to a rule is a change to the crate and its vectors, never to one player alone.
 - A WebAssembly build step joins the dev server and the page's image build; the server's build is unchanged (the crate
   lives inside `server/`).
+
+## Amended (recorded 2026-12-24): what a play from a track queues, and where Add to queue goes
+
+- **From a track on** (2026-12-04). No longer: `pick`'s "(from a track on, those before it filling up near the end)".
+  The tracks before it are left out, so fewer follow it near the end: the history holds only what played (the owner, by
+  question, in [0033](0033-cratarr-holds-the-queues.md)'s amendment of 2026-12-04). The rule:
+  [QUE-1](../reference/spec/playing.md#que-1-a-queue-always-has-an-order-and-holds-500-tracks-at-most).
+- **Add to queue** (2026-12-04). No longer: `add_place`'s "Add to queue after those added before". It goes after
+  everything still to come but Autoplay's tail (0033's same amendment):
+  [QUE-4](../reference/spec/playing.md#que-4-play-next-and-add-to-queue-go-to-two-places).

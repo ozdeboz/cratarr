@@ -15,7 +15,7 @@ use cratarr_domain::settings::LibraryKind as Kind;
 use cratarr_store::{settings, settings::LibrarySetting, settings::SourceConfig};
 use cratarr_domain::settings::LibraryKind;
 use super::testing::{folders, path, s};
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueScan, CatalogueTracks};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 use cratarr_catalogue::catalogue_folder_rules::CatalogueFolderRules;
 use crate::app::app_serve::AppServe;

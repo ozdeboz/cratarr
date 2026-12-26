@@ -148,3 +148,28 @@ The audit's findings 4, 18, 19 and 20, and the tag routes. The rules above stood
 - **Sharing a playlist in a batch** is the administrators', as one at a time is.
 - **A group's sound over HTTP** is heard as on the sync port: through a player of one's own, or shared at home, that plays in
   that group. A Kodi's signed link goes by its group.
+
+## Amended (recorded 2026-12-24): snapshots, requests, shared devices, own music, playlists in the database
+
+- **The visuals' snapshots** (2026-10-22): each account keeps its own, and the owner's are shown beside them in every
+  account's library; another account recalls one but never renames, saves over or deletes it (the owner: "available to
+  all users"; cc98bc8c8).
+- **Asking for new music** (2026-10-24): "not offered to users yet" no longer holds. Every account may request
+  ([0070](0070-requests.md)), and a Want is approved at once since 0.17 (the owner, 2026-11-18: "No approval per
+  request").
+- **Devices** (2026-10-26, 2026-10-29): "Users can only play on their own devices" no longer holds as said. A device can
+  be shared with everyone for Play On (agreed by the owner for 0.9.8, 2026-10-26: plans.md at 98fb3f577; 9f067a624);
+  others use it from home only (the owner, 2026-10-29: "always LAN fence cross-user devices"; a4132cd5c). Following
+  another listener's player, opted in: [0079](0079-follow-and-queue-requests.md).
+- **Changes to the library** (2026-11-03): no longer the administrators' alone. A user may Keep, reject or delete in
+  their own music, and their own requests in Incoming, into their own music only
+  ([0101](0101-own-music-one-track-id-library-on-the-device.md) point 2).
+- **Playlists on disk** (2026-11-02, 2026-11-03): no longer holds. Every account's playlists are kept in Cratarr's
+  database by track since 0.16, a `.m3u` copy written after each change into a folder of its own and never read back
+  ([0096](0096-libraries-equal.md) point 1, [0101](0101-own-music-one-track-id-library-on-the-device.md) point 12). The
+  first administrator's are still the ones kept in step with other servers.
+
+## Amended (2026-12-25): a fixed crate's picture is each account's own
+
+On a fixed crate (Unlisted, a genre, Home, Sounds like) every account counts as its owner, with its own added and left-out
+lists, and its own picture too. Built so by that rule in 0.18; confirmed by the owner, 2026-12-25.

@@ -12,9 +12,9 @@ use cratarr_domain::list_values::Alias;
 use cratarr_domain::list_values::Rules;
 use cratarr_served::serve::Serve;
 use cratarr_domain::settings::LibraryKind as Kind;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueScan, CatalogueMoves, CatalogueTracks};
 use crate::app::app_serve::AppServe;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueCovers;
 
 const KEPT: [(&str, &str); 2] = [("Kept/01 One", "One"), ("Kept/02 Two", "Two")];
 const WAITING: [(&str, &str); 2] = [("Waiting/one", "One"), ("Waiting/two", "Two")];

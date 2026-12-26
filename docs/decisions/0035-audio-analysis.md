@@ -328,3 +328,11 @@ the same route; formats 1 and 2 count as not worked out and are done again when 
   (a page waiting for a decode comes first), on every change of a player and once a minute. Until a track's are there,
   a browser player listens to the sound itself (`web/src/lib/visuals/live.ts`: the band signals and the loudness from
   running statistics); the app's player is not the page's, and waits for the server.
+
+## Amended (recorded 2026-12-24): tempo without AudioMuse; the visuals' beats from Beat this!
+
+- **AudioMuse's tempo** (2026-10-19): never taken in. [0054](0054-audiomuse-import.md) takes in AudioMuse's energy,
+  key, style tags and similarity, then CLAP's moods and danceability, not its tempo; a track's BPM is its file's tag,
+  else this pass's when sure.
+- **Beats** (2026-10-19): the visuals' beats and downbeats are Beat this!'s where it has heard a file, this pass's grid
+  only until then ([0049](0049-pulse.md), amended 2026-10-19). The BPM column keeps this decision's gate.

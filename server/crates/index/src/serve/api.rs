@@ -181,6 +181,24 @@ pub struct Song {
     pub genres: Vec<GenreRef>,
 }
 
+/// A song as a source's album lists its tracks.
+impl From<Song> for cratarr_core::source::AlbumTrack {
+    fn from(s: Song) -> Self {
+        Self {
+            id: s.id,
+            title: s.title,
+            artist: Some(s.artist).filter(|a| !a.is_empty()),
+            album: Some(s.album),
+            album_artist: Some(s.display_album_artist).filter(|a| !a.is_empty()),
+            year: s.year,
+            path: Some(s.path),
+            duration_secs: Some(s.duration as f64),
+            disc: s.disc_number,
+            number: s.track,
+        }
+    }
+}
+
 /// An album, as the API's `AlbumID3` (with `song` for `getAlbum`).
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]

@@ -48,3 +48,19 @@ Jellyfin facts this rests on (10.11, observed 2026-10-12):
 - Each device follows its own player; two people can use Cratarr at once.
 - A player only appears while its app is open. Its key stays valid, so the choice survives the app closing.
 - The source picker, its `?source=` parameter and `StateView.sources` go away; `?player=` replaces them.
+
+## Amended (recorded 2026-12-24): 100 tracks, and Cratarr's own players
+
+- 2026-10-23: a Jellyfin player gets the 100 tracks it holds, not 240 ([0024](0024-crates.md), amended 2026-10-23: "A
+  Jellyfin player (Finamp) gets the 100 it holds").
+- 2026-10-30: the picker of the players connected now across all sources no longer holds: in Cratarr's own mode the
+  output sheet offers this device and Cratarr's own players ([0031](0031-android-app-and-play-on.md)), never the media
+  server's ([0019](0019-remote-features-from-finamps-player.md), amended 2026-10-30). In the app, where the controls
+  point is the player service's ([0062](0062-the-app-owns-where-its-controls-point.md)).
+
+## Amended (recorded 2026-12-25): Play next in the list's own order
+
+"Play next sends the tracks in reverse, so they end up in order after the current one" was wrong the day it was written:
+Finamp puts each such track after the ones already queued as next, so the reversed sending played them backwards. The
+tracks go in their own order, one a command (tried on the tablet, 2026-10-12; 8dd087974). What the line was for, the
+tracks in order after the one playing, holds.

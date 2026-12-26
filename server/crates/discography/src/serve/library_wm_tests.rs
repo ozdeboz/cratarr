@@ -14,6 +14,7 @@ use cratarr_domain::naming::Tags;
 use crate::serve::served_library::testing::read;
 
 /// What an album gives its record, its hashes left out (T-WM-2: those read the raw tags).
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn record_facts(a: &cratarr_catalogue::catalogue_ext::served::AlbumCopy) -> (String, String, Vec<String>, Vec<(String, String)>, String, String, Vec<String>, usize) {
     (a.title.clone(), a.artist.clone(), a.artists.clone(), a.labels.clone(), a.facts.title.clone(), a.facts.artist.clone(), a.facts.tracks.iter().map(|t| format!("{t:?}")).collect(), a.tracks.len())
 }

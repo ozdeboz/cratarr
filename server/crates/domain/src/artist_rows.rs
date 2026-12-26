@@ -137,6 +137,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn a_row_is_its_one_reference_at_its_source() {
         let (rg, master, page) = (k("musicbrainz", "release-group", "g1"), k("discogs", "master", "10"), k("bandcamp", "album", "https://x.bandcamp.com/album/a"));
         // (source, refs, says) → row

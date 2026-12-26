@@ -73,6 +73,7 @@ pub trait PlaylistsData {
     /// The playlist's entries become `e` (its operations applied, decision 0087), only while it holds `expected`; the
     /// operations' ids kept (`account`'s) and, for one refused, why: one sent again is not applied again, and a refused
     /// one is refused again.
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     fn write_playlist_entries(
         &self,
         tx: &UserdataTx,
@@ -166,7 +167,7 @@ impl PlaylistsData for UserData {
     }
 
     fn excluded_changed(&self, tx: &UserdataTx, user: &AccountId, what: &str) -> Result<()> {
-        Ok(log(tx, user, ChangeKind::Excluded, what, Op::Changed, false)?)
+        log(tx, user, ChangeKind::Excluded, what, Op::Changed, false)
     }
 
     fn playlists(&self, owner: &AccountId) -> Result<Vec<(playlists::Playlist, Vec<String>)>> {
@@ -318,9 +319,10 @@ impl PlaylistsData for UserData {
             playlists::keep(tx, &PlaylistId::from_raw(id.as_str()), &e, &playlists::Kept { added, tracks: HashMap::new() }, tracks, now())?;
             // The name it goes by in its file leads to it.
             tx.execute("INSERT OR REPLACE INTO playlist_moved (old, id) VALUES (?1, ?2)", params![playlists::old_key(&owner, wanted), id])?;
+            // A change like any other (decision 0087): a device that has read the log reads what came.
+            playlists::log_playlist(tx, &id, Op::Changed, false)?;
             came += 1;
         }
-        change_log::playlists_read_again(tx)?;
         tx.execute("INSERT INTO playlist_import (one, at, found) VALUES (1, ?1, ?2)", params![now(), came as i64])?;
         Ok(came)
     }
@@ -394,7 +396,7 @@ impl PlaylistsData for UserData {
     }
 
     fn playlist_changed(&self, tx: &UserdataTx, key: &PlaylistKey, op: Op, shared: bool) -> Result<()> {
-        Ok(playlists::log_playlist(tx, key.as_str(), op, shared)?)
+        playlists::log_playlist(tx, key.as_str(), op, shared)
     }
 
     fn playlists_imported(&self) -> Result<bool> {

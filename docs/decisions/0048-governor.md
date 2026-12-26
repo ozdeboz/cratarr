@@ -50,13 +50,13 @@ median mean) and most: motion 0.26 and 0.47, shape 0.16 and 0.42, colour 0.04 an
 tenth of recipes does not (48 of 440). The first baseline took the meters as they read (motion 0.9, shape 0.7, colour
 0.4, pumping 0.4) while the governor scaled them by the music, so a quiet passage could hold Standard back.
 
-**The owner's limits**, after: a rating page (Rate in the visuals' panel, or the visuals with `?rate=1`) shows two behaviours on the music that plays,
-A for twenty seconds, then B, and asks which the owner prefers (A, B, the same, neither), keeping each choice with what
-both did (their meters). Four kinds of pair in turn: a recipe against Standard, one recipe at both ends of one axis
-(Flash, Speed, the fluid, Intensity, how long the lights ring), two recipes, Standard at both ends of an axis. About
-twenty pairs, a quarter of an hour on the tablet. The ratings are kept on the server
-(`/api/visuals/ratings`). Fitted (fit.ts) all together: each meter either does not matter to the owner or costs in
-proportion to how far it goes over its limit, and the owner takes the cheaper side of a pair, or calls them the same
+**The owner's limits**, after: a rating page (Rate in the visuals' panel, or the visuals with `?rate=1`) shows two
+behaviours on the music that plays, A for twenty seconds, then B, and asks which the owner prefers (A, B, the same,
+neither), keeping each choice with what both did (their meters). Four kinds of pair in turn: a recipe against Standard,
+one recipe at both ends of one axis (Flash, Speed, the fluid, Intensity, how long the lights ring), two recipes,
+Standard at both ends of an axis. About twenty pairs, a quarter of an hour on the tablet. The ratings are kept on the
+server (`/api/visuals/ratings`). Fitted (fit.ts) all together: each meter either does not matter to the owner or costs
+in proportion to how far it goes over its limit, and the owner takes the cheaper side of a pair, or calls them the same
 the closer they cost (Davidson's model of choices with ties, its tie rate fitted too); Neither is counted, not fitted. A
 meter is given a limit only where that explains the answers better by more than a Bayesian information criterion's
 penalty, each limit with the range the ratings cannot tell from it. Against a simulated owner (two meters that matter,
@@ -147,3 +147,14 @@ twentieth, to 0.50 (the step halved as it turned); Forget let go of it on the se
   them as the owner watches; undos and snapshots can refine them later.
 - A limit learned is kept within bounds, drifts home, and is forgotten on one press: a bad evening cannot make the
   visuals dull for good, nor wild.
+
+## Amended (2026-10-20, recorded 2026-12-24): no governor, thumbs or rating page
+
+[0057](0057-one-engine.md) §3 replaced the runtime above (the owner, 2026-10-20: "We should remove the governor and
+implement sidechaining as it is supposed to be done"). The governor is gone: a Meter on the screen's picture keys a
+standard sidechain compressor per kind of busyness, each threshold starting at its default limit × 1.5, Wild a macro
+on them. The thumbs, learning.ts, the rating page and fit.ts went too ("we drop taste altogether"; "the rating page
+should also go"). What holds: the meters (meters.ts, flashmeter.ts) and the flash rule, now the Screen's flash guard,
+never learned or removed. The dice roll the rack's macros and nothing checks the picture against the track
+([0077](0077-macros-the-racks-face.md), 2026-10-29); recipe.ts and precheck.ts are gone. The server still answers
+`/api/visuals/ratings` and keeps the learned limits read only (`/api/visuals/limits`); `/api/visuals/thumbs` is gone.

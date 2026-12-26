@@ -58,6 +58,7 @@ use cratarr_discography::discography_catalogue::records::type_agrees;
 ///   neighbours on the list it was fetched by where the copy numbers otherwise (T-COU-10), never at its own numbers (COU.5);
 /// - a copy that no longer decides gives no place: the next one's numbers are read at that scan (COU.19).
 /// Written where they differ, so a pass over a library as it was writes nothing. How many tracks moved.
+#[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
 pub(super) fn record_places(tx: &Connection, albums: &[cratarr_catalogue::catalogue_ext::served::AlbumCopy], records: &[Option<i64>]) -> Result<usize> {
     // SE2: the catalogue's tables read here, made as the catalogue.
     let _catalogue = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Catalogue>();

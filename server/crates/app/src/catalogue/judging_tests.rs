@@ -4,7 +4,7 @@
 
 use cratarr_domain::facts::Reference;
 use cratarr_store::catalogue::testing::{catalogue, judging_record, salt};
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueTracklists, CatalogueRecordRows};
 use crate::app::app_catalogue::AppCatalogue;
 use cratarr_records::app::records_catalogue::RecordsCatalogue;
 

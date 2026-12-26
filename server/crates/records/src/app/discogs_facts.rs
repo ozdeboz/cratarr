@@ -14,8 +14,8 @@ use anyhow::Result;
 use super::discogs::{AlbumFacts, ArtistFacts, MbLabel};
 use cratarr_catalogue::catalogue::identity::Ref;
 use cratarr_store::userdata::words::RawWord;
-use cratarr_discography::discography_data::DiscographyData;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_data::{UserDataReleaseTypes, UserDataDiscogs, UserDataMusicBrainz};
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueOwed, CatalogueReferences, CatalogueHoldings};
 use crate::app::records_catalogue::RecordsCatalogue;
 use cratarr_base::app::base_data::BaseData;
 
@@ -315,28 +315,7 @@ fn label_names(labels: &[super::discogs::Label]) -> Vec<String> {
     out
 }
 
-/// The runner's kind of a record's Discogs read (CRED.11).
-pub const READ_KIND: &str = "record:discogs";
-
-/// A record's Discogs read, begun as a job (SCENARIOS-CRED CRED.11; the owner's rules, 2026-11-21 04:16 and 04:43): by any account's
-/// open of the record, once while its stored facts are fresh (their time, the one due marker: T-CRED-28), only while Discogs is
-/// switched on, with the server's key; never on a GET, and the open never waits on it. None begun where its facts are fresh,
-/// Discogs is off (nothing queued for later), or its read runs already (one read per record at a time). Whether one was begun.
-pub async fn begin_read(library: Arc<cratarr_index::serve::library::Library>, catalogue: Arc<cratarr_store::catalogue::Catalogue>, userdata: Arc<cratarr_store::userdata::UserData>, outside: Arc<cratarr_outside::app::outside::Outside>, record: i64) -> bool {
-    if !cratarr_store::app::switches::is_on(cratarr_store::app::switches::DISCOGS) {
-        return false;
-    }
-    let album = cratarr_domain::ids::served::record(record);
-    let (ud, subject) = (userdata.clone(), album_subject(&album));
-    let Ok(Ok(kept)) = cratarr_core::run::spawn_blocking(move || ud.discogs_facts(&subject)).await else { return false };
-    if !due(kept.as_ref(), cratarr_core::app::moment::now_secs()) {
-        return false;
-    }
-    let Ok(handle) = cratarr_runner::runner().begin_keyed(READ_KIND, &album, None) else { return false };
-    cratarr_runner::jobs::run(Arc::new(handle), move |running| read_record(library, catalogue, userdata, record, cratarr_outside::app::outside::By::job(&outside, running.job()))).is_ok()
-}
-
-/// A record's Discogs facts read (`begin_read`'s work; CRED.6, CRED.11, T-CRED-13): its Discogs master and release by MusicBrainz's
+/// A record's Discogs facts read (an event's, or the pass's; CRED.6, CRED.11, T-CRED-13): its Discogs master and release by MusicBrainz's
 /// link (the files' release's links as the works pass keeps them, else its release group's asked of MusicBrainz now), else a
 /// Discogs reference it holds that counts (a link, a hand's pick, a match today's pairing confirms, or the one a record not had was
 /// opened by); never by Discogs' search for its names. Its facts kept with their time (the due marker), its genres and styles as
@@ -434,7 +413,7 @@ pub async fn read_record_as(library: Arc<cratarr_index::serve::library::Library>
 
 /// What a record's Discogs read found, kept (`read_record`): its facts and time, Discogs' words, MusicBrainz's labels where asked,
 /// its references by `how` with Discogs' list, and its credits by the release (FA15's "asked, none" where it found none).
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 async fn keep_read(
     library: &Arc<cratarr_index::serve::library::Library>, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>,
     album: &str,
@@ -668,7 +647,7 @@ pub async fn release_group(userdata: &Arc<cratarr_store::userdata::UserData>, gr
 mod tests {
     use super::*;
     use crate::app::discogs::Label;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::CatalogueLabels;
 
     #[test]
     fn discogs_labels_are_named_once_and_not_on_label_is_no_label() {

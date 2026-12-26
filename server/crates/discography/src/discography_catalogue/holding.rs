@@ -371,7 +371,7 @@ mod tests {
     use super::*;
     use cratarr_rules::holding::{Fetcher, Holding, On, Went, holding};
     use rusqlite::params;
-    use crate::discography_catalogue::DiscographyCatalogue;
+    use crate::discography_catalogue::{CatalogueReferences, CatalogueTracklists, CatalogueHoldings};
 
     // SCENARIOS-DC1's libraries, by their catalogue folders; a parked library's is negative.
     const MUSIC: i64 = 0;

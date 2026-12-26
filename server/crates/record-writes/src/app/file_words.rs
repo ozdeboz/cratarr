@@ -19,7 +19,7 @@ use cratarr_base::app::file_runs_base::{self, Proposal, flat};
 use cratarr_base::app::words::store::Kind;
 use cratarr_records::app::words::store::Source;
 use cratarr_store::{journal::FileWrite, journal::RunRecord};
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueTags};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
 /// A kind's plan: `fix:words:<kind>`.

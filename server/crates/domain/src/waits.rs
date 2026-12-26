@@ -329,6 +329,7 @@ mod tests {
     /// paused until the hold's end where its service is held past the round's time, waiting with no time while background reading is
     /// paused. Never a time the runner or the store does not hold; nothing where no round is scheduled or it is switched off.
     #[test]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn a_records_pending_reads_say_why() {
         use PendingHow::{BackgroundOff, Due, Paused, Reading};
         use PendingOf::{Own, Types, Works};

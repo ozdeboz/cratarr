@@ -129,7 +129,7 @@ mod tests {
     use cratarr_playlists::playlists::Toggled;
     use cratarr_playlists::playlists::line_exists;
     use cratarr_playlists::playlists::music_playlists;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueMoves, CatalogueTracks, CatalogueLines};
     use cratarr_playlists::app::playlists_data::PlaylistsData;
 
     #[tokio::test]

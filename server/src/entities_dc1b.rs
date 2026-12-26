@@ -10,7 +10,7 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::whole_router::Whole;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueScan, CatalogueTracks, CatalogueLines};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 use cratarr_playlists::app::playlists_data::PlaylistsData;
 

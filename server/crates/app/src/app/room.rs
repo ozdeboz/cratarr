@@ -47,7 +47,7 @@ pub mod testing {
     use cratarr_requests::app::room::Disks;
     use cratarr_requests::app::room::GB;
     use cratarr_requests::app::room::used_by;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::CatalogueFolders;
 
     pub fn gb(n: f64) -> u64 {
         (n * GB as f64).round() as u64
@@ -64,7 +64,7 @@ pub mod testing {
     }
 
     /// A file's row with no file behind it: on `track`, `size` bytes, its time `mtime`, shared as a copy said, come at `came`.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     pub fn put_file(cat: &Catalogue, folder: i64, rel: &str, track: Option<i64>, size: u64, mtime: i64, shared: bool, came: i64) {
         let track = track.map_or("NULL".to_string(), |t| t.to_string());
         cat.execute_for_tests(&format!(
@@ -224,7 +224,7 @@ mod tests {
     use super::testing::{FOLDERS, LIDARR, MUSIC, SOULSEEK, gb, kinds, put_file, room_shape, room_shape_in, rows_of, total, used};
     use super::testing::*;
     use super::testing::{EVE, ROOT, asking};
-    use cratarr_requests::app::requests_data::RequestsData;
+    use cratarr_requests::app::requests_data::UserDataRequests;
     use cratarr_requests::app::room::FLOOR;
     use cratarr_requests::app::room::ROOM;
     use cratarr_requests::app::room::Room;
@@ -239,7 +239,7 @@ mod tests {
     use cratarr_requests::app::room::short;
     use cratarr_requests::app::room::Floor;
     use cratarr_requests::app::room::space;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::CatalogueFolders;
     use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
     const CARL: i64 = 7;
@@ -342,7 +342,7 @@ mod tests {
 
     /// The libraries as the library lists them (`Active::libraries`) with own music switched off for `off` (0.17: the folder stays
     /// in use, no one's), each by its catalogue folder; and the own ones' owners.
-    #[allow(clippy::type_complexity)]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn listed(cat: &Catalogue, off: &[&str]) -> (Vec<(i64, LibraryKind)>, Vec<(String, Option<String>)>) {
         use cratarr_store::{settings::Libraries, settings::LibrarySetting, settings::SourceConfig};
         let placed = |id: &str| cratarr_store::placement::PlacedLibrary { id: id.into(), name: id.into(), folders: vec![id.into()], paths: Vec::new(), read_only: false };

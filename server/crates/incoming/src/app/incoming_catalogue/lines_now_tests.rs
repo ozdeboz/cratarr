@@ -5,7 +5,7 @@
 use cratarr_store::catalogue::testing::gone;
 use cratarr_catalogue::catalogue::testing::lines_now_album;
 use crate::app::incoming_catalogue::IncomingCatalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueTracks, CatalogueLines};
 
 /// Moved by Cratarr (Keep, Move: its rows follow in place): the line where the track lies now.
 #[test]

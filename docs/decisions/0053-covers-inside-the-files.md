@@ -40,3 +40,11 @@ picture inside (all of one album, restored from the backup in July).
   cover inside (and the cover file with them).
 - Smaller copies grow by their cover (at most a few hundred kB).
 - The rest of the library's cleaning stays a separate step.
+
+## Amended (2026-11-20, recorded 2026-12-24): Keep and Replace no longer put covers into files
+
+"Keep and Replace make the album's folder so before it moves into Music" no longer holds. A record's chosen cover is
+kept in Cratarr's own store, and nothing is written into or beside the files (the owner, 2026-11-20: "Cover in the
+database"; [0092](0092-one-way-to-change-files.md)'s amendment of that day). Writing a cover into and beside the files
+waits for the writeback planned under "Writing to files" in [docs/plans.md](../plans.md), and this rule with it. Built
+in 346d1cf27 (2026-11-21): "Keep and Replace no longer put covers inside or beside files".

@@ -45,7 +45,7 @@ impl App {
         });
         // Every open request of its record too (V2): one the Delete leaves keeps a fetcher.
         let (arrived, open) = match (self.served.as_ref(), cratarr_domain::ids::served::record_number(&a.id)) {
-            (Some(served), Some(record)) if incoming => (cratarr_requests::app::requests::arrived_for(&served.library, &served.catalogue, &served.userdata, record, a.added).await, cratarr_requests::app::requests::open_of(&served.library, &served.catalogue, &served.userdata, record).await),
+            (Some(served), Some(record)) if incoming => (cratarr_requests::app::requests::arrived_for(&served.library, &served.catalogue, &served.userdata, record, cratarr_base::app::albums_base::copy_came(&a)).await, cratarr_requests::app::requests::open_of(&served.library, &served.catalogue, &served.userdata, record).await),
             _ => (Vec::new(), Vec::new()),
         };
         // Soulseek's Placed items of its record are forgotten by the Delete itself (V1, U3: `delete_listed`).
@@ -88,6 +88,7 @@ impl App {
     }
 
     /// Move a copy into another used library of its server (decision 0034).
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     pub async fn move_album(&self, source: &str, album: &str, from: Option<&str>, to: &str, year: Option<&str>, sheet: Option<CopySheet>, acting: &cratarr_domain::serve::who::Acting) -> Result<KeepResult, ToggleError> {
         self.records().move_album(source, album, from, to, year, sheet, acting).await
     }

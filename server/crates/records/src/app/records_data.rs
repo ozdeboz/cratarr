@@ -4,7 +4,7 @@ use rusqlite::{OptionalExtension, params};
 use cratarr_store::userdata::UserData;
 use std::collections::HashMap;
 use cratarr_discography::discography_data::works::mark_of;
-use cratarr_discography::discography_data::DiscographyData;
+use cratarr_discography::discography_data::UserDataOverrides;
 
 /// What records asks of the user data.
 pub trait RecordsData {

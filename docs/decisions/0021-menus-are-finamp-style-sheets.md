@@ -42,3 +42,8 @@ The owner chose (2026-10-14): **every menu becomes a bottom sheet modelled on Fi
 - One menu component instead of the anchored popover; `lib/Popover.svelte` goes once nothing uses it.
 - A menu no longer points at the item it belongs to; the header says what it is about instead.
 - The server gains a read-only request for a playlist's first album covers.
+
+## Amended (2026-10-14, recorded 2026-12-24): Sync opens the panel
+
+"Sync to…" is no longer a step inside the menu: the playlist menu's Sync opens the panel on its Sync tab, as Export
+does ([0025](0025-the-panel-a-subject-in-tabs.md): "the menu's Sync step goes").

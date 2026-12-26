@@ -70,3 +70,11 @@ whole names only. "Artist is Beck" finds "Air feat. Beck" and "Beck & Air", neve
 leaves them out; "AC/DC" stays one name. The axis offers and counts each credited artist, as first written
 (`Facts::credit_names`), so a featured track counts for both. The stored row is unchanged; only matching widens.
 An artist's own page and their Top recommendations still go by their artist and album artist tags.
+
+## Amended (2026-11-20, recorded 2026-12-24): kept by the artist, not by a name's key
+
+The owner, 2026-11-20: "Out everywhere" follows the artist's one name. "The key is the name's loose key" and "each credit
+split where a credit list joins artists" no longer hold: an entry is the artist's id, matched against a file's credited
+artists by their ids, so a rename or a join keeps it hiding and a namesake is never hidden with it. An entry naming no
+artist here is kept by its name's key until an artist of that name exists, then resolved to it; a credit's text is never
+cut into names.

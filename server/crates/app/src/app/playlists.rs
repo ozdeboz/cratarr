@@ -38,6 +38,11 @@ pub mod testing {
 
     /// `service`, with Cratarr's own library as `main` hands it.
     pub async fn service_with(served: Option<Arc<cratarr_served::serve::Serve>>) -> (PathBuf, PlaylistService) {
+        service_in(served, None).await
+    }
+
+    /// `service_with`, Cratarr's own files kept in `data`; none: in memory.
+    pub async fn service_in(served: Option<Arc<cratarr_served::serve::Serve>>, data: Option<String>) -> (PathBuf, PlaylistService) {
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let d = std::env::temp_dir().join(format!("cratarr-undo-{}-{n}", std::process::id()));
@@ -45,7 +50,7 @@ pub mod testing {
         std::fs::create_dir_all(d.join(cratarr_playlists::playlists::PLAYLIST_DIR)).unwrap();
         let db = served.as_ref().map(|s| s.userdata.clone()).unwrap_or_else(|| Arc::new(cratarr_store::userdata::UserData::open(None).unwrap()));
         let catalogue = served.as_ref().map_or_else(|| cratarr_discography::discography_catalogue::open_steps::testing::open_as_top(None), |s| s.catalogue().clone());
-        let lib = Library::new(None, Some(d.to_string_lossy().into_owned()), Vec::new(), Default::default(), None, db, served.as_ref().map(|s| s.library.clone()), catalogue, || Ok(false), cratarr_base::source::none_of_its_own()).await.unwrap();
+        let lib = Library::new(data, Some(d.to_string_lossy().into_owned()), Vec::new(), Default::default(), None, db, served.as_ref().map(|s| s.library.clone()), catalogue, || Ok(false), cratarr_base::source::none_of_its_own()).await.unwrap();
         // As `App::new` and `main` wire them: the library's own library and its catalogue are the server's (G3: what the facts read is the
         // server handed them, never a catalogue beside it).
         if let Some(s) = &served {

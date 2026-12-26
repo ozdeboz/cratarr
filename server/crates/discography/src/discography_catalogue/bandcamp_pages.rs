@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use anyhow::Result;
 
 use cratarr_store::catalogue::Catalogue;
-use crate::discography_catalogue::DiscographyCatalogue;
+use crate::discography_catalogue::CatalogueBandcampPages;
 
 /// A page as the table keys it: the album page's normal form (`bandcamp_ids::album_page`); none for a page that is no album's.
 pub fn key(page: &str) -> Option<String> {
@@ -36,7 +36,7 @@ impl<C: std::ops::Deref<Target = Catalogue> + Send + Sync> cratarr_core::serve::
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::discography_catalogue::DiscographyCatalogue;
+    use crate::discography_catalogue::CatalogueBandcampPages;
 
     /// CN4: a page keeps its last read's count by its normal form; silent only at 0, a page never read unknown, a page that is no
     /// album's keeps nothing.
@@ -50,6 +50,6 @@ mod tests {
         cat.file().write_blocking(|cat_tx| cat.keep_bandcamp_page(cat_tx, "https://quay.example.org/album/elsewhere", 0, 1)).unwrap();
         let asked = [silent, heard, unread, "https://quay.example.org/album/elsewhere"];
         assert_eq!(cat.silent_bandcamp_pages(asked).unwrap(), HashSet::from([silent.to_string()]), "the read again replaces the count");
-        assert!(cat.silent_bandcamp_pages([&*format!("http://quay.bandcamp.com:80/album/silent#t")]).unwrap().len() == 1, "by its normal form");
+        assert!(cat.silent_bandcamp_pages(["http://quay.bandcamp.com:80/album/silent#t"]).unwrap().len() == 1, "by its normal form");
     }
 }

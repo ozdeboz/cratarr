@@ -5,7 +5,7 @@
 // (REACHED) alone. A path the map does not know reaches every test step: a new folder is never proven by less.
 
 /** The quick checks of the whole repository, run whatever changed. */
-export const ALWAYS = ['versions', 'privacy', 'plan', 'complexity', 'ratchet', 'warnings', 'knip', 'clones', 'callers', 'asserts'];
+export const ALWAYS = ['versions', 'privacy', 'plan', 'complexity', 'warnings', 'knip', 'clones', 'callers', 'asserts'];
 
 /** The test steps a diff can reach, in the gate's order. */
 export const REACHED = ['deny', 'generated', 'page', 'desktop', 'android', 'pure', 'server-tests', 'image', 'browser', 'edits', 'mutants'];
@@ -24,13 +24,13 @@ const SERVER = ['generated', 'desktop', 'pure', 'server-tests', 'browser'];
 const RULES = ['page', 'android', ...SERVER];
 
 /** Each place, first match wins: a test of the path, and the steps it reaches. Docs, the always-run checks' own files and
- * lists (the page's owner map and import list among them), the code-shape and image-memory tools (their tests run in the plan
+ * lists (the page's owner map and import list among them), the image-memory tool (its tests run in the plan
  * step) and the ignore list reach none; the image and the toolchain reach every test step. */
 const PLACES = [
   [(p) => /^docs\/whats-new-[^/]*\.md$/.test(p), SERVER],
   [(p) => p.endsWith('.md') || p.startsWith('docs/'), []],
-  [(p) => p.startsWith('scripts/gate/') || p.startsWith('scripts/hooks/') || ['complexity.txt', 'plan-known.txt', 'page-owners.txt', 'page-imports.txt', 'warnings.txt', 'knip.txt', 'clones.txt', 'test-asserts.txt'].includes(p), []],
-  [(p) => p.startsWith('tools/code-shape/') || p.startsWith('tools/image-memory/') || p === '.gitignore', []],
+  [(p) => p.startsWith('scripts/gate/') || p.startsWith('scripts/hooks/') || ['plan-known.txt', 'page-owners.txt', 'page-imports.txt', 'warnings.txt', 'knip.txt', 'clones.txt', 'test-asserts.txt'].includes(p), []],
+  [(p) => p.startsWith('tools/image-memory/') || p === '.gitignore', []],
   [(p) => p.startsWith('server/rules/') || p.startsWith('shared/'), RULES],
   [(p) => p.startsWith('server/'), SERVER],
   [(p) => p === 'web/scripts/house.cjs' || p === 'web/scripts/check-no-house.mjs', ['page', 'desktop', 'browser']],
@@ -48,7 +48,7 @@ const READ = [
   'android/detekt.yml', 'android/detekt-baseline.xml', 'android/app/src/main/', 'scripts/server-tests.sh', 'scripts/gate.sh',
   'scripts/gate/', 'scripts/release-sums.sh',
   'scripts/browser-e2e.sh', 'scripts/generated.sh', '.github/workflows/release.yml', '.github/workflows/ci.yml',
-  'complexity.txt', 'CONTRIBUTING.md', 'crate-edges.txt', 'docs/reference/spec/server.md',
+  'CONTRIBUTING.md', 'crate-edges.txt', 'docs/reference/spec/server.md',
 ];
 const under = (path, list) => list.some((p) => (p.endsWith('/') ? path.startsWith(p) : path === p));
 

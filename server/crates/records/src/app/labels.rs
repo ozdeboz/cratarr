@@ -324,6 +324,7 @@ fn row_refs(l: &LabelListed) -> Vec<(String, String, String)> {
 /// first its ties give; a source's row of a record (by its reference) is that record's row, as is one no record holds whose names
 /// point at a had record (`by_names`, in the rows' order, those records read in `holders` where `kept` has them not: F10), and any
 /// other is a row of its own. By year, newest first, then by title and artist. `held`: as `LabelEntry::of_record` reads it.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn rows_of(kept: &LabelKept, by_names: &[Option<i64>], holders: &HashMap<i64, Requested>, held: Option<&std::collections::HashSet<i64>>) -> Vec<LabelEntry> {
     let mut by_record: BTreeMap<i64, LabelEntry> = BTreeMap::new();
     for (record, catno) in &kept.tied {
@@ -405,6 +406,7 @@ fn split(cat: &Catalogue, kept: &LabelKept, off: Option<&[i64]>) -> Result<(Vec<
 /// A label's lists as its entity shows them (LBL.1): the label as kept, then what the viewer has of it (`had`, by `holding()` in the
 /// place's set: `off` the catalogue folders the viewer has switched off), then the rest, each as `split` sorts them. None: no such
 /// label. Blocking.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub fn kept_lists(cat: &Catalogue, label: i64, off: &[i64]) -> Result<Option<(LabelKept, Vec<LabelEntry>, Vec<LabelEntry>)>> {
     let Some(kept) = cat.label_kept(label)? else { return Ok(None) };
     let (had, not_had) = split(cat, &kept, Some(off))?;
@@ -431,7 +433,7 @@ struct LabelAsked {
 }
 
 use cratarr_domain::label::Known;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueArtistLists, CatalogueCredits, CatalogueLabels, CatalogueReferences, CatalogueHoldings, CatalogueRecordRows};
 use crate::app::records_catalogue::RecordsCatalogue;
 
 /// A label's list at a source being read now, or failed at a time; a read done is kept in the catalogue (`label_reads`).
@@ -636,6 +638,7 @@ pub async fn page_told(catalogue: &Arc<Catalogue>, records: &Arc<cratarr_discogr
 }
 
 /// `page`, with what the label's job knows of it (`Known`): its job's reads (`begin_read`), their ends told to `told`.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 async fn page_with(
     cat: Arc<Catalogue>,
     told: Option<&Arc<cratarr_discography::app::discography_db::DiscographyDb>>,
@@ -1169,7 +1172,7 @@ mod tests {
     use super::*;
     use super::testing::{GROUP_1, GROUP_2};
     use super::testing::*;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueCredits, CatalogueLabels, CatalogueReferences, CatalogueRecordRows, CatalogueForgetting};
 
     const LABEL_MBID: &str = "00000000-0000-4000-8000-000000000560";
     const DAY: i64 = 86_400;
@@ -1272,6 +1275,7 @@ mod tests {
         let rows = [group_row(GROUP_1, "Undertow", 2019), group_row(GROUP_2, "Paper Kites", 2016)];
         cat.file().write_blocking(|cat_tx| cat.keep_label_rows(cat_tx, label, "musicbrainz", &rows, None, true, cratarr_core::app::moment::now_secs())).unwrap();
         let shown = page(cat.clone(), label, None, &[], cratarr_outside::app::outside::By::for_tests()).await.unwrap().expect("a label");
+        #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
         fn listed(rows: &[LabelEntry]) -> Vec<(&str, Option<i32>, Option<&str>, bool, Option<String>)> {
             rows.iter().map(|r| (r.title.as_str(), r.year, r.catno.as_deref(), r.had, r.record.clone())).collect()
         }

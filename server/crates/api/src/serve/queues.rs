@@ -42,7 +42,7 @@ use cratarr_listening::app::queues_listening::record;
 use cratarr_playing::app::apps_playing::Session;
 use super::parts::Parts;
 use cratarr_playing::app::playing_data::PlayingData;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueLinks;
 
 fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
@@ -202,7 +202,7 @@ pub async fn now_playing(parts: &Parts, user: &User, acting: &cratarr_domain::se
         at: s.at_epoch,
         username,
     }));
-    rows.sort_by(|a, b| b.at.cmp(&a.at));
+    rows.sort_by_key(|r| std::cmp::Reverse(r.at));
     let songs = songs_by_id(serve, &user.name, rows.iter().map(|r| r.song.clone()).collect()).await?;
     let entries: Vec<Value> = rows
         .into_iter()

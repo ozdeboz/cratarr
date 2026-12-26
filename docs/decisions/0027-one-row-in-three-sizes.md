@@ -31,3 +31,8 @@ component per kind of thing, built from shared primitives, in three sizes with o
   docs/ui-conventions.md → Rows.
 - Not yet on it: the queue sheet's tracks (decision 0019's Finamp port), Incoming's albums, Insights' lists and
   Settings' libraries; they move when they are next changed.
+
+## Amended (2026-10-15, recorded 2026-12-24): a fourth size, extra large
+
+The row has a fourth size: extra large, a large row with more lines, for the one record list of Incoming and the
+Collection ([0028](0028-collection-and-album-lists.md): "Its rows are Row's extra large").

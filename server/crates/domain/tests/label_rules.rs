@@ -44,6 +44,7 @@ fn a_reads_label_is_tied_by_its_reference_alone() {
 }
 
 /// A17.1-.2's rows: (case, name, another label here of its bare name, the facts' unmarked ids, a fact marks it, what the job knows).
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn known_rows() -> Vec<(&'static str, &'static str, bool, Vec<u64>, bool, Known)> {
     let k = |facts: Option<u64>, searchable: bool| Known { facts, searchable };
     vec![
@@ -93,6 +94,7 @@ fn a_sources_list_is_read_at_an_open_where_due() {
 }
 
 /// A17.3's rows: (case, held, found, source, how, what is kept).
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn found_rows() -> Vec<(&'static str, Option<&'static str>, &'static str, &'static str, &'static str, Found)> {
     vec![
         ("RLB.4 (c): Warp holds no Discogs id; the link names dc:L23", None, "23", "discogs", "link", Found::Keep),
@@ -110,6 +112,7 @@ fn a_labels_kept_id_stays() {
 }
 
 /// LBL.9's rows: (case, born, bare since, tied, protected, forgotten at NOW).
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn forgotten_rows() -> Vec<(&'static str, i64, Option<i64>, bool, bool, bool)> {
     let day = LABEL_GRACE;
     vec![
@@ -163,6 +166,7 @@ fn here() -> Vec<InSet> {
 }
 
 /// LBL.3's rows: (case, the query, which labels its words find, the rows).
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn search_cases() -> Vec<(&'static str, &'static str, Vec<i64>, Vec<(&'static str, &'static str, &'static str)>)> {
     vec![
         ("\"warp\"", "warp", vec![301], vec![("label:la-301", "Warp", "2 albums")]),
@@ -195,6 +199,7 @@ fn search_lists_the_labels_in_the_viewers_set() {
 }
 
 /// LBL.3's Listed labels: (case, the references the house's facts name that the query finds, the rows).
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn listed_cases() -> Vec<(&'static str, Vec<Listed>, Vec<(&'static str, &'static str, &'static str)>)> {
     let l = |source: &str, id: &str, name: &str, held: bool, in_set: bool| Listed { source: source.into(), id: id.into(), name: name.into(), held, in_set };
     vec![
@@ -213,6 +218,7 @@ fn search_lists_what_the_houses_facts_name_by_reference() {
 }
 
 /// LBL.4's rows: (case, the record's kept facts' labels, its tied labels, the Go to's by reference).
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn go_cases() -> Vec<(&'static str, Vec<FactLabel>, Vec<(i64, &'static str)>, Vec<(&'static str, &'static str, &'static str)>)> {
     let f = |source: &str, id: &str, name: &str, holder: Option<i64>| FactLabel { source: source.into(), id: id.into(), name: name.into(), holder };
     vec![

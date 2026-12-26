@@ -340,23 +340,29 @@ account hears, unless their own music holds the better copy or a library is off.
 
 docs/explanation/records-and-copies.md has these in full.
 
-- **A folder with the exact MusicBrainz release id of a record joins it at once,** even with tracks still missing. Without that id it
-  waits for its last file (CR19). This bends "the tracklists must match" for this case only, so 0100's rule of the same record keeps its
-  other cases: a deluxe edition is its own record, and a track new to the record parts two copies, of one release too.
-- **What a short copy does:** a whole copy plays before one short of tracks, whatever its quality; `from` hears it for what it holds;
-  Replace is refused; Delete takes its own files; a file takes the track it is by name and length, never by its place.
-- **Shared facts:** a record goes by a main library where it is in one, and a person's own copy never changes what others see. Only in
-  people's own music, the first copy added decides. "If it's owned by administrator, then only administrator can edit": a record in a
-  main library or Incoming is the administrators'; one only in people's own music its first copy's owner's, for the facts set by hand.
-- **Third-party apps see every library** (point 1, amended there). The filter stays on the account and still says which copy plays.
+- **A folder with the exact MusicBrainz release id of a record joins it at once,** even with tracks still missing.
+  Without that id it waits for its last file (CR19). This bends "the tracklists must match" for this case only, so
+  0100's rule of the same record keeps its other cases: a deluxe edition is its own record, and a track new to the
+  record parts two copies, of one release too.
+- **What a short copy does:** a whole copy plays before one short of tracks, whatever its quality; `from` hears it for
+  what it holds; Replace is refused; Delete takes its own files; a file takes the track it is by name and length, never
+  by its place.
+- **Shared facts:** a record goes by a main library where it is in one, and a person's own copy never changes what
+  others see. Only in people's own music, the first copy added decides. "If it's owned by administrator, then only
+  administrator can edit": a record in a main library or Incoming is the administrators'; one only in people's own music
+  its first copy's owner's, for the facts set by hand.
+- **Third-party apps see every library** (point 1, amended there). The filter stays on the account and still says which
+  copy plays.
 - **A library's switch survives a rename or a moved mount:** a library off stays off, and one Radio chooses from stays chosen.
-- **Nothing keyed by place goes unlisted:** a test fails on a table by folder and path that `FILE_TABLES` does not hold or name exempt.
+- **Nothing keyed by place goes unlisted:** a test fails on a table by folder and path that `FILE_TABLES` does not hold
+  or name exempt.
 - **An exact fit comes first** when a gone file is looked for: its size, modified time and length. Ambiguity is never guessed.
 - **A library out of use is not forgotten for its age.** Forgetting is a person's act, or other files at its path.
-- **One list of what is missing, for administrators, reachable from Health,** with a way to say by hand what a track is now, through the
-  take and `track_moved`.
-- **Point 14's "the first device sends its own once" no longer holds.** A device takes the server's preferences, and a preference goes up
-  only when someone changes it. Nothing a device held before 0.16 is carried up: each account starts from what the server holds.
+- **One list of what is missing, for administrators, reachable from Health,** with a way to say by hand what a track is
+  now, through the take and `track_moved`.
+- **Point 14's "the first device sends its own once" no longer holds.** A device takes the server's preferences, and a
+  preference goes up only when someone changes it. Nothing a device held before 0.16 is carried up: each account starts
+  from what the server holds.
 
 2026-11-06, the owner changed a card's dots, which were "In lists" above, point 1's "only while the viewer has two or more
 libraries on" and 0034's "while more than one library is switched on": one dot for each library foreign to home, the first kept
@@ -416,3 +422,9 @@ Copies, room and the floor came in 0.17's first preview, not in 0.16 (26). Uploa
 - **The backup (settled above).** Cratarr's list for the off-site backup holds the copies outside Music whose bytes an
   original holds in a kept library: a main library or anyone's own music, never Incoming or a trash. The backup is to
   take Music and every own music folder, less that list; the NAS's side comes with the release.
+
+## Amended (2026-11-07, recorded 2026-12-24): the tape engine leaves 0.16
+
+The amendment of 2026-11-03 no longer holds: 29's scope and 27's move no longer include 0102's tape engine. The owner,
+2026-11-07, by question: 0.16 ships playing as before, and the engine comes in the first version after its gate, with a
+switch per device back to the normal player ([0102](0102-the-tape-engine-on-the-device.md), amended so).

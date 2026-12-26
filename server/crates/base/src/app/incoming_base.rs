@@ -406,7 +406,7 @@ pub trait Incoming: Send + Sync {
     /// What that move would do.
     fn move_preview<'a>(&'a self, source_id: &'a str, album: cratarr_core::source::Album, to: &'a str, year: Option<&'a str>) -> Asked<'a, Result<KeepPreview, ToggleError>>;
     /// A Replace of an Incoming copy (decision 0013).
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     fn replace<'a>(&'a self, source_id: &'a str, album_id: &'a str, from: Option<&'a str>, to: Option<&'a str>, year: Option<&'a str>, keep: bool, carry: bool, acting: &'a cratarr_domain::serve::who::Acting) -> Asked<'a, Result<KeepResult, ToggleError>>;
     /// What that Replace would do.
     fn replace_preview<'a>(&'a self, source_id: &'a str, album_id: &'a str, from: Option<&'a str>, to: Option<&'a str>, year: Option<&'a str>) -> Asked<'a, Result<ReplacePreview, ToggleError>>;

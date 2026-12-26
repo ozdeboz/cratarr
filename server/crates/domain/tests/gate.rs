@@ -20,7 +20,7 @@ fn read(path: &str) -> String {
 #[test]
 fn the_gate_is_one_command_in_the_repository() {
     let gate = read("scripts/gate.sh");
-    for mode in ["check | landing | release)", "steps)", "proven)", "ratchet)"] {
+    for mode in ["check | landing | release)", "steps)", "proven)"] {
         assert!(gate.contains(mode), "the gate's {mode}");
     }
     assert!(gate.contains("worktree add --quiet --detach"), "from a clean checkout of the commit");
@@ -63,9 +63,7 @@ fn the_weekly_set_never_blocks_and_the_triggered_steps_wait_for_their_reach() {
     assert!(gate.contains("scripts/gate/tiers.mjs scheduled"), "its steps from the one map");
     assert!(gate.contains("a finding, not a failure"), "it never blocks");
     assert!(gate.contains("diff --name-status -M"), "the diff keeps its moves, for the edits' trigger");
-    for step in ["contract)"] {
-        assert!(gate.contains(step), "the weekly {step}");
-    }
+    assert!(gate.contains("contract)"), "the weekly contract)");
 }
 
 /// The page's browser tests, both runs in the landing tier (0.20's tiers and gaps): the stand-in's beside the real server's,
@@ -264,21 +262,30 @@ fn every_package_builds_alone_and_the_supply_chain_is_checked() {
     }
 }
 
+/// Decision 0117: each codebase's complexity is its tool's own rules, at error, its old findings held by the tool's own mechanism.
+/// The server's is Clippy's `complexity` group with `too_many_lines`, from the one lint table every package takes, an `#[expect]`
+/// on each function over a limit: no score and no list of ours.
 #[test]
-fn complexity_is_scored_and_ratcheted() {
-    assert!(read("server/clippy.toml").contains("cognitive-complexity-threshold = 15"), "the server's limit, Sonar's 15");
-    assert!(read("complexity.txt").starts_with("# "), "the server's ratchet list, its header first");
-    assert!(read("scripts/gate/complexity.mjs").contains("only shrinks"), "the ratchet's check");
-    // Decision 0117: the page's and Android's are their tools' own, at error, the old findings the tools' own holdings.
+fn each_codebases_complexity_is_its_tools_own() {
+    let table = read("server/Cargo.toml");
+    assert!(table.contains("complexity = { level = \"deny\", priority = -1 }"), "Clippy's group, at error, below its lints' own lines");
+    assert!(table.contains("too_many_lines = \"deny\""), "and the pedantic group's one on a function's length");
+    let limits = read("server/clippy.toml");
+    let nesting = limits.lines().find_map(|l| l.strip_prefix("excessive-nesting-threshold = ")).and_then(|n| n.parse::<u32>().ok());
+    assert!(nesting.is_some_and(|n| n > 0), "excessive_nesting reads nothing until it is given a limit: {nesting:?}");
+    assert!(!limits.contains("cognitive-complexity"), "the score its maintainers keep out of use");
+    let docker = read("Dockerfile");
+    let clippy = docker.lines().find(|l| l.contains("cargo clippy ")).expect("the server's Clippy run");
+    assert!(!clippy.contains("-A clippy::all") && !clippy.contains("cognitive_complexity"), "the lint table decides, not the command line");
+    let gate = read("scripts/gate.sh");
+    assert!(gate.contains("scripts/gate/held.mjs") && !gate.contains("complexity.mjs"), "the tools' answers, no ratchet of ours");
     let eslint = read("web/eslint.config.js");
     assert!(eslint.contains("'sonarjs/cognitive-complexity': ['error', 15]"), "the page's limit, an error");
     assert!(read("web/eslint-suppressions.json").contains("\"sonarjs/cognitive-complexity\""), "the page's held findings");
     assert!(read("android/detekt.yml").contains("CognitiveComplexMethod:\n    active: true\n    threshold: 15"), "Android's limit");
     assert!(read("android/detekt-baseline.xml").contains("<SmellBaseline>"), "Android's held findings");
-    let docker = read("Dockerfile");
     assert!(docker.contains("--baseline android/detekt-baseline.xml"), "detekt held to its baseline");
     assert!(docker.contains("--create-baseline"), "a fresh baseline beside it, for the stale entries");
-    assert!(!read("complexity.txt").lines().any(|l| l.starts_with("page\t") || l.starts_with("android\t")), "the list the server's alone");
 }
 
 /// Timing kept as a series (the owner, 2026-12-06): every step's seconds and the crates it compiled in the commit's git note,
@@ -289,7 +296,7 @@ fn complexity_is_scored_and_ratcheted() {
 #[test]
 fn timing_is_kept_as_a_series() {
     let gate = read("scripts/gate.sh");
-    assert!(gate.contains("$name $s $(($(date +%s) - start))s $crates crates compiled"), "a step's line: its seconds and crates");
+    assert!(gate.contains("$name $s ${took}s $crates crates compiled"), "a step's line: its seconds and crates");
     assert!(gate.contains("step edits edits"), "the edits timed at every landing (the full tier)");
     assert!(!gate.contains("GitHub's checks run it"), "the fast tier on the project's own machines");
     let edits = read("scripts/gate/edits.sh");

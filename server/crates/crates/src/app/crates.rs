@@ -28,9 +28,9 @@ use cratarr_rules::lists::{self, TrackOrderKey};
 use cratarr_store::journal::Change;
 #[cfg(test)]
 use cratarr_base::app::playlists_base::natural;
-use cratarr_listening::app::listening_data::ListeningData;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_listening::app::listening_data::{UserDataAnnotations, UserDataPlays, UserDataLeftOut};
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueArtistJoins, CatalogueRecordRows};
+use cratarr_catalogue::catalogue_ext::{CatalogueTracks, CatalogueCrateFacts, CatalogueLines};
 use crate::app::crates_moved::CratesMoved;
 use cratarr_base::app::base_journal::BaseJournal;
 use cratarr_index::index_data::IndexData;
@@ -2253,7 +2253,7 @@ impl CrateService {
             return Ok(songs);
         }
         let (cat, library) = (self.playlists.lib().catalogue(), self.playlists.library());
-        Ok(cratarr_core::run::spawn_blocking(move || -> Result<HashSet<String>, ToggleError> {
+        cratarr_core::run::spawn_blocking(move || -> Result<HashSet<String>, ToggleError> {
             songs.extend(songs_crediting(&cratarr_catalogue::app::facts_job::facts_for_request(&cat)?, &artists));
             // A record tied to an out label now (`out_everywhere`'s `al-<n>`): its songs from the library as it stands, so one tied
             // after the facts' last build is out of Radio from the moment it is tied, not at their next build (the owner, 11-29,
@@ -2265,7 +2265,7 @@ impl CrateService {
             Ok(songs)
         })
         .await
-        .map_err(|e| anyhow::anyhow!("{e}"))??)
+        .map_err(|e| anyhow::anyhow!("{e}"))?
     }
 
     /// A crate's tempo spread (decision 0041), its tracks chosen as its rows are (as it is looked at): counted here, so
@@ -2349,6 +2349,7 @@ impl CrateService {
     }
 
     /// `crate_page`, saying which of `causes` (and the libraries switched off) left what out (decision 0095).
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     async fn crate_page_saying(&self, conditions: &[cratarr_rules::crates::Condition], causes: &[cratarr_rules::crates::Cause], want: Option<&str>, offset: usize, limit: usize, look: &CrateLook, acting: &cratarr_domain::serve::who::Acting) -> Result<CratePage, ToggleError> {
         let lib = self.crate_library_rows(conditions, want, &look.without, &look.rows, None, acting).await?;
         // The selection (for a Sounds like, the whole library ranked) and the first page's genres and styles, off the async workers
@@ -2596,6 +2597,7 @@ impl CrateService {
     /// "Artist is" values said by a name (the filter offers one value a name) kept by artist (UPG.4, crate conditions by id): each
     /// name every artist here of its one name is (`excluded_artists::resolved`, as an Out entry by a name after a build); a name none
     /// has stays by name (T-NAMES-8). Without Cratarr's own library, as said.
+    #[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
     async fn by_artist(&self, mut conditions: Vec<cratarr_rules::crates::Condition>) -> Result<Vec<cratarr_rules::crates::Condition>, ToggleError> {
         let said = |c: &cratarr_rules::crates::Condition| -> Vec<String> {
             match (&c.value, c.axis.as_str()) {
@@ -2666,7 +2668,7 @@ impl CrateService {
     /// decision 0088), as the crate's Sounds like reads them (`crates::closest_fit`). `fresh`, `own` and `records` are the
     /// crate's own Sounds like's (`crates::Value::Like`): with `records`, its seeds' records left out as its crate leaves them
     /// (SL1 (b)), so the curve counts what the crate holds.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     pub async fn like_curve(
         &self,
         of: &[String],

@@ -7,7 +7,7 @@ pub mod testing {
     use cratarr_index::serve::library::Library;
     use cratarr_catalogue::serve::library::testing::add_files_to;
     use cratarr_discography::serve::served_library::testing::two_kept;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueTracks, CatalogueServedRows};
     use cratarr_discography::serve::served_library::ServedLibrary;
 
     /// What the library was built from besides its files, as kept (`Library::built_context`).
@@ -122,10 +122,10 @@ mod tests {
     use crate::app::app_library::AppLibrary;
     use cratarr_discography::serve::served_library::ServedLibrary;
     use cratarr_catalogue::serve::served_catalogue::ServedCatalogue;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueChanges, CatalogueFolders, CatalogueScan, CatalogueMoves, CatalogueTracks};
     use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
-    use cratarr_listening::app::listening_data::ListeningData;
+    use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueCovers, CatalogueReferences, CatalogueRecordRows};
+    use cratarr_listening::app::listening_data::UserDataPlays;
     use crate::app::app_data::AppData;
 
     /// SCENARIOS-MN MN.1, MN.4 (decision 0110): a song's title in the read model is the shown title, the work title handed over
@@ -1318,7 +1318,7 @@ mod scrobble {
     use cratarr_listening::app::scrobble::Play;
     use cratarr_listening::app::scrobble::now;
     use cratarr_listening::app::scrobble::pass;
-    use cratarr_listening::app::listening_data::ListeningData;
+    use cratarr_listening::app::listening_data::{UserDataPlays, UserDataScrobbles};
     use crate::app::app_library::AppLibrary;
 
     fn served_with_a_service(secret: &str) -> Arc<Serve> {

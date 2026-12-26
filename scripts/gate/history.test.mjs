@@ -2,7 +2,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { historyOf, runsOf } from './history.mjs';
+import { byHand, historyOf, runsOf, seriesOf } from './history.mjs';
+import { timesOf } from './timing.mjs';
 
 const ENV = '  env os=Linux docker=29 node=24 vite=8 chromium=156';
 const notes = [
@@ -61,4 +62,31 @@ test('each test that failed: of the runs its tests ran, its failures by cause; o
 
 test('no runs, no history', () => {
   assert.deepEqual(historyOf(runsOf([], 'browser')), []);
+});
+
+/** A run of the page's step on a machine, this long, on this day of December. */
+const page = (day, s, machine) => `landing 2026-12-${day}T10:00:00Z abcdef0\npage 0 ${s}s 0 crates compiled, on ${machine}, most ${s * 10} MB`;
+
+test("each step's runs by machine: how many, the median, the latest and when, the slow ones marked", () => {
+  const text = [page(10, 40, 'one'), page(12, 44, 'one'), page(11, 42, 'one'), page(13, 90, 'one'), page(12, 90, 'two'), 'versions 0 1s 0 crates compiled'].join('\n');
+  assert.deepEqual(seriesOf(timesOf(text)), [
+    { name: 'page', machine: 'one', runs: 4, median: 43, latest: 90, at: '2026-12-13T10:00:00Z', crates: 0, most: 900, slow: true },
+    { name: 'page', machine: 'two', runs: 1, median: 90, latest: 90, at: '2026-12-12T10:00:00Z', crates: 0, most: 900, slow: false },
+    { name: 'versions', machine: 'two', runs: 1, median: 1, latest: 1, at: '2026-12-12T10:00:00Z', crates: 0, most: null, slow: false },
+  ]);
+});
+
+test('the work done by hand is read from its file: a heading, a failed run and a line of another shape passed over', () => {
+  const text = [
+    'when\tmachine\tname\tphase\tseconds\texit',
+    '2026-12-25T20:00:00Z\tone\tdev-instance\timage\t116\t0',
+    '2026-12-25T21:00:00Z\tone\tdev-instance\timage\t24.4\t0\r',
+    '2026-12-25T21:30:00Z\tone\tdev-instance\timage\t3\t1',
+    '2026-12-25T22:00:00Z\tone\tclippy\t\t300\t0',
+    'a note',
+    '',
+  ].join('\n');
+  const time = (name, seconds, at) => ({ name, seconds, machine: 'one', at, crates: null, most: null });
+  const at = (h) => `2026-12-25T${h}:00:00Z`;
+  assert.deepEqual(byHand(text), [time('dev-instance image', 116, at(20)), time('dev-instance image', 24.4, at(21)), time('clippy', 300, at(22))]);
 });

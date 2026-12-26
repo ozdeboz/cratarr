@@ -802,7 +802,7 @@ mod tests {
         let percent_of = |f: &str| cratarr_requests::app::track_fetch::fetch_view(bulk.soulseek(), f).map_or(0.0, |v| v.percent);
         let (counts, ()) = tokio::join!(
             async {
-                until("a batch going", || slskd.going().first().is_some()).await;
+                until("a batch going", || !slskd.going().is_empty()).await;
                 let batch = slskd.going().first().cloned().unwrap();
                 until("its fetch followed", || fetch_of().is_some_and(|f| cratarr_requests::app::track_fetch::fetch_view(bulk.soulseek(), &f).is_some())).await;
                 let fid = fetch_of().unwrap();

@@ -20,7 +20,7 @@ mod tests {
     use cratarr_base::moves::Step;
     use cratarr_incoming::app::incoming::replace::rows_follow;
     use cratarr_discography::serve::served_library::ServedLibrary;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueTags, CatalogueTracks};
     use cratarr_playing::app::playing_catalogue::PlayingCatalogue;
 
     /// RF11 (the review of runs 11 and 12, RA18; RY01.6 case 3): Music's copy whose folder holds another record's copy inside it (a

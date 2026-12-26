@@ -103,7 +103,7 @@ use crate::row::PlaylistRow;
 use crate::playlists::line_exists;
 use cratarr_index::index_data::IndexData;
 use crate::app::playlists_data::PlaylistsData;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueLinks, CatalogueFiles, CatalogueTracks, CatalogueCrateFacts, CatalogueLines};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 use cratarr_base::app::base_data::BaseData;
 use crate::app::playlists_catalogue::PlaylistsCatalogue;
@@ -1442,7 +1442,7 @@ impl PlaylistService {
         let name = name.to_string();
         let plan = cratarr_core::run::spawn_blocking(move || -> anyhow::Result<crate::export::Plan> {
             let folders = c.folders();
-            let (labels, places): (Vec<String>, Vec<Option<(i64, String)>>) = places(&*c).into_iter().unzip();
+            let (labels, places): (Vec<String>, Vec<Option<(i64, String)>>) = places(&c).into_iter().unzip();
             let rows = c.place_rows(&places)?;
             let found = labels
                 .into_iter()
@@ -1938,7 +1938,7 @@ fn export_place(c: &cratarr_store::catalogue::Catalogue, place: &cratarr_base::a
 #[cfg(test)]
 mod export_place_tests {
     use super::*;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueLinks, CatalogueTracks};
 
     #[test]
     fn a_bandcamp_preview_is_never_exported() {

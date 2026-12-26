@@ -17,10 +17,10 @@ use cratarr_core::app::library::epoch_now;
 use cratarr_listening::app::history::Period;
 use cratarr_playlists::app::insights_records::InsightsPlaylists;
 use crate::insights::Insights;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueChanges, CatalogueFolders, CatalogueCrateFacts, CatalogueLines, CatalogueServedRows};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 use cratarr_index::index_data::IndexData;
-use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_listening::app::listening_data::{UserDataAnnotations, UserDataPlays};
 
 /// How long a built report is kept.
 const KEEP_SECS: i64 = 300;

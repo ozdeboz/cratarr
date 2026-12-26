@@ -33,13 +33,14 @@ export function kindOf(test) {
     ['gate', /^scripts\/gate\/[^/]+\.test\.mjs$/],
     ['page', /^web\/tests\/.+\.test\.ts$/],
     ['desktop', /^desktop\/[^/]+\.test\.js$/],
-    // The code-shape tool's unittest vectors, run as the gate's plan step runs them.
+    // A tool's unittest vectors, run as the gate's plan step runs them.
     ['python', /^tools\/[^/]+\/test_[^/]+\.py$/],
   ].find(([, path]) => path.test(test));
   if (inNode) return { kind: inNode[0], args: '' };
   const android = test.match(/^android\/app\/src\/test\/java\/(.+)\.kt$/);
   if (android) return { kind: 'android', args: android[1].replaceAll('/', '.') };
-  // The mover's tests, in its own workspace (its own Cargo.lock): by their test binary, run by cargo there.
+  // The mover is gone (docs/versions/0.20.md); the commits that made it are judged until a release tag holds them.
+  // Its tests, in its own workspace (its own Cargo.lock): by their test binary, run by cargo there.
   const mover = test.match(/^tools\/code-shape\/mover\/tests\/([A-Za-z0-9_]+)\.rs$/);
   if (mover) return { kind: 'mover', args: mover[1] };
   // Its unit tests, in a source file's own tests module (the crate root's, main.rs, none): that module's tests in its binary.
@@ -172,7 +173,7 @@ export function verdictOf(sel, before, after) {
 // Judged pairs are kept (the dev cycle's audit, theme 2): a green verdict is a line `red <before tree> <key> <test>` in the
 // note of the after tree (refs/notes/gate-red), the key the Dockerfile's blob for a cargo value (its red stage built both)
 // and `-` for the others; a pair with that line is not judged again. Trees, not commits: a message rewritten keeps them.
-const git = (repo, ...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+const git = (repo, ...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] });
 const tryGit = (repo, ...args) => {
   try {
     return git(repo, ...args);

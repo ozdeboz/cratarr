@@ -17,7 +17,7 @@ use cratarr_catalogue::catalogue::identity::Ref;
 use crate::credits_dc3a::{File, again, album, artists_of, plant, record, record_files, view};
 use crate::whole_router::Whole;
 use cratarr_search::app::search_catalogue::SearchCatalogue;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueCredits, CatalogueReferences, CatalogueForgetting};
 use cratarr_app::app::app_serve::AppServe;
 use cratarr_index::index_data::IndexData;
 
@@ -258,6 +258,7 @@ async fn a_bare_name_opens_the_artist_so_named() {
 }
 
 /// The stand-ins' MusicBrainz: an artist's record by its id, its name as `names` says now (none: 404, asked and none; "busy": 503).
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub(crate) fn musicbrainz(names: Arc<Mutex<Vec<(String, Option<String>)>>>) -> impl Fn(&Asked) -> Option<(u16, String)> + Send + Sync {
     move |q: &Asked| {
         if q.source != "musicbrainz" {
@@ -281,6 +282,7 @@ pub(crate) fn musicbrainz(names: Arc<Mutex<Vec<(String, Option<String>)>>>) -> i
 /// again. Never a lookup of every artist at once; a source's silence (busy) read as none; a name flapping (the same answer logs
 /// nothing). Red first: no service's name kept; the open takes no artist id.
 #[tokio::test]
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 async fn a_services_name_is_kept_and_followed() {
     let w = Whole::open_own("dc3a2-names-14").await;
     let me = w.session("me");

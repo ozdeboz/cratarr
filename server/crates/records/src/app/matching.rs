@@ -18,7 +18,7 @@ use cratarr_domain::release_match::Match;
 use cratarr_domain::release_match as decide;
 use cratarr_runner::app::matching::KIND;
 use cratarr_base::app::base_data::BaseData;
-use cratarr_discography::discography_data::DiscographyData;
+use cratarr_discography::discography_data::UserDataReleaseMatches;
 /// Of the releases a search finds, how many are read (each a request).
 const CANDIDATES: usize = 3;
 /// A match is looked for again after this long.

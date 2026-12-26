@@ -52,11 +52,12 @@ markup. All remembered.
 - shares as meters, never pies: lossless albums, albums below 320 kbps, tracks in a playlist;
 - decades as columns, each opening its ten years (the title a breadcrumb back);
 - Overview: the headline figures; Incoming (albums waiting, how long the oldest has); Growth (albums added per step of the
-  period: a week's days, a month's weeks, a year's months, all's years; from what Cratarr knows of their arrival: an album with none is not counted, nothing filled in);
-  Heard (tracks played at least once, albums never played, favourites: the account's plays and stars); Listed (tracks
-  in a playlist, tracks in one of the account's own crates, not Unlisted); quality and decades; genres and artists only on their own views (the owner,
-  2026-10-23: the overview should not duplicate them), as bars of their tracks or of those in a playlist (the panel's
-  Count: two scales and two rankings, so one at a time, the unit said over the bars);
+  period: a week's days, a month's weeks, a year's months, all's years; from what Cratarr knows of their arrival: an
+  album with none is not counted, nothing filled in); Heard (tracks played at least once, albums never played,
+  favourites: the account's plays and stars); Listed (tracks in a playlist, tracks in one of the account's own crates,
+  not Unlisted); quality and decades; genres and artists only on their own views (the owner, 2026-10-23: the overview
+  should not duplicate them), as bars of their tracks or of those in a playlist (the panel's Count: two scales and two
+  rankings, so one at a time, the unit said over the bars);
 - the playlists' figures as tiles, and the tracks in the most playlists as a list.
 
 **Listening** has two sections in the pill's second row (the owner, 2026-10-23): History and Profile.
@@ -70,8 +71,9 @@ own range, less of under it; the moods compared with the library (a bar either w
 
 - **listening time:** columns per day (a week, a month) or per week (a year), the total as the headline;
 - **taste over time:** within the period, as everything (the owner, 2026-10-23; at first it reached further back,
-  last.fm's way): a week's days, a month's weeks, a year's months, all's years since the log began; one line per genre, its share of the time listened then, the five
-  heard longest (the fixed categorical order, checked for both themes; a legend with each one's average share);
+  last.fm's way): a week's days, a month's weeks, a year's months, all's years since the log began; one line per genre,
+  its share of the time listened then, the five heard longest (the fixed categorical order, checked for both themes; a
+  legend with each one's average share);
 - **the top artists, albums and tracks** of the period, with how often.
 
 Until the log reaches back, each shows what there is; nothing is made up. The log is filled from ListenBrainz, which
@@ -84,3 +86,14 @@ Artists (all of them), Tracks (those in playlists).
 
 **Read once:** `GET /api/history/listening?period=week|month|year` (app/history.rs, the log's only reader).
 `GET /api/insights?source=&without=<source>/<library>` (Collection from the libraries switched on).
+
+## Amended (recorded 2026-12-24): History's periods and taste
+
+- History's period also has all, the fourth choice of the one period above (the owner, 2026-10-23: one for all of
+  Insights). For all, listening time goes by weeks, five years back at most, and the read takes it too
+  (`period=week|month|year|all`).
+- Taste over time draws four genres, not five: four is the most its palette (Coral & honey, the owner, 2026-10-24)
+  keeps apart for every kind of color vision.
+
+The rules as they stand:
+[LH-9 and LH-10](../reference/spec/listening.md#lh-9-insights-listening-shows-a-periods-time-taste-and-tops).

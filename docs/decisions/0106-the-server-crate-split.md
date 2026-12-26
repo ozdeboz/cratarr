@@ -71,3 +71,10 @@ Decided by the owner while phase 2 ran, on the question of how fine the split sh
   `playing`. They are what plays; playing (the queue, radio, Play On) uses them and never the reverse. As with phase 2,
   the wrong-way references are scanned and untangled first, then the files move.
 - **Each crate says what it is:** its `lib.rs` opens with the area it holds and what it may depend on.
+
+## Amended (2026-12-06, recorded 2026-12-24): one chain as built, a flat graph planned
+
+"`served`, `base`, `listening`, `records`, `requests` and `playing` side by side" did not hold as built: phase 2 put
+them in one chain, each on the one below it (`served`, `base`, `listening`, `records`, `requests`), with only `requests`
+beside `playing` and `health` beside `search`. The owner, 2026-12-06, planned the graph flat
+([0.20](../versions/0.20.md), *A flat crate graph*): an owner depends only on lower tiers, never on a peer.

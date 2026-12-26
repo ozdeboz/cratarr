@@ -14,7 +14,7 @@ use crate::ctx::Ctx;
 use cratarr_playlists::{playlists::Repair, playlists::Repairs};
 use super::common::{ApiError, ChannelWriter, Follow, artist_pictures, bandcamp_relay, copy_gains, kept_search_answer, search_page, served_song, searched_answer, without_of};
 use cratarr_app::app::app_catalogue::AppCatalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueScan, CatalogueProblems, CatalogueLines};
 
 pub(crate) fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -758,7 +758,7 @@ async fn search_beyond_asked(ctx: Ctx, Json(b): Json<SearchAsked>) -> Result<Res
 /// A typed search's job (LK.D8): MusicBrainz's albums and artists and Discogs' masters for the words (each source asked where the
 /// search names it, each in its own turn; their in-memory answers a query's ten minutes), kept by the search's key; Beyond's day
 /// listing of its artists (C57); its result the answer as `searched_answer` reads it.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 async fn search_job(app: Arc<App>, serve: Arc<cratarr_served::serve::Serve>, q: String, limit: usize, offset: usize, sources: Vec<String>, kinds: Vec<String>, key: String, by: cratarr_outside::app::outside::By) -> anyhow::Result<serde_json::Value> {
     let asks = |s: &str| sources.is_empty() || sources.iter().any(|x| x.eq_ignore_ascii_case(s));
     let (by_mb, by_discogs) = (asks("musicbrainz"), asks("discogs"));

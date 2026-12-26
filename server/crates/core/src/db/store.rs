@@ -579,6 +579,7 @@ impl Store {
     /// `f` in one transaction on writer `w`, committed when it returns `Ok`: what it returned, and the work it asked after its
     /// commit (`AfterCommit`), for its caller to run once the writer is given back.
     #[track_caller]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn commit_on<R>(&self, w: &mut Connection, f: impl FnOnce(&Transaction) -> Result<R>) -> Result<(R, Vec<Box<dyn FnOnce() + Send>>)> {
         let tx = self.begin(w)?;
         let out = f(&tx);

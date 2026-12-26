@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use cratarr_store::catalogue::Catalogue;
 use cratarr_discography::discography_catalogue::records::Listing;
 use cratarr_catalogue::catalogue::identity::Ref;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueArtistLists;
 use crate::app::records_catalogue::RecordsCatalogue;
 
 fn count(cat: &Catalogue, sql: &str) -> i64 {
@@ -25,7 +25,7 @@ fn a_typed_master_is_a_row_not_a_record() {
     let cat = Catalogue::open(None).unwrap();
     let kite = artist(&cat, "Kite Theory");
     let rows = vec![Listing { title: "Undertow".into(), artist: "Kite Theory".into(), year: Some(2019), refs: vec![Ref::new("discogs", "master", "3001")], ..Listing::default() }];
-    assert!(cat.file().write_blocking(|cat_tx| cat.discogs_own(cat_tx, cratarr_domain::ids::ArtistId::from_raw(kite), rows, 1, &BTreeSet::new())).unwrap().is_empty(), "untyped: set aside");
+    assert!(cat.file().write_blocking(|cat_tx| cat.discogs_own(cat_tx, cratarr_domain::ids::ArtistId::from_raw(kite), rows, 1, Some(&BTreeSet::new()))).unwrap().is_empty(), "untyped: set aside");
     let before = (count(&cat, "SELECT count(*) FROM records"), count(&cat, "SELECT count(*) FROM record_artists"));
     cat.file().write_blocking(|cat_tx| cat.master_typed(cat_tx, 3001, Some(Some("album".into())), 10)).unwrap();
     assert_eq!((count(&cat, "SELECT count(*) FROM records"), count(&cat, "SELECT count(*) FROM record_artists")), before, "no record, no credit");

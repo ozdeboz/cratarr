@@ -478,7 +478,7 @@ fn choose_in(index: &Index, req: &Ask, recent: &HashMap<String, i64>, within: Op
     picked
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 fn by_mode(index: &Index, req: &Ask, pool: &[usize], seed: &[usize], allowed: &HashSet<usize>, last: Option<usize>, count: usize, held: bool, rng: &mut Rng) -> Vec<usize> {
     let artists_of = |i: usize| index.songs[i].like.artists.clone();
     match req.mode {
@@ -611,7 +611,7 @@ fn away(s: &Song) -> f64 {
 /// One whole album, the closest to the seed (Random: any; Your taste: the one that fits the taste best) of those with
 /// nothing in the queue and none of the seed's own. `choose` holds its tracks to what may be picked. `held` (Radio's inserts):
 /// only an album with tracks alike enough on something telling, by those.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 fn album_mix(index: &Index, pool: &[usize], seed: &[usize], out: &HashSet<usize>, mode: Mode, weights: &Weights, held: bool, rng: &mut Rng) -> Vec<usize> {
     let profile = index.profile(seed);
     let banned: HashSet<u32> = out.iter().map(|&i| index.songs[i].album_n).collect();
@@ -1315,7 +1315,7 @@ mod tests {
     // Autoplay never runs dry ---
 
     /// A song of an album of its own, in a library (a catalogue folder), with what similarity reads of it.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     fn alone(id: &str, n: u32, folder: i64, artist: Option<u32>, genre: Option<u32>, year: Option<u32>, bpm: Option<f32>, energy: Option<f32>) -> Song {
         Song {
             id: id.into(),
@@ -1483,7 +1483,7 @@ mod tests {
                 let like = Track {
                     artists: vec![r as u32],
                     genres: (!genre.is_empty()).then(|| number(&mut genres, genre)).into_iter().collect(),
-                    tags: said.iter().map(|w| number(&mut tags, *w)).collect(),
+                    tags: said.iter().map(|w| number(&mut tags, w)).collect(),
                     year: Some(*year),
                     bpm: *bpm,
                     ..Track::default()

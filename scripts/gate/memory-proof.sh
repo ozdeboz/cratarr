@@ -2,7 +2,8 @@
 # The memory step proven on real servers (0.20, the owner 2026-12-25), when the step, its loads or its measuring changed:
 #   scripts/gate/memory-proof.sh <commit>      about five hours, nothing else on the machine; Linux
 # 1. The commit against itself: an image of the same server (one line of a text differs) finds nothing.
-# 2. An image that holds 100 MB more (tools/image-memory/more-100mb.patch) is found, on the quiet and the busy load.
+# 2. An image that holds 100 MB more (tools/image-memory/more-100mb.patch) is found, on the quiet and the busy load, and so is
+#    that its new album's facts then wait for memory; the runs after the first such one are ended a minute into the wait.
 # 3. A run cut off in the middle, in the first of the two, is void and made again.
 # Its runs go to no note: they are in .gate/memory-proof of this checkout.
 set -eu
@@ -42,4 +43,6 @@ holds "the run cut off is on record as not ended" "$(grep -c '^  memory-run .*"e
 for load in quiet busy; do
   holds "100 MB more is found on the $load load" "$(grep -c "^  memory: FINDING $load most " "$OUT/more-lines")" ge 1
 done
+holds "and that the new album's facts waited for room" "$(grep -c '^  memory: FINDING busy: .* waited for room in ' "$OUT/more-lines")" eq 1
+holds "the later such runs are ended at the wait" "$(grep -c '^  memory-run .*"cut":"at the wait"' "$OUT/more-lines")" ge 8
 exit $failed

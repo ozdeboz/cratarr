@@ -615,6 +615,7 @@ async fn offline_facts(ctx: Ctx, Json(b): Json<OfflineTracks>) -> Result<Json<Of
     Ok(Json(OfflineTracksAnswer { tracks: out }))
 }
 
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 async fn stream(ctx: Ctx, Path((source, id)): Path<(String, String)>, Query(q): Query<StreamFrom>, headers: HeaderMap) -> Response {
     use cratarr_playing::{stream::FlacToMp4, stream::Kind};
     let app = ctx.app.clone();
@@ -1017,6 +1018,7 @@ struct WindPlan {
 /// a condensed wind got there sooner), `x-wind-dir`, and `x-wind-map`, knots `[[stream_ms, track, track_ms], …]`, linear
 /// between, a cut two knots at one moment. 404 where it cannot be rendered (the player jumps), 503 while another decode
 /// holds the turn, 400 for what is not there yet (another form than WAV, winding through the queue).
+#[expect(clippy::too_many_lines, clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
 async fn stream_wind(ctx: Ctx, Path((source, id)): Path<(String, String)>, Query(q): Query<WindAsk>) -> Response {
     let app = ctx.app.clone();
     use cratarr_media::{wind::Ask, wind::Dir, wind::Fit, wind::Wind};

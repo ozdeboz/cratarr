@@ -59,3 +59,11 @@ tree yet, only its media session, which shows and steers what plays in any mode:
   upheld).
 - Waveforms, tempo, 'Sounds like' and AudioMuse's facts are absent for those tracks; nothing stands in for them.
 - The app's player streams other servers' URLs with their own sign-in, and reports plays to them.
+
+## Amended (2026-11-04, recorded 2026-12-25): sign-ins per Cratarr account; the Android app only
+
+- **Whose sign-ins they are:** each Cratarr account on a device has its own servers, hidden while another account is
+  signed in; those added with no one signed in are the device's own
+  ([0101](0101-own-music-one-track-id-library-on-the-device.md) point 15).
+- **As built, only the Android app has these modes.** "The desktop app's store" is not built: the desktop app keeps no
+  other server's sign-in and shows no mode switcher.

@@ -22,7 +22,7 @@ use anyhow::{Context, Result};
 use cratarr_records::app::references_door::References;
 use cratarr_catalogue::catalogue::identity::Ref;
 use cratarr_base::app::base_data::BaseData;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueOwed, CatalogueReferences, CatalogueTracklists, CatalogueHoldings, CatalogueRecordRows};
 
 /// The job's kind: matching's (`runner::kinds`: Activity calls it "Matching").
 pub const KIND: &str = cratarr_runner::app::matching::KIND;
@@ -160,6 +160,7 @@ async fn work(catalogue: Arc<cratarr_store::catalogue::Catalogue>, userdata: Arc
 }
 
 /// One source's search of the arrival by its names: its candidates read and kept as guesses.
+#[expect(clippy::excessive_nesting, clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 async fn search(
     door: &Arc<dyn References>,
     cat: &Arc<cratarr_store::catalogue::Catalogue>,

@@ -11,7 +11,7 @@ use axum::http::{Method, StatusCode};
 use serde_json::json;
 
 use crate::whole_router::Whole;
-use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_listening::app::listening_data::UserDataPlays;
 
 /// A server with no account yet, as before its first: its accounts forgotten.
 async fn with_no_account(name: &str) -> Whole {

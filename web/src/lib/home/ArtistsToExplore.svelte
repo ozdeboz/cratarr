@@ -17,9 +17,10 @@ import { albumCoverUrl } from '../listening/calls';
   import Notice from '../ui/Notice.svelte';
   import SectionHead from '../ui/SectionHead.svelte';
   import { errorWords } from '../core/said';
+  import type { Ask } from '../core/viewAsks';
 
-  /** `onsettled`: once its artists are in (or refused), so Home can show it in its turn. */
-  let { onsettled, failed = $bindable(false) }: { onsettled?: () => void; failed?: boolean } = $props();
+  /** `ask`: Home's (lib/core/viewAsks), let go of while it is searched. `onsettled`: once its artists are in (or refused), so Home can show it in its turn. */
+  let { ask, onsettled, failed = $bindable(false) }: { ask: Ask; onsettled?: () => void; failed?: boolean } = $props();
   // Its failure told to Home, whose one line says it out of reach (its own Notice says nothing there).
 
   let artists = $state<ExploredArtist[]>([]);
@@ -30,7 +31,7 @@ import { albumCoverUrl } from '../listening/calls';
     failed = error !== null;
   });
   const read = () =>
-    getHomeArtists(prefs.source || undefined, hiddenLibraries()).then(
+    ask((signal) => getHomeArtists(prefs.source || undefined, hiddenLibraries(), signal)).then(
       (d) => ((artists = d.artists), (error = null), onsettled?.()),
       (e) => ((artists = []), (error = errorWords(e, "They couldn't be read.")), onsettled?.()),
     );

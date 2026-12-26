@@ -69,8 +69,9 @@ The owner decided:
 - **A crate's favourites are a toggle, not a crate.** In a crate's panel, Play next and Add to queue give way to one
   button that cycles **No favourites → Only favourites → All tracks** (back to No favourites); its icon and label say
   what the crate shows now: a crossed-out heart, a filled heart, an outline heart. A crate not set yet shows No
-  favourites. It is a view, remembered per crate (on the server, amended below), not part of the crate: the server adds the condition
-  when the crate is looked at, so the list, its count, Play, Shuffle and Make playlist all follow it.
+  favourites. It is a view, remembered per crate (on the server, amended below), not part of the crate: the server
+  adds the condition when the crate is looked at, so the list, its count, Play, Shuffle and Make playlist all follow
+  it.
 - **The permanent crates Favourites and Unlisted favourites go;** Unlisted stays. The library's favourites as a whole
   are a crate of one's own without conditions, on Only favourites.
 - A crate keeps Play and Shuffle; Play next and Add to queue stay with playlists.
@@ -212,3 +213,8 @@ Every play chooses its tracks through `app::play::choose` and the rules' `pick` 
 - The voice assistant's play by name (`GET /api/playlists/by-name?name&shuffle&limit`): its limit stays (50 unless
   asked, at most 100); a shuffle is drawn from the whole playlist.
 - `POST /api/play` also plays `{"kind": "favourites"}` and `{"kind": "library"}`, and takes `limit`.
+
+## Amended (2026-11-02, recorded 2026-12-24): Second chance, always there
+
+Beside Unlisted, a second crate is always there (the owner, 2026-11-02): **Second chance**, what one keeps skipping
+though it fits one's taste, not a favourite and in no playlist.

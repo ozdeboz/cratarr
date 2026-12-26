@@ -17,6 +17,6 @@ await-holding-invalid-types = [
     "cratarr_file_changes::turn::Turn",
 ]
 
-# Cognitive complexity per function (0.19, decision 0114: Sonar's definition and its default limit), scored by
-# clippy::cognitive_complexity in the Dockerfile's complexity-server stage alone; complexity.txt is its ratchet.
-cognitive-complexity-threshold = 15
+# How deep a block may stand (clippy::excessive_nesting, decision 0117; 0, Clippy's own default, reads nothing). Clippy counts the
+# `impl` and the function's own block with it, so in a method this is four levels: ESLint's and detekt's default.
+excessive-nesting-threshold = 6

@@ -7,7 +7,7 @@ how both answer. One rule at a time, each with its id (see [rule ids](README.md#
 
 ### CRT-1 A crate is worked out each time it is looked at
 
-A crate is a dynamic playlist: a cross-section of the library by playlist membership, favorites, genre, year, plays and the
+A crate is a dynamic playlist: a cross-section of the library by playlist membership, favourites, genre, year, plays and the
 like, worked out when it is looked at. Three are always there and are neither renamed nor deleted: "Favourites", "Unlisted"
 (tracks in no playlist) and "Unlisted favourites" (both). A crate changes only as its tracks change, never by hand: a track
 sorted into a playlist leaves "Unlisted" by itself. Incoming's tracks never count. "Make playlist" saves a crate's tracks at that
@@ -34,7 +34,7 @@ From: [decision 0024](../../decisions/0024-crates.md).
 
 Planned: 0.21.
 
-A crate's selection and order are kept per account, crate and look (the source, favorites only, the libraries switched off, a
+A crate's selection and order are kept per account, crate and look (the source, favourites only, the libraries switched off, a
 filter), in the database, and built by a job when the crates' facts, the crate's conditions or the account's taste change. A
 page of a crate, the filter's profile and a track's fit are cut from what is kept, within 100 ms. Crates and filters run as SQL
 over kept tables, as Navidrome's smart playlists do.

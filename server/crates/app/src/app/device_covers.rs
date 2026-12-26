@@ -29,7 +29,7 @@ use axum::response::{IntoResponse, Response};
 use cratarr_core::app::error::ToggleError;
 use cratarr_served::serve::Serve;
 use cratarr_domain::ids::served as ids;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueChanges;
 use crate::app::app_catalogue::AppCatalogue;
 
 /// The longest side, as the shelf keeps its covers (the page's `COVER_PX`): a row's cover.
@@ -280,7 +280,7 @@ mod tests {
     use crate::app::device_index::testing::{Served, served_in};
     use cratarr_media::serve::art;
     use cratarr_domain::settings::LibraryKind as CopyKind;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueChanges, CatalogueScan, CatalogueTracks};
 
     /// A server with a data folder, an album with `picture` as its cover beside it.
     fn with_cover(name: &str, picture: &[u8]) -> (Served, PathBuf) {
@@ -592,6 +592,7 @@ mod tests {
     /// JPEG keeps large.
     #[test]
     #[ignore = "a measure: --ignored measured_grid_of_100 --nocapture --test-threads=1, with dependencies optimised"]
+    #[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
     fn measured_grid_of_100_records() {
         const RECORDS: usize = 100;
         let status = |field: &str| -> u64 {

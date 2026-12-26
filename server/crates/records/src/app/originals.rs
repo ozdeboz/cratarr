@@ -8,8 +8,8 @@
 use std::time::Duration;
 
 use anyhow::Result;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
-use cratarr_discography::discography_data::DiscographyData;
+use cratarr_discography::discography_catalogue::CatalogueTracklists;
+use cratarr_discography::discography_data::UserDataReleaseTypes;
 
 /// Releases asked about in one pass, kept together at its end: each keeping builds the library again.
 const BATCH: usize = 500;

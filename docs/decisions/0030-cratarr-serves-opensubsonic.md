@@ -180,3 +180,11 @@ Plan steps 1 to 3 are built; step 4 is decision 0032 (Cratarr is its own source)
 - **Backups:** `userdata.sqlite` holds what cannot be rebuilt (plays, favourites, ratings, tags, reviews, imported
   dates) and must be backed up with the data folder's settings; `library.sqlite` need not be. Both are live SQLite
   databases in WAL mode: copy them with SQLite's online backup, not as files.
+
+## Amended (recorded 2026-12-24): behind the sign-in, as the account asking
+
+- 2026-10-17: "open on the LAN as the rest of `/api`" no longer holds for Cratarr's own library calls: they are behind
+  the sign-in, as every request is ([0043](0043-sign-in-everywhere.md)).
+- 2026-10-19: "they act for the first account, the owner's" no longer holds: each request runs as its account, a key
+  as its owner, and changes to the library are the administrators' ([0051](0051-several-users.md) and its amendment
+  "as built").

@@ -4,7 +4,7 @@
 mod offline_tests {
     use super::super::*;
     use cratarr_index::index_data::testing::changes;
-    use cratarr_discography::discography_data::DiscographyData;
+    use cratarr_discography::discography_data::UserDataOverrides;
     use crate::app::base_data::BaseData;
 
     /// LV1's user data half: a record's facts set by hand, its arrival's review and a check heard are logged for everyone by the

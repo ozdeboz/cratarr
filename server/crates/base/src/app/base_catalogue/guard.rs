@@ -19,7 +19,7 @@ mod tests {
     use cratarr_domain::settings::LibraryKind;
     use super::testing::rel;
     use crate::app::base_catalogue::BaseCatalogue;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueLinks, CatalogueTracks};
 
     /// File `i` written at `d`, its size its own (a move pairs by size, time and length).
     fn put(d: &Path, i: usize) {

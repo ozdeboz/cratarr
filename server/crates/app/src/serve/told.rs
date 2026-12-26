@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueLabels, CatalogueRecordRows};
 
 /// What a read taught, written in the catalogue's record glue (OWN-1 records row 20): the master joined or held, the artists credited
 /// (`learn_from_read`, F15.1, F18.2), then the release's labels tied to the record it is now (RLB.1-.3, T-DC3-27). The composition

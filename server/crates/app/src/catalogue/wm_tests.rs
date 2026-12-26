@@ -18,8 +18,8 @@ use crate::app::app_catalogue::testing::MUMIA_DIR;
 use cratarr_store::catalogue::testing::MUSIC;
 use crate::app::app_catalogue::testing::STAMP;
 use cratarr_store::catalogue::testing::fresh_roots;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueCredits, CatalogueLabels, CatalogueReferences, CatalogueTracklists, CatalogueHoldings, CataloguePlacing, CatalogueRecordRows};
+use cratarr_catalogue::catalogue_ext::CatalogueTracks;
 use crate::app::app_catalogue::AppCatalogue;
 use cratarr_records::app::records_catalogue::RecordsCatalogue;
 use cratarr_requests::app::requests_catalogue::RequestsCatalogue;
@@ -632,6 +632,7 @@ fn namesakes(f: &Folders) -> (i64, i64, i64, i64) {
 }
 
 /// The served library's albums, (name, artist id, artist line), by name; and its artists (id, name), by id.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn served(lib: &cratarr_index::serve::library::Library) -> (std::collections::BTreeMap<String, (String, String)>, Vec<(String, String)>) {
     let db = lib.writer_for_tests();
     let albums = db.prepare("SELECT name, artist_id, artist FROM albums").unwrap().query_map([], |r| Ok((r.get::<_, String>(0)?, (r.get(1)?, r.get(2)?)))).unwrap().map(Result::unwrap).collect();

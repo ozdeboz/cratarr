@@ -170,6 +170,7 @@ mod tests {
     }
 
     /// A fragmented MP4's top-level boxes, and per fragment its start (`tfdt`) and its samples' durations (`trun`).
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn fragments(b: &[u8]) -> (Vec<[u8; 4]>, Vec<(u64, Vec<u32>)>) {
         let (mut kinds, mut out, mut i) = (Vec::new(), Vec::new(), 0);
         while i + 8 <= b.len() {

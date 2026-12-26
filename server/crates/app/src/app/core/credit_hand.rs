@@ -22,16 +22,15 @@ use serde::{Deserialize, Serialize};
 
 use cratarr_base::{
     app::commands::Applied, app::commands::Boxed, app::commands::Command, app::commands::Commands, app::commands::Failed,
-    app::commands::Plan, app::commands::Planned, app::commands::Shows, app::commands::Undoable, app::commands::Undone,
+    app::commands::Plan, app::commands::Planned, app::commands::Shows, app::commands::Undoable, app::commands::Undone, app::commands::undone,
 };
-use cratarr_core::app::error::ToggleError;
+use cratarr_core::app::error::{ToggleError, blocking};
 use cratarr_discography::discography_catalogue::artists::ArtistState;
 use cratarr_discography::credit_hand::HandCredit;
 use cratarr_discography::credit_hand::HandMain;
 use cratarr_served::serve::Serve;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueArtistJoins, CatalogueHandCredits, CatalogueOwed, CatalogueHoldings};
 use crate::app::app_data::AppData;
-use super::{blocking, undone};
 
 /// What a hand credit does: a split of the artist's credit into parts, a change of it to one artist, or the record's Reset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -329,6 +328,7 @@ impl Command for CreditByHand {
         })
     }
 
+    #[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
     fn apply<'a>(&'a self, v: &'a Viewer, id: ChangeId, planned: &'a Planned) -> Boxed<'a, Result<Applied<Credited>, ToggleError>> {
         Box::pin(async move {
             let p: Planning = serde_json::from_value(planned.data.clone()).map_err(|e| anyhow::anyhow!("{e}"))?;

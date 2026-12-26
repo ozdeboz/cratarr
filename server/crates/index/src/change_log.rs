@@ -148,19 +148,6 @@ pub fn gone_for(conn: &Connection, owner: Option<&AccountId>, id: &str, others: 
     Ok(())
 }
 
-/// The playlists' rows let go and the log's floor raised to its last rev, in the caller's transaction, as a Music folder's files
-/// come in: a device asking from before it reads everything again.
-pub fn playlists_read_again(conn: &Connection) -> Result<()> {
-    // SE2: the change log is the served's.
-    let _served = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Served>();
-    let last: Option<i64> = conn.query_row("SELECT max(rev) FROM change_log", [], |r| r.get(0))?;
-    conn.execute("DELETE FROM change_log WHERE kind = 'playlist'", [])?;
-    if let Some(last) = last {
-        conn.execute("INSERT INTO change_log_floor (one, rev) VALUES (1, ?1) ON CONFLICT (one) DO UPDATE SET rev = max(rev, excluded.rev)", [last])?;
-    }
-    Ok(())
-}
-
 /// Rows of a kind logged for everyone (`account` ''): (item, how, and for one joined into another that one), each item's earlier
 /// row gone. The rev of the last.
 pub fn log_for_everyone(conn: &Connection, kind: ChangeKind, rows: &[(String, Op, Option<String>)]) -> Result<i64> {

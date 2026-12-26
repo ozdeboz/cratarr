@@ -343,7 +343,7 @@ impl SyncState {
     pub fn forget_baselines(&self) -> Result<usize> {
         // SE2: the playlists' links written here, made as the playlists.
         let _playlists = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Playlists>();
-        Ok(self.store.write_blocking(|tx| Ok(tx.execute("UPDATE links SET base = '[]', base_ids = '[]', stamp = NULL", [])?))?)
+        self.store.write_blocking(|tx| Ok(tx.execute("UPDATE links SET base = '[]', base_ids = '[]', stamp = NULL", [])?))
     }
 
     /// The agreed lists hold the track ids of one catalogue (`Catalogue::generation`). Given the catalogue now: when

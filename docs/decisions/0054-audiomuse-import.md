@@ -44,3 +44,18 @@ over SSH every half hour.
 - About 12 MB a copy, only when AudioMuse's data changed.
 - Radio or Autoplay steered by mood or energy, and CLAP's text search, are for later (the owner: "talk about it
   later"; "Yes, later").
+
+## Amended (2026-10-23, recorded 2026-12-24): "sounds like" is one signal of the one similarity
+
+"A sixth signal of the radio's closeness … weighed as each of the other five" no longer holds. One similarity serves
+the radio, Autoplay, "more like this" and how close playlists are (the owner, 2026-10-23: "One similarity is the
+foundation on which we will build"; plans.md, "One similarity for playlists and crates"): twelve signals, AudioMuse's
+style tags, energy, danceability and CLAP's moods among them beside "sounds like", the weights equal until weighed,
+each listener's Similar by ordering them (a2c5ee87a). And "a song or seed AudioMuse has not heard keeps the five
+signals" no longer holds for the song: a signal the seed has and a song lacks counts as not alike (the owner,
+2026-11-21, the SIM rules; server/rules/src/similarity.rs).
+
+## Amended (2026-10-23, recorded 2026-12-25): the scale of "sounds like"
+
+"On 0 to 1 from 0.62 to 0.92" no longer holds: 0 is still two random tracks (0.62), 1 is now the same sound (1.0). With the
+top lower, a crowded sound's 1,000 closest tracks all read 100% (596d737f5; server/rules/src/similarity.rs).

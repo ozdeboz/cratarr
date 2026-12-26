@@ -25,7 +25,7 @@ mod tests {
     use super::*;
     use cratarr_records::app::artists::ArtistInfo;
     use cratarr_records::app::artists::read_artist;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueReferences};
 
     /// O9: the builder looks an artist up by the MusicBrainz id its files carry (their reference, `how` "files"), and searches
     /// MusicBrainz by name (`artist?query=`, its most loaded servers) only for an artist without one.

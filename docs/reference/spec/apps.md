@@ -34,7 +34,8 @@ column picker. Built on svelte-dnd-action.
 
 Planned: 0.22.
 
-- **Never:** a toggle list for the card; the editor in a sheet of its own; the heart or the playing mark with a sheet of its own; Debug's chips offered to an account not an administrator.
+- **Never:** a toggle list for the card; the editor in a sheet of its own; the heart or the playing mark with a sheet of its
+  own; Debug's chips offered to an account not an administrator.
 
 From: the owner, 2026-12-03 (evening).
 
@@ -98,16 +99,15 @@ owners stand in tiers, as the server's crates do (OWN-1): an owner imports only 
 of those only the files its door lists: `door.txt` in its folder, its public files, which another owner imports by
 name (no barrel: an `index.ts` that re-exports runs every module it names, so taking one rule would load an owner's
 state, its outside reads and its views); `ui` imports only `core`; `core` imports no other part of the page. The shell
-and the views (`App.svelte`, the pages, `main.ts`) wire owners together. The owners' tiers, from the bottom: lists; listening; playing;
-home; crates; requests; incoming; library; discover; records; files; search; health; settings; visuals; downloads;
-playlists; shell. Each tier is earned, as the server's are (OWN-2): the order the lib's imports give, the fewest pointing
-up. What holds every owner's part today (the API client's calls, the
-display preferences, the live state, the page cache, what answers while Cratarr is away) is split by owner, each part in its
-owner's folder over core's. A door's list only shrinks, each file on it judged by what its owner hides, not by who reaches it
-today; a file with no owner's meaning (a plural, a cover's address) stands in `ui/` or `core/`, never with the lowest owner that
-every reader reaches. The files move by script, one owner a landing; until a file moves, the owner map names its
-owner and the check judges it as moved. An import check holds the rule, and the imports that break it are listed in a list
-that only shrinks.
+and the views (`App.svelte`, the pages, `main.ts`) wire owners together. The owners' tiers, from the bottom: lists; listening;
+playing; home; crates; requests; incoming; library; discover; records; files; search; health; settings; visuals; downloads;
+playlists; shell. Each tier is earned, as the server's are (OWN-2): the order the lib's imports give, the fewest pointing up.
+What holds every owner's part today (the API client's calls, the display preferences, the live state, the page cache, what
+answers while Cratarr is away) is split by owner, each part in its owner's folder over core's. A door's list only shrinks, each
+file on it judged by what its owner hides, not by who reaches it today; a file with no owner's meaning (a plural, a cover's
+address) stands in `ui/` or `core/`, never with the lowest owner that every reader reaches. The files move by script, one owner
+a landing; until a file moves, the owner map names its owner and the check judges it as moved. An import check holds the rule,
+and the imports that break it are listed in a list that only shrinks.
 
 - **Given:** the owners' tiers, `playlists` on a tier above `records`.
 - **When:** a playlist's view imports a file records' door lists, to open a record's sheet, and the import check runs.
@@ -142,13 +142,12 @@ With a panel open beside the page, the device's Back and the panel's own Back ta
 change nothing in the page. The Back that takes the panel's first level closes the panel. Only then does Back walk the
 page's own steps. A search a result was opened from comes back in the page with the Back that closes the panel, not before.
 A step taken in the page while the panel is open (a filter's pick, a search's Show all) leaves the panel as it is: Back
-takes the panel's steps, then the page's, newest first. A sheet open over either is closed first, as now. The browser's own
-Back (its button, a mouse's back key) follows the browser's history as it is.
+takes the panel's steps, then the page's, newest first. A sheet open over either is closed first, as now. On a touch device, a
+phone or a tablet, the browser's Back is the device's and does the same. On a computer the browser's own Back (its button, a
+mouse's back key) follows the browser's history as it is.
 
 Why: on 2026-12-11, one Back changed the page and the panel together, since search belongs to both, and a filter's pick
 closed the panel the owner was browsing.
-
-Planned: 0.20.x.
 
 - **Given:** a search for "bosco", a result opened in the panel, and two more steps in the panel.
 - **When:** Back is pressed four times on the device.
@@ -162,7 +161,36 @@ Planned: 0.20.x.
 
 From: the owner, 2026-12-11, by question: the device's Back and the panel's Back walk the panel first; its first level
 closes it; a search comes back when the panel closes; a page's step never closes the panel; the browser's own Back as it is;
-0.20, after the page's lib is moved by owner.
+0.20, after the page's lib is moved by owner. And 2026-12-25, by question: phones in the browser go through the panel first too.
+
+### APP-7 The search opens before its page, and Home gives way to it
+
+A page asked for that is not ready yet has its row at once. Its search opens and takes words from there; Back, the filter, View
+and the page's own buttons wait until the page shows. Opening the search is the arrival for its words: the page before's go then,
+or Back's come, and nothing of what is typed after is taken when the page shows. A page's list takes the words when it shows. On
+Home the results show at once, over a Home still loading.
+
+From the first word Home gives way: what it still waits for, its pictures too, is let go of and its connection freed, and nothing
+new is asked. The search over, Home asks again. What was let go of is no failure: nothing says so, and nothing logs it.
+
+Why: opening Home from another page left its search dead until Home showed, ten seconds where Cratarr was slow. A browser keeps
+six connections to one server, and Home's asks held them while the search's waited behind.
+
+- **Given:** the Library showing, and a Cratarr slow to answer Home.
+- **When:** Home is opened and its search tapped before it shows, and words are typed.
+- **Then:** the field opens empty, the results come while Home's answers are still out, and none of Home's asks holds a connection.
+- **When:** Home shows.
+- **Then:** the words, the results, the field's focus and the place in the results are as they were.
+- **When:** the search is emptied.
+- **Then:** Home asks again, and shows with nothing said to have failed.
+- **Given:** the app opened straight on Home, where the search was never held back.
+- **When:** words are typed while Home loads.
+- **Then:** Home gives way the same.
+- **Never:** words typed before a page shows emptied when it does; the page before's words counted as Home's search, so that Home
+  waits for itself; an ask let go of in the page and still out in its service worker; one taken for Cratarr being out of reach.
+
+From: the owner, 2026-12-26: "it would be very much better if it would not be disabled, so that we can open the search page
+straight away. And from that moment on, loading homepage is less important than showing search results."
 
 ## History
 
@@ -172,3 +200,4 @@ The decisions and scenarios this area's rules came from, linked as they move her
 - APP-4: [0.20](../../versions/0.20.md)'s one rule for which page runs (the owner, 2026-12-08 and 2026-12-10).
 - APP-5: [0.20](../../versions/0.20.md)'s page's lib by owner, as the server (the owner, 2026-12-06 and 2026-12-10).
 - APP-6: [0.20](../../versions/0.20.md)'s back, one place at a time (the owner, 2026-12-11).
+- APP-7: the owner, 2026-12-26.

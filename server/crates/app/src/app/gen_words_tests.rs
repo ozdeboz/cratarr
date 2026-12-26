@@ -8,7 +8,7 @@ use super::App;
 use cratarr_catalogue::catalogue::identity::Ref;
 use super::testing::page;
 use cratarr_base::app::base_data::BaseData;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueReferences;
 use cratarr_index::index_data::IndexData;
 use cratarr_records::app::records_catalogue::RecordsCatalogue;
 

@@ -62,3 +62,72 @@ impl WeakRecordReader {
         Some(RecordReader { library, catalogue, userdata: self.userdata.upgrade()?, outside: self.outside.upgrade()? })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cratarr_runner::When;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use std::time::Duration;
+
+    const EVERY: Duration = Duration::from_secs(60);
+
+    /// The reader of a server of its own, which lives as long as this does.
+    fn reader() -> RecordReader {
+        RecordReader {
+            library: Arc::new(cratarr_index::serve::library::Library::open(None).unwrap()),
+            catalogue: Arc::new(cratarr_store::catalogue::Catalogue::open(None).unwrap()),
+            userdata: Arc::new(cratarr_store::userdata::UserData::open(None).unwrap()),
+            outside: cratarr_outside::app::outside::Outside::for_tests(),
+        }
+    }
+
+    /// Past the schedule's next round, and what it began run.
+    async fn a_round_on() {
+        tokio::time::sleep(EVERY + Duration::from_secs(1)).await;
+        for _ in 0..100 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// G2.2: a round holds its reader weakly. While its server is there it asks what is due; once that is gone, nothing is asked: the
+    /// schedule, which is the process's, never keeps a server that was let go.
+    #[tokio::test(start_paused = true)]
+    async fn a_round_whose_server_is_gone_is_due_nothing() {
+        let (held, asked) = (reader(), Arc::new(AtomicUsize::new(0)));
+        let (left, counted) = (held.weak(), asked.clone());
+        let due = move |_: RecordReader| {
+            counted.fetch_add(1, SeqCst);
+            async { None::<(String, ())> }
+        };
+        held.every("offline", When::every(EVERY), due, |_, (), _| async { Ok(()) }).unwrap();
+        a_round_on().await;
+        assert_eq!(asked.load(SeqCst), 1, "its server there: asked");
+        drop(held);
+        assert!(left.upgrade().is_none(), "nothing keeps the server");
+        a_round_on().await;
+        assert_eq!(asked.load(SeqCst), 1, "its server gone: nothing asked");
+    }
+
+    /// The server gone between what is due and its work: the work never begins, and its job says why.
+    #[tokio::test(start_paused = true)]
+    async fn a_server_gone_before_its_rounds_work_ends_it_saying_so() {
+        let (held, worked) = (reader(), Arc::new(AtomicUsize::new(0)));
+        let last = Mutex::new(Some(held.clone()));
+        let due = move |asked_by: RecordReader| {
+            drop((asked_by, last.lock().unwrap().take()));
+            async { Some(("gone".to_string(), ())) }
+        };
+        let counted = worked.clone();
+        let work = move |_: RecordReader, (), _: Arc<cratarr_runner::Running>| {
+            counted.fetch_add(1, SeqCst);
+            async { Ok(()) }
+        };
+        held.every("directory", When::every(EVERY), due, work).unwrap();
+        drop(held);
+        a_round_on().await;
+        let job = cratarr_runner::runner().follow("directory", "gone", "").expect("the round's job");
+        assert_eq!((worked.load(SeqCst), job.error.as_deref()), (0, Some("The server is stopping.")));
+    }
+}

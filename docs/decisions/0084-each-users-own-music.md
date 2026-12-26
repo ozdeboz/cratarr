@@ -1,6 +1,7 @@
 # 0084: Each user's own music
 
-- Status: accepted as a plan (the owner, 2026-10-30), for 0.13 (after 0.11 quick crates and 0.12 modes per server); not built. Moved to 0.16 (the owner, 2026-11-01: 0.13 frozen at what preview.3 holds; docs/plans.md)
+- Status: accepted as a plan (the owner, 2026-10-30), for 0.13 (after 0.11 quick crates and 0.12 modes per server); not
+  built. Moved to 0.16 (the owner, 2026-11-01: 0.13 frozen at what preview.3 holds; docs/plans.md)
 - Date: 2026-10-30
 - Builds on: 0044 (folders), 0051 (several users), 0070 (requests), 0080 (single-track intake and its gate),
   0058 (Download…)
@@ -75,3 +76,9 @@ empty. Requests still open when this ships are fetched into their requester's ow
 - Users' music has no off-site backup; uploads that exist nowhere else are lost with the NAS. The owner chose this.
 - Built in parts: users' libraries, their switches and the allocation; wants routed into them with the checks; the
   disk floor; uploads with matching; the export drive.
+
+## Amended (2026-11-21, recorded 2026-12-24): the floor a share of the disk
+
+The owner, 2026-11-21: "A share of the disk (Recommended)". Not "Below 200 GB free on the music volume" on every install:
+where no floor is saved, it is 10% of the smallest disk it watches (Incoming and own music), at most 200 GB. An
+install from 0.17 kept 200 GB as saved.

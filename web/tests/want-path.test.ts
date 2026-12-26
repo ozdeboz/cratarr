@@ -36,6 +36,6 @@ test('Requested by an open request of its record, else of its group; never by na
 
 test('a Want out of reach says it needs Cratarr; else the server says why', () => {
   assert.equal(wantFailed('Cannot reach the Cratarr server', true), 'Wanting needs Cratarr.');
-  assert.equal(wantFailed('Requesting albums is not on for this account', false), 'Requesting albums is not on for this account');
+  assert.equal(wantFailed('Requesting records is not on for this account', false), 'Requesting records is not on for this account');
   assert.equal(wantFailed(null, false), 'Could not ask for it');
 });

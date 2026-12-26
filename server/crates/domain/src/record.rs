@@ -40,12 +40,12 @@ pub struct LibraryOf {
 }
 
 /// One copy of a record as the store reads it: the holding's facts, its quality as a line says it ("FLAC", "MP3 320 kbps"), when it
-/// came, the conversion at work on it, and its arrival where it is one.
+/// came (none: not known), the conversion at work on it, and its arrival where it is one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CopyOf {
     pub facts: CopyFacts,
     pub quality: Option<String>,
-    pub added: i64,
+    pub added: Option<i64>,
     pub job: Option<u64>,
     pub arrival: Option<ArrivalFacts>,
 }
@@ -1005,7 +1005,7 @@ mod tests {
     }
 
     fn copy(folder: FolderId, library: Library, quality: &str, added: i64) -> CopyOf {
-        CopyOf { facts: CopyFacts { folder: folder.number(), library, present: 10, paired: 10, went: None }, quality: Some(quality.into()), added, job: None, arrival: None }
+        CopyOf { facts: CopyFacts { folder: folder.number(), library, present: 10, paired: 10, went: None }, quality: Some(quality.into()), added: Some(added), job: None, arrival: None }
     }
 
     /// Night Ferry `al-42` in MUSIC (MP3) and OWN-A (FLAC, better: RY01's offer into MUSIC), as `viewer` reads it from the Library.
@@ -1150,6 +1150,7 @@ mod tests {
     /// MusicBrainz, Bandcamp" and "11 tracks · Discogs", neither marked; root's lines carry Use this, alice's none; the card says 2
     /// versions; a guess's list is no line (VR8). Red first: a record not had had no versions (part 1: copies and editions alone).
     #[test]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn a_record_not_hads_versions_are_its_lists() {
         let (root, alice) = (root(), alice());
         let place = Place::Search;
@@ -1263,6 +1264,7 @@ mod tests {
 
     /// DL2 (a), F7, F19: About's Sources row is the server's. A hand table, the page's `sourceChips` cases as they stood.
     #[test]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn a_records_sources_are_one_chip_each_in_counting_order() {
         let r = |source: &str, kind: &str, url: &str, tracks: bool| SourceRef { source: source.into(), kind: kind.into(), url: url.into(), tracks };
         let c = |source: &str, page: &str, edition: Option<&str>, tracks: bool| SourceChip { source: source.into(), page: page.into(), edition: edition.map(Into::into), tracks };
@@ -1323,6 +1325,7 @@ mod tests {
     /// Featuring entry is never offered a split (CRED.24). Each names its artist and the record. Red first: the record offers none
     /// (the page's sheet opened for anyone, the 403 its only gate).
     #[test]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn the_record_offers_split_and_change_of_its_artists_to_whoever_may() {
         use crate::can::Scope;
         let place = Place::Library;

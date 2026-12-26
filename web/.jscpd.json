@@ -16,8 +16,7 @@
     "**/target/**",
     "**/dist/**",
     "**/build/**",
-    "**/.gate/**",
-    "**/tools/code-shape/mover/tests/fixtures/**"
+    "**/.gate/**"
   ],
   "ignorePattern": [
     "(?m)^[ \\t]*#!?\\[.*\\][ \\t]*$",

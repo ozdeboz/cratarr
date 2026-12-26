@@ -172,8 +172,8 @@ fn whole_tracks(serve: &Serve, records: &[i64]) -> Result<HashMap<i64, u32>> {
 }
 
 use cratarr_index::{serve::device::Kept, serve::device::Settled};
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueLabels, CatalogueTracklists, CatalogueHoldings};
+use cratarr_catalogue::catalogue_ext::{CatalogueChanges, CatalogueCrateFacts, CatalogueLines};
 use crate::app::app_catalogue::AppCatalogue;
 
 /// The sounds of `index`'s tracks, as of its rev: a track's taken from the reading in its turn, and held in eight bits.
@@ -552,7 +552,7 @@ pub mod testing {
     use cratarr_domain::settings::LibraryKind as CopyKind;
     use cratarr_discography::serve::served_library::ServedLibrary;
     use cratarr_index::index_catalogue::IndexCatalogue;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::CatalogueCrateFacts;
     use cratarr_analyses::analyses_catalogue::AnalysesCatalogue;
 
     /// A server over folders on the disk, for a test named `name`: what `add` puts there is read, identified and built.
@@ -668,11 +668,11 @@ mod tests {
     use cratarr_index::serve::device::Settled;
     use super::testing::*;
     use super::testing::{album, device_of, in_step, with_album};
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_catalogue::catalogue_ext::{CatalogueChanges, CatalogueFolders, CatalogueTracks, CatalogueCrateFacts};
+    use cratarr_discography::discography_catalogue::CatalogueTracklists;
     use cratarr_records::app::records_catalogue::RecordsCatalogue;
     use crate::app::app_library::AppLibrary;
-    use cratarr_discography::discography_data::DiscographyData;
+    use cratarr_discography::discography_data::UserDataOverrides;
     use crate::app::app_catalogue::AppCatalogue;
     use cratarr_analyses::analyses_catalogue::AnalysesCatalogue;
 
@@ -885,6 +885,7 @@ mod tests {
     /// `whole_tracks` comes from a picked list alone, so Night Ferry carries none until root picks its list, then 10, and none again
     /// after Reset. Red first: 10 unpicked (device_index.rs's `whole_tracks` read the shortest list, picked or not).
     #[test]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn the_index_is_built_from_holding_and_resolve() {
         let s = served("hd12", &[CopyKind::Main]);
         let titles: Vec<String> = (1..=10).map(|n| format!("Night Ferry {n}")).collect();
@@ -1012,6 +1013,7 @@ mod tests {
     /// `tags`, `labels`, `release_types`, `moods`: read from elsewhere, or worked out over the whole library, so a track's row moves
     /// with no write to it. A reading is what says so.
     #[test]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn what_a_new_reading_says_of_a_row_comes_by_the_feed_with_no_write_to_it() {
         let s = served("reading", &[CopyKind::Main]);
         with_album(&s, 0, "A", "Record", "Someone", &["One", "Two"]);

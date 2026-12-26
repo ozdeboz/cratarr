@@ -133,3 +133,12 @@ opens) alike:
   could show twice (once as that server's, once as Cratarr's); a crate cannot hold another server's tracks in any case.
 - **How far it looks.** The newest 60 at a time, read on until twelve are found, to 300 at most: when a few artists
   hold the newest, the cap still fills the shelf from further down.
+
+## Amended (recorded 2026-12-24): a follower's handover; no cap for compilations
+
+- **A follower hands over** (2026-10-30). "handover" no longer answers 409 among the follower's controls: a follower's
+  music handed over to another of its own players takes the following along, the new player following the same leader
+  if it may ([0033](0033-cratarr-holds-the-queues.md)'s amendment of 2026-10-30, "What goes with the music").
+- **No cap for compilations** (the owner, 2026-10-30: "No cap for compilations"). In New for you's rule, a compilation
+  (marked so, or of the type Compilation) counts toward no album artist's three: Various Artists is not one artist with
+  three.

@@ -11,9 +11,9 @@ mod catalogue {
     use cratarr_store::catalogue::testing::retired;
     use cratarr_catalogue::catalogue::testing::track_in_first;
     use cratarr_catalogue::catalogue::testing::walked_and_read;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueLinks, CatalogueFiles, CatalogueMoves};
     use crate::app::playing_catalogue::PlayingCatalogue;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::CatalogueRecordRows;
 
     #[test]
     fn every_identified_file_gets_a_lasting_track_id() {

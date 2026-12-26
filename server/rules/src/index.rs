@@ -1897,6 +1897,7 @@ impl Marks {
 /// libraries), with the sounds AudioMuse would give it: what the index is measured on, here and on a device. One seed, one
 /// library. Outside this crate's tests the feature `made-up` turns it on, and nothing that plays builds that.
 #[cfg(any(test, feature = "made-up"))]
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 pub fn made_up(tracks: usize, seed: u64) -> (Rows, Vec<(i64, Vec<f32>)>) {
     use crate::Rng;
 
@@ -2326,6 +2327,7 @@ mod tests {
 
     /// What a pass of the library might do to `rows`, and the changes the feed brings for it, read as the server reads them: the
     /// log names ids, and each is sent as it stands now, with what it names.
+    #[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
     fn a_batch(rows: &mut Rows, r: &mut Rng, next: &mut i64, fresh: &[Track]) -> (Rows, Gone) {
         let (mut tracks, mut records, mut artists, mut libraries) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
         for _ in 0..1 + r.below(6) {

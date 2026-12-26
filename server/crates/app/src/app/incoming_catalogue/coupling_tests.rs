@@ -9,7 +9,7 @@ use cratarr_store::catalogue::testing::MUSIC;
 use crate::app::app_catalogue::testing::{GH1, NIGHT_FERRY, R1, night_ferry, place_of, tagged};
 use cratarr_incoming::app::incoming_catalogue::IncomingCatalogue;
 use crate::app::app_catalogue::AppCatalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueTracks;
 
 /// COU.19, a guard (FA2, D.1): Night Ferry in IN (a reissue numbering every track one on, 2-11, imported first) and MUSIC (1-10), one
 /// record on the same tracks: the record's order is MUSIC's, the copy that decides, whichever copy plays; once MUSIC's copy is gone,

@@ -18,12 +18,12 @@ use cratarr_catalogue::catalogue::identity::Ref;
 use cratarr_domain::ids::served as ids;
 use super::testing::{Fx, by, ms, salt, salt_bandcamp, salt_files, salt_lines, salt_lines_as};
 use crate::app::testing::IN2;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueReferences, CatalogueTracklists, CatalogueRecordRows};
 use cratarr_base::app::base_data::BaseData;
 use crate::app::app_serve::AppServe;
 use cratarr_index::index_data::IndexData;
 use cratarr_records::app::records_catalogue::RecordsCatalogue;
-use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_listening::app::listening_data::UserDataImports;
 
 const MUSIC: i64 = 0;
 

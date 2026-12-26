@@ -76,7 +76,8 @@ app, or from Spotify's data export; Cratarr says per item what it has of it, and
 
 ## Endpoints
 
-All are the signed-in account's own; `status` is `in`, `partly`, `missing` or `requested`. Times (`since`, `at`, `added_at`) are epoch seconds.
+All are the signed-in account's own; `status` is `in`, `partly`, `missing` or `requested`. Times (`since`, `at`,
+`added_at`) are epoch seconds.
 
 - `GET /api/spotify`: the state.
   `{ client_id: string | null, live: { user, name, since, sync: { state: "idle"|"running"|"failed", at, error } } |
@@ -118,3 +119,10 @@ All are the signed-in account's own; `status` is `in`, `partly`, `missing` or `r
   is read again only when uploaded again.
 - Playlists one only follows stay with Exportify's CSV.
 - Cratarr never plays Spotify's audio, nor plays anything on Spotify.
+
+## Amended (2026-10-29, recorded 2026-12-24): the lists are Discover's modes
+
+No longer: "**Where:** a source in the Library beside the others … in the view menu". The account's Spotify lists
+(albums, tracks, playlists, artists) moved from the Library to Discover: each is one of its modes, picked beside back
+with Fresh, Alike, Gaps and New artists. Still no page of its own. The Library is its records alone (the owner,
+2026-10-29, by question sets; commit e85b74e92; [0069](0069-discover.md)'s amendment).

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::lists_dc1b::{send, world};
 use cratarr_playing::app::playing_data::PlayingData;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueChanges;
 
 /// The library's health: both its databases answer, with the songs and records it serves counted.
 #[tokio::test]

@@ -23,11 +23,15 @@ const passwords = process.env.E2E_ACCOUNTS
     )
   : {};
 
-/** A file's one device: opened before its tests; after them `last` (the stand-in brought back up, say), then the page's errors
- *  none, and its browser closed. Filled in place, so the file reads `d.page` throughout. */
-export function fileDevice(last = async () => {}) {
+/** A file's one device: opened before its tests, then `first` (in the one hook: a file's hooks don't wait for each other); after
+ *  them `last` (the stand-in brought back up, say), then the page's errors none, and its browser closed. Filled in place, so the
+ *  file reads `d.page` throughout. */
+export function fileDevice(last = async () => {}, first = async () => {}) {
   const d = {};
-  before(async () => Object.assign(d, await device()));
+  before(async () => {
+    Object.assign(d, await device());
+    await first(d);
+  });
   after(async () => {
     await last(d);
     assert.deepEqual(d.errors, [], 'the page threw nothing');

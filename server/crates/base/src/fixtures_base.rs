@@ -5,7 +5,7 @@ use std::path::Path;
 
 use anyhow::Result;
 #[cfg(any(test, feature = "test-utils"))]
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueFolders;
 #[cfg(any(test, feature = "test-utils"))]
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
@@ -13,27 +13,14 @@ const RATE: u32 = 44_100;
 
 /// A tone (`seconds` long, its pitch by `n`) as a 16-bit stereo WAV.
 pub fn wav(path: &Path, n: u32, seconds: u32) -> Result<()> {
-    let frames = (RATE * seconds) as usize;
     let hz = 220.0 * (1.0 + f64::from(n) * 0.125);
-    let mut data = Vec::with_capacity(frames * 4);
-    for i in 0..frames {
-        let s = ((i as f64 * hz * std::f64::consts::TAU / f64::from(RATE)).sin() * 9000.0) as i16;
-        data.extend_from_slice(&s.to_le_bytes());
-        data.extend_from_slice(&s.to_le_bytes());
-    }
-    let mut b = Vec::with_capacity(44 + data.len());
-    b.extend_from_slice(b"RIFF");
-    b.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
-    b.extend_from_slice(b"WAVEfmt ");
-    b.extend_from_slice(&16u32.to_le_bytes());
-    b.extend_from_slice(&1u16.to_le_bytes());
-    b.extend_from_slice(&2u16.to_le_bytes());
-    b.extend_from_slice(&RATE.to_le_bytes());
-    b.extend_from_slice(&(RATE * 4).to_le_bytes());
-    b.extend_from_slice(&4u16.to_le_bytes());
-    b.extend_from_slice(&16u16.to_le_bytes());
-    b.extend_from_slice(b"data");
-    b.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    wav_of(path, (0..RATE * seconds).map(|i| ((f64::from(i) * hz * std::f64::consts::TAU / f64::from(RATE)).sin() * 9000.0) as i16))
+}
+
+/// `samples` as a 16-bit stereo WAV at 44.1 kHz, the same in both channels.
+pub fn wav_of(path: &Path, samples: impl Iterator<Item = i16>) -> Result<()> {
+    let data: Vec<u8> = samples.flat_map(|s| [s.to_le_bytes(), s.to_le_bytes()]).flatten().collect();
+    let mut b = cratarr_media::rewind::wav_header(RATE, 2, data.len() as u64);
     b.extend_from_slice(&data);
     std::fs::write(path, b)?;
     Ok(())

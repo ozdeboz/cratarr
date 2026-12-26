@@ -33,4 +33,7 @@ pub trait Learn: Send + Sync {
 pub trait Protected: Send + Sync {
     /// The records nothing may forget; an error where one of them cannot be read, and then nothing is forgotten. Blocking.
     fn protected_records(&self) -> Result<std::collections::BTreeSet<i64>>;
+    /// Why more records than those may have to be kept, where one of what keeps them is known to lack some it held: no record not had
+    /// is forgotten while so, and no list lets go of a credit on one. Blocking.
+    fn protects_more(&self) -> Option<&'static str>;
 }

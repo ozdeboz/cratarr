@@ -15,7 +15,7 @@ From: [decision 0101](../decisions/0101-own-music-one-track-id-library-on-the-de
 
 ## Crate
 
-A dynamic playlist: a cross-section of the library worked out each time it is looked at, by playlist membership, favorites,
+A dynamic playlist: a cross-section of the library worked out each time it is looked at, by playlist membership, favourites,
 genre, year, plays and the like. Some are always there ("Favourites", "Unlisted"); the rest are made by a person. Only crates are
 dynamic; a [playlist](#playlist) never is.
 

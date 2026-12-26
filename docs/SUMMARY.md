@@ -6,6 +6,10 @@
 
 - [Tutorials](tutorials/README.md)
 - [How-to guides](how-to/README.md)
+  - [Run Cratarr with Docker Compose](how-to/run-cratarr-with-docker-compose.md)
+  - [Reach Cratarr from outside your home](how-to/reach-cratarr-from-outside-your-home.md)
+  - [Back up Cratarr's data](how-to/back-up-cratarrs-data.md)
+  - [Add analysis from AudioMuse-AI or Beat This!](how-to/add-analysis-from-audiomuse-ai-or-beat-this.md)
 
 # Looking things up
 
@@ -23,11 +27,10 @@
     - [Accounts and access](reference/spec/accounts.md)
     - [Interface text](reference/spec/interface-text.md)
     - [Health](reference/spec/health.md)
-    - [Settings](reference/spec/settings.md)
     - [The server](reference/spec/server.md)
     - [Apps and devices](reference/spec/apps.md)
-    - [Visuals](reference/spec/visuals.md)
     - [Home Assistant](reference/spec/home-assistant.md)
+  - [Configuration](reference/configuration.md)
   - [The server's API](reference/api.md)
   - [Glossary](reference/glossary.md)
   - [Interface conventions](ui-conventions.md)

@@ -66,7 +66,7 @@ pub(crate) fn holds_nothing(path: &str) -> bool {
 use cratarr_store::catalogue::parts::folders::InUse;
 use cratarr_store::catalogue::parts::folders::Progress;
 use crate::catalogue_in_use::CatalogueInUse;
-use crate::catalogue_ext::CatalogueExt;
+use crate::catalogue_ext::{CatalogueFolders, CatalogueScan, CatalogueLinks, CatalogueFiles, CatalogueTracks};
 
 /// What the tracks hold, as an album's are counted ([`Held::vote`]).
 #[derive(Default)]
@@ -424,23 +424,23 @@ pub async fn link_source(cat: &Arc<Catalogue>, id: &str, source: &Arc<dyn Source
                 break;
             }
             if full {
-                cat.blocking({ let (key, value) = (progress.to_string(), format!("{} {start} {began}", lib.id)); move |cat| Ok(cat.set_meta(&key, &value)) }).await?;
+                cat.blocking({ let (key, value) = (progress.to_string(), format!("{} {start} {began}", lib.id)); move |cat| { cat.set_meta(&key, &value); Ok(()) } }).await?;
             }
         }
         if full {
             let (cat2, sid, lid) = (cat.clone(), id.to_string(), lib.id.clone());
             cratarr_core::run::spawn_blocking(move || cat2.file().write_blocking(|cat_tx| cat2.forget_unseen(cat_tx, &sid, &lid, began))).await??;
             if let Some(next) = libraries.get(i + 1) {
-                cat.blocking({ let (key, value) = (progress.to_string(), format!("{} 0 {began}", next.id)); move |cat| Ok(cat.set_meta(&key, &value)) }).await?;
+                cat.blocking({ let (key, value) = (progress.to_string(), format!("{} 0 {began}", next.id)); move |cat| { cat.set_meta(&key, &value); Ok(()) } }).await?;
             }
         }
     }
     if full {
-        cat.blocking({ let (key, value) = (format!("full:{id}"), began.to_string()); move |cat| Ok(cat.set_meta(&key, &value)) }).await?;
-        cat.blocking({ let (key, value) = (format!("full-folders:{id}"), folders.to_string()); move |cat| Ok(cat.set_meta(&key, &value)) }).await?;
-        cat.blocking({ let (key, value) = (progress.to_string(), String::new()); move |cat| Ok(cat.set_meta(&key, &value)) }).await?;
+        cat.blocking({ let (key, value) = (format!("full:{id}"), began.to_string()); move |cat| { cat.set_meta(&key, &value); Ok(()) } }).await?;
+        cat.blocking({ let (key, value) = (format!("full-folders:{id}"), folders.to_string()); move |cat| { cat.set_meta(&key, &value); Ok(()) } }).await?;
+        cat.blocking({ let (key, value) = (progress.to_string(), String::new()); move |cat| { cat.set_meta(&key, &value); Ok(()) } }).await?;
     }
-    cat.blocking({ let (key, value) = (format!("pass:{id}"), started.to_string()); move |cat| Ok(cat.set_meta(&key, &value)) }).await?;
+    cat.blocking({ let (key, value) = (format!("pass:{id}"), started.to_string()); move |cat| { cat.set_meta(&key, &value); Ok(()) } }).await?;
     Ok(())
 }
 

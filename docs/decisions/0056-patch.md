@@ -248,3 +248,23 @@ be one, reroute).
 - ossia score: https://ossia.io/score/about.html, https://ossia.io/score-docs/examples/video/video-basics.html
 - Le Biniou: https://appstream.debian.org/trixie/main/metainfo/lebiniou.html
 - Svelte Flow (xyflow, MIT): https://svelteflow.dev
+
+## Amended (2026-10-20, recorded 2026-12-24): what one engine changed
+
+[0057](0057-one-engine.md), the owner, 2026-10-20, changed this record's model:
+- **Words:** the instrument is the rack, the patch its state, a snapshot any saved patch, a preset one that comes with
+  the app; "chain" above means the rack (Words).
+- **The structure:** a patch is only modules, cables, macros and pins, with no layers, loop or finish, and the picture
+  side a free graph; this record's shape is a view worked out from it (§4, §7).
+- **Cables only add:** a level cable is a visible VCA (§7e).
+- **One interface:** the graph on every screen, phones included, no separate phone rack (§7b); the panel's groups are
+  five categories (§3b).
+- **The dice** are Randomize, an action (§4d), rolling the rack's macros ([0077](0077-macros-the-racks-face.md)).
+- **Shared in a group:** not in this version (§7c).
+
+## Amended (2026-10-29, recorded 2026-12-25): example racks in place of Calm, Pulse and Flow
+
+The three chains of the amendment of 2026-10-20 are gone, with the old engine (2026-10-30, commit 67ad5bc5e). The presets
+that come with the app are example racks, one technique each, such as Tunnel, Petals and Fire
+(web/src/lib/visuals/examples.ts). The owner, 2026-10-29, asked for examples "to get any sort of grid, kaleidoscope shape
+that we want".

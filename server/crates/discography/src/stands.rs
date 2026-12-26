@@ -2,14 +2,14 @@
 //! editions together.
 
 use anyhow::Result;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueTags;
 use cratarr_domain::ids::FolderKey;
 use cratarr_domain::ids::served as ids;
 use cratarr_index::serve::copies;
 use cratarr_index::serve::library::Library;
 use cratarr_store::catalogue::Catalogue;
 
-use crate::discography_catalogue::DiscographyCatalogue;
+use crate::discography_catalogue::CatalogueHoldings;
 
 /// RF2 (RB2): Incoming copies of records kept nowhere else, each another record's copy all the same, split from it only by missing
 /// tags (production's five: Music's untagged MP3 against Lidarr's FLAC). Of the other live records of a copy's names with a copy in

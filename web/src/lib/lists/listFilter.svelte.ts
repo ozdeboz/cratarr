@@ -7,7 +7,7 @@ import { albumsHere } from '../core/away.svelte';
 import { noteChange } from '../core/lastChange.svelte';
 import { complete } from './filterRow';
 import { HERE, pageView, SWITCHES } from './pageView.svelte';
-import { keepFilters, panelFilters } from '../core/panel.svelte';
+import { keepFilters, pageStep, panelFilters } from '../core/panel.svelte';
 import { panelKind, withoutSent } from './filterKinds';
 import { hiddenLibraries, prefs, type FilterCondition, type ListFilter } from '../core/prefs.svelte';
 /** The libraries switched off, said in core (lib/core/prefs), where the cache and the away answers read them too. */
@@ -91,9 +91,7 @@ export function filterChange(kind: string): () => void {
     if (JSON.stringify(before) === JSON.stringify(after)) return;
     const st = history.state ?? {};
     history.replaceState({ ...st, filters: { ...st.filters, [kind]: before } }, '');
-    // Over a panel's own step (lib/panel's guard), marked so: the panel closing closes on this step, not back over it, or it
-    // would take the pick back with it (the owner, 2026-12-04: Classical picked with a panel open, the panel closed, Records).
-    history.pushState({ ...st, filters: { ...st.filters, [kind]: after }, ...(st.panelGuard ? { overGuard: true } : {}) }, '');
+    pageStep({ filters: { ...st.filters, [kind]: after } });
   };
 }
 /** The kinds of list whose next change is one choice, not typing (a pick beside back, Back to the list as it was): its

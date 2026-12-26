@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use cratarr_store::catalogue::Catalogue;
 use cratarr_core::app::error::ToggleError;
-use crate::catalogue_ext::CatalogueExt;
+use crate::catalogue_ext::CatalogueCrateFacts;
 
 /// The facts as a request reads them (SCENARIOS-S3.1): the last complete version at once (its rebuild begun behind where due), or
 /// "being prepared" before any is built. Blocking.

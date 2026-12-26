@@ -418,7 +418,7 @@ mod tests {
     fn every_work_limit_is_the_runners_or_named() {
         const TURNS: &str = "a service's turn (TN): the runner's resource for its calls (C.8)";
         // Each limit by the item holding it (`<file>::<item>`, which the 0.20 move carries where the item goes), its name, why.
-        let inventory: [(&str, &str, &str); 20] = [
+        let inventory: [(&str, &str, &str); 21] = [
             ("crates/core/src/run/whole.rs::TURN", "TURN", "the whole-library turn: whole reads and the big builds one at a time (SCENARIOS-S4 S4.6)"),
             ("crates/records/src/app/references.rs::read_due_of", "READING", "a few records' own reads at once, the others in turn (SCENARIOS-S4 S4.4)"),
             ("crates/core/src/run/pace.rs::new", "one", "background reads of the music volume, one item at a time at their pace (SCENARIOS-AN1)"),
@@ -427,6 +427,7 @@ mod tests {
             ("crates/outside/src/app/turn.rs::new", "at_once", "a service's turn's questions open at once (PC2): part of its turn (TN)"),
             ("crates/media/src/opus_copy_base.rs::COPIES", "COPIES", "Opus copies, two at once (the player's; not RN's)"),
             ("crates/analyses/src/app/analysis_pass.rs::WINDS", "WINDS", "tape winding's own turns (decision 0074; not RN's)"),
+            ("crates/media/src/serve/art.rs::TURN", "TURN", "one picture read whole at a time, whoever asks: its pixels are the memory (media)"),
             ("crates/media/src/covers.rs::EMBEDDED", "EMBEDDED", "a file's own pictures read, two at once (media)"),
             ("crates/sources/src/jellyfin.rs::new", "turns", "Jellyfin's questions in flight (its client)"),
             ("crates/accounts/src/serve/ldap.rs::open", "hashing", "one password hashed at a time (sign-in)"),

@@ -19,7 +19,7 @@ use cratarr_discover::app::discover::readings;
 use cratarr_store::catalogue::Catalogue;
 use cratarr_discography::discography_catalogue::records::Listing;
 use cratarr_catalogue::catalogue::identity::Ref;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueArtistLists, CatalogueCredits, CatalogueRecordRows};
 use crate::app::app_catalogue::AppCatalogue;
 
 // ---- An artist's Bandcamp list joins the records of its names (from the missing list's tests)

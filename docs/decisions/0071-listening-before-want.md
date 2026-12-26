@@ -93,3 +93,14 @@ The owner, 2026-10-30, for 0.10's scope: "All goes in 9.19!": Bandcamp in the qu
   copy, not in an export. Refused as "A Bandcamp preview is not kept: buy it on Bandcamp."
 - **Still not listening**, as decided above: never a play, never in the history, never scrobbled. Start radio seeds
   from the library's tracks only.
+
+## Amended (recorded 2026-12-24): a page only through a link, each at most once a day
+
+- **Where the page is found** (2026-11-21; no exception since 2026-12-02). No longer: step 2's "the album found by its
+  title" on the artist's page, and step 3's "Bandcamp's search box". A suggestion's page comes from MusicBrainz's link
+  alone, and Cratarr never asks Bandcamp's own search for a name; with no link, no Play
+  ([0109](0109-the-bandcamp-rule.md), its text in [0105](0105-no-source-ranks-above-another.md)'s amendment):
+  [BC-2](../reference/spec/outside-sources.md#bc-2-through-a-link-never-bandcamps-own-search).
+- **How often** (2026-11-27). Beside "one page or search at a time, at most one a second": each page is read at most
+  once a day and its facts kept ([0105](0105-no-source-ranks-above-another.md)'s amendment of 2026-11-27):
+  [BC-3](../reference/spec/outside-sources.md#bc-3-each-page-at-most-once-a-day).

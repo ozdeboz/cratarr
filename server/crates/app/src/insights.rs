@@ -217,7 +217,7 @@ pub enum Step {
 /// on, the Incoming folders, and the account's play counts and starred songs; `now` and `tz` (seconds east of UTC) for the
 /// months. A record is a row per copy and a track a row per file, so both are counted by id: once, however many there are,
 /// and only from the folders in question.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 pub fn overview(
     copies: &[(String, i64, Option<i64>)],
     files: &[(String, String, i64, String)],

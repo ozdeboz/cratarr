@@ -167,6 +167,7 @@ impl CollectionService {
     }
 
     /// Each connected server with a Music library, and its library ids.
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn music_sources(&self) -> Vec<(Arc<Active>, Arc<dyn Source>, Vec<String>)> {
         self.lib
             .connected()

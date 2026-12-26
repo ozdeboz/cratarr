@@ -74,6 +74,10 @@ export function standIn(port, accounts) {
   let down = false;
   /** Where the library's log stands. */
   let indexRev = 5;
+  /** What a test has Cratarr sit on (/api/standin/hold): the paths begun so are not answered until let go, each kept while its
+   *  connection lasts, and `search` is what a search finds meanwhile. */
+  let hold = null;
+  const sat = new Map();
   const whoOf = (req) => {
     const token = (req.headers.cookie ?? '').split(';').map((c) => c.trim().split('=')).find(([n]) => n === COOKIE)?.[1];
     return token ? sessions.get(token) : undefined;
@@ -114,6 +118,14 @@ export function standIn(port, accounts) {
       return json(res, 200, {});
     }
     if (path === '/api/standin/reports') return json(res, 200, reports);
+    // `{ paths, search }` sits on those paths, `{}` lets go of all; the asks still waiting, by their path.
+    if (path === '/api/standin/hold' && req.method === 'POST') {
+      const { paths, search } = JSON.parse(await body(req));
+      hold = paths ? { paths, search } : null;
+      if (!hold) for (const answer of sat.values()) answer.go();
+      return json(res, 200, {});
+    }
+    if (path === '/api/standin/held') return json(res, 200, [...sat.values()].map((h) => h.path).sort());
     // A command to every page connected as a player, as Cratarr sends one (an announcement's, e2e/announce).
     if (path === '/api/standin/command' && req.method === 'POST') {
       const data = await body(req);
@@ -130,6 +142,15 @@ export function standIn(port, accounts) {
     }
     if (path === '/api/health') return json(res, 200, { status: 'ok' });
     if (!me) return json(res, 401, { error: 'Sign in to Cratarr.', signin: '/signin' }, { 'www-authenticate': challenge });
+    if (hold?.paths.some((p) => path.startsWith(p))) {
+      await new Promise((go) => {
+        sat.set(res, { path, go });
+        res.on('close', go);
+      });
+      sat.delete(res);
+      if (res.destroyed) return;
+    }
+    if (hold?.search && path === '/api/search') return json(res, 200, { q: url.searchParams.get('q'), ...hold.search });
     if (path === '/api/me') {
       const permissions = { offline: true, playlists: true, share: true, links: true, request: true, auto_approve: true, manage_requests: true };
       return json(res, 200, { name: me, admin: me === 'ann', permissions, sessions: [{ id: 's', current: true }], devices: [] });

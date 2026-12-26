@@ -24,6 +24,7 @@
   import { askHidden, type Hidden } from '../lists/pageView.svelte';
   import { globalAsked, globalGroups, globalSearch } from '../search/globalSearch.svelte';
   import { chooseScope, searchScope } from '../lists/searchScope.svelte';
+  import { searchOpens } from '../core/navStep.svelte';
   import ViewSheet from '../lists/ViewSheet.svelte';
   import { startCrate } from '../crates/crates.svelte';
   import { composersShown } from '../library/classical.svelte';
@@ -49,6 +50,7 @@
     extra = null,
     mode = undefined,
     action = undefined,
+    waits = false,
   }: ContentControlsProps = $props();
   /** The mode in the mode slot: the panel's where it hands one, else the page's. */
   const modeNow = $derived(mode !== undefined ? mode : page ? pageView.mode : null);
@@ -99,6 +101,11 @@
   const list = $derived(page === 'discover' && inSpotify() ? SPOTIFY_FILTER : (page ?? kind ?? ''));
   const filters = $derived(list ? filtersOn(list) : 0);
   const filtering = $derived(filters > 0 || (!!page && pageView.narrowed));
+  /** The magnifier tapped: the search opens, its words its own from here (lib/core/navStep), or folds. */
+  function lensTap() {
+    if (!searching) searchOpens();
+    searching = !searching;
+  }
   function clear() {
     pageView.query = '';
     searching = false;
@@ -328,7 +335,7 @@
         aria-label={!searching && pageView.query.trim() !== '' ? `${words}: still narrowed by its words` : words}
         title={words}
         onmousedown={(e) => searching && e.preventDefault()}
-        onclick={() => (searching = !searching)}
+        onclick={lensTap}
        
         ><Icon name="search" size={22} />{#if !searching && pageView.query.trim() !== ''}<span class="badge" aria-hidden="true">!</span>{/if}</button
       >
@@ -366,21 +373,21 @@
         </span>
       {/if}
     {/if}
-    {#if filter && !searching && !(showing && page && pageAction)}<button class="funnel" bind:this={funnelEl} use:longpress={() => (filterLit ?? filtering) && void showHidden(funnelEl)} class:lit={filterLit ?? filtering} aria-label={filters ? `Filter, ${filters} on` : 'Filter'} title="Filter" aria-haspopup="dialog" onclick={() => (onfilter ? onfilter() : (filterOpen = true))}
+    {#if filter && !searching && !(showing && page && pageAction)}<button class="funnel" inert={waits || undefined} bind:this={funnelEl} use:longpress={() => (filterLit ?? filtering) && void showHidden(funnelEl)} class:lit={filterLit ?? filtering} aria-label={filters ? `Filter, ${filters} on` : 'Filter'} title="Filter" aria-haspopup="dialog" onclick={() => (onfilter ? onfilter() : (filterOpen = true))}
         ><Icon name="funnel" size={22} />{#if filters}<span class="badge">{filters}</span>{/if}</button
       >{/if}
-    {#if view && (page || order?.columns?.shown.length || order?.view || onview) && !searching && !(showing && page && pageAction)}<button aria-label="View" title="View" aria-haspopup="dialog" onclick={() => (onview ? onview() : (viewOpen = true))}><Icon name="sliders" size={22} /></button>{/if}
+    {#if view && (page || order?.columns?.shown.length || order?.view || onview) && !searching && !(showing && page && pageAction)}<button inert={waits || undefined} aria-label="View" title="View" aria-haspopup="dialog" onclick={() => (onview ? onview() : (viewOpen = true))}><Icon name="sliders" size={22} /></button>{/if}
     <!-- Where it plays gives way to the open field too, as the rest (the owner, 2026-10-26). -->
     {#if extra && !searching}{@render extra()}{/if}
     <!-- The mode (Playlists' Quick add, Settings' Basic or Advanced), lit while on. -->
     {#if modeNow && !searching && !(showing && pageAction)}
       {@const m = modeNow}
-      <button class:lit={m.on} aria-pressed={m.on} aria-label={m.label} title={m.label} onclick={m.toggle}><Icon name={m.icon} size={22} /></button>
+      <button inert={waits || undefined} class:lit={m.on} aria-pressed={m.on} aria-label={m.label} title={m.label} onclick={m.toggle}><Icon name={m.icon} size={22} /></button>
     {/if}
     <!-- A page's own button; a panel's where it hands one (the Map's Full screen, lib/listening/InsightsPanel). -->
     {#if (page || action) && pageAction && !searching}
       {@const a = pageAction}
-      <button class="action" aria-label={a.label} title={a.label} onclick={() => act(a)} use:longpress={() => hold(a)}
+      <button class="action" inert={waits || undefined} aria-label={a.label} title={a.label} onclick={() => act(a)} use:longpress={() => hold(a)}
         ><Icon name={a.icon} size={22} />{#if a.progress != null}<ProgressRing progress={a.progress} size={38} />{/if}{#if a.dot}<span class="badge dot" aria-hidden="true"></span>{/if}</button
       >
     {/if}

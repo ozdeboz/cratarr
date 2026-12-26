@@ -75,3 +75,8 @@ the page itself says what is on the device and why.
   they come. A track a synced item holds too shows under Synced only (the owner, the same day); it stays a one-time
   copy, so it is back under Downloaded once when that item stops syncing.
 - The pill's button syncs now, ringed while anything syncs or waits.
+
+## Amended (2026-12-25): no cap per kept item
+
+"An optional cap per kept item (the first N in its order, or the newest N)" was never built and is dropped (the owner,
+2026-12-25). The device's one storage budget is the limit.

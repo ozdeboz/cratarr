@@ -79,6 +79,7 @@ impl Library {
     /// Every record, artist and song served. A row that names what is not served leaves that name out, so one odd row does not
     /// cost a device its whole index. A record's copies come in the order they would play for anyone signed in: no account's
     /// order differs from another's since CR17, and a copy off keeps its place. Blocking.
+    #[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
     pub fn index_rows(&self) -> Result<Rows> {
         let db = self.reader()?;
         let artists: Vec<Named> = {

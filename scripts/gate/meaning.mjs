@@ -1,5 +1,5 @@
 // The page's meaning check (0.20's gate lines; the owner, 2026-12-16, by question: "Yes, in 0.20's gate lines"), as the
-// server's code shape judges its moves (tools/code-shape/judge.py's meaning): the page's code is placed by meaning, never by
+// server's code shape judged its moves: the page's code is placed by meaning, never by
 // its lowest reader, and each move carries its reason. A placement by its readers is a finding until the owner rules; every
 // one known is listed from the start, and the list only shrinks as each is placed again by a ruling (the owner, the same
 // day: "List them, shrink by ruling").
@@ -247,7 +247,7 @@ function callsOf(repo, files, read) {
   const lookups = table(read('server/tests/get_lookups.txt'), read('server/tests/write_lookups.txt'));
   const paths = new Set(lookups.map((r) => r.slice(r.indexOf(' ') + 1)));
   const named = namedIn([...paths]);
-  const tracked = execFileSync('git', ['-C', repo, 'ls-files', '-z', 'server/crates'], { encoding: 'utf8' }).split('\0');
+  const tracked = execFileSync('git', ['-C', repo, 'ls-files', '-z', 'server/crates'], { encoding: 'utf8', maxBuffer: 1 << 28 }).split('\0');
   const where = registered(new Map(tracked.filter((f) => f.endsWith('.rs') && existsSync(join(repo, f))).map((f) => [f, read(f)])), paths);
   const page = [...files].filter((f) => /\.(ts|js|svelte)$/.test(f)).sort();
   const texts = page.map(read);

@@ -42,6 +42,7 @@ mod app_health;
 mod app_incoming;
 mod app_runs;
 pub mod kept;
+pub mod missing;
 mod app_playing;
 mod app_home;
 pub mod import_files;
@@ -313,6 +314,7 @@ impl App {
     /// `catalogue`: the catalogue its libraries are in, as the top opened it (its server's, but where a test keeps the two apart);
     /// `userdata_steps`: the user data file's open steps in order, as the top lists them (decision 0115 point 3), which open its own in
     /// memory when there is no server (with one, the server's user data is used).
+    #[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
     pub async fn new(
         cfg: Config,
         saved: Saved,
@@ -603,23 +605,23 @@ impl App {
     pub async fn sync(&self, pass: u64) {
         self.incoming.refresh().await;
         self.sync.pass().await;
-        if pass % 2 == 0 {
+        if pass.is_multiple_of(2) {
             self.incoming.catch_up().await;
             self.playlists.refresh_dead().await;
             self.library.retry_placement().await;
             self.settings.infer_naming().await;
             self.library.watch_servers().await;
         }
-        if pass % 30 == 0 {
+        if pass.is_multiple_of(30) {
             // On its own: half a minute of reading must not hold up the pass.
             let collection = self.collection.clone();
             cratarr_core::run::spawn(async move { collection.refresh().await });
         }
-        if pass % 120 == 0 {
+        if pass.is_multiple_of(120) {
             self.incoming.purge_trash().await;
         }
         // AudioMuse's analysis from the PC (decision 0054), when its file changed: every five minutes.
-        if pass % 10 == 0 {
+        if pass.is_multiple_of(10) {
             self.audiomuse().await;
         }
         // Beat this!'s, from the PC and for it (decision 0049, amended): as often, a pass apart.
@@ -633,7 +635,7 @@ impl App {
 #[cfg(any(test, feature = "test-utils"))]
 pub mod app_app_testing {
     use std::path::{Path, PathBuf};
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::CatalogueCrateFacts;
     use crate::app::app_catalogue::AppCatalogue;
 
     /// The tests' watcher (OWN-1: with no watcher nothing builds the facts), as the crates' facts job builds them: woken by a
@@ -687,7 +689,7 @@ pub mod app_app_testing {
         let path = cratarr_catalogue::tags::fixtures::flac(dir, name);
         let set = |t: &mut lofty::tag::Tag| {
             for (key, value) in tags {
-                t.insert_text(key.clone(), value.to_string());
+                t.insert_text(*key, value.to_string());
             }
         };
         cratarr_file_changes::retag::rewrite(&cratarr_base::turn::Turn::for_tests(), &path, set, |_| Ok(())).unwrap();
@@ -733,10 +735,12 @@ pub mod incoming_app_testing {
     use cratarr_domain::ids::served as ids;
     use cratarr_domain::facts::{RefTrack, Reference};
     use cratarr_incoming::app::intake_card::{Row, which_release_row};
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::CatalogueFolders;
+    #[cfg(test)]
+    use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueTracks};
     #[cfg(test)]
     use crate::app::app_serve::AppServe;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueReferences, CatalogueTracklists, CatalogueHoldings};
 
     pub struct Fx {
         pub served: Arc<cratarr_served::serve::Serve>,
@@ -931,7 +935,7 @@ pub mod requests_app_testing {
     use cratarr_domain::ids::served as ids;
     use std::collections::HashMap;
     use cratarr_core::app::reach::stand_ins::{Asked, StandIns};
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::CatalogueReferences;
 
     /// A record `title` with `files` files in folder `folder`, each tagged its title and number and `tags`, its files naming
     /// release `release` (a reference by its files).

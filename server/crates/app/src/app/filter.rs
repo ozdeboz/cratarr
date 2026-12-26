@@ -15,9 +15,9 @@ use cratarr_rules::lists;
 use super::App;
 use cratarr_core::app::error::ToggleError;
 use cratarr_rules::{crates::Condition, crates::Facts, crates::Value};
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueLinks, CatalogueLines};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueRecordRows;
 
 /// What the list in view is.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -222,7 +222,7 @@ fn fails(tracks: &[&Facts], conditions: &[(Condition, u64)], w: &cratarr_rules::
 /// The filter's answer on a list (its axes, tempo spread and profile counted when `full`), and the verdict on each of
 /// its items (their keys kept with `keys`).
 /// `stop`: its build's, read at each stage (FB1-FB3).
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 async fn work_out(app: &Arc<App>, want: Option<&str>, r: &Request, causes: &Causes, full: bool, keys: bool, stop: &cratarr_core::run::builds::Stop, acting: &cratarr_domain::serve::who::Acting) -> Result<(Filtered, cratarr_rules::crates::Verdicts), ToggleError> {
     if let Some(c) = r.conditions.iter().find(|c| !cratarr_rules::crates::is_axis(&c.axis)) {
         return Err(ToggleError::Refused(format!("Unknown axis: {}.", c.axis)));
@@ -385,7 +385,7 @@ async fn off_the_workers<T: Send + 'static>(f: impl FnOnce() -> Result<T, Toggle
 
 /// The filter worked out on what the list holds (`work_out`'s, on the blocking pool): each item judged, and with `full` the axes, the
 /// tempo spread and the profile counted.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_lines, clippy::too_many_arguments, clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn judged(lib: &cratarr_crates::app::crates::CrateLibrary, r: &Request, causes: &Causes, kind: &'static lists::Kind, asked: &[Condition], hearts: Option<Condition>, held: Held, names: &[String], full: bool, keys: bool, stop: &cratarr_core::run::builds::Stop) -> Result<(Filtered, cratarr_rules::crates::Verdicts), ToggleError> {
     let bit = |k: &str| causes.switch(k);
     let by_line = cratarr_rules::crates::by_line(lib.files());
@@ -696,6 +696,7 @@ async fn missing_rows(app: &Arc<App>, artist: &str) -> Result<Vec<LabelItem>, To
         None => discover::missing_by_name(cat, artist, &sources, by).await,
     };
     let missing = read.map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
+    let missing = super::missing::with_requests(app.library.catalogue(), &serve.userdata, cratarr_domain::ids::served::artist_number(artist), missing).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
     Ok(discover::folded(missing.albums).iter().map(missing_item).collect())
 }
 

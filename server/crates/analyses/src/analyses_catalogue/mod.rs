@@ -11,7 +11,9 @@ use cratarr_store::files::READ;
 use crate::analyses_catalogue::analyses::ANALYSIS_COLS;
 use crate::analyses_catalogue::analyses::SHAPE_JOIN;
 use cratarr_store::catalogue::parts::analyses::meter_of;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueFolders;
+#[cfg(any(test, feature = "test-utils"))]
+use cratarr_catalogue::catalogue_ext::CatalogueCrateFacts;
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 use crate::analyses_signals_store::AnalysesSignalsStore;
 use cratarr_catalogue::catalogue_folder_rules::CatalogueFolderRules;
@@ -64,6 +66,7 @@ fn of_file<T>(rows: &mut std::iter::Peekable<impl Iterator<Item = rusqlite::Resu
 /// One `Facts` a track: `several` holds each track with more than one file present, by the place its row copy has in the
 /// library (none: the first by folder). The other files lend their lines and folders and are read no further, so a
 /// second copy costs no memory here: this read is what the 768 MB limit is tightest on.
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 pub fn read_crate_facts(db: &Connection, folders: &InUse, rules: &FolderRules, several: &HashMap<i64, Option<Place>>) -> Result<Vec<cratarr_rules::crates::Facts>> {
     // The files of the tracks that have several, with their lines.
     let mut copies: HashMap<i64, Vec<(Place, String)>> = HashMap::new();
@@ -288,6 +291,7 @@ pub trait AnalysesCatalogue {
     /// (`size`, `mtime`) when the beats were worked out; an analysis without a shape row gets one holding only them.
     /// Whether they were kept. Blocking.
     /// `by_beat_this`: they are Beat this!'s (decision 0049, amended), not the analysis' own grid.
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     fn store_beats(&self, tx: &CatalogueTx, folder: FolderKey, rel: &str, size: u64, mtime: i64, beats: &crate::analysis::Beats, by_beat_this: bool) -> Result<bool>;
 
     /// Whether a file's kept beats are Beat this!'s (decision 0049, amended). Blocking.
@@ -303,6 +307,7 @@ pub trait AnalysesCatalogue {
     /// Present audio files without Beat this!'s beats for them as they are, newest first (by when the track was first
     /// seen), at most `limit`: all of them (`since` none: the PC's list), or those first seen or changed since `since`
     /// (seconds; the NAS's own, new music). (folder, rel, path, size, mtime). Blocking.
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn without_beat_this(&self, since: Option<i64>, limit: usize) -> Result<Vec<(i64, String, PathBuf, u64, i64)>>;
 
     /// A file's signals (decision 0046, amended), as `beats_of`: `Some(None)` until the visuals first asked.
@@ -342,6 +347,7 @@ pub trait AnalysesCatalogue {
     /// Present files with an analysis as they are now but no waveform in three bands (or one of an older form), and not
     /// marked as failed: the analysis pass's work when it has nothing else to do, newest music first. Asked through the
     /// index of forms alone (M1, `without_band_wave_sql`). Blocking.
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn without_band_wave(&self, limit: usize) -> Result<Vec<(i64, String, PathBuf, u64, i64)>>;
 
     /// Another live record of a record's names (folded as the had rule folds them, `identity::fold`) with a present file in one of
@@ -361,6 +367,7 @@ pub trait AnalysesCatalogue {
     /// One of the shape's blobs worked out apart (`beats`, `bands`, `spectrum`), while the file is as it was analysed.
     fn shape_blob(&self, folder: FolderKey, rel: &str, column: &'static str) -> Option<Option<Vec<u8>>>;
 
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     fn store_shape_blob(&self, tx: &CatalogueTx, folder: FolderKey, rel: &str, size: u64, mtime: i64, column: &'static str, blob: &[u8]) -> Result<bool>;
 
     /// A present file's length as its tags were read (seconds, rounded up) and its sample rate: what a decode of it needs grows with
@@ -375,11 +382,13 @@ pub trait AnalysesCatalogue {
 
     /// A file the analysis pass could not hear for `work` (`analysis`, `beat_this`), as it is (`size`, `mtime`) and at the work's
     /// `version` (SCENARIOS-AN1 AN1.5): left out of the pass's questions until the file or the version changes. Blocking.
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     fn store_failed(&self, tx: &CatalogueTx, folder: FolderKey, rel: &str, size: u64, mtime: i64, work: &str, version: u32) -> Result<()>;
 
     /// Present files that want an analysis: none yet, the file changed since (size or mtime), or an older version; and not marked as
     /// failed as they are now (AN1.5); newest first (by when the track was first seen), at most `limit`: (folder, rel, path, size,
     /// mtime). Blocking.
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn unanalysed(&self, limit: usize) -> Result<Vec<(i64, String, PathBuf, u64, i64)>>;
 
     /// The "analyse again" job (the 0.19 foundation): `files`' analyses kept as an older version, so the pass (`unanalysed`) works them
@@ -707,6 +716,7 @@ impl AnalysesCatalogue for Catalogue {
         Ok(None)
     }
 
+    #[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
     fn band_waves_apart(&self, batch: usize, after: &dyn Fn() -> Result<()>) -> Result<Option<u64>> {
         use crate::analysis::band_wave::BandWave;
         // Where it stands, read on a reader (H1), then each batch its own write_blocking (the writer let go between batches,

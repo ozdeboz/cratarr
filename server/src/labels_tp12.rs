@@ -14,7 +14,7 @@ use cratarr_catalogue::catalogue::identity::Ref;
 use crate::credits_dc3a::{File, album, plant, record};
 use crate::labels_fixture::{by, entity, la, labelled, ties, way};
 use crate::whole_router::Whole;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueLabels, CatalogueReferences};
 
 /// `by` puts `label` out everywhere (`PUT /api/me/excluded-labels/{label}`).
 async fn out(w: &Whole, by: (&str, &str), label: &str) -> (StatusCode, Value) {

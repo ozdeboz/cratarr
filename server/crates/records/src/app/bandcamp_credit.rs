@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use cratarr_outside::app::outside::By;
 use cratarr_rules::names::loose;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueBandcampPages};
 
 /// How an artist was found (BCA.1, BCA.2, BCA.3; BCA.8's pick).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

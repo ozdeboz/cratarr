@@ -8,8 +8,8 @@ mod serve {
     use cratarr_served::serve::testing::*;
     use crate::app::app_serve::testing::*;
     use crate::app::app_serve::AppServe;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
-    use cratarr_discography::discography_data::DiscographyData;
+    use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueArtistLists, CatalogueTracklists, CatalogueHoldings, CatalogueRecordRows};
+    use cratarr_discography::discography_data::UserDataReleaseMatches;
 
     /// Found missing tracks (`app::incomplete`: its whole release eight), the build types it as that release, an album, and the
     /// catalogue keeps that type: the album's record of its name, MusicBrainz's, is held by it, partly there (three of eight), and off

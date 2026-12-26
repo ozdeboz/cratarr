@@ -18,7 +18,7 @@
 //! Discogs is never asked: no key is saved, so its search is not made.
 
 use crate::whole_router::with_stand_ins::*;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueCovers;
 
 /// Night Ferry's release, as its files name it, and its release group.
 const RELEASE: &str = "c1d2e3f4-0000-4000-8000-000000000051";

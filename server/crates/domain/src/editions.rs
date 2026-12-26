@@ -35,6 +35,7 @@ mod tests {
     /// a record held by the group alone gets neither (nothing chosen between two); a group of one page gives it to every record
     /// whose release lists none; a page listed by the group and a release is one page.
     #[test]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn a_groups_bandcamp_page_belongs_to_one_edition() {
         let both = [DELUXE.to_string(), WHEN_CAN.to_string()];
         let one = [X.to_string()];

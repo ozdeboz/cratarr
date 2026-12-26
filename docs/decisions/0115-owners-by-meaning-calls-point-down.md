@@ -26,16 +26,16 @@ the data means and who writes it, never who reads it.
    file's connection; the connection is infrastructure in core. No per-thread marks. The store keeps infrastructure only. An
    owner with a crate below the store keeps its handle there (Records in `discography`, Served in `library`, Catalogue and
    Media in theirs); its features stay in its upper crate. No data moves.
-   Amended 2026-12-21: the marks stay through B1a (the owner, by question); whether anything replaces them is open, for B1b or 0.21.
-   Amended 2026-12-24 (the owner, by question, on the sources): an owner's methods are its trait on the shared store
-   ([0.20](../versions/0.20.md)'s *Extension traits, in two passes*), a handle only where a measurement shows access must
-   be cut. The fifteen handles nothing uses go ([Yagni](https://martinfowler.com/bliki/Yagni.html)); `DiscographyDb`, which
-   19 files use, stays.
+   Amended 2026-12-21: the marks stay through B1a (the owner, by question); whether anything replaces them is open, for
+   B1b or 0.21. Amended 2026-12-24 (the owner, by question, on the sources): an owner's methods are its trait on the
+   shared store ([0.20](../versions/0.20.md)'s *Extension traits, in two passes*), a handle only where a measurement
+   shows access must be cut. The fifteen handles nothing uses go ([Yagni](https://martinfowler.com/bliki/Yagni.html));
+   `DiscographyDb`, which 19 files use, stays.
 3. **Open steps and build parts: an ordered list at the top.** The server crate holds each file's open steps and build
    parts in order; the store's runner runs them.
 4. **Writes across owners: one unit of work at the top**, one transaction over both handles: a handle's methods take the
-   transaction they run in, and the top opens it (the owner, 2026-12-14, by question), so two owners' writes compose into one. Catalogue and Records stay
-   separate owners.
+   transaction they run in, and the top opens it (the owner, 2026-12-14, by question), so two owners' writes compose
+   into one. Catalogue and Records stay separate owners.
 5. **The upward calls, by kind:** code in the wrong crate moves to its owner; a table claimed by the wrong owner is claimed by
    its meaning; an outer adapter (Cratarr's server face for apps) moves above what it serves; orchestration goes to the top;
    plain helpers (an HTTP client, a sent request) are infrastructure and owned by no one. A table holding unrelated owners'
@@ -65,8 +65,8 @@ the data means and who writes it, never who reads it.
    Amended 2026-12-25: carried out. What the server object knew went to its owners: who may sign in to `Accounts` (accounts), the
    covers' stamps and who hears of a change to the served `Library` (index), what the catalogue owes the change log to
    `RecordLog` (discography), what keeps a record not had to Records' handle. The top opens the catalogue, the journal and the
-   outside services first and hands them over at once (`Made`), so no part of it is filled late. What is left, `Serve`, is the top's bag
-   of those parts ([OWN-1](../reference/spec/server.md#own-1-a-crate-uses-only-the-crates-below-it)).
+   outside services first and hands them over at once (`Made`), so no part of it is filled late. What is left, `Serve`,
+   is the top's bag of those parts ([OWN-1](../reference/spec/server.md#own-1-a-crate-uses-only-the-crates-below-it)).
 
 ## Consequences
 
@@ -84,7 +84,12 @@ and a move is made only where it serves it.
 - **The measure:** of the server's change commits (moves, cuts, splits and renames left out), the share touching one
   crate, and the share touching four or more. Baseline, 2026-11-20 to 2026-12-11, 1,262 commits: one crate 52%, two
   or fewer 72%, four or more 17%. Measured again at each 0.20 batch; the code-shape tool prints it beside its findings.
-  Amended 2026-12-25: the tool never printed it and goes with 0.20's clean-up; the measure is taken from git's history.
+  Amended 2026-12-25: the tool never printed it and went with 0.20's clean-up; the measure is taken from git's history.
+  Taken that day, by a recipe that gives the baseline again within a point (merges, and commits whose subject says a move, a
+  cut, a split or a rename, left out; a commit's crates those of every file it changes under `server/`): from the baseline to
+  the move (840 commits) one crate 69%, two or fewer 84%, four or more 10%. After the move (167 commits, most of them taking
+  the server apart) 31%, 51% and 35%, which says nothing of the shape yet: of the 40 that are ordinary fixes, 68%, 85% and
+  12%. It is taken again in 0.21, on a month of ordinary changes.
 - **What it decides:** a planned move whose unit has changed together with another owner's code in the history is made;
   one whose unit has not, and that breaks no tier, waits, and the plan says so. Zero findings is the check that the
   tiers hold, not the goal.
@@ -93,3 +98,12 @@ and a move is made only where it serves it.
   normal at this size; a split is kept where it is used apart, and crates always changed together are merged.
 - **Crates above Listening, Playlists and Records** (the owner, 2026-12-11) by meaning, not by count: a crate is put
   together from those owners' facts, and no lower crate uses it.
+
+## Amended (2026-12-18, recorded 2026-12-24): extension traits on the hubs carry the move, not handles
+
+The owner, 2026-12-18, by question ("Types stay, traits move"): point 2's "a typed handle per owner" is not the move's
+shape. Each owner's methods on a hub become its extension trait in the owner's crate, implemented there for the hub; a
+handle comes only where a measurement shows access must be cut, and the handles already built stay, none the move's
+receiver. Point 4's handles taking the transaction rested on handles joining one unit of work, so 0.20's items for them
+were superseded by the same ruling. [0.20](../versions/0.20.md) has it as *Extension traits, in two passes*: B1a one
+mechanical pass for every owner, B1b the calls up that remain.

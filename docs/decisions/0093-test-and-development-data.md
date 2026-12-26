@@ -66,3 +66,8 @@ polled it, all of them competing for the processor: about fifteen minutes. Rule 
   test, and the few that need a real process with real audio.
 - **Every assertion is kept;** tests move between the two, and the lists before and after name each move.
 - **The outbound guard holds in both:** connections stay off in-process as in the real process.
+
+## Amended (2026-12-25): the development instance at 1024 MB
+
+"768 MB, as the compose file's" is 1024 MB now, by the same rule: production's limit went to 1024 MB on 2026-12-24, and the
+compose file in the [how-to](../how-to/run-cratarr-with-docker-compose.md) says the same.

@@ -13,7 +13,7 @@ use super::changes::IndexStands;
 use super::library::Library;
 use cratarr_index::serve::device::{ArtistPictures, Pictures, pictures_stamp};
 use cratarr_domain::settings::LibraryKind;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueChanges, CatalogueFolders, CatalogueCrateFacts};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 use crate::app::base_catalogue::BaseCatalogue;
 

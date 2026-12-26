@@ -27,8 +27,8 @@ use cratarr_index::serve::copies::Copy;
 use cratarr_index::serve::copies::copy_opened;
 use cratarr_domain::settings::LibraryKind as Kind;
 use cratarr_index::index_data::IndexData;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
-use cratarr_discography::discography_data::DiscographyData;
+use cratarr_discography::discography_catalogue::{CatalogueCredits, CatalogueBandcampPages, CatalogueLabels, CatalogueRecordRows};
+use cratarr_discography::discography_data::UserDataOverrides;
 
 /// What a record's view is read with, beside the record: the libraries as the viewer names them, each library's kind in the
 /// libraries' order, the conversions at work (by catalogue folder), and who asked for an arrival (`requests::requesters`).
@@ -44,6 +44,7 @@ pub struct Around {
 }
 
 /// A record's view, read: the rev it was read at and its facts. None: no such record, or one forgotten (RV4).
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 pub fn read(serve: &Serve, id: i64, around: &Around, viewer: &Viewer, place: &Place, off: &[i64]) -> Result<Option<(i64, RecordFacts)>> {
     let rev = serve.userdata.change_rev()?;
     let library_of = |folder: i64| around.libraries.iter().find(|l| l.folder == FolderId::from_raw(folder)).map_or(Library::Main, |l| l.library.clone());
@@ -74,7 +75,7 @@ pub fn read(serve: &Serve, id: i64, around: &Around, viewer: &Viewer, place: &Pl
             CopyOf {
                 facts: facts.clone(),
                 quality: (facts.present > 0).then(|| quality(q.format.as_deref(), q.min_kbps)),
-                added: added.unwrap_or(0),
+                added,
                 job: around.jobs.get(&facts.folder).copied(),
                 arrival,
             }
@@ -291,6 +292,7 @@ pub fn record_entity(serve: &Serve, id: i64, around: &Around, viewer: &Viewer, p
 
 /// Each library as the viewer names it, by its catalogue folder (`Library::folder_of_library`): their own music "Your music",
 /// another's by its name, the holding's kind of each (an Incoming one with its fetcher).
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub fn libraries_of(serve: &Serve, used: &[(String, String, cratarr_domain::settings::LibraryKind, Option<String>, Option<String>)], viewer: &str) -> Vec<LibraryOf> {
     used.iter()
         .filter_map(|(id, name, kind, owner, fetcher)| {
@@ -321,9 +323,9 @@ mod tests {
     use cratarr_domain::can::May;
     use cratarr_domain::view::{Is, Section};
     use cratarr_index::index_data::IndexData;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueBandcampPages, CatalogueLabels, CatalogueReferences, CatalogueTracklists, CatalogueRecordRows};
     use crate::app::app_serve::AppServe;
-    use cratarr_discography::discography_data::DiscographyData;
+    use cratarr_discography::discography_data::{UserDataOverrides, UserDataDiscogs};
     use cratarr_records::app::records_catalogue::RecordsCatalogue;
 
     const MUSIC: i64 = 0;
@@ -753,9 +755,11 @@ mod tests {
         let three = [(Some(9), "Bandcamp".to_string(), false), (Some(10), "MusicBrainz".to_string(), false), (Some(11), "Discogs".to_string(), false)];
         assert_eq!(lines(), three, "(c) the release's row replaced: three");
         assert_eq!(cat.lists_kept(answered).unwrap().iter().filter(|l| l.reference == mb).count(), 1, "(c) one row a reference");
+        let one = cratarr_store::app::switches::TEST_STATE.blocking_write();
         let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, false);
         let lines_off = lines();
         cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, was);
+        drop(one);
         assert_eq!(lines_off, three, "(d) switched off: Discogs' list still a version");
         assert_eq!(cat.lists_kept(answered).unwrap().iter().find(|l| l.reference == dc).map(|l| l.at), Some(3), "(d) kept with its at");
     }

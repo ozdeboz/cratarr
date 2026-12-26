@@ -1,5 +1,5 @@
 # Red-Test pairs known not proven red, each its green's commit, its test and why (the owner, 2026-12-21, by question).
-# The plan tool's Python reds, merged before the red run judged them; the tool retires with the mover after 0.20.
+# The plan tool's Python reds, merged before the red run judged them; the tool is gone, its commits still judged.
 # Only shrinks: a new pair is proven red, its red failing by an assertion (a stub first where it names a new function).
 04d674a88f988aa862007bf5ba73bfb4c7606bfa tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
 b290790ba00c94bf65a14eaf40bec26070ee0561 tools/code-shape/test_steps.py the red fails by an ImportError, no assertion
@@ -38,3 +38,6 @@ c512a74599e2808f8f1a335aa4fef944c6384e79 tools/code-shape/test_steps.py the red 
 f70574f18f26152e7c57c167eca9da679a90d5f7 tools/code-shape/mover/src/cut.rs a red carrying a Red-Test trailer, read as a green; its green names it
 114bff6667c407cda4b12766650cc2ba17dcdce2 scripts/gate/dry-run.test.mjs a red carrying a Red-Test trailer, read as a green; its green names it
 114bff6667c407cda4b12766650cc2ba17dcdce2 tools/code-shape/mover/tests/b1a.rs a red carrying a Red-Test trailer, read as a green; its green names it
+# One pair by the owner's word, 2026-12-26, by question: its test fails without the change, seen by hand on the parent's plan.mjs
+# (3 failed by assertion, 14 passed), but both came in one commit, so the red step has no red to run.
+be7c3237ecc334db0680531c55fc1fb46684cf52 scripts/gate/plan.test.mjs test and change in one commit; its tests fail by assertion on the parent's plan.mjs

@@ -32,9 +32,9 @@ pub(super) use cratarr_base::{
     app::albums_base::requester_of,
 };
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueHoldings, CatalogueRecordRows};
 use crate::library_ext::LibraryExt;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueTags};
 
 /// Whether the viewer may delete from a kept library from a menu. An administrator deletes in a main library; in someone
 /// else's own music only from the Users panel, never a menu (the owner, 2026-11-04); own music is its owner's.
@@ -229,6 +229,7 @@ impl Albums<'_> {
     }
 
     /// Every server with used libraries (or only `want`): all their albums in one list, with their facts.
+    #[expect(clippy::too_many_lines, clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
     pub async fn albums(&self, want: Option<&str>, acting: &cratarr_domain::serve::who::Acting) -> AlbumsView {
         let (collection, incoming) = tokio::join!(self.collection.list(want), self.incoming.list(want));
         let mut ids: Vec<String> = collection.sources.iter().map(|s| s.id.clone()).collect();
@@ -969,6 +970,7 @@ impl Albums<'_> {
     /// Move a copy into another used library of its server (decision 0034), the copy its sheet showed where the tap says (`sheet`'s
     /// `from_dir`). A copy (C40) carries its sheet (RF10, the owner's "writes nothing the sheet doesn't show"): refused without one,
     /// and where the copy would now be anything else.
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     pub async fn move_album(&self, source: &str, album: &str, from: Option<&str>, to: &str, year: Option<&str>, sheet: Option<cratarr_base::app::incoming_base::CopySheet>, acting: &cratarr_domain::serve::who::Acting) -> Result<KeepResult, ToggleError> {
         let (s, a) = self.listed_album(source, album, from, sheet.as_ref().map(|s| s.from_dir.as_str()), acting).await?;
         match self.move_target(source, &s, &a, to, acting).await? {
@@ -1389,6 +1391,20 @@ mod tests {
         assert_eq!(requester_of(&asked, &came(Some(500))), None, "there before he asked");
         assert_eq!(requester_of(&asked, &came(None)), None, "when it came not known");
         assert_eq!(requester_of(&asked, &cratarr_core::source::Album { added: Some(2_000), ..listed("al-2", 2, "incoming", "FLAC") }), None, "another record");
+    }
+
+    /// R32 goes by when that copy came, not by when the record's tracks were first seen: of a record partly there long before he
+    /// asked, the copy that came after is his, and one that came before isn't.
+    #[test]
+    fn a_requester_has_a_say_over_a_later_copy_of_a_record_known_before() {
+        let asked = HashMap::from([(1, cratarr_domain::request::Requester { user: "bob".into(), at: 1_000 })]);
+        let came = |at: i64| {
+            let mut a = cratarr_core::source::Album { added: Some(500), ..listed("al-1", 2, "incoming", "FLAC") };
+            a.copies[0].added = Some(at);
+            a
+        };
+        assert_eq!(requester_of(&asked, &came(2_000)).map(String::as_str), Some("bob"), "came after he asked");
+        assert_eq!(requester_of(&asked, &came(700)), None, "there before he asked");
     }
 
     /// A requester may delete their Incoming copy, so the record's id is in the view's `deletable`: the right that counts is

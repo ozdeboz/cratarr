@@ -158,6 +158,46 @@ test('a rule named beside a note of what moved out is still held', () => {
   assert.deepEqual(heldBy(withoutSrv1('', 'Out of 0.20: Fresh.', '', 'Kept: SRV-1.')), []);
 });
 
+// A point release's items live in the runway's point-release list, docs/plans.md (decision 0112, amended 2026-12-04), not in
+// a version file: a rule marked for one is held by that release's entry there (the owner, 2026-12-24, by question).
+const PLANS = [
+  '# Plans',
+  '',
+  '### For a point release (from 0.19\'s release branch)',
+  '',
+  '- **0.20.1, decided** (the owner, 2026-12-21: a fix): repeat in a lane (DRV-3).',
+  '  Red first.',
+  '',
+  '- **0.20.2, decided** (the owner): the other half, written once on the moved code',
+  '  and held there (DRV-4).',
+  '',
+  '### Later, in rough order',
+  '',
+  '- **The tape engine on every device**: DRV-5 and DRV-6.',
+  '',
+].join('\n');
+const planned = (plans, ...rules) => findings({ ...tree(marked(...rules)), plans }).filter((f) => f.startsWith('planned DRV-'));
+
+test("a point release's mark is held by that release's entry in the runway's point-release list", () => {
+  assert.deepEqual(planned(PLANS, ['DRV-3', '0.20.1.']), []);
+  // The entry's lines under its first are its own.
+  assert.deepEqual(planned(PLANS, ['DRV-4', '0.20.2.']), []);
+  // Given no plans, the same mark is held by none.
+  assert.deepEqual(planned(undefined, ['DRV-3', '0.20.1.']), ['planned DRV-3: says 0.20.1, held by none']);
+});
+
+test("another release's entry, a theme's bullet or a version's mark is not that release's: each a finding", () => {
+  assert.deepEqual(planned(PLANS, ['DRV-4', '0.20.1.']), ['planned DRV-4: says 0.20.1, held by 0.20.2']);
+  assert.deepEqual(planned(PLANS, ['DRV-5', '0.20.1.']), ['planned DRV-5: says 0.20.1, held by none']);
+  assert.deepEqual(planned(PLANS, ['DRV-3', '0.20.']), ['planned DRV-3: says 0.20, held by 0.20.1']);
+});
+
+test('an id the plans cite with no rule is a finding', () => {
+  const found = findings({ ...tree(), plans: `${PLANS}\n- **0.20.3, decided**: SRV-9 again.\n` });
+  assert.ok(found.includes('cite SRV-9 in plans.md: no rule'), found.join('\n'));
+  assert.equal(found.filter((f) => f.startsWith('cite DRV-')).length, 4, found.join('\n'));
+});
+
 test('the list held: a new finding fails, one gone asks to be dropped, the same passes', () => {
   assert.deepEqual(judge(['a', 'b'], ['a', 'b']), []);
   assert.deepEqual(judge(['a'], ['a', 'c']), ['new: c']);

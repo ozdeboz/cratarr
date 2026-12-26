@@ -121,8 +121,8 @@ impl CheckKey {
 /// How a check came out: the release state's colour's one set (`which_release::Light`).
 pub use cratarr_domain::which_release::Light as CheckState;
 use crate::app::incoming_data::IncomingData;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_catalogue::catalogue_ext::CatalogueFolders;
+use cratarr_discography::discography_catalogue::{CatalogueOwed, CatalogueReferences, CatalogueHoldings, CatalogueRecordRows};
 use cratarr_base::app::base_data::BaseData;
 use cratarr_analyses::analyses_catalogue::AnalysesCatalogue;
 
@@ -461,6 +461,7 @@ async fn from_of(host: &dyn IntakeHost, files: &[String], folder: &str, tags: &[
 const ASKED_FOR: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// slskd's downloads by user, asked at most once a minute (none where slskd is not set up or not reached).
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 async fn slskd_downloads(host: &dyn IntakeHost) -> Option<Arc<Vec<(String, Vec<String>)>>> {
     static KEPT: std::sync::Mutex<Option<(std::time::Instant, Arc<Vec<(String, Vec<String>)>>)>> = std::sync::Mutex::new(None);
     if let Some((at, d)) = KEPT.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
@@ -503,6 +504,7 @@ async fn soulseek_user(host: &dyn IntakeHost, files: &[String]) -> Option<String
 /// How a record's copy waiting stands in the library (C37a, OQ1; RF2): against the copy that plays the record for most, else another
 /// record's copy in a main library its tracks pair with one for one (`Serve::stands_of`), whether it is better, that copy's catalogue
 /// folder and why; else the folder of a main library holding another edition of it by its names. Blocking.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn stands_of(library: &Arc<cratarr_index::serve::library::Library>, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, album: &str, at: Option<&(i64, String)>, mains: &[i64]) -> Result<(Option<(bool, i64, String)>, Option<i64>)> {
     use cratarr_index::serve::copies::why;
     let copies = library.copies_of(album)?;
@@ -537,11 +539,11 @@ fn in_library(kept: Option<(bool, String, &str)>, edition: Option<String>) -> Ch
 /// the card reads, whichever copy plays; `library`: Incoming's for it. It reads only what is kept (LK.B1, T-F53-3): its matching is
 /// the arrival's job's (`arrival_job`), its hearing an administrator's open of it (`hear_at_open`); until then its checks wait.
 /// `host`: what it asks of the app (`IntakeHost`); `reader`: where Cratarr's own library is open.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub async fn card(host: &dyn IntakeHost, reader: Option<&cratarr_records::app::reader::RecordReader>, album: &str, at: Option<(i64, String)>, library: Option<String>) -> Result<Card> {
     let reader = reader.context("Cratarr's own library is not open")?;
     let a = album.to_string();
     let (reader2, a2, at2) = (reader.clone(), a.clone(), at.clone());
-    #[allow(clippy::type_complexity)]
     let (tracks, artist, title, tags, waves, heard, row): (Vec<Track>, String, String, Vec<cratarr_catalogue::tags::FileTags>, Vec<Vec<u8>>, Option<Heard>, Row) =
         cratarr_core::run::spawn_blocking(move || -> Result<_> {
             let (tracks, artist, title) = tracks_of(&reader2.library, &reader2.catalogue, &a2, at2.as_ref())?;

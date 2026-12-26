@@ -1,5 +1,6 @@
 """A measured run's figures from its samples, its log and its asks: pure, no Docker and no clock (the memory step,
 docs/versions/0.20.md)."""
+import datetime
 import re
 from typing import NamedTuple
 
@@ -14,6 +15,9 @@ FACTS = 'crate facts built'
 COMPARED = 'built by comparing every row'
 BEGINS = 'the folder pass begins'
 ENDS = 'the folder pass ends'
+# A job held back for want of memory, and one let go after its quarter of an hour (the server's rule: domain/src/pace.rs, `room`).
+ROOM = 'waiting for room'
+GOES = 'room without the reserve'
 WORK = (FACTS, COMPARED, BEGINS, ENDS, 'library built', 'memory jumped')
 # Memory that moved by no more than so many MB stood still.
 STILL = 12
@@ -21,6 +25,14 @@ STILL = 12
 SONG = re.compile(r'(?<=: )[^"]*\.(?:flac|mp3|m4a|opus|ogg)(?=: |$)')
 # The fields that make a kind of warning; a number, an address or a request's id does not.
 KINDS = ('kind', 'reason', 'source')
+# Seconds into a wait where a run told to ends: the load's peak and its asks are over by then (3 s after the wait began at the
+# latest, nine runs of 2026-12-25), and the server's memory line, one a minute, has named the job.
+WAITED = 65
+# The most a job waits, which is no part of a run's ceiling.
+MOST_WAIT = 900
+# A wait and the job that waits begin within so many seconds.
+NEAR = 3
+JOB = re.compile(r'(?:^|, )(\S.*?) ([\d.]+)s(?=, |$)')
 
 
 class Ask(NamedTuple):
@@ -54,6 +66,53 @@ def at_rest(log, samples, now, seconds):
         return False
     held = [mb for at, mb in samples[-round(seconds * 40):] if at > since]
     return max(held) - min(held) <= STILL
+
+
+def seconds_of(line):
+    """When the server wrote the line, by its own clock."""
+    return datetime.datetime.fromisoformat(line.split(maxsplit=1)[0].replace('Z', '+00:00')).timestamp()
+
+
+def waiting_job(began, meanwhile):
+    """The job that began when the wait did, from the last line of the wait that names the jobs under way: a short one that began
+    beside it is over by then. None where no line names it."""
+    line = next((one for one in reversed(meanwhile) if ' jobs=' in one), None)
+    if line is None:
+        return None
+    at = seconds_of(line)
+    jobs = JOB.findall(line.split(' jobs=', 1)[1].split(' kept=', 1)[0])
+    apart = {name: abs(at - float(age) - began) for name, age in jobs}
+    nearest = min(apart, key=apart.get, default=None)
+    return nearest if nearest is not None and apart[nearest] <= NEAR else None
+
+
+def waits_of(log):
+    """Each wait of a job for memory: the job, the MB it needed, the MB then in use, and the seconds it waited (None: not seen)."""
+    lines = [COLOURS.sub('', raw) for raw in log]
+    went = [(n, dict(FIELD.findall(line))) for n, line in enumerate(lines) if GOES in line]
+    found = []
+    for n, line in enumerate(lines):
+        if ROOM not in line:
+            continue
+        said = dict(FIELD.findall(line))
+        end = next((one for one in went if one[0] > n and one[1]['need_mb'] == said['need_mb']), None)
+        if end:
+            went.remove(end)
+        used = max(int(said['mb']), int(said['charged_mb']))
+        job = waiting_job(seconds_of(line), lines[n + 1:end[0] if end else None])
+        found.append({'job': job, 'need': int(said['need_mb']), 'used': used, 'seconds': int(end[1]['waited_s']) if end else None})
+    return found
+
+
+def cut(log, now, since, ceiling, at_wait):
+    """Why a run ends before it is at rest, or None. `log` as (seconds, line) from the load on; `since` its start; `ceiling` the
+    seconds it may take, None for no end; `at_wait` whether a job's wait for memory ends it."""
+    waits = [at for at, line in log if ROOM in line]
+    if at_wait and waits and now >= waits[0] + WAITED:
+        return 'at the wait'
+    if ceiling is not None and now >= since + ceiling + (MOST_WAIT if waits else 0):
+        return 'at the ceiling'
+    return None
 
 
 def longest_gap(samples, since, until):
@@ -91,7 +150,7 @@ def of(run):
     refused = [f'{a.name} {a.status}' for a in run.asks if a.status != 200]
     found = {
         'rested': run.rested, 'triggered': run.trigger is not None, 'gap': longest_gap(run.samples, run.since, run.until),
-        'asked': len(run.asks), 'refused': list(dict.fromkeys(refused)), 'warned': warned, 'errors': errors,
+        'asked': len(run.asks), 'refused': list(dict.fromkeys(refused)), 'warned': warned, 'errors': errors, 'waits': waits_of(run.log),
     }
     if before:
         found['rest'] = before[-1]

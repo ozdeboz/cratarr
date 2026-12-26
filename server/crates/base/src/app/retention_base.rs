@@ -3,7 +3,7 @@
 
 use cratarr_core::app::error::ToggleError;
 use cratarr_store::catalogue::Catalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueTracks;
 
 /// What an album asked for by its id answers once its record was forgotten (RT01).
 pub const NO_LONGER_KNOWN: &str = "This album is no longer known: nobody had opened it or seen it in a list for six months.";

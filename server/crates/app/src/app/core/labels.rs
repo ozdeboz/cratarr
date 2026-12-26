@@ -15,19 +15,18 @@ use serde::{Deserialize, Serialize};
 
 use cratarr_base::{
     app::commands::Applied, app::commands::Boxed, app::commands::Command, app::commands::Commands, app::commands::Failed,
-    app::commands::Plan, app::commands::Planned, app::commands::Shows, app::commands::Undoable, app::commands::Undone,
+    app::commands::Plan, app::commands::Planned, app::commands::Shows, app::commands::Undoable, app::commands::Undone, app::commands::undone, app::commands::undone_by,
 };
-use cratarr_core::app::error::ToggleError;
+use cratarr_core::app::error::{ToggleError, blocking};
 use cratarr_records::{app::labels::LabelEntry, app::labels::ListRead};
 use cratarr_served::serve::Serve;
 use cratarr_index::index_data::IndexData;
 use cratarr_playing::app::playing_catalogue::PlayingCatalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
-use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_catalogue::catalogue_ext::CatalogueTracks;
+use cratarr_discography::discography_catalogue::{CatalogueOwed, CatalogueLabels, CatalogueLabelJoins, CatalogueReferences};
+use cratarr_listening::app::listening_data::{UserDataAnnotations, UserDataLeftOut};
 use cratarr_crates::app::crates_data::CratesData;
 use crate::app::app_data::AppData;
-use super::{blocking, undone};
 
 /// One of a label's two lists (LBL.1): "In your library" (`had`) and "Not in your library" (`not_had`), each the one record list
 /// (LISTS, DEL.5) at its place in the lists' table (`place` `label`, `kind` `record`), its rows in the record row's shape.
@@ -304,9 +303,7 @@ impl Undoable for LabelOutKind {
                 return Err(Failed::Refused(Refusal::ChangedSince(None)));
             }
             let back = LabelOut { serve: self.serve.clone(), label: d.label, out: !d.out };
-            let answer = path.run(by, None, &back).await.map_err(Failed::Error)?;
-            let redo = answer.undo.as_deref().and_then(ChangeId::of).ok_or(Failed::Refused(Refusal::ChangedSince(None)))?;
-            Ok(Undone { rev: Some(answer.rev), redo: Some(redo), records: Vec::new() })
+            undone_by(path, by, &back).await
         })
     }
 }
@@ -447,9 +444,9 @@ mod tests {
     use cratarr_discography::discography_catalogue::labels::LabelListed;
     use cratarr_catalogue::catalogue::identity::Ref;
     use cratarr_domain::can::May;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueLabels, CatalogueReferences};
     use cratarr_index::index_data::IndexData;
-    use cratarr_listening::app::listening_data::ListeningData;
+    use cratarr_listening::app::listening_data::UserDataLeftOut;
 
     const MUSIC: i64 = 0;
     const MORE: i64 = 4;
@@ -509,7 +506,7 @@ mod tests {
         let had: Vec<i64> = ["Selected Ambient Works 85-92", "Analord 10", "Drukqs"].iter().map(|t| tied(&serve, warp, t, Some(MUSIC))).collect();
         let more = tied(&serve, warp, "Syro", Some(MORE));
         let rows: Vec<LabelListed> = (0..40)
-            .map(|i| LabelListed { reference: Ref::new("discogs", "master", &(9000 + i).to_string()), title: format!("Row {i}"), artist: "Glass Harbour".into(), year: Some(1990 + i as i32), ..Default::default() })
+            .map(|i| LabelListed { reference: Ref::new("discogs", "master", &(9000 + i).to_string()), title: format!("Row {i}"), artist: "Glass Harbour".into(), year: Some(1990 + i), ..Default::default() })
             .collect();
         cat.file().write_blocking(|cat_tx| cat.keep_label_rows(cat_tx, warp, "discogs", &rows, None, true, cratarr_core::app::moment::now_secs())).unwrap();
         let e = label_entity(&serve, warp, &alice(), &[MORE], Some("search")).unwrap().expect("la-301 answers");

@@ -6,7 +6,7 @@ use rusqlite::Connection;
 use cratarr_store::catalogue::Catalogue;
 use cratarr_discography::discography_catalogue::artist_rows::NotHad;
 use cratarr_discography::discography_catalogue::artist_rows::not_had_in;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueArtistLists;
 use rusqlite::params;
 
 /// What discover asks of the catalogue.

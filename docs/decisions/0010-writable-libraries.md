@@ -42,3 +42,13 @@ in one place. Deleted files can go to a recycling bin that is emptied after a nu
   `moves.rs` (plain relative paths only, never `..`, into a hidden folder only for the trash), conversion's staging,
   and the playlist store.
 - The reference install mounts `/Volume1/media` at `/media`, writable.
+
+## Amended (recorded 2026-12-24): files written in place; playlists out of Music
+
+- 2026-10-19 and 2026-10-31: Cratarr writes into the library's files too, not only the places listed above: the cover
+  inside every track ([0053](0053-covers-inside-the-files.md)), and every change to the files (tags, covers, audio
+  headers, moves, deletes into the trash) as one plan an administrator says yes to
+  ([0092](0092-one-way-to-change-files.md)).
+- 2026-11-02: no playlists in the Music folder: they live in Cratarr's database ([0096](0096-libraries-equal.md)), and
+  their `.m3u` copies are written into a folder of their own in the data folder
+  ([0101](0101-own-music-one-track-id-library-on-the-device.md) point 12).

@@ -139,6 +139,7 @@ async fn first_pushed(w: &Whole, key: &str) -> Value {
 const HOOK: &str = "/hook";
 
 #[tokio::test(flavor = "multi_thread")]
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 async fn home_assistant_still_reads_every_field_it_uses() {
     // Its harness's server is its own (G3: no process-wide server): Cratarr's source names a track by the server it holds.
     let w = Whole::open("home-assistant").await;

@@ -32,7 +32,7 @@ pub mod testing {
     use cratarr_index::serve::library::testing::dump;
     use cratarr_catalogue::serve::library::testing::row;
     use crate::serve::served_library::ServedLibrary;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueServedRows};
     use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
     /// A download site's stamp, as files carry it in their tags (SCENARIOS-WM).
@@ -168,6 +168,7 @@ pub mod testing {
     }
 
     /// What every reader of one file gives: the served song's own fields (`song`), and the pairing's (`TrackFacts::of`).
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     pub fn read(r: &ServedRow, folder: i64) -> (String, String, bool, String, Vec<String>, Option<String>, Vec<String>, String) {
         let s = song(r, FolderKey::of_row(folder), &FolderRules::default());
         let t = TrackFacts::of(&Tags(r.tags.pairs()), &r.rel, r.duration_ms);

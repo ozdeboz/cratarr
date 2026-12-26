@@ -7,8 +7,8 @@ use axum::http::{Method, StatusCode};
 use serde_json::json;
 
 use crate::lists_dc1b::{send, world};
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_catalogue::catalogue_ext::CatalogueLines;
+use cratarr_discography::discography_catalogue::CatalogueArtistJoins;
 
 /// Glass Harbour and Kite Theory kept apart, the administrators': alice is refused; one artist alone, and an artist never known,
 /// are refused; the administrator's two are kept apart, answered in order with an Undo, and the catalogue keeps the pair.

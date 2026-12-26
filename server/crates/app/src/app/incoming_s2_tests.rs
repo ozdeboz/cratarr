@@ -12,7 +12,7 @@ use cratarr_core::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns
 use cratarr_catalogue::catalogue::identity::Ref;
 use cratarr_domain::ids::served as ids;
 use crate::app::testing::served;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueReferences;
 use cratarr_base::app::base_data::BaseData;
 
 const IN2: i64 = 1;

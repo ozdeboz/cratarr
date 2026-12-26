@@ -11,6 +11,7 @@ server/crates/incoming/src/app/incoming/queue.rs	queued_as_cratarrs_own_for_its_
 server/crates/requests/src/app/soulseek.rs	four_stages_leave	each of the four requests' records stops as it leaves
 server/crates/app/src/app/app_catalogue/tests.rs	restart_mid_pause	after a restart mid-pause nothing is asked before its time
 server/crates/app/src/app/app_library_tests.rs	stays_with_music	Music holds what it held: its id, its tracks and all that names them
+server/crates/app/src/app/retention.rs	waited	the record and its kept list are there still, and the pass said once why it waits
 server/src/crates_dc1b.rs	agree	every reader of a crate's rows says the same
 server/src/lookups_scan.rs	scan	each route of a list file asked and its answer checked, in a process of its own
 server/src/pool_s3b.rs	on_pool_only	every run at the site was on the blocking pool, and there was one

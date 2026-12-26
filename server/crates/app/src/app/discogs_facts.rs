@@ -18,7 +18,7 @@ mod tests {
     use cratarr_records::app::discogs_facts::musicbrainz_labels;
     use cratarr_records::app::discogs_facts::musicbrainz_subject;
     use cratarr_records::app::discogs_facts::read_record;
-    use cratarr_discography::discography_data::DiscographyData;
+    use cratarr_discography::discography_data::UserDataDiscogs;
 
     /// F9: a reference an album's labels were kept with, at Discogs (its facts) or at MusicBrainz (its release's labels, kept beside
     /// them), names the label one may be made by, by that name; another names none. The crates read Discogs' labels alone, as before.

@@ -17,7 +17,7 @@ use super::{IncomingService, Told, tell_moved};
 use cratarr_base::app::library::Library;
 use cratarr_store::journal::Event;
 use cratarr_index::serve::listener::Listener;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueLinks;
 
 /// How long to wait for the server to have the moved files: the player is stopped meanwhile. A server that takes
 /// longer has stopped processing changes (Jellyfin did, 2026-10-13).

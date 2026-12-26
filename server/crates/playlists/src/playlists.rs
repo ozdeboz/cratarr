@@ -22,7 +22,7 @@ use cratarr_store::catalogue::Catalogue;
 use crate::app::playlists_data::playlists::{Named, Playlist, Tracks, Written};
 use cratarr_domain::playlists::Lines;
 use cratarr_core::playlists::StoreError;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueFiles, CatalogueLines};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 use crate::app::playlists_data::PlaylistsData;
 
@@ -920,6 +920,7 @@ impl Store {
 
     /// Dead entries that can be repaired, across all playlists: `safe` (same file name, other extension: the
     /// library holds the track in another format) and `review` (same track number, similar but different title).
+    #[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
     pub async fn repairs(&self) -> Result<Repairs> {
         let snapshot: Vec<(String, Vec<String>)> = self.all().await?.into_iter().map(|(p, lines)| (p.name, lines)).collect();
         let dir = self.base.clone();
@@ -1203,6 +1204,7 @@ impl Store {
 /// carrying "../", another account's in a folder of its own there, its lines carrying "../../"; without that folder, in
 /// Music itself. Each as (owner, name, lines, when its file last changed in epoch s), backup copies and hidden files
 /// left out. Blocking.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub fn files_of(music: &Path) -> Result<Vec<(String, String, Vec<String>, i64)>> {
     let folder = music.join(PLAYLIST_DIR);
     let mut out = Vec::new();

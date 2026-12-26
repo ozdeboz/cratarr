@@ -46,10 +46,19 @@ pub fn want_copy(copies: &[(Copy, cratarr_catalogue::catalogue::identity::Lacks)
     copy_for(&whole, None, &[]).map_or(Chosen::NoneWhole, |c| Chosen::From(c.folder.number(), c.dir.clone()))
 }
 
+/// When a copy came, of an album listed as that one copy's library lists it: the copy's own date. Where it has none, the record's,
+/// which is no later: when the first of its tracks was seen, whatever copy it was in.
+pub fn copy_came(al: &cratarr_core::source::Album) -> Option<i64> {
+    match al.copies.as_slice() {
+        [only] => only.added.or(al.added),
+        _ => al.added,
+    }
+}
+
 /// Who asked for the record an album is (its id names it, C49b), where this copy of it is theirs: it came after they asked (R32,
-/// N14). An Incoming copy that was there before, an upgrade another fetched, is no requester's.
+/// N14; `copy_came`). An Incoming copy that was there before, an upgrade another fetched, is no requester's.
 pub fn requester_of<'a>(asked: &'a HashMap<i64, cratarr_domain::request::Requester>, al: &cratarr_core::source::Album) -> Option<&'a String> {
-    cratarr_domain::ids::served::record_number(&al.id).and_then(|record| asked.get(&record)).filter(|r| r.of_copy(al.added)).map(|r| &r.user)
+    cratarr_domain::ids::served::record_number(&al.id).and_then(|record| asked.get(&record)).filter(|r| r.of_copy(copy_came(al))).map(|r| &r.user)
 }
 
 /// Whether the viewer may add an Incoming album (0101 point 2): an administrator any; a user their own request's, and only while

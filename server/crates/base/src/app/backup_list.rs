@@ -25,7 +25,7 @@ pub fn refresh(lib: &super::library::Library) {
 pub mod testing {
     use std::path::PathBuf;
     use cratarr_store::catalogue::Catalogue;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::CatalogueMoves;
 
     /// The copies the backup's rule covers (T2b): every copy whose original covers it, wherever it lies, Music's too.
     pub fn covered(cat: &Catalogue) -> Vec<(i64, String)> {
@@ -58,7 +58,7 @@ mod tests {
     use cratarr_store::catalogue::Catalogue;
     use crate::app::backup_list_write::{LIST, part_in, paths, write};
     use super::testing::{KEPT, covered, five, original_in};
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::CatalogueMoves;
 
     /// Music's record of one track (`copy-<record>/1.flac`, size 1, time 1) and its copy in own music sharing its blocks: listed.
     fn one_shared_copy() -> (Catalogue, i64) {
@@ -93,6 +93,7 @@ mod tests {
     }
 
     /// A catalogue whose Music record of `n` tracks has a copy in own music sharing its blocks, each track's: `n` lines listed.
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn shared(n: usize) -> Catalogue {
         let cat = cratarr_catalogue::catalogue::testing::open_with_folders(None, vec![PathBuf::from("/music"), PathBuf::from("/own")]).unwrap();
         let record = cat.record_for_tests("Tide Tables", n);

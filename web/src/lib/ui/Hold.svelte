@@ -9,7 +9,7 @@
   import { mount, setContext, tick, unmount, untrack, type Snippet } from 'svelte';
   import { HOLD, type HoldPlace } from './holdPlace.svelte';
   import { LOADER_AFTER_MS, loaderSizeIn } from '../core/loader';
-  import { signBox } from './holdSign';
+  import { boxOf, signBox } from './holdSign';
   import Asking from './Asking.svelte';
 
   // `seeThrough`: opening, the place is not there at all until its content is ready (the phone's panel over the page):
@@ -60,9 +60,10 @@
     if (signAt || signTimer || !box) return;
     signTimer = setTimeout(() => {
       signTimer = undefined;
-      const frame = box?.parentElement;
+      const beside = box?.parentElement;
+      const frame = boxOf(beside);
       const r = frame?.getBoundingClientRect();
-      if (!holding || !frame || !r?.width || !r.height) return;
+      if (!holding || !beside || !frame || !r?.width || !r.height) return;
       const b = signBox(r, held ? heldBottom : null, innerHeight);
       if (!b) return;
       const at = document.createElement('div');
@@ -73,7 +74,7 @@
       const z = getComputedStyle(frame).zIndex;
       if (z !== 'auto') at.style.zIndex = z;
       // After a held backdrop in the place's layer (above), beside it rather than over it.
-      (held ?? frame).after(at);
+      (held ?? beside).after(at);
       signAt = at;
       // The one loader, which says what it waits for (lib/waiting): a busy Cratarr, the library on this device opening.
       sign = mount(Asking, { target: at, props: { size: loaderSizeIn(frame), now: true, room: 'given' } });
@@ -180,7 +181,7 @@
 
   /** The new content's pictures in the place's view, drawn (or PICTURE_MS). */
   function picturesIn(): Promise<unknown> {
-    const frame = box?.parentElement?.getBoundingClientRect();
+    const frame = boxOf(box?.parentElement)?.getBoundingClientRect();
     if (!frame) return Promise.resolve();
     const imgs = [...box.querySelectorAll('img')].filter((i) => {
       const r = i.getBoundingClientRect();

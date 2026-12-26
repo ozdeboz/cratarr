@@ -13,7 +13,7 @@
 //! The picker lives in the rules crate (`cratarr_rules::radio`), and is named here too, so the server says `radio::Mode`
 //! as it always did. What stays is the server's own: the index read from its files, the listener's marks, Bandcamp.
 
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueArtists;
 use cratarr_domain::ids::AccountId;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -162,7 +162,7 @@ fn let_go() {
 
 /// The album artist Radio takes a song's artists to go on with: in `serve::index_rows`, below the app, which reads it too.
 pub(crate) use cratarr_index::serve::index_rows::ALBUM_ARTIST_HEARD;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueCrateFacts;
 use cratarr_index::index_data::IndexData;
 
 /// A request as its listener's settings make it: their Similar by, and the libraries they let Radio and Autoplay choose
@@ -313,6 +313,7 @@ fn mix_elsewhere(index: &Index, req: &Ask, picks: &[usize], elsewhere: &[Elsewhe
 
 /// The picks with Bandcamp's suggestions in the places they take: a track of each album that streams (any), as a
 /// preview (decision 0071: never a play, never scrobbled). An album Bandcamp does not answer for leaves its place.
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 async fn with_elsewhere(catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, index: &Index, req: &Ask, picks: &[usize], mut tracks: Vec<QueueTrack>, account: &str, lane: cratarr_rules::QueueLane, by: cratarr_outside::app::outside::By) -> Vec<QueueTrack> {
     let (catalogue, userdata, a) = (catalogue.clone(), userdata.clone(), account.to_string());
     let (found, artist_ids) = match cratarr_core::run::spawn_blocking(move || anyhow::Ok((cratarr_discover::app::discover::kept(&catalogue, &userdata, &a)?, catalogue.artist_ids()?))).await {
@@ -653,6 +654,7 @@ fn albums_like(index: &Index, album: &str, weights: &Weights, count: usize) -> V
 /// Lists like a list of songs (their OpenSubsonic ids), among `candidates` (an id and its songs' ids), the closest first,
 /// with how alike (0 to 100): a playlist's similar playlists (`playlist`: the seed's own id, whose membership is no signal of
 /// it), a crate's similar crates.
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 pub async fn similar_lists(library: &Arc<cratarr_index::serve::library::Library>, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, crates: Option<&cratarr_crates::app::crates::CrateService>, seed: Vec<String>, playlist: Option<String>, candidates: Vec<(String, Vec<String>)>, count: usize, acting: &cratarr_domain::serve::who::Acting) -> Result<Vec<(String, f64)>, ToggleError> {
     let (index, _) = ready(library, catalogue, userdata, crates, acting).await?;
     let weights = listener_weights(userdata, acting);
@@ -920,6 +922,7 @@ mod tests {
     /// they are in years, how often they come short, and that "Ignore favourites" lets none through; then a few examples.
     #[test]
     #[ignore = "not a test: needs copies of a real library and user data (RADIO_DATA), run by hand"]
+    #[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
     fn real_radio_choices() {
         let dir = std::path::PathBuf::from(std::env::var("RADIO_DATA").expect("RADIO_DATA"));
         let ud = read_only(&dir.join("userdata.sqlite")).unwrap();
@@ -1030,7 +1033,7 @@ mod tests {
     use cratarr_rules::{similarity::ALIKE_FLOOR, similarity::Library};
             use cratarr_domain::{app::radio_base::AutoMode, app::radio_base::Within};
             use cratarr_rules::{radio::Ask, radio::choose, radio::Index, radio::Mode, radio::RadioBy, radio::Song};
-    use cratarr_listening::app::listening_data::ListeningData;
+    use cratarr_listening::app::listening_data::UserDataPlays;
 
     /// Names as numbers, as the library's reading numbers them.
     #[derive(Default)]

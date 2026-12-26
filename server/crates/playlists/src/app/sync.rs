@@ -101,6 +101,7 @@ impl SyncService {
     /// Hear of album actions and their Undo, and make the playlist lines follow at once, for as long as Cratarr runs.
     /// What is missed (a lag, a failed write) the pass catches up.
     #[allow(clippy::await_holding_invalid_type, reason = "sync: one pass at a time")]
+    #[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
     pub fn listen(self: &Arc<Self>) {
         use tokio::sync::broadcast::error::RecvError;
         let journal = self.follow.journal();
@@ -677,7 +678,7 @@ impl Translate {
 }
 
 pub(super) use cratarr_domain::playlists::relative_to;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueLinks, CatalogueFiles, CatalogueTracks, CatalogueLines};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
 /// The server's list with the agreed tracks it no longer lists put back where they were, for those `linked` says
@@ -729,7 +730,7 @@ pub type Undone = HashMap<String, String>;
 ///
 /// `yours`: the account is your account. Another account only holds the playlists shared with it: none of its own
 /// come in, and its taking a copy out takes the playlist out for it only.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_lines, clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 pub async fn sync_server(
     store: &Store,
     cat: Arc<Catalogue>,
@@ -1025,7 +1026,7 @@ impl Pair<'_> {
 
 /// Bring one linked pair's contents in step (names already agree). The server's list is read when its stamp moved,
 /// when `verify`, or when the playlist here changed (so a write keeps what Cratarr does not know there).
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 async fn sync_content(
     store: &Store,
     s: &dyn Source,

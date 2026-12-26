@@ -1,10 +1,9 @@
 <script lang="ts">
-  // Insights' Listening (decision 0065): the play log (0064) over a week, a month or a year (chosen in the tabs' pill): the time listened as the
-  // headline and as columns per day (per week for a year); taste over time as the period's top genres stacked per
-  // column, the rest as Other (the dataviz method: at most six series, the categorical palette in its fixed order,
-  // checked for both themes; a legend with each genre's time, as light mode's lighter hues need words beside them; a
-  // tooltip on every column); and the period's top artists, albums and tracks. The log starts empty (filled from
-  // ListenBrainz where that kept the history): what is not there yet is not made up.
+  // Insights' Listening (decision 0065): the play log (0064) over Insights' one period, a week, a month, a year or all:
+  // the time listened as the headline and as columns per day (per week for a year or all); taste over time as a line for
+  // each of the four genres heard longest, its share of each step's listening; and the period's top artists, albums and
+  // tracks. The log starts empty (filled from ListenBrainz where that kept the history): what is not there yet is not
+  // made up.
   import { matchesSearch, searchNone } from '../lists/pageView.svelte';
   import { type Listening, type ListeningTop } from '../core/api';
 import { albumCoverUrl, coverUrl, getListening } from './calls';

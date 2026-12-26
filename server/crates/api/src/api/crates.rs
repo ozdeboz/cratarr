@@ -821,6 +821,7 @@ struct HomeArtists {
 /// Whom Home's biographies are from.
 const BIOS_FROM: &str = "TheAudioDB";
 
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 async fn home_artists(ctx: Ctx, Query(q): Query<TasteQuery>) -> Result<Json<HomeArtists>, ApiError> {
     let app = ctx.app.clone();
     let served = ctx.serve()?;

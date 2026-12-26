@@ -78,7 +78,7 @@ mod catalogue_tests {
     use cratarr_catalogue::catalogue::testing::track_in_first;
     use cratarr_catalogue::catalogue::testing::walked_and_read;
     use crate::analyses_catalogue::AnalysesCatalogue;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueScan, CatalogueLinks, CatalogueMoves, CatalogueServedRows};
     use cratarr_catalogue::serve::served_catalogue::ServedCatalogue;
 
     /// C39: a copy's rows are its original's: on the same track, read, its tags and analysis kept, so no pass reads or analyses it
@@ -187,6 +187,7 @@ mod catalogue_tests {
     /// with its form (current, the mark of a failure, an older form); a start cut off after a batch goes on at the next and
     /// copies each once; the shape's rows, signals and all, are read and never written; done, the part does not run again.
     #[test]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn the_band_waves_move_apart_once_a_batch_at_a_time() {
         use crate::{analysis::band_wave::FAILED, analysis::band_wave::FORMAT};
         let cat = Catalogue::open(None).unwrap();

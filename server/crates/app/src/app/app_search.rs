@@ -8,7 +8,7 @@ use anyhow::Result;
 use cratarr_domain::serve::who::Acting;
 use cratarr_domain::ids::AccountId;
 use cratarr_search::app::search_host::{Answer, CrateTracks, OpenRequest, SearchHost, SpotifyAlbum};
-use cratarr_requests::app::requests_data::RequestsData;
+use cratarr_requests::app::requests_data::UserDataRequests;
 
 impl SearchHost for App {
     fn playlists(&self) -> &Arc<cratarr_playlists::app::playlists::PlaylistService> {

@@ -10,6 +10,7 @@ use cratarr_domain::ids::served as ids;
 /// Each album's artist line, the served `albums.artist` OpenSubsonic and every list read (NAMES.24's DC1a half, NAMES.10): its
 /// album artists' served names, each its id's one name (`artists_again`), joined by the one formatter (`credit_text`), never the
 /// files' ALBUMARTIST text. Written where it changed, its search row with it.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub fn albums_credited_again(tx: &Connection) -> Result<()> {
     // SE2: the library's tables are the served's.
     let _served = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Served>();

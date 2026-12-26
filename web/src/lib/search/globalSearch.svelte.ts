@@ -10,6 +10,7 @@ import { search } from '../lists/calls';
 import { previewCrate } from '../crates/calls';
 import { quickOn } from '../crates/quickCrates.svelte';
 import { whenReadsMove } from '../core/deviceIndex.svelte';
+import { pageStep } from '../core/panel.svelte';
 import { pageView } from '../lists/pageView.svelte';
 import { searchScope } from '../lists/searchScope.svelte';
 import { prefs } from '../core/prefs.svelte';
@@ -294,10 +295,7 @@ export function beyondAgain() {
 }
 /** Opens a group whole (Show all), a step of the history so back returns to every group. */
 export function showAll(kind: string) {
-  const st = history.state ?? {};
-  // Over a panel's own step (lib/panel's guard), marked so: the panel closing closes on this step, not back over it (lib/listFilter's
-  // filter step the same).
-  history.pushState({ ...st, searchAll: kind, ...(st.panelGuard ? { overGuard: true } : {}) }, '');
+  pageStep({ searchAll: kind });
   globalSearch.all = kind;
 }
 if (typeof window !== 'undefined') addEventListener('popstate', () => (globalSearch.all = (history.state?.searchAll as string | undefined) ?? null));

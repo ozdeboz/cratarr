@@ -10,7 +10,7 @@ use cratarr_catalogue::catalogue::identity::Ref;
 use cratarr_domain::ids::served as ids;
 use super::testing::{record_filed, release_id, served_in, settled};
 use cratarr_discography::serve::served_library::ServedLibrary;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueReferences;
 
 /// Cratarr's own library built from its catalogue, as a start's check builds it (`Library::change`, `settle_and_build`).
 fn build(served: &cratarr_served::serve::Serve) {

@@ -21,7 +21,7 @@ use cratarr_store::catalogue::parts::folders::InUse;
 use cratarr_store::{journal::Entry, journal::Event, journal::Journal};
 use crate::playlists::Store;
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueFolders;
 
 /// The handler name in the journal; its result is the playlists it changed.
 pub const PLAYLISTS: &str = "playlists";

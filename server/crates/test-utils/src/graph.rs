@@ -32,7 +32,7 @@ pub struct Shape {
 impl Shape {
     /// The heaviest chain's share of all production lines, in whole percent (rounded down).
     pub fn heaviest_percent(&self) -> usize {
-        if self.lines == 0 { 0 } else { self.heaviest_lines * 100 / self.lines }
+        (self.heaviest_lines * 100).checked_div(self.lines).unwrap_or(0)
     }
 }
 

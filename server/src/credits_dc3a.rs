@@ -13,9 +13,9 @@ use serde_json::Value;
 use cratarr_catalogue::catalogue::credits::CreditRow;
 use cratarr_catalogue::catalogue::identity::Ref;
 use crate::whole_router::Whole;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueChanges, CatalogueScan, CatalogueTracks};
 use cratarr_app::app::app_serve::AppServe;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueCredits, CatalogueReferences};
 use cratarr_records::app::records_catalogue::RecordsCatalogue;
 
 async fn ask(w: &Whole, by: (&str, &str), method: Method, path: &str) -> (StatusCode, Value) {

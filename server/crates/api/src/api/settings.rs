@@ -15,7 +15,7 @@ use cratarr_base::app::commands::Answer;
 use cratarr_crates::app::crates::out::Outed;
 use crate::ctx::Ctx;
 use cratarr_index::serve::listener::Listener;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueCrateFacts;
 use cratarr_store::settings::SourceConfig;
 use super::common::{ApiError, ArtistNamed, SwitchedOn, form_decode, idempotency_key, may_keep, own_group, refused, with_log, words_refused};
 use cratarr_playing::app::playing_data::PlayingData;

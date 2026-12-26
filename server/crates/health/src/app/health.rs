@@ -296,10 +296,10 @@ pub fn conversion_queue(aside: &[(String, Option<i64>)], frozen: bool) -> Vec<Fi
 /// The gap items' rule is the domain's (RI.9): the pin's tests read it there.
 #[cfg(test)]
 use cratarr_domain::issues::gaps_in;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
-use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueScan, CatalogueFiles, CatalogueProblems, CatalogueCrateFacts};
+use cratarr_listening::app::listening_data::UserDataPlays;
 use cratarr_catalogue::catalogue_folder_rules::CatalogueFolderRules;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueArtistJoins};
 
 /// Where an Incoming copy's kept copy is, for an item's line: its library as named.
 fn paired_in<'a>(v: &cratarr_core::source::Against, libraries: &'a [LibraryNamed]) -> &'a str {
@@ -325,7 +325,7 @@ fn standing<'a>(sources: impl Iterator<Item = (&'a str, &'a [LibraryNamed], &'a 
         }
     }
     for items in [&mut better, &mut twice] {
-        items.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+        items.sort_by_key(|a| a.title.to_lowercase());
     }
     (better, twice)
 }
@@ -510,7 +510,7 @@ pub fn artist_ids_unsettled(rows: &[(String, String, String)]) -> Option<Finding
     if apart.is_empty() {
         return None;
     }
-    apart.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    apart.sort_by_key(|a| a.0.to_lowercase());
     let count = apart.len() as u64;
     let mut f = finding("library", "library:artist-ids", Level::Warning, count, n(count, "artist whose ids disagree", "artists whose ids disagree"));
     f.detail = Some(
@@ -563,7 +563,7 @@ pub fn artists_alike(rows: &[(String, String, Option<String>, u32)], apart: &[(S
     if items.is_empty() {
         return None;
     }
-    items.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+    items.sort_by_key(|a| a.title.to_lowercase());
     let count = items.len() as u64;
     let mut f = finding("library", "library:artists-alike", Level::Info, count, n(count, "artist perhaps listed twice", "artists perhaps listed twice"));
     f.detail = Some(
@@ -824,7 +824,7 @@ impl Checks<'_> {
             if items.is_empty() {
                 continue;
             }
-            items.sort_by(|a, b| b.1.cmp(&a.1));
+            items.sort_by_key(|i| std::cmp::Reverse(i.1));
             let count = items.len() as u64;
             let mut f = finding("files", key, level, count, n(count, one, many));
             f.detail = Some(detail.to_string());
@@ -1077,7 +1077,7 @@ impl Checks<'_> {
     }
 }
 
-/// The last hour's stops of players stuck on a run-out link of Cratarr's own (`stuck_players`), from the log.
+/// The last hour's players stuck on a run-out link of Cratarr's own, and those that strayed from their queue (`stuck_players`), from the log.
 fn stuck_in_log(at: i64) -> anyhow::Result<Vec<Finding>> {
     let Some(d) = cratarr_core::diagnostics::get() else { return Ok(Vec::new()) };
     let q = cratarr_core::diagnostics::Query { area: Some("playon".into()), level: Some("warn".into()), since: Some((at - 3600) * 1000), limit: Some(1000), ..Default::default() };
@@ -1090,22 +1090,31 @@ fn last_hour(area: &str, what: &str, at: i64) -> anyhow::Result<u64> {
     d.count_since(area, what, (at - 3600) * 1000)
 }
 
-/// The players Cratarr stopped, each stuck on a run-out link of its own (kodi.rs's `unstick`), from the log's rows: one
-/// finding a player, by its name, counting its stops (0.19.2, the owner 2026-12-10: Health naming the device). Pure.
+/// What the log's rows say of players: one finding a player and a kind, by its name, counting its rows. Those Cratarr stopped, each
+/// stuck on a run-out link of its own (kodi.rs's `unstick`; 0.19.2, the owner 2026-12-10: Health naming the device); those sent their
+/// queue again, each playing a track it had let go of (`playon.rs`, the owner 2026-12-26). Pure.
 fn stuck_players(rows: &[cratarr_core::diagnostics::Row]) -> Vec<Finding> {
-    let mut stops: BTreeMap<&str, u64> = BTreeMap::new();
-    for r in rows.iter().filter(|r| r.area == "playon" && r.what == cratarr_base::app::playon_base::STOPPED_STUCK) {
-        *stops.entry(r.place.as_str()).or_default() += u64::try_from(r.count).unwrap_or(0).max(1);
-    }
-    stops
-        .into_iter()
-        .map(|(name, count)| {
-            let mut f = finding("players", format!("players:stuck:{name}"), Level::Warning, count, format!("{name} stopped on an expired link"));
-            f.thing = Some(name.to_string());
-            f.detail = Some("It kept asking for a link of Cratarr's that had expired. Its playlist is kept and signed anew.".into());
-            f
-        })
-        .collect()
+    use cratarr_base::app::playon_base::{STOPPED_STUCK, STRAYED};
+    let kinds = [
+        (STOPPED_STUCK, "stuck", "stopped on an expired link", "It kept asking for a link of Cratarr's that had expired. Its playlist is kept and signed anew."),
+        (STRAYED, "strayed", "played on a track its queue had let go of", "It was sent its queue again. An older app or page on it may be why: update it."),
+    ];
+    let of_kind = |(what, key, said, detail): (&str, &str, &str, &str)| -> Vec<Finding> {
+        let mut times: BTreeMap<&str, u64> = BTreeMap::new();
+        for r in rows.iter().filter(|r| r.area == "playon" && r.what == what) {
+            *times.entry(r.place.as_str()).or_default() += u64::try_from(r.count).unwrap_or(0).max(1);
+        }
+        times
+            .into_iter()
+            .map(|(name, count)| {
+                let mut f = finding("players", format!("players:{key}:{name}"), Level::Warning, count, format!("{name} {said}"));
+                f.thing = Some(name.to_string());
+                f.detail = Some(detail.into());
+                f
+            })
+            .collect()
+    };
+    kinds.into_iter().flat_map(of_kind).collect()
 }
 
 /// The last hour's events of a kind, grouped by `by` (a field, as the log keeps it): per group how often, the largest
@@ -1562,6 +1571,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn a_records_health_is_its_own_findings_and_files_and_no_other_records() {
         let own = ("cratarr".to_string(), "al-own".to_string());
         let item = |album: &str, title: &str| Item { title: title.into(), album: Some(("cratarr".into(), album.into())), ..Item::default() };
@@ -1646,10 +1656,9 @@ mod tests {
         assert_eq!(paired_in(&v("gone", false, false), &libraries), "another library");
     }
 
-    #[test]
-    fn a_kodi_stopped_on_a_run_out_link_is_named_in_health() {
-        use cratarr_base::app::playon_base::STOPPED_STUCK;
-        let row = |place: &str, what: &str, count: i64| cratarr_core::diagnostics::Row {
+    /// A row of the log about a player: its line, and how often it came.
+    fn row(place: &str, what: &str, count: i64) -> cratarr_core::diagnostics::Row {
+        cratarr_core::diagnostics::Row {
             id: 0,
             at: 0,
             last: 0,
@@ -1660,7 +1669,12 @@ mod tests {
             what: what.into(),
             fields: serde_json::json!({}),
             origin: "server".into(),
-        };
+        }
+    }
+
+    #[test]
+    fn a_kodi_stopped_on_a_run_out_link_is_named_in_health() {
+        use cratarr_base::app::playon_base::STOPPED_STUCK;
         // Stopped twice (one row, counted) and once more; another player's other line, and the server's, are not this.
         let rows = [row("Hall Kodi", STOPPED_STUCK, 2), row("Den", "playing", 1), row("Hall Kodi", STOPPED_STUCK, 1), row("server", "request refused", 5)];
         let found = stuck_players(&rows);
@@ -1668,6 +1682,16 @@ mod tests {
         assert_eq!(seen, [("players:stuck:Hall Kodi", Some("Hall Kodi"), 3, Level::Warning)], "the player named, its stops counted");
         assert_eq!(found[0].title, "Hall Kodi stopped on an expired link");
         assert_eq!(found[0].state.as_deref(), Some("stopped on an expired link"));
+    }
+
+    /// A player that played on a track its queue let go of is one line in Health, however often it was sent its queue again.
+    #[test]
+    fn a_player_that_strayed_from_its_queue_is_named_in_health() {
+        use cratarr_base::app::playon_base::{STOPPED_STUCK, STRAYED};
+        let found = stuck_players(&[row("Laptop", STRAYED, 2), row("Hall Kodi", STOPPED_STUCK, 1), row("Laptop", STRAYED, 1)]);
+        let seen: Vec<_> = found.iter().map(|f| (f.key.as_str(), f.title.as_str(), f.thing.as_deref(), f.count, f.level)).collect();
+        let strayed = ("players:strayed:Laptop", "Laptop played on a track its queue had let go of", Some("Laptop"), 3, Level::Warning);
+        assert_eq!(seen, [("players:stuck:Hall Kodi", "Hall Kodi stopped on an expired link", Some("Hall Kodi"), 1, Level::Warning), strayed]);
     }
 }
 

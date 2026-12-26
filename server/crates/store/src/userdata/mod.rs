@@ -245,6 +245,7 @@ impl UserData {
     }
 
     /// Its `hidden`, read by a handle's method (an accessor the move made).
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     pub fn hidden(&self) -> &std::sync::Arc<Mutex<std::collections::HashMap<String, std::sync::Arc<Vec<String>>>>> {
         &self.hidden
     }
@@ -313,6 +314,7 @@ pub fn now_ms() -> i64 {
 
 /// One queue per account was kept before (`play_queue`); each moves to the app that saved it, the song that played
 /// found by its id (the first copy: all that was known).
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn move_old_play_queues(conn: &Connection) -> Result<()> {
     // SE2: the playing's app_queue, play_queue written here, made as the playing.
     let _playing = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Playing>();
@@ -603,7 +605,7 @@ impl UserData {
     pub fn backfill_week(&self) -> Result<()> {
         // SE2: listening's plays written here, made as listening.
         let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
-        Ok(self.userdata_file.write_blocking(|tx| Ok(tx.execute_batch(WEEK_BEFORE_THE_LOG)?))?)
+        self.userdata_file.write_blocking(|tx| Ok(tx.execute_batch(WEEK_BEFORE_THE_LOG)?))
     }
 }
 

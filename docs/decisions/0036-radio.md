@@ -232,3 +232,25 @@ as an extra source. This amends "Cratarr's own library only" above.
   `bc.…`. Following decision 0071 it is never a play and never scrobbled, and Want stays in its menu.
 - **Picks already queued.** After a change, the page drops Radio's and Autoplay's picks still to come and asks again.
   Cratarr's own players let the picks they already queued run out.
+
+## Amended (recorded 2026-12-24): one similarity, one radio sheet, one picker on every device
+
+- **Similar's scoring** (the owner, 2026-10-23: "One similarity is the foundation on which we will build"): the five
+  signals of equal weight above no longer hold. Radio, Autoplay and "more like this" go by one similarity: words counted
+  by rarity, numbers by their middle and spread, AudioMuse's sound ([0054](0054-audiomuse-import.md)), in the
+  listener's own order where one is set (Similar by). A pick must be alike enough (the owner, 2026-11-21), so Radio may
+  put in fewer than its count, or none
+  ([MORE-1](../reference/spec/playing.md#more-1-radio-puts-tracks-like-each-of-the-queues-own-tracks-after-it)).
+- **Crates as the radio's input** (2026-11-02): the crate's two actions became one radio sheet wherever radio starts:
+  only this list or like it, how it moves on (Autoplay's modes, Your taste among them), whole records; Play as radio
+  went ([0094](0094-taste-in-sequences-and-lists.md) point 5;
+  [MORE-3](../reference/spec/playing.md#more-3-radio-started-from-a-list)).
+- **Offline** (2026-11-03): "it scores its downloads" no longer holds. The picker is in the rules crate, and a device
+  runs it over its index of the whole library, among what plays there
+  ([0101](0101-own-music-one-track-id-library-on-the-device.md) point 19;
+  [MORE-7](../reference/spec/playing.md#more-7-one-picker-on-every-device)).
+
+## Amended (2026-10-16, recorded 2026-12-25): the closest are much likelier
+
+Similar's draw is no longer by the plain score. A pick's chance grows as e to the power of 15 times its closeness, since "a
+plain score let many decent tracks outweigh the best few" (12d8d2384; `SHARP`, server/rules/src/radio.rs).

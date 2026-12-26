@@ -73,3 +73,10 @@ Why not one folder per primary artist:
   makes every sync link merge afresh. Play data in the media server follows by path, outside Cratarr. Until then the
   flat template stays in use. Every file changes path, so the offsite copy uploads the whole library again; the owner
   bundles the pending tag work into the same pass, so that happens once.
+
+## Amended (2026-11-02, recorded 2026-12-24): moves no longer rewrite playlists
+
+"`cratarr-server --rewrite-playlists` rewrites the playlists (and Cratarr's backups of them) from the same list" no
+longer holds: playlists are kept in Cratarr's database by track, and moves no longer rewrite them
+([0096](0096-libraries-equal.md) point 1). The flag went in 0.16, when the playlists moved into the database
+([0101](0101-own-music-one-track-id-library-on-the-device.md) point 12).

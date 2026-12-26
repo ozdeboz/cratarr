@@ -175,3 +175,22 @@ bin". Each library keeps its own hidden `.cratarr-trash`, Music's too: a delete 
 - Built: `GET /api/albums`, `GET`/`POST /api/albums/{source}/{album}/move {to, year?}`,
   `POST /api/albums/{source}/{album}/delete`, and each library's format and colour in `libraries.policies`.
   Replace into a library other than Music is still to come.
+
+## Amended (recorded 2026-12-24): libraries equal, Move between main libraries, a record's id for life
+
+- **One Music folder** (2026-11-02): "this decision keeps one Music folder" no longer holds. There are any number of
+  main libraries, equal, each with its own name and colour; the first in the list takes every fallback, and Keep,
+  Replace and Home Assistant's promote go into a main library ([0096](0096-libraries-equal.md) point 2;
+  [0101](0101-own-music-one-track-id-library-on-the-device.md) points 1 and 2). Playlists are kept by track, so a move
+  no longer rewrites them (0096 point 1).
+- **Any direction** (the owner, 2026-11-19, by question): Move goes between main libraries only, never into Incoming:
+  "An Incoming library is filled by its fetcher alone." An Incoming record goes into a main library by Keep, its menu's
+  "Add to" (0096 point 4).
+- **Format** (2026-11-02): "CD format" or "As it is" became a quality limit of four steps
+  ([0096](0096-libraries-equal.md), amended 2026-11-02).
+- **Colours and dots** (2026-11-03 and 2026-11-06): every library has its own colour, the primary too (0101 point 1).
+  "The dots show while more than one library is switched on" no longer holds: a card has one dot for each library
+  foreign to home (the owner, 2026-11-06, in 0101's amendment of 2026-11-07).
+- **Delete** (2026-11-03): the extra step is every main library's, not Music's alone (0101 point 1).
+- **Subsonic ids** (2026-11-03): "Music → Incoming changes the album's Subsonic id" no longer holds: a record's id is
+  its own for life, with no folder prefix (0101 point 11).

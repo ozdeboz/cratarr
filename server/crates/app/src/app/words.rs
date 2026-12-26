@@ -29,7 +29,7 @@ mod tests {
     use cratarr_records::app::words::track_by_hand;
     use cratarr_base::app::base_data::BaseData;
     use cratarr_catalogue::catalogue_data::CatalogueData;
-    use cratarr_discography::discography_data::DiscographyData;
+    use cratarr_discography::discography_data::UserDataOverrides;
 
     const OLD: &str = "al-5vcUvYmuWJAgyxLXEUmaPz";
 

@@ -14,8 +14,13 @@ pub mod testing {
     /// learner that learns nothing (the top wires the real ones), what keeps a record as the top gathers it, with a list of its own
     /// read from the same file, and its questions by its server's outside services (a test's fake among them).
     pub fn of(served: &Arc<Serve>) -> Arc<cratarr_discography::app::discography_db::DiscographyDb> {
+        with_list(served, cratarr_requests::app::soulseek_list::SoulseekList::of(&served.outside, &served.data_dir))
+    }
+
+    /// [`of`], what keeps a record read from `list`, one the test made.
+    pub fn with_list(served: &Arc<Serve>, list: Arc<cratarr_requests::app::soulseek_list::SoulseekList>) -> Arc<cratarr_discography::app::discography_db::DiscographyDb> {
         let notices = Arc::new(crate::app::app_serve::ToBuilder::of_server(served));
-        let protected = crate::app::retention::Kept::of(served, cratarr_requests::app::soulseek_list::SoulseekList::of(&served.outside, &served.data_dir));
+        let protected = crate::app::retention::Kept::of(served, list);
         Arc::new(cratarr_discography::app::discography_db::DiscographyDb::new(notices, Arc::new(HeardNothing), Arc::new(LearnsNothing), protected, served.outside.clone()))
     }
 

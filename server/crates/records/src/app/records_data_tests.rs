@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests {
     use super::super::*;
-    use cratarr_discography::discography_data::DiscographyData;
+    use cratarr_discography::discography_data::UserDataOverrides;
     use crate::app::records_data::RecordsData;
 
     #[test]
@@ -34,7 +34,7 @@ pub mod overrides_testing {
 mod overrides_tests {
     use cratarr_store::userdata::UserData;
     use crate::app::records_data::testing::move_classical_marks;
-    use cratarr_discography::discography_data::DiscographyData;
+    use cratarr_discography::discography_data::UserDataOverrides;
     use crate::app::records_data::RecordsData;
 
     #[test]

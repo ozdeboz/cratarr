@@ -26,7 +26,7 @@ mod tests {
     use cratarr_records::app::matching::find_in;
     use cratarr_records::app::matching::kept_or_find_by;
     use cratarr_records::app::matching::running;
-    use cratarr_discography::discography_data::DiscographyData;
+    use cratarr_discography::discography_data::UserDataReleaseMatches;
 
     /// V6 (the review of run 8b, finding 6): the matching an intake card or Health's fixes start is a page's: while background reading
     /// is paused its questions to MusicBrainz still go, and what it found is kept.

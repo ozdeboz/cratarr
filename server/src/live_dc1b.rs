@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use crate::lists_dc1b::{Late, send, world};
 use cratarr_index::index_data::IndexData;
 use cratarr_playlists::app::playlists_data::PlaylistsData;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueLines;
 use cratarr_app::app::app_data::AppData;
 
 /// Glass Harbour's tracks: Night Ferry's track 3 (MUSIC and IN) and Signal's (IN only).

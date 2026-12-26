@@ -96,3 +96,15 @@ Design choices made here:
 - A record of the old convention is classical once its composer is confirmed on any record with MusicBrainz data.
 - A record without MusicBrainz data or a confirmed composer needs a mark.
 - The first pass over a library of a few thousand releases takes a few hours at MusicBrainz's pace.
+
+## Amended (2026-10-31, recorded 2026-12-24): no primary view
+
+The owner, 2026-10-31 (release types as layers): "The primary view, on by default" and the filter's `all-kinds` switch
+are gone. A record counts under every type it has, Classical among them; a Type row's values join with or within a
+layer (release types, extra types, Classical) and with and across, in the Library and in crates alike.
+
+## Amended (2026-12-08, recorded 2026-12-25): classical only where the shown genres say so
+
+A record is taken for classical by its works and composers only where the genres its panel shows allow it. A stray
+MusicBrainz genre no longer does: it had made Pink Floyd's Piper and the Beatles' Abbey Road classical (dd29bd543). A record
+whose only classical word was a source's own genre is no longer classical.

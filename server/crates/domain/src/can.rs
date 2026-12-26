@@ -57,7 +57,7 @@ pub enum Scope {
     Read,
 }
 
-/// An account's permissions that the actions read (the Users panel, decision 0051): "Request albums", "Download", "Change
+/// An account's permissions that the actions read (the Users panel, decision 0051): "Request records", "Download", "Change
 /// playlists", "Share playlists" (SCENARIOS-DC1b RI1: the last three hold everywhere, the owner 2026-11-20 21:37). An
 /// administrator has every one.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -112,8 +112,8 @@ pub struct ArrivalFacts {
 pub struct RecordCopy {
     pub folder: FolderId,
     pub library: Library,
-    /// When it was added: of a record only in people's own music, the first own copy's owner may Edit it (CN5).
-    pub added: i64,
+    /// When it was added (none: not known): of a record only in people's own music, the first own copy's owner may Edit it (CN5).
+    pub added: Option<i64>,
     pub converting: bool,
     /// An Incoming copy's arrival, or a copy kept from one (its Undo).
     pub arrival: Option<ArrivalFacts>,
@@ -268,7 +268,7 @@ pub enum Decision {
 /// The refusals' words, in one place (CN1's Never: no reason without words).
 pub mod said {
     pub const ADMINISTRATORS: &str = "This is for administrators.";
-    pub const REQUEST: &str = "Requesting albums is not on for this account";
+    pub const REQUEST: &str = "Requesting records is not on for this account";
     /// "Download" and "Change playlists" hold everywhere, not only in apps (SCENARIOS-DC1b RI2, RI3, RI4; the owner 2026-11-20
     /// 21:37): each right's one refusal, by the right's name.
     pub const OFFLINE: &str = "Downloading is not on for this account.";
@@ -528,7 +528,13 @@ fn granted(v: &Viewer, may: bool, refused: &'static str) -> Result<(), &'static 
     if v.role.administers() || may { Ok(()) } else { Err(refused) }
 }
 
-/// Of a record only in people's own music, the owner of the copy added first (CN5).
+/// The order copies came in, by when each was added: one whose date isn't known comes last. The copy that plays of a record only
+/// in people's own music (`copies::copy_for`) and who may Edit it read this one order.
+pub fn added_order(added: Option<i64>) -> (bool, Option<i64>) {
+    (added.is_none(), added)
+}
+
+/// Of a record only in people's own music, the owner of the copy added first (CN5), by [`added_order`].
 fn first_owner(r: &Record) -> Option<&str> {
     let mut owners = Vec::new();
     for c in &r.copies {
@@ -537,7 +543,7 @@ fn first_owner(r: &Record) -> Option<&str> {
             Library::Main | Library::Incoming { .. } => return None,
         }
     }
-    owners.into_iter().min_by_key(|&(added, _)| added).map(|(_, owner)| owner)
+    owners.into_iter().min_by_key(|&(added, _)| added_order(added)).map(|(_, owner)| owner)
 }
 
 /// Who may delete a copy (§5): a main library's, administrators; own music's, its owner alone; Incoming's, administrators or
@@ -673,7 +679,7 @@ mod tests {
         Viewer::new("bob", false, None, ALL, Some(OWN_B))
     }
 
-    /// A user with none of "Request albums", "Download in apps" and "Upload music".
+    /// A user with none of "Request records", "Download in apps" and "Upload music".
     fn carol() -> Viewer {
         Viewer::new("carol", false, None, May { request: false, offline: false, playlists: true, share: true }, None)
     }
@@ -691,7 +697,7 @@ mod tests {
     }
 
     fn copy(target: Target, added: i64) -> RecordCopy {
-        RecordCopy { folder: target.folder, library: target.library, added, converting: false, arrival: None }
+        RecordCopy { folder: target.folder, library: target.library, added: Some(added), converting: false, arrival: None }
     }
 
     fn arrival(target: Target, asked_by: &[&str]) -> RecordCopy {
@@ -728,7 +734,7 @@ mod tests {
         let answered = not_had();
         assert_eq!(decide(&alice(), &Action::Want, &answered), Decision::Allow);
         let refused = decide(&carol(), &Action::Want, &answered);
-        assert_eq!(refused, Decision::Deny(Why::Right("Requesting albums is not on for this account")));
+        assert_eq!(refused, Decision::Deny(Why::Right("Requesting records is not on for this account")));
         assert!(!can(&carol(), &Action::Want, &answered), "never shown to carol");
         let Decision::Deny(why) = refused else { panic!("{refused:?}") };
         assert_eq!(why.status(), 403, "a right is a 403, never a 409");
@@ -771,6 +777,19 @@ mod tests {
         for copies in [both(), only_a(), with_music()] {
             assert_eq!(edit(&root(), copies), Decision::Allow);
         }
+    }
+
+    /// CN5: a copy whose date isn't known is no first copy, wherever it is listed: the copy that plays is chosen so
+    /// (`copies::copy_for`), and the right goes with it.
+    #[test]
+    fn a_copy_of_unknown_date_gives_no_right_to_edit() {
+        let edit = |v: &Viewer, copies: Vec<RecordCopy>| decide(v, &Action::Edit, &record(copies, Some(0), v));
+        let (dated, unknown) = (copy(own_lib(OWN_A, "alice"), 100), RecordCopy { added: None, ..copy(own_lib(OWN_B, "bob"), 0) });
+        for copies in [vec![unknown.clone(), dated.clone()], vec![dated, unknown.clone()]] {
+            assert_eq!(edit(&alice(), copies.clone()), Decision::Allow, "alice's is the first known");
+            assert!(refused_right(edit(&bob(), copies)), "bob's could have come any day");
+        }
+        assert_eq!(edit(&bob(), vec![unknown]), Decision::Allow, "the only copy there is");
     }
 
     /// A record with `rights` as the folders' (SCENARIOS-WR's tests).

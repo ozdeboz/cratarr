@@ -218,6 +218,7 @@ mod tests {
     /// minute after the first refusal, doubling with each, a day at most; each read its own wait; an answer clears it (no refusal
     /// kept: only its freshness counts).
     #[test]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn a_refused_read_waits_its_backoff() {
         let facts = |times: u32, secs_ago: i64| vec![(Read::Facts("R1".into()), Refused { at: NOW - secs_ago, times })];
         let facts_due = |s: &Subject| due(Event::Arrival, s, NOW, &FRESH).contains(&Read::Facts("R1".into()));

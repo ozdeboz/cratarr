@@ -322,6 +322,7 @@ fn one_album_in(tx: &Connection, named: &[i64], asker: (i64, Option<&str>), mine
 /// list): each other row of one source's kind, one artist's name and one title's key that names something else is an album of its
 /// own, as an artist's own list counts its rows, and `outside` more (the rows of its list an open does not hold). `names` as
 /// `one_album_in` takes it. In the caller's transaction, or on a reader for display.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub(super) fn had_by_names_in(db: &Connection, rows: &[(&[cratarr_catalogue::catalogue::identity::Ref], &str, &str, Option<&str>)], outside: usize, names: &mut FoldedNames) -> Result<Vec<Option<(i64, i64)>>> {
     // SE2: the records' tables read here, made as the records.
     let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
@@ -894,6 +895,7 @@ pub fn files_references(tx: &Connection, albums: &[cratarr_catalogue::catalogue_
 /// first-ranked copy (`first_ranked`, R8). What a record holds already is left alone, so a pass over a library as it was writes
 /// nothing; what its files say now takes the place of what they said before: its title and artist too (R14, F6), as a request's
 /// record and the had rule read them.
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 pub fn record_credits(tx: &Connection, albums: &[cratarr_catalogue::catalogue_ext::served::AlbumCopy], records: &[Option<i64>], at: i64) -> Result<Vec<String>> {
     // SE2: the records' tables written here, made as the records.
     let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
@@ -1091,6 +1093,7 @@ fn release_credits(tx: &Connection, record: i64) -> Result<Vec<cratarr_domain::c
 /// A record's mains as its files credit them, in the record pass's transaction (`record_credits`), where the hand set none: `ids` in
 /// order with their phrases, what the files call each and whether they pair it with an id; `held` the files' rows before. Each
 /// artist a credit went from is noted in `uncredited`.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn credit_files_in(
     tx: &Connection,
     record: i64,
@@ -1569,6 +1572,7 @@ pub(super) fn live_had_of(db: &Connection, records: &[i64]) -> Result<std::colle
 }
 
 /// These records' references, by record, as (source, kind, value) in their order, in one query.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub(super) fn refs_of(db: &Connection, records: &[i64]) -> Result<std::collections::HashMap<i64, Vec<(String, String, String)>>> {
     // SE2: the records' tables read here, made as the records.
     let _discography = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
@@ -1673,13 +1677,16 @@ pub fn refs_in(db: &Connection, subject: &str) -> Result<Vec<(String, String, St
 
 /// Whether two records' references say they are two (`IDENTIFYING`): both hold one source's same kind, with no value in common.
 pub fn contradicts(mine: &[(String, String, String)], theirs: &[(String, String, String)]) -> bool {
+    IDENTIFYING.iter().any(|(source, kind)| differ(mine, theirs, source, kind))
+}
+
+/// Whether both hold references of `source`'s `kind`, with no value in common.
+fn differ(mine: &[(String, String, String)], theirs: &[(String, String, String)], source: &str, kind: &str) -> bool {
     fn values<'r>(refs: &'r [(String, String, String)], source: &str, kind: &str) -> Vec<&'r str> {
         refs.iter().filter(|(s, k, _)| s == source && k == kind).map(|(.., v)| v.as_str()).collect()
     }
-    IDENTIFYING.iter().any(|(source, kind)| {
-        let (a, b) = (values(mine, source, kind), values(theirs, source, kind));
-        !a.is_empty() && !b.is_empty() && !a.iter().any(|v| b.contains(v))
-    })
+    let (a, b) = (values(mine, source, kind), values(theirs, source, kind));
+    !a.is_empty() && !b.is_empty() && !a.iter().any(|v| b.contains(v))
 }
 
 /// Whether a record of a name is an album of it as `albums_of` counts them (V3): had, or holding a MusicBrainz release or release
@@ -1811,6 +1818,7 @@ impl Albums {
 ///   between two had ones; a name holding three albums (Orbital's two self-titled albums beside an untagged copy) joins none.
 ///
 /// Pure.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub(super) fn albums_of(records: &[Counted], single: bool) -> Albums {
     let mut albums: Vec<(std::collections::BTreeSet<(String, String)>, Vec<usize>)> = Vec::new();
     for (i, (_, refs, had, _)) in records.iter().enumerate() {
@@ -1924,24 +1932,65 @@ fn one_album_with(counted: &[Counted], r: i64, mine: &[(String, String, String)]
     let agrees = |c: &Counted| !contradicts(mine, c.1) && albums.with(c.0).iter().all(|m| *m == r || counted.iter().find(|o| o.0 == *m).is_none_or(|o| !contradicts(mine, o.1)));
     counted
         .iter()
-        .filter(|c| c.0 != r && !matches!((class.single(), c.3.single()), (Some(a), Some(b)) if a != b) && agrees(*c) && takes(*c))
+        .filter(|c| c.0 != r && !matches!((class.single(), c.3.single()), (Some(a), Some(b)) if a != b) && agrees(c) && takes(c))
         .min_by_key(|c| (!c.2, c.0))
         .map(|c| c.0)
+}
+
+/// By which rule two records of one name are told to be two albums.
+#[derive(Clone, Copy)]
+enum Rule {
+    /// A request's: another edition is another record (`contradicts`; R26, N8).
+    Edition,
+    /// A list's, for display (the owner, 2026-12-25): only two release groups or two masters (`artist_rows::two_albums`), so two pressings
+    /// are one album.
+    Album,
+}
+
+impl Rule {
+    /// Whether these references say two.
+    fn two(self, a: &[(String, String, String)], b: &[(String, String, String)]) -> bool {
+        match self {
+            Rule::Edition => contradicts(a, b),
+            Rule::Album => cratarr_domain::artist_rows::two_albums(a, b),
+        }
+    }
+
+    /// One name's albums (`albums_of`); by `Album`, those whose records are all known somewhere (each holds an identifying reference)
+    /// and that no reference says are two, one. A copy no source knows stays an album of its own (Y1). Pure.
+    fn albums(self, counted: &[Counted], single: bool) -> Albums {
+        let albums = albums_of(counted, single);
+        if matches!(self, Rule::Edition) {
+            return albums;
+        }
+        let refs = |id: &i64| counted.iter().find(|c| c.0 == *id).map_or(&[][..], |c| c.1);
+        let known = |id: &i64| refs(id).iter().any(|(s, k, _)| IDENTIFYING.contains(&(s.as_str(), k.as_str())));
+        let one = |a: &[i64], b: &[i64]| a.iter().chain(b).all(known) && a.iter().all(|x| b.iter().all(|y| !self.two(refs(x), refs(y))));
+        let mut kept: Vec<(Vec<i64>, bool)> = Vec::new();
+        for (i, album) in albums.of.into_iter().enumerate() {
+            let unsure = albums.unsure.contains(&i);
+            match kept.iter_mut().find(|(k, u)| *u == unsure && one(k, &album)) {
+                Some((k, _)) => k.extend(album),
+                None => kept.push((album, unsure)),
+            }
+        }
+        Albums { unsure: kept.iter().enumerate().filter(|(_, (_, unsure))| *unsure).map(|(i, _)| i).collect(), of: kept.into_iter().map(|(k, _)| k).collect() }
+    }
 }
 
 /// The had record of one name's records (`counted`, `r` among them; or no record's 0 for a list's row standing in) that holds `r` by
 /// its names (U2, RF1): in the first kind class `r` is held in (`Class::asked`) where the name is no several albums besides its own
 /// (`albums_of`), the oldest had record there that may hold it (`Class::admits`) whose album holds no record that contradicts it.
-/// None where no class holds it. Pure.
-fn held_by_names(counted: &[Counted], r: i64, asker: Class) -> Option<i64> {
+/// None where no class holds it. `rule`: a request's or a list's. Pure.
+fn held_by_names(counted: &[Counted], r: i64, asker: Class, rule: Rule) -> Option<i64> {
     let mine = counted.iter().find(|c| c.0 == r).map_or(&[][..], |c| c.1);
     for &single in asker.asked() {
-        let albums = albums_of(counted, single);
+        let albums = rule.albums(counted, single);
         if albums.apart(r) > 1 {
             continue;
         }
         // Held where nothing of the holder's album contradicts it: the had record, and a record its names joined to it (U2).
-        let agrees = |h: i64| albums.with(h).iter().all(|m| *m == r || counted.iter().find(|c| c.0 == *m).is_none_or(|c| !contradicts(mine, c.1)));
+        let agrees = |h: i64| albums.with(h).iter().all(|m| *m == r || counted.iter().find(|c| c.0 == *m).is_none_or(|c| !rule.two(mine, c.1)));
         if let Some(h) = counted.iter().filter(|c| c.0 != r && c.2 && asker.admits(c.3)).map(|c| c.0).find(|h| !albums.with(*h).is_empty() && agrees(*h)) {
             return Some(h);
         }
@@ -1951,6 +2000,7 @@ fn held_by_names(counted: &[Counted], r: i64, asker: Class) -> Option<i64> {
 
 /// The live tracks of these records where the record is live and had (each track as `live_had_of` has one hold its record), each
 /// its length as its files read it (none not read yet), by record, in one query.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn lengths_of(db: &Connection, records: &[i64]) -> Result<std::collections::HashMap<i64, (Vec<String>, Vec<Option<u64>>)>> {
     // SE2: the records' tables read here, made as the records.
     let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
@@ -2079,20 +2129,67 @@ fn holders_in(db: &Connection, records: &[i64], names: &mut FoldedNames) -> Resu
         // One not had that nothing tells apart is none (V3); one the had album holds by names is that album's (U2).
         let counted: Vec<Counted> =
             std::iter::once((r, own_of(r).as_slice(), false, class_of(r))).chain(same.iter().filter(|h| **h != r).map(|h| (*h, theirs_of(*h), had_ones.contains(h), class_of(*h)))).collect();
-        if let Some(h) = held_by_names(&counted, r, class_of(r)) {
+        if let Some(h) = held_by_names(&counted, r, class_of(r), Rule::Edition) {
             out.insert(r, h);
         }
     }
     Ok(out)
 }
 
-/// The live had record each of these list rows (a reference, its artist and its title) is held by through its names, as the had
+/// An artist's live records by their titles, whoever else they credit: what a row of the artist's own list is held by beside the records
+/// of their name (`held_by_names_in`), so a record of "A & B" is found from B's page.
+#[derive(Debug, Default)]
+pub(super) struct Titled {
+    /// By the title folded, as every name here is compared (`identity::fold`).
+    folded: std::collections::HashMap<String, Vec<i64>>,
+    /// By the title however it is spelled (`identity::alike_key`): "&" as "and", accents one, a leading "The" off.
+    alike: std::collections::HashMap<String, Vec<i64>>,
+    /// By the title without its deluxe or expanded edition's words, in any spelling (`identity::without_edition`): an edition and its
+    /// regular one together.
+    regular: std::collections::HashMap<String, Vec<i64>>,
+}
+
+/// A title's key without its deluxe or expanded edition's words (`Titled::regular`).
+fn regular_key(title: &str) -> String {
+    cratarr_domain::identity::alike_key(&cratarr_domain::identity::without_edition(title))
+}
+
+/// An artist's records by title (`Titled`). Read once a page.
+pub(super) fn titled_of(db: &Connection, artist: ArtistId) -> Result<Titled> {
+    // SE2: the records' tables read here, made as the records.
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
+    let mut st = db.prepare_cached(
+        "SELECT r.id, COALESCE(r.title, '') FROM record_artists a JOIN records r ON r.id = a.record WHERE a.artist = ?1 AND r.merged_into IS NULL AND r.retired_at IS NULL ORDER BY r.id",
+    )?;
+    let mut titled = Titled::default();
+    for row in st.query_map([artist.number()], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
+        let (id, title) = row?;
+        titled.folded.entry(cratarr_domain::identity::fold(&title)).or_default().push(id);
+        titled.alike.entry(cratarr_domain::identity::alike_key(&title)).or_default().push(id);
+        titled.regular.entry(regular_key(&title)).or_default().push(id);
+    }
+    Ok(titled)
+}
+
+/// What `held_by_names_in` is asked of: the record it is (`ROW` for a list's row), its references, its artist and its title.
+pub(super) type Asked<'a> = (i64, Vec<(String, String, String)>, &'a str, &'a str);
+
+/// A list's row standing among its name's records as one of its own would: no record's id is 0.
+pub(super) const ROW: i64 = 0;
+
+/// The live had record each of these list rows, or records not had, is held by through its names, as the had
 /// rule's names clause holds a record (`holders_in`): the oldest of its folded artist and title holding no reference that
 /// contradicts the row's, nor does a record its album holds by names (U2), never where the name is several albums' besides the
-/// row's own (Y1), albums of either class counted (RF1: a row says no kind). For display alone (Z6: Beyond's
-/// `have`): nothing is made or tied. `names`, the live records by their names, read once for every call that passes it. In the
-/// rows' order.
-pub(super) fn held_by_names_in(db: &Connection, rows: &[(cratarr_catalogue::catalogue::identity::Ref, &str, &str)], names: &mut FoldedNames) -> Result<Vec<Option<i64>>> {
+/// row's own (Y1), albums of either class counted for a row (RF1: it says no kind), a record's by its own. For display alone (Z6: Beyond's
+/// `have`): nothing is made or tied. `credited`, the records of the one artist the rows are of, by title (`titled_of`): each stands
+/// among its title's records though its artist line names another too, and in any spelling of the title (`Titled`); none where the rows are
+/// of many. Two records are told apart as a list tells two albums (`Rule::Album`). `names`, the live records by their names, read once for every call that passes it. In the rows' order.
+pub(super) fn held_by_names_in(
+    db: &Connection,
+    rows: &[Asked<'_>],
+    credited: &Titled,
+    names: &mut FoldedNames,
+) -> Result<Vec<Option<i64>>> {
     // SE2: the records' tables read here, made as the records.
     let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     use cratarr_domain::identity::fold;
@@ -2109,30 +2206,84 @@ pub(super) fn held_by_names_in(db: &Connection, rows: &[(cratarr_catalogue::cata
         *names = Some(by_name);
     }
     let Some(index) = names.as_ref() else { return Ok(vec![None; rows.len()]) };
-    let keys: Vec<(String, String)> = rows.iter().map(|(_, artist, title)| (fold(artist), fold(title))).collect();
-    let others: Vec<i64> = keys.iter().filter(|(_, title)| !title.is_empty()).filter_map(|key| index.get(key)).flatten().copied().collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    // Every other live record a row's names may mean: those of its artist's name and title, and those of its title that credit the one
+    // artist; where none of those holds it, theirs of its title in another spelling too, then theirs of its regular, deluxe or expanded
+    // edition. Each step holds the ones before.
+    let named: Vec<Vec<std::collections::BTreeSet<i64>>> = rows
+        .iter()
+        .map(|(r, _, artist, title)| {
+            let key = (fold(artist), fold(title));
+            if key.1.is_empty() {
+                return Vec::new();
+            }
+            let steps = [
+                index.get(&key).into_iter().chain(credited.folded.get(&key.1)).flatten().copied().collect::<Vec<i64>>(),
+                credited.alike.get(&cratarr_domain::identity::alike_key(title)).cloned().unwrap_or_default(),
+                credited.regular.get(&regular_key(title)).cloned().unwrap_or_default(),
+            ];
+            let mut named: Vec<std::collections::BTreeSet<i64>> = Vec::new();
+            for step in steps {
+                let mut of = named.last().cloned().unwrap_or_default();
+                of.extend(step.into_iter().filter(|h| h != r));
+                named.push(of);
+            }
+            named.dedup();
+            named
+        })
+        .collect();
+    let others: Vec<i64> = named.iter().flatten().flatten().copied().collect::<std::collections::BTreeSet<_>>().into_iter().collect();
     let theirs = refs_of(db, &others)?;
     let none: Vec<(String, String, String)> = Vec::new();
     let theirs_of = |h: i64| theirs.get(&h).map_or(&none[..], Vec::as_slice);
     let had = live_had_of(db, &others)?;
-    let classes = classes_of(db, &others, &had)?;
-    // The row stands in its name's albums as a record of its own would: no record's id is 0.
-    const ROW: i64 = 0;
+    let classes = classes_of(db, &others.iter().copied().chain(rows.iter().map(|(r, ..)| *r)).collect::<Vec<_>>(), &had)?;
+    let class_of = |r: i64| classes.get(&r).copied().unwrap_or(Class::Either);
+    let held_in = |(r, own, ..): &Asked<'_>, of: &std::collections::BTreeSet<i64>| {
+        let counted: Vec<Counted> =
+            std::iter::once((*r, own.as_slice(), false, class_of(*r))).chain(of.iter().map(|h| (*h, theirs_of(*h), had.contains(h), class_of(*h)))).collect();
+        held_by_names(&counted, *r, class_of(*r), Rule::Album)
+    };
     Ok(rows
         .iter()
-        .zip(&keys)
-        .map(|((r, ..), key)| {
-            if key.1.is_empty() {
-                return None;
-            }
-            let same = index.get(key).map(Vec::as_slice).unwrap_or_default();
-            let own = [(r.source.clone(), r.kind.clone(), r.value.clone())];
-            let counted: Vec<Counted> = std::iter::once((ROW, &own[..], false, Class::Either))
-                .chain(same.iter().map(|h| (*h, theirs_of(*h), had.contains(h), classes.get(h).copied().unwrap_or(Class::Either))))
-                .collect();
-            held_by_names(&counted, ROW, Class::Either)
-        })
+        .zip(&named)
+        .map(|(row, steps)| steps.iter().find_map(|of| held_in(row, of)))
         .collect())
+}
+
+/// Which of these records not had an artist's page leaves out: those the house has by their names as the page tells two albums
+/// (`two_albums`; the owner, 2026-12-25), in another pressing than a request of them would take. Never one made for a clash of names
+/// (`shared_name_records`: which album its name means, nothing says), nor one whose Bandcamp page is another than the had record's with
+/// other tracks on it (`other_tracks`).
+pub(super) fn had_as_listed(db: &Connection, asked: &[Asked<'_>], credited: &Titled, names: &mut FoldedNames) -> Result<std::collections::HashSet<i64>> {
+    // SE2: the records' tables read here, made as the records.
+    let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
+    let held = held_by_names_in(db, asked, credited, names)?;
+    let mut clashed = db.prepare_cached("SELECT 1 FROM shared_name_records s JOIN records m ON m.id = s.record WHERE COALESCE(m.merged_into, m.id) = ?1")?;
+    let mut out = std::collections::HashSet::new();
+    for ((record, own, _, title), holder) in asked.iter().zip(held) {
+        let Some(holder) = holder else { continue };
+        if !clashed.exists([record])? && !other_tracks(db, (*record, own.as_slice(), title), holder)? {
+            out.insert(*record);
+        }
+    }
+    Ok(out)
+}
+
+/// Whether a record's Bandcamp page is another than `holder`'s and gives other tracks (the owner, 2026-12-25: two pages are one album
+/// "unless tracks differ"): both keep a list that is no guess, and no two of those agree (`facts::agree`). None is read for this. Never
+/// of an edition and its regular one, which are one whatever their tracks (the owner, 2026-12-21): the two titles are one's spellings.
+fn other_tracks(db: &Connection, (record, own, title): (i64, &[(String, String, String)], &str), holder: i64) -> Result<bool> {
+    use cratarr_domain::identity::alike_key;
+    let theirs: String = db.prepare_cached("SELECT COALESCE(title, '') FROM records WHERE id = ?1")?.query_row([holder], |r| r.get(0))?;
+    if alike_key(title) != alike_key(&theirs) {
+        return Ok(false);
+    }
+    if !differ(own, &refs_in(db, &ids::record(holder))?, "bandcamp", "album") {
+        return Ok(false);
+    }
+    let sure = |r: i64| -> Result<Vec<cratarr_domain::facts::List>> { Ok(super::lists::lists_in(db, r)?.into_iter().filter(|l| !l.guessed && !l.tracks.is_empty()).collect()) };
+    let (ours, theirs) = (sure(record)?, sure(holder)?);
+    Ok(!ours.is_empty() && !theirs.is_empty() && !ours.iter().any(|a| theirs.iter().any(|b| cratarr_domain::facts::agree(&a.tracks, &b.tracks))))
 }
 
 /// Records as the pages read them (R16, C53a), on the caller's connection: their rows, their references (a MusicBrainz release
@@ -2162,6 +2313,7 @@ pub(super) fn read_records_in(db: &Connection, records: &[i64], names: &mut Fold
 /// the had rule has it), and how many tracks a whole copy holds: the record's counting list's, else its holder's, else the
 /// MusicBrainz list kept for its holder (the release its files name, where no list counts: an album short of it). None: no list,
 /// and any copy is whole.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub(super) fn holding_in(db: &Connection, record: i64, holder: i64) -> Result<(Vec<(i64, usize)>, usize, Option<usize>)> {
     // SE2: the records' tables read here, made as the records.
     let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
@@ -2304,6 +2456,7 @@ pub struct Wanted {
 /// list joins one (F2); a had record by its exact names (B1), else by its title's key where the words of a type ("EP", "LP") its title
 /// and the had record's differ by agree with that record's class (RG1, the owner: "When the type agrees"; `type_agrees`), X8
 /// permitting. What it came to (`RequestRecord`).
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 pub fn request_record_in(tx: &Connection, w: &Wanted, at: i64) -> Result<RequestRecord> {
     // SE2: the records' tables written here, made as the records.
     let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
@@ -2545,7 +2698,7 @@ use cratarr_rules::holding::EXPECTED_SECS;
 use cratarr_catalogue::catalogue_ext::records::first_copy_in;
 use cratarr_catalogue::catalogue_ext::records::had;
 use cratarr_catalogue::catalogue_ext::records::one_live_artist_in;
-use crate::discography_catalogue::DiscographyCatalogue;
+use crate::discography_catalogue::CatalogueRecordRows;
 
 /// The folders expected for records (C50), by (folder, the album's folder in it), those older than `EXPECTED_SECS` let go of
 /// first, in the record pass's transaction. An album's is [`expected_of`].

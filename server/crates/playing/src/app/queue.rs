@@ -247,6 +247,7 @@ impl Queue {
 
     /// Makes an edit, and returns it as the player is told: by entry, and by place too, for apps before decision 0033.
     /// Commands that do not touch the queue come back as they were. `current`: the place of the track that plays.
+    #[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
     pub fn edit_at(&mut self, command: Command, current: Option<usize>) -> Result<Command, ToggleError> {
         let told = match command {
             Command::Play { from, tracks: Some(tracks), mut index, position_ms, shuffle, paused, queue_id, queue_name } => {

@@ -17,7 +17,7 @@ use serde::Deserialize;
 use super::{import::into_history, import::Listened};
 use crate::{app::import::Matcher, app::import::Tally, app::import::Track};
 use cratarr_store::userdata::ImportKey;
-use crate::app::listening_data::ListeningData;
+use crate::app::listening_data::{UserDataPlays, UserDataImports};
 
 const API: &str = "https://api.listenbrainz.org/1/user";
 /// ListenBrainz's feedback of a user, where its Last.fm import puts Last.fm's loves (SCENARIOS-LF LF.8).

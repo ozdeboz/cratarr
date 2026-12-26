@@ -18,9 +18,9 @@ use crate::artists_dc3a3::covered;
 use crate::artists_pic::{Pic, SIGUR, stand_in};
 use cratarr_catalogue::catalogue::identity::Ref;
 use crate::whole_router::Whole;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueReferences};
 use cratarr_app::app::app_serve::AppServe;
-use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_listening::app::listening_data::UserDataAnnotations;
 use cratarr_discover::discover_data::DiscoverData;
 
 /// What a read of an artist's list is begun for, as the app begins one.
@@ -40,7 +40,7 @@ pub(crate) async fn scoped(w: &Whole, by: (&str, &str), method: Method, path: &s
 pub(crate) fn asks_of(asked: &[Asked], n: u64) -> (Vec<String>, Vec<String>) {
     let said = |a: &Asked| format!("{} {}?{}", a.source, a.path, a.query);
     let of: Vec<&Asked> = asked.iter().filter(|a| a.scope == Some(n)).collect();
-    (of.iter().filter(|a| !a.job).map(|a| said(*a)).collect(), of.iter().filter(|a| a.job).map(|a| said(*a)).collect())
+    (of.iter().filter(|a| !a.job).map(|a| said(a)).collect(), of.iter().filter(|a| a.job).map(|a| said(a)).collect())
 }
 
 /// The artist reads' job of `artist` (kind and key), as the runner keeps it: none where none ran within its hour.
@@ -72,6 +72,7 @@ pub(crate) async fn reads_ended(artist: i64) {
 /// asked by any of the three GETs; a read by a name two artists here share; Home's answer waiting on a source; two reads of one
 /// artist at once. Red first: About and Home read an unread artist on the GET; the open reads only its name.
 #[tokio::test]
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 async fn an_artists_facts_are_read_by_its_open_the_builder_or_the_look() {
     let w = Whole::open_own_with_data("lk-d3").await;
     // The PIC tests' world, an ask it has no answer for refused with a 404 (no turn counts it as a source out of reach).

@@ -100,3 +100,13 @@ not, since their sample positions would be wrong after resampling.
   arrives or the owner deletes it.
 - Conversion quality is Cratarr's responsibility; the SoX comparison is the gate.
 - The order of work was Keep, then Replace, then conversion; all three are in place since 2026-10-13.
+
+## Amended (recorded 2026-12-24): Keep into a main library, by its quality limit
+
+- 2026-10-16: Keep became a move between libraries, under the target library's naming and format
+  ([0034](0034-one-library-page-and-moves.md)).
+- 2026-11-02: "into the Music folder" and "Hi-res is converted to 16-bit/44.1 kHz FLAC" no longer hold: Keep moves a
+  record into a main library, Incoming's default target or another chosen at each Keep, and only lossless files above
+  that library's quality limit are converted, to FLAC at the limit ([0096](0096-libraries-equal.md) point 4 and its
+  amendment;
+  [INC-3](../reference/spec/records-and-copies.md#inc-3-keep-moves-a-record-into-a-main-library-by-that-librarys-rules)).

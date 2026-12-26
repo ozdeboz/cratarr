@@ -46,3 +46,10 @@ The assistant already knows how to wake the player and cast tracks to it, and th
 - A voice assistant needs network access to Cratarr. Behind sign-in (planned, as Seerr does with Jellyfin) it
   will need an API key: a Voice assistant card in Settings will hold it, with a snippet to copy.
 - Buttons and dashboards that hold Jellyfin playlist ids can move to asking by name, and a rename then breaks nothing.
+
+## Amended (2026-10-24, recorded 2026-12-24): Home Assistant's key
+
+"a Voice assistant card in Settings will hold it, with a snippet to copy" no longer holds: Home Assistant connects with a
+key an administrator makes in Settings' Connections, under Home Assistant
+([HA-1](../reference/spec/home-assistant.md#ha-1-home-assistant-connects-with-a-key-an-administrator-makes); decision
+[0043](0043-sign-in-everywhere.md), amended 2026-10-24).

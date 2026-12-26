@@ -10,7 +10,7 @@ use cratarr_base::app::library::Library;
 use cratarr_domain::ids::served as ids;
 use cratarr_core::{source::Album, source::AlbumCopy};
 use crate::app::records_catalogue::RecordsCatalogue;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueHoldings;
 
 /// One edition of an album as its page lists it (F12.1): its record (`al-<n>`), which it opens, how many tracks it has, and its
 /// copies, as a card's (`library` its library's path, and its format).

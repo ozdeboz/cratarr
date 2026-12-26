@@ -138,29 +138,7 @@ fn recipe(sound: Sound, secs: f64) -> Box<dyn Fn(f64) -> f64> {
 /// `f` over `secs` as a 16-bit stereo WAV at `path`, as the gate's tests write theirs (`analysis::testing::wav`): the same sample in
 /// both channels, cut at full scale.
 fn wav(path: &Path, secs: u32, f: &dyn Fn(f64) -> f64) -> Result<()> {
-    let frames = (RATE * secs) as usize;
-    let mut data = Vec::with_capacity(frames * 4);
-    for i in 0..frames {
-        let s = (f(i as f64 / f64::from(RATE)).clamp(-1.0, 1.0) * 32767.0) as i16;
-        data.extend_from_slice(&s.to_le_bytes());
-        data.extend_from_slice(&s.to_le_bytes());
-    }
-    let mut b = Vec::with_capacity(44 + data.len());
-    b.extend_from_slice(b"RIFF");
-    b.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
-    b.extend_from_slice(b"WAVEfmt ");
-    b.extend_from_slice(&16u32.to_le_bytes());
-    b.extend_from_slice(&1u16.to_le_bytes());
-    b.extend_from_slice(&2u16.to_le_bytes());
-    b.extend_from_slice(&RATE.to_le_bytes());
-    b.extend_from_slice(&(RATE * 4).to_le_bytes());
-    b.extend_from_slice(&4u16.to_le_bytes());
-    b.extend_from_slice(&16u16.to_le_bytes());
-    b.extend_from_slice(b"data");
-    b.extend_from_slice(&(data.len() as u32).to_le_bytes());
-    b.extend_from_slice(&data);
-    std::fs::write(path, b)?;
-    Ok(())
+    cratarr_base::fixtures_base::wav_of(path, (0..RATE * secs).map(|i| (f(f64::from(i) / f64::from(RATE)).clamp(-1.0, 1.0) * 32767.0) as i16))
 }
 
 /// Track `n` (from 1) of `r` in `folder`, sounding as `sound`: FLAC, tagged as the fixture library's tracks are.

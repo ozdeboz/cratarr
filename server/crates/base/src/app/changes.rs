@@ -86,6 +86,7 @@ pub fn kinds_of(asked: Option<&str>) -> Vec<ChangeKind> {
 }
 
 /// The changes the asking account may see since `since`.
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 pub async fn read<H: BaseHost + ?Sized>(app: &Arc<H>, library: Arc<cratarr_index::serve::library::Library>, catalogue: Arc<cratarr_store::catalogue::Catalogue>, userdata: Arc<cratarr_store::userdata::UserData>, accounts: Arc<cratarr_accounts::serve::accounts::Accounts>, pictures: Option<Arc<dyn cratarr_index::serve::device::ArtistPictures>>, since: Option<i64>, kinds: Option<&str>, index_since: Option<i64>, acting: &cratarr_domain::serve::who::Acting) -> Result<Changes, ToggleError> {
     let user = acting.account().cloned().ok_or_else(|| ToggleError::Refused("No one is signed in.".into()))?;
     let folder = app.own_folder(acting);

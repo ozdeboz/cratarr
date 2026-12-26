@@ -8,7 +8,7 @@ mod serve {
     use crate::app::app_serve::testing::*;
     use cratarr_store::userdata::parts::annotations::Heard;
     use crate::app::app_serve::AppServe;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueTracks};
 
     /// An old id plays on, in a queue no take reached, and what is heard of it counts on the track that took it.
     #[test]

@@ -5,12 +5,15 @@ players can command (Play On), also with the screen locked (decision [0031](../d
 
 It is [Jellyfin's Android app](https://github.com/jellyfin/jellyfin-android) made into Cratarr's, and keeps its
 licence, the GNU General Public License version 2 ([LICENSE.md](LICENSE.md)); the rest of this repository is
-AGPL-3.0-or-later. Every file taken from Jellyfin's app says at its top what was changed for Cratarr, and when.
+AGPL-3.0-or-later. The app also carries parts under that licence, so it is to become AGPL-3.0-or-later before it is given to
+anyone ([0029](../docs/decisions/0029-agpl-licence.md), amended 2026-12-25). Every file taken from Jellyfin's app says at its
+top what was changed for Cratarr, and when.
 
 ## What it does
 
-- Shows the Cratarr server's pages (the address is asked once; Settings → Network change it). The pages come from the
-  server; nothing of the web app is built into the app. Two addresses (decision 0031's amendment): the public one, and
+- Shows the Cratarr server's pages (the address is asked once; Settings → Network change it). The app carries its own copy
+  of the pages and opens that at once, taking the server's where they are newer (decision
+  [0085](../docs/decisions/0085-offline-first.md)). Two addresses (decision 0031's amendment): the public one, and
   a local network address used while preferred and answering (`Reach.kt`).
 - Plays the music itself (Media3's ExoPlayer in a media session service): the page's player hands its queue over, and
   the app fetches each track's original file (`/api/file/{source}/{id}`, with byte ranges) and plays it gapless. The

@@ -9,8 +9,9 @@ desktop app (Electron) around the same page. This is how to build it, check a ch
   `web/dist`, so build it before them), or `pnpm dev` for Vite's dev server on port 5173, which sends `/api` to a running server
   (`CRATARR_URL`, by default `http://127.0.0.1:8080`).
 - **Server** (`server/`): stable Rust. `cargo run` serves on port 8080. Set `CRATARR_DATA_DIR` to keep settings and
-  databases between starts; the other variables are in the [README](README.md#configuration). It reads the page from
-  `web/dist` (`CRATARR_WEB_DIR`) on every request, so a new `pnpm build` shows without rebuilding the server.
+  databases between starts; the other variables are in the [configuration](docs/reference/configuration.md#environment).
+  It reads the page from `web/dist` (`CRATARR_WEB_DIR`) on every request, so a new `pnpm build` shows without rebuilding
+  the server.
 - **The image**: `docker build -t cratarr:local .` at the top of the repository builds both: the static binary and the
   page beside it in an otherwise empty image.
 - **Android app** (`android/`): see [android/README.md](android/README.md#building) (Android Studio's JDK, the Android SDK
@@ -24,10 +25,12 @@ desktop app (Electron) around the same page. This is how to build it, check a ch
   and `scripts/gate.sh landing` on the project's own machine before a landing; `scripts/gate.sh steps <step,...>` runs any
   steps alone, each result kept for the commit's tree, and the script says what each tier runs. A green commit names its
   test in a `Red-Test:` trailer, and the red step runs it on the commit before (it must fail) and on the commit (it must
-  pass). The page's types and the rules bridge are written by `scripts/generated.sh`. A function over 15 in cognitive
-  complexity fails it unless its tool holds it ([0117](docs/decisions/0117-complexity-by-the-tools-own-rules.md)): the
-  server's in `complexity.txt`, the page's in ESLint's bulk suppressions (`web/eslint-suppressions.json`), Android's in
-  detekt's baseline (`android/detekt-baseline.xml`); each holding only shrinks, never written by hand.
+  pass). The page's types and the rules bridge are written by `scripts/generated.sh`. A function too complex by its
+  codebase's own tool fails it unless the tool holds it ([0117](docs/decisions/0117-complexity-by-the-tools-own-rules.md)):
+  the server's by Clippy (its `complexity` group and `too_many_lines`), held by an `#[expect]` on the function, taken off
+  once Clippy no longer needs it; the page's and Android's over 15 in cognitive complexity, held in ESLint's bulk
+  suppressions (`web/eslint-suppressions.json`) and detekt's baseline (`android/detekt-baseline.xml`), which only shrink and
+  are never written by hand.
 - **The hooks**: `git config core.hooksPath scripts/hooks` once, in a clone, turns on the tracked hooks (never set for
   you): before a commit the privacy check and ESLint on the page's staged files (lint-staged, after `pnpm install` in
   `web/`), before a push what it publishes. `--no-verify` skips them; the gate still decides.

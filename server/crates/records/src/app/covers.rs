@@ -14,8 +14,9 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use cratarr_core::app::error::blocking;
 use serde::{Deserialize, Serialize};
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueCovers;
 use crate::app::records_catalogue::RecordsCatalogue;
 
 /// The most of an image's bytes taken: a FLAC's picture holds at most 16 MiB, and every track carries it.
@@ -109,6 +110,7 @@ struct Watch<'a> {
     stop: &'a (dyn Fn() -> bool + Send + Sync),
 }
 
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn looked() -> &'static Mutex<HashMap<String, (Instant, Vec<Candidate>)>> {
     static LOOKED_LIST: OnceLock<Mutex<HashMap<String, (Instant, Vec<Candidate>)>>> = OnceLock::new();
     LOOKED_LIST.get_or_init(Default::default)
@@ -244,6 +246,7 @@ async fn archive(
 /// Discogs': the master's, then some of its releases' own (`tell`: read, of how many once known: the master and its
 /// releases; `got`: each one's, as read; `stop`: asked before each call, so the calls not made leave Discogs' pace to
 /// the next look).
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 async fn discogs(
     dc: &crate::app::discogs::Discogs,
     rg: Option<&str>,
@@ -481,6 +484,7 @@ impl PickCover {
 /// other address is an administrator's own (`reach::address`): any https host by name, public only, judged at each connection.
 /// Refused at once, no run begun and nothing asked: anyone but an administrator, an address not https or by number. `outside`: as
 /// `start`'s.
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 pub fn choose(
     path: std::sync::Arc<cratarr_base::app::commands::Commands>,
     catalogue: std::sync::Arc<cratarr_store::catalogue::Catalogue>,
@@ -528,10 +532,6 @@ fn administers(v: &cratarr_domain::can::Viewer) -> cratarr_domain::can::Decision
     } else {
         Decision::Deny(Why::Right(said::ADMINISTRATORS))
     }
-}
-
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T, cratarr_core::app::error::ToggleError> {
-    Ok(cratarr_core::run::spawn_blocking(f).await.map_err(|e| anyhow::anyhow!("{e}"))??)
 }
 
 /// The record's kept cover now set to `to` (none: let go), the one set aside kept as a candidate; the library built so every
@@ -647,13 +647,12 @@ impl cratarr_base::app::commands::Undoable for CoverKind {
         _by: &'a cratarr_domain::can::Viewer,
         _parts: Option<&'a [String]>,
     ) -> cratarr_base::app::commands::Boxed<'a, Result<cratarr_base::app::commands::Undone, cratarr_base::app::commands::Failed>> {
-        use cratarr_domain::change::Refusal;
-        use cratarr_base::app::commands::Failed;
+        use cratarr_base::app::commands::{Failed, Undone, undone};
         Box::pin(async move {
             let d: PickData = serde_json::from_str(&c.data).map_err(|e| Failed::Error(anyhow::anyhow!("{e}").into()))?;
             let (catalogue, records, record, before) = (self.catalogue.clone(), self.records.clone(), d.record, d.before.clone());
             let (data, id) = (d.clone(), c.id.0);
-            let changed = cratarr_core::run::spawn_blocking(move || -> Result<bool> {
+            let back = undone(move || {
                 let cat = &catalogue;
                 // A change on top (another pick, a Reset, a Replace's kept cover since) changes nothing (CP5).
                 let now = cat.kept_cover(record)?.filter(cratarr_discography::discography_catalogue::covers::Cover::chosen);
@@ -667,13 +666,8 @@ impl cratarr_base::app::commands::Undoable for CoverKind {
                 set_cover(&catalogue, &records, record, back)?;
                 Ok(true)
             })
-            .await
-            .map_err(|e| Failed::Error(anyhow::anyhow!("{e}").into()))?
-            .map_err(|e| Failed::Error(e.into()))?;
-            if !changed {
-                return Err(Failed::Refused(Refusal::ChangedSince(None)));
-            }
-            Ok(cratarr_base::app::commands::Undone { rev: None, redo: None, records: vec![record] })
+            .await?;
+            Ok(Undone { records: vec![record], ..back })
         })
     }
 }

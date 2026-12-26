@@ -10,11 +10,11 @@ use super::App;
 use cratarr_catalogue::catalogue::identity::Ref;
 use cratarr_domain::ids::served as ids;
 use cratarr_domain::settings::LibraryKind as Kind;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueReferences, CatalogueTracklists};
 use cratarr_base::app::base_data::BaseData;
 use crate::app::app_serve::AppServe;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
-use cratarr_discography::discography_data::DiscographyData;
+use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueTracks};
+use cratarr_discography::discography_data::{UserDataOverrides, UserDataReleaseTypes};
 
 const MUSIC: i64 = 0;
 const IN: i64 = 1;
@@ -224,6 +224,7 @@ const NO_LIST: &str = "No list agrees yet";
 /// Never a record off whose files no kept list agrees with, nor one on that a kept list agrees with. Red first: today's item is
 /// one line at Info, keeps al-407 off while MusicBrainz is on and al-401, al-402, al-403 off by their references.
 #[tokio::test(flavor = "multi_thread")]
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 async fn references_missing_by_agreement_with_its_two_lines() {
     use cratarr_store::{app::switches::DISCOGS, app::switches::LASTFM, app::switches::MUSICBRAINZ, app::switches::set_for_tests};
     let _state = cratarr_records::app::references::TestState::set().await;
@@ -599,6 +600,7 @@ async fn health_and_the_sheet_read_one_rule() {
 /// Incoming's issues itself (their keys, levels and words in health.rs).
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "0.22: HS01's IS.10 extras moved there by the runway re-cut (the owner, 2026-11-26 09:10); red until that run"]
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 async fn every_subjects_issue_is_decided_by_the_one_rule() {
     let src = |p: &str| cratarr_test_utils::code::module(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(p)).unwrap_or_default();
     let (health, issues, settings) = (src("health/src/app/health.rs"), src("domain/src/issues.rs"), src("base/src/app/settings.rs"));

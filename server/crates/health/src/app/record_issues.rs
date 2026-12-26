@@ -8,9 +8,9 @@ use std::collections::{HashMap, HashSet};
 use cratarr_domain::issues::{self, Issue, Known, Record, Tracks};
 
 use cratarr_domain::ids::served as ids;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueRecordRows;
 use cratarr_base::app::base_data::BaseData;
-use cratarr_discography::discography_data::DiscographyData;
+use cratarr_discography::discography_data::UserDataOverrides;
 
 /// One record's issue, with what Health lists it by (its artist) and what its fix asks with (a release group, Tracks missing's).
 #[derive(Debug, Clone, PartialEq)]
@@ -25,6 +25,7 @@ pub struct Issued {
 
 /// Every live record's issues (`only`: that record's alone, by its `al-<id>`), each kind by the one rule, records by id, with the
 /// records still `short` and those `held` complete as Health's host answers them. A record it can't name has none.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub fn of(library: &cratarr_index::serve::library::Library, catalogue: &std::sync::Arc<cratarr_store::catalogue::Catalogue>, userdata: &cratarr_store::userdata::UserData, only: Option<&str>, short: &super::health_host::RecordsShort, held: &HashSet<String>) -> anyhow::Result<Vec<Issued>> {
     let number = match only {
         Some(id) => match ids::record_number(id) {

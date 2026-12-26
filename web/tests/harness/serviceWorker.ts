@@ -53,8 +53,8 @@ export function worker(store = storage()) {
     skipWaiting() {},
   };
   /** What the network answers a path with, read as it is asked. */
-  const net = { answer: (path: string) => Promise.resolve(new Response(JSON.stringify({ path }))) as Promise<Response> };
-  const fetchHere = (r: string | { url: string }) => net.answer(new URL(typeof r === 'string' ? r : r.url, ORIGIN).pathname);
+  const net = { answer: (path: string, _signal?: AbortSignal) => Promise.resolve(new Response(JSON.stringify({ path }))) as Promise<Response> };
+  const fetchHere = (r: string | { url: string }, init?: { signal?: AbortSignal }) => net.answer(new URL(typeof r === 'string' ? r : r.url, ORIGIN).pathname, init?.signal);
   new Function('self', 'caches', 'fetch', SW)(self, store.caches, fetchHere);
   /** All of `waits`, those added while waiting too. */
   const settled = async (waits: Promise<unknown>[]) => {
@@ -63,18 +63,19 @@ export function worker(store = storage()) {
   return {
     store,
     net,
-    tell: async (data: unknown) => {
+    tell: async (data: unknown, page = 'page') => {
       const waits: Promise<unknown>[] = [];
-      for (const f of on.message) f({ data, waitUntil: (p: Promise<unknown>) => void waits.push(p) });
+      for (const f of on.message) f({ data, source: { id: page }, waitUntil: (p: Promise<unknown>) => void waits.push(p) });
       await settled(waits);
     },
-    /** Asks for `path` through the worker; undefined: left to the browser. */
-    ask: async (path: string, more: Record<string, unknown> = {}) => {
+    /** Asks for `path` through the worker, as `clientId`'s page; undefined: left to the browser. */
+    ask: async (path: string, more: Record<string, unknown> = {}, clientId = 'page') => {
       let answer: Promise<Response> | undefined;
       const waits: Promise<unknown>[] = [];
       for (const f of on.fetch)
         f({
-          request: { method: 'GET', url: ORIGIN + path, mode: 'cors', cache: 'default', ...more },
+          request: { method: 'GET', url: ORIGIN + path, mode: 'cors', cache: 'default', headers: new Headers(), ...more },
+          clientId,
           respondWith: (r: Promise<Response>) => (answer = r),
           waitUntil: (p: Promise<unknown>) => void waits.push(p),
         });

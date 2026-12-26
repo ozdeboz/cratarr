@@ -58,3 +58,9 @@ The owner, the same day, by question: the review reads views generated from the 
 after the move, B0's owner up close, the leaks the ratchet lists and which owners change together; the owner judges
 whether the views helped. Whether they enter the repository and the gate, and whether a decision names its views, is
 decided after it.
+
+## Amended (2026-12-21, recorded 2026-12-25): a point release comes back by a merge
+
+"Cherry-picked onto the live release branch" (2026-12-04) no longer holds. A point release's fix is written once, on the
+release branch, and the branch is merged forward, as [CONTRIBUTING](../../CONTRIBUTING.md) says. 0.19.10 waited for
+the move's first pass and was then merged once (the owner, 2026-12-21; 9f02766b3).

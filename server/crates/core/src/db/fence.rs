@@ -45,6 +45,7 @@ pub(crate) type Slot = Arc<Mutex<Option<(Fence, Arc<Mutex<Seen>>)>>>;
 
 std::thread_local! {
     /// The stores this thread holds now (a writer or a reader lent it), by the store's mark, with their fence slots and names.
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     static HOLDING: RefCell<Vec<((usize, bool), Slot, StoreName)>> = const { RefCell::new(Vec::new()) };
 }
 

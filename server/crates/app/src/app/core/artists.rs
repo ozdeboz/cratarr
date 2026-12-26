@@ -15,16 +15,15 @@ use serde::{Deserialize, Serialize};
 
 use cratarr_base::{
     app::commands::Applied, app::commands::Boxed, app::commands::Command, app::commands::Commands, app::commands::Failed,
-    app::commands::Plan, app::commands::Planned, app::commands::Shows, app::commands::Undoable, app::commands::Undone,
+    app::commands::Plan, app::commands::Planned, app::commands::Shows, app::commands::Undoable, app::commands::Undone, app::commands::undone,
 };
-use cratarr_core::app::error::ToggleError;
+use cratarr_core::app::error::{ToggleError, blocking};
 use cratarr_discography::discography_catalogue::artists::ArtistState;
 use cratarr_served::serve::Serve;
 use cratarr_index::index_data::IndexData;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueArtistJoins, CatalogueCredits, CatalogueOwed, CatalogueReferences};
+use cratarr_catalogue::catalogue_ext::CatalogueChanges;
 use crate::app::app_data::AppData;
-use super::{blocking, undone};
 
 /// What the name's read is on the runner (one an artist, whoever opens it).
 pub const READ_KIND: &str = "artist:name";
@@ -463,7 +462,7 @@ async fn join_twin(app: &crate::app::App, serve: &Arc<Serve>, from: i64, into: i
     made.is_ok()
 }
 
-/// A twin's join made, in the log. Apart from `join_twin`: a tracing macro's expansion is most of a function's complexity score.
+/// A twin's join made, in the log.
 fn said_joined(artist: &str, holder: &str) {
     tracing::info!("0.19.1: {artist} joined into {holder} (one artist's name, its files' id)");
 }

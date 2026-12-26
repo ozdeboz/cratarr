@@ -261,6 +261,7 @@ impl Refused {
 pub const PLACE_AT_MOST: u8 = 3;
 
 /// An item's next state and what its carrier does (C.2's table), or why the event is refused. Pure.
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 pub fn next(i: &Item, e: Event) -> Result<(Item, Does), Refused> {
     let mut n = i.clone();
     let done = |n: Item, does: Does| Ok((n, does));

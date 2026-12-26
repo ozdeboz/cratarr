@@ -14,7 +14,7 @@ use cratarr_store::catalogue::library_ids;
 use cratarr_store::{settings, settings::Saved};
 use cratarr_store::userdata::UserData;
 use super::testing::path;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueScan};
 use cratarr_index::index_data::IndexData;
 use crate::app::app_serve::AppServe;
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;

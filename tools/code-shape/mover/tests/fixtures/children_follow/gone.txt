@@ -1,3 +1,0 @@
-crates/a/src/serve/foo.rs
-crates/a/src/serve/foo/inner.rs
-crates/a/src/serve/foo_tests.rs

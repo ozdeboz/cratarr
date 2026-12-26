@@ -7,7 +7,7 @@ use axum::http::{Method, StatusCode};
 use serde_json::Value;
 
 use crate::lists_dc1b::{Late, send, world};
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueFolders;
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
 /// What a read says of Night Ferry's file in MUSIC.

@@ -4,7 +4,7 @@
 //! reference speaks for is Health's item.
 //!
 //! - **Kept in the catalogue** (decision 0100, `catalogue::records`): what each source knows the record by, and the tracklist
-//!   each gives. What 0.14 kept as one JSON an album (`Chosen`, in `record_references`) moved there at 0.17's step.
+//!   each gives. What 0.14 kept as one JSON an album (`record_references`) moved there at 0.17's step.
 //! - **One measure of agreeing:** a source's list agrees with the files as `identity::agrees` says, row and count alike, and
 //!   the one that counts is `identity::counting`'s, worked out whenever a list arrives (`work_out`) unless chosen by hand: "Use
 //!   this", or a link pasted.
@@ -130,22 +130,6 @@ pub struct Source {
     pub confirmed: bool,
     /// One sentence: what it says, or why it differs.
     pub said: String,
-}
-
-/// What 0.14 kept of a record's references (`record_references`, JSON an album). Read by 0.17's step alone, which moves it
-/// into the catalogue: `counting` a choice by hand, `by_hand` "Checked by hand", the links pasted, the guesses confirmed.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Chosen {
-    #[serde(default)]
-    pub counting: Option<String>,
-    #[serde(default)]
-    pub by_hand: bool,
-    /// Links pasted by hand, by source.
-    #[serde(default)]
-    pub links: std::collections::BTreeMap<String, String>,
-    /// Sources found by guessing that were confirmed once.
-    #[serde(default)]
-    pub confirmed: std::collections::BTreeSet<String>,
 }
 
 /// What a pasted link names: a MusicBrainz release or release group, a Discogs release or master (a language before it, a
@@ -351,6 +335,7 @@ struct Judged {
 
 /// `tracklist`'s reading and keeping, each source's outcome kept (`Judged`): `tracklist` words it for Soulseek, a page's read
 /// (`read_soon_with`) for the page.
+#[expect(clippy::too_many_lines, clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
 async fn judge<R, F>(cat: &Arc<Catalogue>, record: i64, read: R, page: bool, learn: Option<&Arc<dyn Learn>>) -> Result<Judged>
 where
     R: Fn(Ref) -> F,
@@ -678,6 +663,7 @@ enum PageReadState {
 /// it, its address is no other catalogue's; one gone is let go of as a read begins.
 type PageReads = std::sync::Mutex<HashMap<(u64, i64), (std::sync::Weak<Catalogue>, PageReadState)>>;
 
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn page_reads() -> std::sync::MutexGuard<'static, HashMap<(u64, i64), (std::sync::Weak<Catalogue>, PageReadState)>> {
     static READS: std::sync::OnceLock<PageReads> = std::sync::OnceLock::new();
     READS.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner())
@@ -900,9 +886,9 @@ pub const READS_KIND: &str = "record:reads";
 
 use cratarr_outside::app::references_turn::SwitchedOff;
 use cratarr_domain::event_reads::Event;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueOwed, CatalogueReferences, CatalogueTracklists, CatalogueRecordRows};
 use crate::app::records_catalogue::RecordsCatalogue;
-use cratarr_discography::discography_data::DiscographyData;
+use cratarr_discography::discography_data::{UserDataOverrides, UserDataReleaseTypes, UserDataDiscogs, UserDataReleaseMatches, UserDataMusicBrainz};
 use cratarr_base::app::base_data::BaseData;
 
 /// What a record's own reads say while the others read (SCENARIOS-S4 S4.4: `AT_ONCE` at a time).
@@ -1327,6 +1313,7 @@ pub async fn read_reference(dc: super::discogs::Discogs, r: Ref, by: cratarr_out
 /// its list as it is read (GEN.60): its tags, as Bandcamp's words of the record whose reference the page is (`words::keep_bandcamp`).
 /// A page read so is the record's own reference (`main_ref`), never a candidate. Read through the References door (CU15); without
 /// Cratarr's own library, the door's read alone.
+#[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
 pub fn read_reference_kept(catalogue: Option<Arc<Catalogue>>, userdata: Option<Arc<cratarr_store::userdata::UserData>>, outside: Option<Arc<cratarr_outside::app::outside::Outside>>, by: cratarr_outside::app::outside::By) -> impl Fn(Ref) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Option<Read>>> + Send>> + Send + Sync + 'static {
     move |r: Ref| {
         let (catalogue, userdata, outside, by) = (catalogue.clone(), userdata.clone(), outside.clone(), by.clone());
@@ -1954,7 +1941,7 @@ pub async fn page_read_settled(cat: &Arc<Catalogue>, record: i64) {
 #[cfg(any(test, feature = "test-utils"))]
 pub mod testing {
     use super::*;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::CatalogueReferences;
 
     impl TestState {
         pub async fn set() -> TestState {
@@ -2037,7 +2024,7 @@ mod tests {
     use super::*;
     use cratarr_outside::app::references_turn::SwitchedOff;
     use super::testing::*;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueBandcampPages, CatalogueReferences, CatalogueTracklists, CatalogueRecordRows};
 
     /// A record's sources are one set, named as the page names them, in the entry's order; a name no source has is none.
     #[test]
@@ -2584,6 +2571,7 @@ mod tests {
     /// one page linked by two releases gives it; the read release's own page, the group's only one, gives it as the group's; an
     /// artist's own page is no album page and never counts.
     #[tokio::test]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     async fn a_groups_bandcamp_page_is_its_releases_one_page_or_none() {
         let _state = TestState::set().await;
         let a = "https://artist.bandcamp.com/album/late-set";

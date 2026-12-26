@@ -1,7 +1,0 @@
-[package]
-name = "fix-d"
-version.workspace = true
-edition.workspace = true
-
-[lints]
-workspace = true

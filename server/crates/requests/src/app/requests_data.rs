@@ -54,29 +54,20 @@ pub trait RequestsData {
     /// A part of the migration report (`put_migration_part`), in a transaction of its own.
     fn set_migration_part(&self, tx: &UserdataTx, part: &str, report: &serde_json::Value) -> Result<()>;
 
-    /// Whether the server is short of space, as `room::space` read it now.
-    fn keep_short(&self, short: bool);
-
     /// Every record the user data names by its id for life (`ids::records_named`), wherever `NAMING` looks: a heart, plays or a
     /// rating, its words and tags, a review, what an import brought (Z5: a record not had is never forgotten while it does, as an
     /// artist is not). Blocking.
     fn records_named(&self) -> Result<std::collections::BTreeSet<i64>>;
 
-    /// An album's page on Bandcamp as last looked for (`Some(None)`: looked for, not found), and when.
-    fn bandcamp_found(&self, album: &cratarr_domain::ids::AlbumKey) -> Result<Option<(i64, Option<String>)>>;
+    /// The ids for life of one kind the user data names wherever `NAMING` looks, `prefix` theirs (`al-`, `ar-`), each value read
+    /// by `read`.
+    fn named_by(&self, prefix: &str, read: fn(&str) -> Vec<i64>) -> Result<std::collections::BTreeSet<i64>>;
+}
 
-    /// The release group an album's page on Bandcamp was found by (W1), where Discover found it by one: what a Want of it sends.
-    fn bandcamp_found_group(&self, page: &str) -> Result<Option<String>>;
-
-    /// Every album page found on Bandcamp since `since` (epoch seconds), by the album's key: what lists of albums not in
-    /// the library show without looking again (0.9.5).
-    fn bandcamp_pages(&self, since: i64) -> Result<std::collections::HashMap<String, String>>;
-
-    /// Whether Discover's search found this album page by a name (its memory, `bandcamp_found`): a guess, never a record's reference
-    /// (SCENARIOS-DC3 ENT.16; SCENARIOS-LOOKUPS LK.P3).
-    fn bandcamp_found_page(&self, page: &str) -> Result<bool>;
-
-    fn set_bandcamp_found(&self, tx: &UserdataTx, album: &cratarr_domain::ids::AlbumKey, at: i64, page: Option<&str>) -> Result<()>;
+/// Requests as kept.
+pub trait UserDataRequests {
+    /// Whether the server is short of space, as `room::space` read it now.
+    fn keep_short(&self, short: bool);
 
     /// `account`'s requests changed, told once `tx` commits (none: nothing written).
     fn tell_requests(&self, tx: &UserdataTx, account: Option<String>);
@@ -105,10 +96,12 @@ pub trait RequestsData {
     /// A request a Delete closed, put back by its Undo as it was (Y4): its status, why, by whom and when, where it still has the
     /// status the Delete gave it (`from`): an answer since wins, and so does a newer open request of the account's of its record (one
     /// open request a record, W6), quietly (V9). Whether it was written.
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     fn restore_request_status(&self, tx: &UserdataTx, id: i64, from: &str, status: &str, reason: Option<&str>, by: Option<&AccountId>, at: Option<i64>) -> Result<bool>;
 
     /// A request's status written by `sql` (SET_STATUS, narrowed or not): its status, why, by whom and when, where it still has
     /// `from`. Whether it was written; its account told.
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     fn status_written(&self, tx: &UserdataTx, sql: &str, id: i64, from: &str, status: &str, reason: Option<&str>, by: Option<&AccountId>, at: &dyn rusqlite::ToSql) -> Result<bool>;
 
     /// The account's open request (pending or approved) of a record, else of an album's key (W6): looked for by these among all its
@@ -133,60 +126,45 @@ pub trait RequestsData {
 
     /// Its `short`, read by a handle's method (an accessor the move made).
     fn short(&self) -> &std::sync::atomic::AtomicBool;
+}
 
-    /// The ids for life of one kind the user data names wherever `NAMING` looks, `prefix` theirs (`al-`, `ar-`), each value read
-    /// by `read`.
-    fn named_by(&self, prefix: &str, read: fn(&str) -> Vec<i64>) -> Result<std::collections::BTreeSet<i64>>;
+/// Which Bandcamp page an album was found by.
+pub trait UserDataBandcampFound {
+    /// The release group an album's page on Bandcamp was found by (W1), where Discover found it by one: what a Want of it sends.
+    fn bandcamp_found_group(&self, page: &str) -> Result<Option<String>>;
+
+    /// Whether Discover's search found this album page by a name (its memory, `bandcamp_found`): a guess, never a record's reference
+    /// (SCENARIOS-DC3 ENT.16; SCENARIOS-LOOKUPS LK.P3).
+    fn bandcamp_found_page(&self, page: &str) -> Result<bool>;
+
+    fn set_bandcamp_found(&self, tx: &UserdataTx, album: &cratarr_domain::ids::AlbumKey, at: i64, page: Option<&str>) -> Result<()>;
 }
 
 impl RequestsData for UserData {
     fn set_migration_part(&self, tx: &UserdataTx, part: &str, report: &serde_json::Value) -> Result<()> {
-        Ok(put_migration_part(tx, part, report)?)
-    }
-
-    fn keep_short(&self, short: bool) {
-        self.short().store(short, std::sync::atomic::Ordering::Relaxed);
+        put_migration_part(tx, part, report)
     }
 
     fn records_named(&self) -> Result<std::collections::BTreeSet<i64>> {
         self.named_by("al-", |text| cratarr_domain::ids::served::records_named(text).collect())
     }
 
-    fn bandcamp_found(&self, album: &cratarr_domain::ids::AlbumKey) -> Result<Option<(i64, Option<String>)>> {
-        // SE2: the requests' tables read here, made as the requests.
-        let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
-        Ok(self.reader()?.query_row("SELECT at, page FROM bandcamp_found WHERE album = ?1", [album.as_str()], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
-    }
-
-    fn bandcamp_found_group(&self, page: &str) -> Result<Option<String>> {
-        // SE2: the requests' tables read here, made as the requests.
-        let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
+    fn named_by(&self, prefix: &str, read: fn(&str) -> Vec<i64>) -> Result<std::collections::BTreeSet<i64>> {
         let db = self.reader()?;
-        let mut st = db.prepare_cached("SELECT album FROM bandcamp_found WHERE page = ?1 ORDER BY at DESC")?;
-        let keys: Vec<String> = st.query_map([page], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-        Ok(keys.into_iter().find(|k| is_mbid(k)))
+        let mut named = std::collections::BTreeSet::new();
+        for (table, column) in NAMING {
+            let mut st = db.prepare(&format!("SELECT DISTINCT {column} FROM {table} WHERE {column} LIKE '%{prefix}%'"))?;
+            for text in st.query_map([], |r| r.get::<_, String>(0))? {
+                named.extend(read(&text?));
+            }
+        }
+        Ok(named)
     }
+}
 
-    fn bandcamp_pages(&self, since: i64) -> Result<std::collections::HashMap<String, String>> {
-        // SE2: the requests' tables read here, made as the requests.
-        let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
-        let db = self.reader()?;
-        let mut st = db.prepare_cached("SELECT album, page FROM bandcamp_found WHERE at >= ?1 AND page IS NOT NULL")?;
-        let rows = st.query_map([since], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
-    fn bandcamp_found_page(&self, page: &str) -> Result<bool> {
-        // SE2: the requests' tables read here, made as the requests.
-        let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
-        Ok(self.reader()?.prepare_cached("SELECT 1 FROM bandcamp_found WHERE page = ?1")?.exists([page])?)
-    }
-
-    fn set_bandcamp_found(&self, tx: &UserdataTx, album: &cratarr_domain::ids::AlbumKey, at: i64, page: Option<&str>) -> Result<()> {
-        // SE2: the requests' tables written here, made as the requests.
-        let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
-        tx.execute("INSERT OR REPLACE INTO bandcamp_found (album, at, page) VALUES (?1, ?2, ?3)", params![album.as_str(), at, page])?;
-        Ok(())
+impl UserDataRequests for UserData {
+    fn keep_short(&self, short: bool) {
+        self.short().store(short, std::sync::atomic::Ordering::Relaxed);
     }
 
     fn tell_requests(&self, tx: &UserdataTx, account: Option<String>) {
@@ -258,7 +236,6 @@ impl RequestsData for UserData {
         self.status_written(tx, &sql, id, from, status, reason, by, &at)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn status_written(&self, tx: &UserdataTx, sql: &str, id: i64, from: &str, status: &str, reason: Option<&str>, by: Option<&AccountId>, at: &dyn rusqlite::ToSql) -> Result<bool> {
         // SE2: the requests' tables written here, made as the requests.
         let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
@@ -329,17 +306,29 @@ impl RequestsData for UserData {
     fn short(&self) -> &std::sync::atomic::AtomicBool {
         &self.short_field()
     }
+}
 
-    fn named_by(&self, prefix: &str, read: fn(&str) -> Vec<i64>) -> Result<std::collections::BTreeSet<i64>> {
+impl UserDataBandcampFound for UserData {
+    fn bandcamp_found_group(&self, page: &str) -> Result<Option<String>> {
+        // SE2: the requests' tables read here, made as the requests.
+        let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
         let db = self.reader()?;
-        let mut named = std::collections::BTreeSet::new();
-        for (table, column) in NAMING {
-            let mut st = db.prepare(&format!("SELECT DISTINCT {column} FROM {table} WHERE {column} LIKE '%{prefix}%'"))?;
-            for text in st.query_map([], |r| r.get::<_, String>(0))? {
-                named.extend(read(&text?));
-            }
-        }
-        Ok(named)
+        let mut st = db.prepare_cached("SELECT album FROM bandcamp_found WHERE page = ?1 ORDER BY at DESC")?;
+        let keys: Vec<String> = st.query_map([page], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        Ok(keys.into_iter().find(|k| is_mbid(k)))
+    }
+
+    fn bandcamp_found_page(&self, page: &str) -> Result<bool> {
+        // SE2: the requests' tables read here, made as the requests.
+        let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
+        Ok(self.reader()?.prepare_cached("SELECT 1 FROM bandcamp_found WHERE page = ?1")?.exists([page])?)
+    }
+
+    fn set_bandcamp_found(&self, tx: &UserdataTx, album: &cratarr_domain::ids::AlbumKey, at: i64, page: Option<&str>) -> Result<()> {
+        // SE2: the requests' tables written here, made as the requests.
+        let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
+        tx.execute("INSERT OR REPLACE INTO bandcamp_found (album, at, page) VALUES (?1, ?2, ?3)", params![album.as_str(), at, page])?;
+        Ok(())
     }
 }
 pub use cratarr_store::userdata::Request;

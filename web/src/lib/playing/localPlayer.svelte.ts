@@ -4811,16 +4811,20 @@ function trackOf(t: Record<string, unknown>): LocalTrack | null {
 }
 const tracksOf = (v: unknown) => (Array.isArray(v) ? v.map((t) => trackOf(t as Record<string, unknown>)).filter((t): t is LocalTrack => !!t) : []);
 
-/** A queue place by entry (decision 0033), else by number; -1 when neither is there. */
+const entryAt = (entry: string) => local.queue.findIndex((t) => t.entry === entry);
+
+/** A queue place by entry (decision 0033), or by number where the command names none (an app from before entries); -1 when it is not
+ *  there. An entry not held is never its number: that was a place in a queue this one differs from. */
 function placeOf(m: Record<string, unknown>, entryKey: string, indexKey: string): number {
   const e = m[entryKey];
-  if (typeof e === 'string') {
-    const at = local.queue.findIndex((t) => t.entry === e);
-    if (at >= 0) return at;
-  }
+  if (typeof e === 'string') return entryAt(e);
   const i = m[indexKey];
   return typeof i === 'number' && i >= 0 && i < local.queue.length ? i : -1;
 }
+
+/** Whether a command names an entry this queue does not hold: the two queues differ, so Cratarr is told this one whole
+ *  (lib/playing/playOnTarget). */
+export const namesUnheld = (m: Record<string, unknown>) => [m.entry, m.after].some((e) => typeof e === 'string' && e !== '' && entryAt(e) < 0);
 
 /** A command's tracks put in the queue: after an entry, at a place or at its end; `now` plays the first of them at once. */
 function addOnCommand(m: Record<string, unknown>): boolean {
@@ -4842,11 +4846,24 @@ function addOnCommand(m: Record<string, unknown>): boolean {
 
 /** A command's move of one entry: after another entry (`''` the top) or to a place. */
 function moveOnCommand(m: Record<string, unknown>): boolean {
+  if (namesUnheld(m)) return false;
   const from = placeOf(m, 'entry', 'from');
-  const afterAt = typeof m.after === 'string' ? (m.after === '' ? 0 : local.queue.findIndex((t) => t.entry === m.after)) : -1;
+  const afterAt = typeof m.after !== 'string' ? -1 : m.after === '' ? 0 : entryAt(m.after);
   const to = afterAt < 0 ? (typeof m.to === 'number' ? m.to : -1) : m.after === '' ? 0 : afterAt > from ? afterAt : afterAt + 1;
   move(from, to);
   return false;
+}
+
+/** A command's entry taken out. The playing one gives way to the next, as when it is taken out here: whether the next wants sound. */
+function removeOnCommand(m: Record<string, unknown>): boolean {
+  const at = placeOf(m, 'entry', 'index');
+  if (at < 0 || at !== local.index) {
+    remove(at);
+    return false;
+  }
+  const more = at < local.queue.length - 1;
+  removePlaying();
+  return more;
 }
 
 /** Play On's resume, on this page's own player: whether it wants sound from it. With nothing queued here (a stop let its
@@ -4888,8 +4905,7 @@ export function playOnCommand(m: Record<string, unknown>): boolean {
     case 'move':
       return moveOnCommand(m);
     case 'remove':
-      remove(placeOf(m, 'entry', 'index'));
-      return false;
+      return removeOnCommand(m);
     case 'upcoming': {
       if (typeof m.shuffled === 'boolean') local.shuffled = m.shuffled;
       const keep = local.index + 1;

@@ -38,10 +38,11 @@ is unheard; the one resting is kept armed at the playhead (the track buffered wh
 asked for from where the track is as soon as a wind may come: a press on Previous or Next, a drag), so a change never
 waits. Forwards and backwards are different things at the core (the owner), and the split follows that; winding
 forwards at speed rides the wind stream too, as the server renders speed without the browser's aliasing, but a wind
-always begins from a pause and ends braked to a stop, so every change still happens at zero. Below a player's slowest speed (a browser's 1/16) the gain carries the last of a ramp down to silence. The page
-reads the wind stream itself (fetch into MSE, not an audio element), so its map, and with it the playhead across cuts,
-is known at every moment. Cheaper than one read head over decoded sound (no ~100 MB of decoded track on a tablet),
-and the same to the ear; an AudioWorklet read head stays the fallback if a change at zero ever proves audible.
+always begins from a pause and ends braked to a stop, so every change still happens at zero. Below a player's slowest
+speed (a browser's 1/16) the gain carries the last of a ramp down to silence. The page reads the wind stream itself
+(fetch into MSE, not an audio element), so its map, and with it the playhead across cuts, is known at every moment.
+Cheaper than one read head over decoded sound (no ~100 MB of decoded track on a tablet), and the same to the ear; an
+AudioWorklet read head stays the fallback if a change at zero ever proves audible.
 
 **App (after):** the same model, two heads under one engine (ExoPlayer forwards, the wind stream at speed).
 
@@ -86,10 +87,18 @@ point):
 - **Loading:** the first call 120 to 140 ms (JNA finds and binds the library); every later call is warm.
 - **A warm call:** about 100 µs through UniFFI and JNA, against 2 to 5 µs for the same sum in Kotlin. A frame that asks
   the brake three times spends about 0.3 ms.
-- **Size:** the debug APK 1.6 MB larger (21.96 → 23.59 MB): the library 320 KB (arm64) and 350 KB (x86_64) at `opt-level = "z"`, and JNA's own
-  native part for every ABI it ships (trimmed to the app's).
+- **Size:** the debug APK 1.6 MB larger (21.96 → 23.59 MB): the library 320 KB (arm64) and 350 KB (x86_64) at `opt-level
+  = "z"`, and JNA's own native part for every ABI it ships (trimmed to the app's).
 
 So the shared Rust works in the app and agrees with the page and the server, but a call costs too much to be made per
 value. The one tape engine (0075) crosses into Rust **once per frame or per audio buffer**, its loop inside Rust,
 handing back the whole frame's answers: never per sample, never per value. If even that is too dear on a phone, the
 hot path takes direct JNI (the `jni` crate) and UniFFI keeps the rest.
+
+## Amended (2026-11-07, recorded 2026-12-24): the rules library in every app build, with no switch
+
+No longer: Spike B's "The device's `rustRules` switch, off by default, puts it under the tape's let-go plan (`Plan`)".
+The app runs the rules crate natively through UniFFI (the owner, 2026-11-03, settled in
+[0101](0101-own-music-one-track-id-library-on-the-device.md)'s "How the app runs the rules crate"), and since preview 2
+the library is in every build that makes an app, with no switch before it: `Plan` goes by it once it loads and agrees
+with the Kotlin, which is left for the unit tests and a device where it does not load (D04, commit 78bc8ff0e).

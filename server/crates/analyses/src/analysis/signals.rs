@@ -547,6 +547,7 @@ impl SignalEar {
     /// The signals, with `moments`: the momentary loudness (LUFS) of each 400 ms window ending every 100 ms from the
     /// fourth on; `beats`: the track's beats (s), as the analysis keeps them; and `downbeats`, where Beat this! heard
     /// them (decision 0049, amended), each at one of the beats.
+    #[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
     pub fn finish(mut self, moments: &[f32], beats: &[f64], downbeats: Option<&[f64]>) -> Signals {
         while self.separated < self.frames.len() {
             self.separate(self.separated);
@@ -975,6 +976,7 @@ impl Writer {
         Writer { body: Vec::new(), sections: 0 }
     }
 
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     fn section(&mut self, id: u8, kind: u8, rate: usize, channels: u8, count: u32, scale: u8, payload: &[u8]) {
         self.body.push(id);
         self.body.push(kind);
@@ -1388,7 +1390,7 @@ mod tests {
         let hats: Vec<f64> = (0..24).map(|k| 0.75 + 0.5 * f64::from(k)).collect();
         for rate in [44_100, 96_000, 192_000] {
             let s = heard(rate, 12.5, &[], |t| {
-                let near = |at: &[f64]| at.iter().copied().filter(|s| *s <= t).next_back();
+                let near = |at: &[f64]| at.iter().copied().rfind(|s| *s <= t);
                 let m = 0.5 * near(&kicks).map_or(0.0, |s| burst(t, s, 0.008, 0.08, &[55.0]))
                     + 0.3 * near(&snares).map_or(0.0, |s| burst(t, s, 0.002, 0.05, &[900.0, 1300.0]))
                     + 0.2 * near(&hats).map_or(0.0, |s| burst(t, s, 0.001, 0.01, &[7500.0, 9000.0, 11_000.0]));

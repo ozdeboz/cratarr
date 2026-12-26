@@ -57,7 +57,7 @@ pub mod testing {
     use cratarr_store::catalogue::testing::album_roots;
     use cratarr_store::catalogue::testing::music;
     use cratarr_store::catalogue::testing::read_as_audio;
-    use crate::catalogue_ext::CatalogueExt;
+    use crate::catalogue_ext::{CatalogueFolders, CatalogueScan, CatalogueTracks};
 
     /// A catalogue opened with store's steps and the catalogue's own (`open_steps::testing::with_catalogue`), then its `folders`
     /// set in use, as the top sets them. `file`: the database; `None` keeps it in memory (no data folder).
@@ -217,7 +217,7 @@ mod tests {
     use cratarr_store::catalogue::testing::music_and_incoming;
     use cratarr_store::catalogue::testing::read_as_audio;
     use cratarr_store::catalogue::testing::retired;
-    use crate::catalogue_ext::CatalogueExt;
+    use crate::catalogue_ext::{CatalogueFolders, CatalogueScan, CatalogueLinks, CatalogueFiles, CatalogueProblems, CatalogueMoves, CatalogueTracks, CatalogueCrateFacts, CatalogueLines, CatalogueServedRows};
     use crate::catalogue_in_use::CatalogueInUse;
 
     /// T2.4: one rule says whether the backup's list covers a copy: it asks the original's size and time (`same_bytes!`, the one

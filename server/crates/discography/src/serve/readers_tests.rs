@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use cratarr_store::catalogue::Catalogue;
 use cratarr_catalogue::catalogue::identity::Ref;
 use cratarr_index::serve::library::Library;
-use crate::discography_catalogue::DiscographyCatalogue;
+use crate::discography_catalogue::{CatalogueReferences, CatalogueRecordRows};
 
 /// How long the writers are held: a read that waits for them takes at least this.
 const HELD: Duration = Duration::from_secs(3);

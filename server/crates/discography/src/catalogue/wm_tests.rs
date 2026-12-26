@@ -11,7 +11,7 @@ use cratarr_store::catalogue::testing::library;
 use cratarr_store::catalogue::testing::list;
 use cratarr_store::catalogue::testing::record;
 use cratarr_store::catalogue::testing::{MUMIA, MUSIC};
-use crate::discography_catalogue::DiscographyCatalogue;
+use crate::discography_catalogue::CatalogueHoldings;
 
 fn catalogue() -> Catalogue {
     Catalogue::open(None).unwrap()

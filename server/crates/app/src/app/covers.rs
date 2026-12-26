@@ -21,7 +21,7 @@ pub mod testing {
     use cratarr_served::serve::Serve;
     use cratarr_domain::settings::LibraryKind as Kind;
     use cratarr_domain::ids::AccountId;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueTracks};
     use cratarr_discography::serve::served_library::ServedLibrary;
 
     /// A served library over two real folders, MUSIC (main) and IN (Lidarr's Incoming).

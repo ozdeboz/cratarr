@@ -1,2 +1,0 @@
-# Each handle's hub: the handle's crate <tab> the hub's unit <tab> the field holding it <tab> why.
-b	crates/a/src/kind.rs#kind/Kind#	kind	b's methods read the kind

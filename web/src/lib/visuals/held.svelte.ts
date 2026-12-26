@@ -20,6 +20,36 @@ export function hideHelp() {
   owner = null;
 }
 
+/** Shows `HELP[key]` by `node`. */
+function showBy(node: HTMLElement, key: string) {
+  const text = HELP[key];
+  if (!text) return;
+  const r = node.getBoundingClientRect();
+  owner = node;
+  Object.assign(helpShown, { open: true, text, left: r.left, top: r.top, bottom: r.bottom });
+}
+
+/** `use:asked={key}` on a button whose long press does something of its own (the dice): `?` on it shows `HELP[key]`,
+ *  a hold or a right click never does. */
+export const asked: Action<HTMLElement, string> = (node, initial) => {
+  let key = initial;
+  const ask = (e: KeyboardEvent) => {
+    if (e.key !== '?') return;
+    e.preventDefault();
+    showBy(node, key);
+  };
+  node.addEventListener('keydown', ask);
+  return {
+    update(next: string) {
+      key = next;
+    },
+    destroy() {
+      node.removeEventListener('keydown', ask);
+      if (owner === node) hideHelp();
+    },
+  };
+};
+
 /** `use:held={key}` on a label: holding it shows `HELP[key]`. */
 export const held: Action<HTMLElement, string> = (node, initial) => {
   let key = initial;
@@ -32,13 +62,7 @@ export const held: Action<HTMLElement, string> = (node, initial) => {
   node.style.setProperty('-webkit-user-select', 'none');
   node.style.setProperty('-webkit-touch-callout', 'none');
 
-  const show = () => {
-    const text = HELP[key];
-    if (!text) return;
-    const r = node.getBoundingClientRect();
-    owner = node;
-    Object.assign(helpShown, { open: true, text, left: r.left, top: r.top, bottom: r.bottom });
-  };
+  const show = () => showBy(node, key);
   const cancel = () => {
     clearTimeout(timer);
     timer = 0;

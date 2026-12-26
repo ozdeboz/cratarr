@@ -16,9 +16,9 @@ use serde::{Deserialize, Serialize};
 use cratarr_domain::identity::{Held, Listed, same_listed};
 
 use super::references::Outcome;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueArtists;
 use crate::app::records_data::RecordsData;
-use cratarr_discography::discography_data::DiscographyData;
+use cratarr_discography::discography_data::UserDataPersons;
 
 /// ListenBrainz's similar artists, as its own artist pages ask for them (its labs API, with the algorithm they use).
 const LB_LABS: &str = "https://labs.api.listenbrainz.org/similar-artists/json";
@@ -577,15 +577,10 @@ async fn look(catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &A
     artists = marked(catalogue, artists).await?;
     // The new ones on Bandcamp, the most related first.
     artists.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.name.cmp(&b.name)));
-    let mut looked = 0;
-    for r in artists.iter_mut().filter(|r| musicbrainz && r.id.is_none()) {
-        if looked == BANDCAMP_LOOKS {
-            break;
-        }
+    for (looked, r) in artists.iter_mut().filter(|r| musicbrainz && r.id.is_none()).take(BANDCAMP_LOOKS).enumerate() {
         if looked == 0 && cratarr_store::app::switches::is_on(cratarr_store::app::switches::BANDCAMP) {
             asks(mbid, "bandcamp");
         }
-        looked += 1;
         if let Some(id) = r.mbid.clone()
             && let Ok(Some((title, page))) = lists.album(&id, &r.name, by.clone()).await
         {

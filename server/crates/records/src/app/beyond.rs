@@ -74,7 +74,7 @@ pub fn listed_others(refs: &[Ref], now: i64) -> usize {
 #[cfg(any(test, feature = "test-utils"))]
 pub mod testing {
     use super::*;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::CatalogueReferences;
 
     pub fn album(group: &str, title: &str, artist: &str) -> FoundAlbum {
         FoundAlbum { release_group: group.into(), title: title.into(), artist: artist.into(), year: Some(2020), kind: Some("Album".into()), cover: format!("/api/covers/release-group/{group}"), have: false }

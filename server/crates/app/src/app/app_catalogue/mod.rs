@@ -12,7 +12,7 @@ use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
 
 use cratarr_store::catalogue::Catalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueExt, CatalogueChanges, CatalogueFolders, CatalogueMoves, CatalogueCrateFacts};
 use std::collections::BTreeMap;
 use cratarr_catalogue::index_log::log_one;
 use cratarr_catalogue::index_log::logged_in;
@@ -39,11 +39,11 @@ use cratarr_catalogue::catalogue_ext::served::served_fingerprint;
 use cratarr_catalogue::catalogue_ext::identify::tracks_of_several;
 use cratarr_store::catalogue::parts::record_glue::KeptFacts;
 use cratarr_discography::serve::served_library::OwnWrite;
-use cratarr_discography::discography_data::DiscographyData;
+use cratarr_discography::discography_data::UserDataOverrides;
 use crate::app::app_library::AppLibrary;
 use cratarr_listening::app::listening_data::ListeningData;
 use crate::app::app_facts_writes::AppFactsWrites;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueLabels;
 pub use cratarr_catalogue::catalogue::identity::Ref;
 use cratarr_discography::discography_catalogue::records::merge_records_in;
 #[cfg(test)]
@@ -258,6 +258,7 @@ impl AppCatalogue for Catalogue {
         Ok(())
     }
 
+    #[expect(clippy::too_many_lines, clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
     fn assign(&self, tx: &Connection, albums: &[AlbumCopy], now: i64, moving: bool) -> Result<(usize, Vec<Option<i64>>)> {
         // SE2: the catalogue's tables written here, made as the catalogue.
         let _catalogue = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Catalogue>();
@@ -594,6 +595,7 @@ impl AppCatalogue for Catalogue {
         self.build_facts(server, why)
     }
 
+    #[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
     fn build_facts(&self, server: &std::sync::Weak<dyn cratarr_index::serve::view::ServeView>, why: cratarr_domain::facts_due::Why) -> Result<Arc<Vec<cratarr_rules::crates::Facts>>> {
         let _one = self.facts_building().lock().unwrap_or_else(|p| p.into_inner());
         if why == cratarr_domain::facts_due::Why::Genres

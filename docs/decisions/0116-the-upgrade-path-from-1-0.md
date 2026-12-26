@@ -50,7 +50,8 @@ Every widely used tool has settled the same answer, in parts:
 6. **State in SQLite.** What is kept on disk as JSON (queues, crates, Soulseek's list, the intake) moves into tables under
    the runner, so no store needs upgrade code of its own (0.20's state into SQLite).
 7. **A copy before migrating, no downgrade.** Before a start migrates a store, it keeps one copy of it beside it, from
-   before the last upgrade, replaced at the next; going back is restoring that copy and the version before. A migrated store is never migrated down.
+   before the last upgrade, replaced at the next; going back is restoring that copy and the version before. A migrated
+   store is never migrated down.
 8. **What the person sees.** A migration that takes a while shows a page saying the library is being upgraded and how far
    along, never a server that seems dead. Anything that needs a choice is raised in Health after the start (the Repairs
    model), never asked of the start itself.

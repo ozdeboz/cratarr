@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { clonesFound, judge, knipFound, parse, ratchet, routesFound, warningsFound, written } from './lists.mjs';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -93,7 +93,7 @@ test("cargo's warnings: once each however many targets, per file and lint; vendo
     warning('crates\\store\\src\\b.rs', 1, 'unused_imports'),
     warning('crates/store/src/b.rs', 2, null, 'a warning with no lint'),
     warning('vendor/thing/src/lib.rs', 1, 'dead_code'),
-    warning('crates/store/src/a.rs', 20, 'clippy::cognitive_complexity', 'the function has a cognitive complexity of (21/15)'),
+    warning('crates/store/src/a.rs', 20, 'clippy::style', 'a lint of Clippy\'s own'),
     JSON.stringify({ reason: 'compiler-message', message: { level: 'warning', message: '3 warnings emitted', code: null, spans: [], rendered: '' } }),
     JSON.stringify({ reason: 'compiler-artifact' }),
     'not json',
@@ -275,7 +275,7 @@ test('a move that would make two lines one refuses and leaves the list as it was
   }
 });
 
-// The asserts record (test-asserts.txt: `<file>\t<name>\t<why>`, no counts) follows a move as the complexity list does: a
+// The asserts record (test-asserts.txt: `<file>\t<name>\t<why>`, no counts) follows a move: a
 // helper's line follows its function (`<file>#<name>`) where its file was cut, its file where that moved whole.
 test("the asserts record's helpers follow their function, or their file moved whole; every why kept", () => {
   const dir = mkdtempSync(join(tmpdir(), 'lists-'));
@@ -305,82 +305,6 @@ test("the asserts record's helpers follow their function, or their file moved wh
     assert.equal(refused.status, 1);
     assert.match(refused.stderr, /b\/two\.rs/);
     assert.equal(readFileSync(asserts, 'utf8'), twice);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-// A move's landing re-makes the clone list from the moved tree (B1a's landing, 2026-12-22), on one condition: jscpd's total of
-// duplicated lines on the moved tree is not above the base's. Re-pairing moves duplication between partners; a rise is new.
-test("a move's clone total is said, base's and moved tree's, and fails only where a report is unread", () => {
-  const dir = mkdtempSync(join(tmpdir(), 'lists-'));
-  try {
-    const report = (name, duplicatedLines) => {
-      const path = join(dir, name);
-      writeFileSync(path, JSON.stringify({ statistics: { total: { duplicatedLines, lines: 1000 } }, duplicates: [] }));
-      return path;
-    };
-    const base = report('base.json', 120);
-    const same = listsCli('total', 'clones', base, report('same.json', 120));
-    assert.equal(same.status, 0, same.stderr);
-    assert.match(same.stdout, /base 120\b.*moved 120\b/s);
-    assert.equal(listsCli('total', 'clones', base, report('fewer.json', 90)).status, 0, 'fewer passes');
-    // The owner, 2026-12-22: the total is a report; copying is what fails (copies, below).
-    const more = listsCli('total', 'clones', base, report('more.json', 121));
-    assert.equal(more.status, 0, more.stderr);
-    assert.match(more.stdout, /base 120\b.*moved 121\b/s);
-    assert.equal(listsCli('total', 'clones', base, join(dir, 'missing.json')).status, 1, 'a report unread fails');
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-// The landing's copying check (the owner, 2026-12-22): each clone of the moved tree is judged by its text (paths cut to their
-// last segment, use statements dropped, whitespace collapsed), counted in the files the clone names and, in the base, in the
-// files their code came from (the mover's moved lines; a tests' file beside its file, its file's). More after than before is a
-// copy the move made, and fails, named. A text found nowhere in the base, or a file nothing says the origin of, is listed.
-test('a move that copies code fails, a move that only re-pairs or rewrites paths passes, each judged by its origins', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'lists-'));
-  try {
-    const put = (rel, text) => {
-      mkdirSync(join(dir, rel, '..'), { recursive: true });
-      writeFileSync(join(dir, rel), text);
-    };
-    const helper = (path) => `fn helper() -> u32 {\n    let a = ${path}::one();\n    let b = ${path}::two();\n    a + b\n}\n`;
-    const dup = (a, b, fragment) => ({ format: 'rust', lines: 5, fragment, firstFile: { name: a, start: 1, end: 5 }, secondFile: { name: b, start: 1, end: 5 } });
-    // Base: the helper twice (a.rs, b.rs), once in c.rs's.
-    put('base/server/crates/x/src/a.rs', helper('crate::sums'));
-    put('base/server/crates/x/src/b.rs', `use crate::sums;\n${helper('sums')}`);
-    put('base/server/crates/x/src/c.rs', `fn other() {}\n${helper('crate::sums')}`);
-    // Moved: a.rs and b.rs went to y as they were, paths rewritten (a re-pairing); c.rs went to z and its helper was copied
-    // into z's tests beside it too (a copy).
-    put('moved/server/crates/y/src/a.rs', helper('cratarr_x::sums'));
-    put('moved/server/crates/y/src/b.rs', `use cratarr_x::sums;\n${helper('cratarr_x::sums')}`);
-    put('moved/server/crates/z/src/c.rs', `fn other() {}\n${helper('cratarr_x::sums')}`);
-    put('moved/server/crates/z/src/c_tests.rs', helper('super'));
-    put('moved/server/crates/z/src/new.rs', 'fn fresh() {}\n');
-    const mover = join(dir, 'mover.txt');
-    writeFileSync(mover, ['moved\tcrates/x/src/a.rs\tcrates/y/src/a.rs', 'moved\tcrates/x/src/b.rs\tcrates/y/src/b.rs',
-      'moved\tcrates/x/src/c.rs\tcrates/z/src/c.rs', 'made\tcrates/z/src/c_tests.rs', ''].join('\n'));
-    const report = join(dir, 'report.json');
-    const write = (dups) => writeFileSync(report, JSON.stringify({ statistics: { total: { duplicatedLines: 5 } }, duplicates: dups }));
-    const run = () => listsCli('copies', 'clones', report, mover, 'server/', join(dir, 'base'), join(dir, 'moved'));
-
-    write([dup('server/crates/y/src/a.rs', 'server/crates/y/src/b.rs', helper('cratarr_x::sums'))]);
-    const repaired = run();
-    assert.equal(repaired.status, 0, repaired.stdout + repaired.stderr);
-    assert.match(repaired.stdout, /1 judged, 0 copied/);
-
-    write([dup('server/crates/z/src/c.rs', 'server/crates/z/src/c_tests.rs', helper('super'))]);
-    const copied = run();
-    assert.equal(copied.status, 1);
-    assert.match(copied.stdout, /copied: 1 before, 2 after: server\/crates\/z\/src\/c\.rs server\/crates\/z\/src\/c_tests\.rs/);
-
-    // A file nothing says the origin of is listed, never judged against an empty base.
-    write([dup('server/crates/z/src/new.rs', 'server/crates/y/src/a.rs', 'fn fresh() {}')]);
-    const unmatched = run();
-    assert.equal(unmatched.status, 0, unmatched.stdout + unmatched.stderr);
-    assert.match(unmatched.stdout, /no origin: server\/crates\/z\/src\/new\.rs/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

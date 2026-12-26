@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use cratarr_catalogue::catalogue::identity::Ref;
 use crate::lists_dc1b::{send, world};
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueReferences};
 use cratarr_app::app::app_serve::AppServe;
 
 /// The artist here whose name's key holds `word`.

@@ -4,7 +4,8 @@
 - Date: 2026-10-13
 - Supersedes: the "Playlists belong to" switch of 0012 (its sync engine stays)
 - Builds on: 0002 (playlists are `.m3u` files), 0007 (export), 0012 (own Jellyfin playlists)
-- Amended by: 0025 (links are set in the panel's Sync tab, for one playlist or several; the menu's Sync to… opens it); the amendment of 2026-10-15 below (no push: every account link is two-way)
+- Amended by: 0025 (links are set in the panel's Sync tab, for one playlist or several; the menu's Sync to… opens it);
+  the amendment of 2026-10-15 below (no push: every account link is two-way)
 
 ## Context
 
@@ -120,3 +121,12 @@ playlist in Jellyfin. Decided, with the owner's choices:
 - **Reads are spread:** each pass reads about a tenth of the copies whatever their stamp says, so every copy is read at
   least every ten passes without a burst.
 - The Sync tab becomes one switch, "Shared with everyone", with each account's copy and any problem it has.
+
+## Amended (recorded 2026-12-24): the first administrator's playlists, in Cratarr's database
+
+- 2026-10-19: other people's own playlists do not come into Cratarr: playlists are Cratarr's alone, the server sync is
+  not carried per user, and only the first administrator's playlists are kept in step with other servers
+  ([0051](0051-several-users.md) and its amendment "as built").
+- 2026-11-02: the one playlist is no longer a `.m3u` file in `Music/.playlists`: it lives in Cratarr's database
+  ([0096](0096-libraries-equal.md)), its `.m3u` copy written into the data folder
+  ([0101](0101-own-music-one-track-id-library-on-the-device.md) point 12).

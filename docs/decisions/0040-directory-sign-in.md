@@ -40,11 +40,11 @@ directory never gives out.
   (OWASP's minimum: 19 MiB, two passes, one lane; one hash at a time) in `ldap-verifiers.json` (owner-only), never the
   password, filed under the name in lower case (directories match names regardless of case) with the directory's own
   spelling kept for the account it maps to. A refusal by the directory (no such user in the group, or invalidCredentials)
-  deletes that name's hash at once, so a password changed or a user removed there stops working here too; a change of address, base or group
-  deletes them all. This keeps 0030: Cratarr never needs the directory to let its owner in. **A directory that answers but refuses
-  Cratarr** (the service account refused, its password file unreadable, the search refused) is a misconfiguration or
-  the service account disabled on purpose: then no kept hash stands in (fail closed, after a review), though none
-  is deleted, and Cratarr's own accounts still sign in.
+  deletes that name's hash at once, so a password changed or a user removed there stops working here too; a change of
+  address, base or group deletes them all. This keeps 0030: Cratarr never needs the directory to let its owner in. **A
+  directory that answers but refuses Cratarr** (the service account refused, its password file unreadable, the search
+  refused) is a misconfiguration or the service account disabled on purpose: then no kept hash stands in (fail closed,
+  after a review), though none is deleted, and Cratarr's own accounts still sign in.
 - **The answer** is the same for an unknown name, a wrong password and the directory being down; the sign-in throttle
   (0039) stays in front of it all.
 - **Cratarr's own accounts** sign in as before when the directory does not accept the name and password, and remain
@@ -76,3 +76,11 @@ offers the display name option, and we should simply use the display name."
   it too, and nothing else from it; an account the directory never signs in has none.
 - **Shown by the page's greeting**: `/api/me` (and the Users panel's list) carries `display_name`, null when there is
   none; the page greets one with it, else with the account's name as it is.
+
+## Amended (2026-10-19, recorded 2026-12-24): accounts made from the directory
+
+"Signs in as the Cratarr account of that name or the one mapped to it, which must exist" no longer holds whole. Every
+member of the directory's music group signs in with an account of their own, made at their first sign-in; members of
+the administrators' group are administrators; Cratarr's own account stays the fallback administrator. Each user sets a
+password of their own for OpenSubsonic apps (the owner, 2026-10-19: "Yes, to the music group for Cratarr accounts";
+[0051](0051-several-users.md)).

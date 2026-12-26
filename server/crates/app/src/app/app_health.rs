@@ -8,7 +8,7 @@ use cratarr_health::app::health_host::{Arrived, Asked, Copies, Failed, HealthHos
 use cratarr_requests::app::requests_host::RequestsHost;
 use cratarr_health::{app::health::Checks, app::health::RecordHealth, app::health::Report};
 use cratarr_domain::app::health_findings::IssuePage;
-use cratarr_discography::discography_data::DiscographyData;
+use cratarr_discography::discography_data::UserDataReleaseMatches;
 
 impl App {
     /// Every domain's findings now (decision 0063), worst first, the most recent first among equals.

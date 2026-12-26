@@ -13,7 +13,7 @@ use cratarr_listening::{app::import::Matcher, app::import::Track as Wanted};
 use cratarr_rules::names::key;
 use cratarr_domain::ids::AlbumKey;
 use cratarr_store::userdata::Request;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueReferences;
 
 /// Where a Spotify item stands here: in the library, some of it, none, or asked for (0070).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -393,7 +393,7 @@ pub fn questions(lists: &Lists) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::CatalogueReferences;
 
     fn library() -> Library {
         let mut matcher = Matcher::default();

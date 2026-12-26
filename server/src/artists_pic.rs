@@ -17,7 +17,7 @@ use crate::artists_dc3a3::covered;
 use cratarr_catalogue::catalogue::identity::Ref;
 use crate::credits_dc3a::{album, view};
 use crate::whole_router::Whole;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueReferences};
 use cratarr_app::app::app_serve::AppServe;
 use cratarr_records::app::records_data::RecordsData;
 

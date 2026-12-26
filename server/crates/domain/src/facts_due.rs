@@ -215,6 +215,7 @@ mod tests {
     /// catalogue's writes once quiet 30 s, or 5 minutes after the first while they keep coming; words harvested 5 minutes after the
     /// facts were built; nothing changed: not due.
     #[test]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn the_facts_are_due_when_their_inputs_change_and_writes_go_quiet() {
         let with = |f: fn(&mut Stamps)| {
             let mut s = BUILT;

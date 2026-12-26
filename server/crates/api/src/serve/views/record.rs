@@ -261,7 +261,7 @@ mod tests {
     }
 
     fn copy(folder: FolderId, library: Library) -> CopyOf {
-        CopyOf { facts: CopyFacts { folder: folder.number(), library, present: 10, paired: 10, went: None }, quality: Some("FLAC".into()), added: 1, job: None, arrival: None }
+        CopyOf { facts: CopyFacts { folder: folder.number(), library, present: 10, paired: 10, went: None }, quality: Some("FLAC".into()), added: Some(1), job: None, arrival: None }
     }
 
     /// Night Ferry with every kind of copy root may act on: MUSIC's (playing), OWN-A's better one, an arrival in IN asked by alice,
@@ -425,6 +425,7 @@ mod tests {
     /// words, a right a 403, a state a 409, an upload hidden a 404. The dry run is `decide` itself. Red first: the handlers decide
     /// apart from the view (albums.rs's `move_refused`, `may_delete`; the page's `offersOf`).
     #[test]
+    #[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
     fn every_offered_action_is_taken_and_every_other_refused() {
         use cratarr_domain::can::{Decision, decide};
         use cratarr_domain::record::{handler_of, judged};

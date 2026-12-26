@@ -12,7 +12,7 @@
     { "name": "took", "unit": "s", "least": 1 }
   ],
   "anchor": { "version": "0.19.10", "commit": "378007599a13a903ece4af1d2476732bebcc656d", "since": "2026-12-25" },
-  "last": { "version": "0.19.10", "commit": "378007599a13a903ece4af1d2476732bebcc656d", "since": "2026-12-25" },
+  "last": { "version": "0.20.0", "commit": "fd0661e93350bf785eb37eef2a7fb0df667c5c94", "since": "2026-12-26" },
   "warnings": [
     "connections: a source could not be reached: its questions wait source=\"musicbrainz\"",
     "connections: a source could not be reached: its questions wait source=\"theaudiodb\"",

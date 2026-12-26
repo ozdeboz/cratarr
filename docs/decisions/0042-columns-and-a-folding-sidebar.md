@@ -17,8 +17,8 @@ columns. Pages and panels can each fill the screen, so every list should get the
 title and its end: a page in its new Table layout, and the panel's track lists whenever they are wide.
 
 - Each kind of list has its columns in an order of priority: tracks (album, tempo, plays, last played, added, year,
-  album artist, genre, format), albums (year, tracks, length, added, plays, last played, format, genre), playlists (tracks, length,
-  genres, last played, changed). (Crates: no table, the owner 2026-10-17.)
+  album artist, genre, format), albums (year, tracks, length, added, plays, last played, format, genre), playlists
+  (tracks, length, genres, last played, changed). (Crates: no table, the owner 2026-10-17.)
 - The list measures its own width (not the window's: a panel beside the page and one over it differ) and shows as many
   columns from the top of the order as fit, each at least its own width (tempo needs little, album much).
 - The order is the owner's: View lists a kind's columns, dragged into the order wanted, remembered per kind. The first
@@ -55,3 +55,18 @@ Unfolded it takes its room beside the page, as now.
   are built from the row.
 - Columns show what a list's rows already carry; one that needs more from the server comes with its own change.
 - The folded strip gives a page about 180 px more.
+
+## Amended (recorded 2026-12-24): a Missing column for playlists, a table for composers
+
+- **Missing (2026-10-31).** The playlists' columns end with Missing: how many of a playlist's entries point at a
+  missing file, shown where it has some. It is the Missing order's column (the owner, 2026-10-31: "the Missing order's
+  column", as the page's column table recorded it until commit 4a3492cde moved every list's columns into the lists
+  table).
+- **Composers (2026-10-31).** A fourth kind of list has columns: the Library's Classical composers, with one column,
+  Records (how many records the server lists for each), and View and an order as the records have (the owner,
+  2026-10-31: "View and the order as its albums'", same source).
+
+## Amended (2026-12-25): the columns as built
+
+- **Genre and format** as columns of tracks, and genre of records, were never built and are dropped (the owner, 2026-12-25).
+- **Unplayed** is a column of the playlists' table since it was first built (39233fcbf, 2026-10-17).

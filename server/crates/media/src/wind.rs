@@ -155,7 +155,7 @@ impl Accel {
 /// audio top, continuous up to it, then a piece every `piece` ms of the stream on one grid from that moment (on
 /// through the queue's joins), each from where the flight has got (`Accel::gone`), heard at the audio top, crossfaded
 /// at each cut as a condensed wind's.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 fn flight_pieces(a: &Accel, base: f64, t0: f64, x: f64, sign: f64, rate: f64, out: f64, frames: usize) -> Vec<Piece> {
     let whole = vec![Piece { from: 0, to: frames, top: x, fade_in: None, fade_out: None, own: (0, frames) }];
     let Some((top, piece_ms)) = a.audio else { return whole };
@@ -279,7 +279,7 @@ impl Wind {
             r
         } else if rate <= 48_000 {
             rate
-        } else if rate % 44_100 == 0 {
+        } else if rate.is_multiple_of(44_100) {
             44_100
         } else {
             48_000
@@ -472,6 +472,7 @@ impl Wind {
     }
 
     /// Its sound without the header (a track joining a stream); whether the player is still reading.
+    #[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
     pub fn sound(&self, sound: &mut dyn Sound, shaper: &mut Shaper, mut send: impl FnMut(Vec<u8>) -> bool) -> Result<bool> {
         let fade = ((FADE * f64::from(self.out_rate)) as usize).max(1);
         let span = SPAN * f64::from(self.rate);

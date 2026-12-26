@@ -29,7 +29,7 @@ use rusqlite::{OptionalExtension, params};
 use cratarr_core::app::library::epoch_now;
 use cratarr_outside::app::outside::{Source, ask};
 use crate::app::records_library::RecordsLibrary;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueOwed};
 
 /// TheAudioDB's public key (its documented free one; Jellyfin's plugin carries a key of its own).
 const KEY: &str = "123";
@@ -254,6 +254,7 @@ impl ArtistInfo {
     }
 
     /// `read`'s own read, run once for every ask of `key` in flight.
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     async fn read_now(&self, key: &str, of: &PhotoOf, more: &[By], now: i64, by: cratarr_outside::app::outside::By) -> Result<bool> {
         let mut facts: Option<(Option<String>, Option<String>)> = None;
         let mut answers: Vec<(&'static str, Vec<(Vec<u8>, String, Option<Credit>)>)> = Vec::new();
@@ -328,6 +329,7 @@ impl ArtistInfo {
     /// A read's answers kept (`read`): each picture's file written where no candidate of its source names the same bytes, each answer
     /// landed in the order it came (`now` in ms, one apart), the facts and the candidates in one transaction. Whether what shows
     /// changed.
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn land(&self, key: &str, of: &PhotoOf, facts: Option<(Option<String>, Option<String>)>, answers: Vec<(&'static str, Vec<(Vec<u8>, String, Option<Credit>)>)>, now: i64) -> Result<bool> {
         // SE2: the records' tables written here, made as the records.
         let _discography = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();

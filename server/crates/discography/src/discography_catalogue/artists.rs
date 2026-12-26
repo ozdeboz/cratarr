@@ -342,7 +342,7 @@ pub fn id_twins(artists: &[(i64, String, bool)], credited: &[(i64, i64)]) -> Vec
 #[cfg(test)]
 mod apart_tests {
     use cratarr_store::catalogue::Catalogue;
-    use crate::discography_catalogue::DiscographyCatalogue;
+    use crate::discography_catalogue::{CatalogueArtists, CatalogueArtistJoins, CatalogueHandCredits};
 
     /// Keep apart (the owner, 2026-12-08): every pair of the artists kept, smaller first, by its Change; a pair kept already keeps
     /// its first Change; the Undo lets its own pairs go, no other's.
@@ -414,8 +414,8 @@ mod id_twins_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::discography_catalogue::DiscographyCatalogue;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use crate::discography_catalogue::{CatalogueArtists, CatalogueForgetting};
+    use cratarr_catalogue::catalogue_ext::CatalogueServedRows;
 
     /// SE1 (SCENARIOS-S3: writes only inside `write(|tx| …)`, atomic by construction), a row and its number (`artist_for`:
     /// the artist, then its number among its name's, then the number given). The fault hook fails the second write. RED before

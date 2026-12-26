@@ -279,6 +279,7 @@ fn the_owners_exceptions_come_before_the_split() {
 /// GEN.3: each library splits its files by its own rules, after the exceptions; each service by its own rule, alike in
 /// every library (GEN-DESIGN §4, OQ-GEN-22).
 #[test]
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn each_library_splits_its_files_by_its_own_rules_and_each_service_by_its_own() {
     // Each library's tag rules: its separators and its keep list. MUSIC's keep list is the install's canon-tags pair.
     let music = (texts(&["/", ";", ","]), texts(&["Folk, World, & Country", "Funk / Soul"]));

@@ -50,3 +50,9 @@ Mock-ups on real data (a playlist, a crate, a genre, an artist, three playlists 
 - **A crate:** its spread is counted on the server (`GET /api/crates/{id}/tempo`, as its favourites toggle is set),
   since a genre holds thousands of tracks and its rows come a page at a time. The counting is one pure function
   (`crates::tempo_bands`), for the crate editor's BPM axis later.
+
+## Amended (2026-10-24, recorded 2026-12-24): the spread gone from Info and the header
+
+The spread "in a playlist's Info" and "in the panel's header" (the amendment above) no longer show. The owner,
+2026-10-24: "the older tempo graph removed entirely; the profile shows tempo" (a list's music profile). The Filter
+sheet's tempo selector keeps the spread over its two handles.

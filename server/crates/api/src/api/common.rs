@@ -42,7 +42,7 @@ pub(crate) struct Membership {
 
 pub(crate) use cratarr_served::serve::error_body::refused;
 use cratarr_index::index_data::IndexData;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueRecordRows;
 
 /// Whether `group` is one of the request's own players, or a group one of them plays in (decision 0051).
 pub(crate) fn own_group(app: &App, group: &str, acting: &cratarr_domain::serve::who::Acting) -> bool {

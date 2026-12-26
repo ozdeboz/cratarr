@@ -24,6 +24,7 @@ pub trait RequestsHost: cratarr_base::app::intake_base::IntakeHost + cratarr_bas
     fn house(&self) -> &dyn super::requests::House;
     /// A passed fetch's change made a run on the one path (`file_runs::made`): kept before its file changes, taken up where a run
     /// names `kept` (what its Undo keeps) already; `also` written in its run's own transaction, given its Undo (RN's R2).
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn made(self: Arc<Self>, kept: std::path::PathBuf, plan: Box<dyn FnOnce(&cratarr_base::turn::Turn) -> Result<cratarr_base::app::file_runs_base::Planned> + Send>, also: Option<cratarr_store::intake::Also>, acting: &cratarr_domain::serve::who::Acting) -> Asked<'static, Result<cratarr_base::app::file_runs_base::Status>>;
     /// The requests' marks (`requests::marks`).
     fn request_marks<'a>(&'a self, library: &'a cratarr_index::serve::library::Library, catalogue: &'a Arc<cratarr_store::catalogue::Catalogue>, userdata: &'a Arc<cratarr_store::userdata::UserData>) -> Asked<'a, Result<Arc<cratarr_base::app::requests_base::Marks>>>;

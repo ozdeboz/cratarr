@@ -188,6 +188,7 @@ pub fn likely_words(title: &str, year: Option<u32>, format: &str, differ: &[(usi
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Tags {
     EveryFile(Vec<(&'static str, Option<String>)>),
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     ByFile(Vec<(String, Vec<(&'static str, Option<String>)>)>),
 }
 

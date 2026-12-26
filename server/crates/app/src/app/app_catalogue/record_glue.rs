@@ -10,9 +10,9 @@ use cratarr_catalogue::catalogue_ext::served::{AlbumCopy, served_fingerprint};
 
 use cratarr_catalogue::catalogue_ext::folders::said_apart;
 use cratarr_discography::serve::served_library::OwnWrite;
-use cratarr_discography::discography_data::DiscographyData;
+use cratarr_discography::discography_data::UserDataDiscogs;
 use cratarr_discography::serve::served_library::ServedLibrary;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueChanges, CatalogueTracks};
 use crate::app::app_catalogue::AppCatalogue;
 
 /// Whether the facts (and the one similarity's library over them, the crates' `facts_job`) kept before are held while the next are

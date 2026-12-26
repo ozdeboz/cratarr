@@ -20,9 +20,10 @@ What there is now:
 What others do, read for this:
 
 - Meilisearch's multi-search has two answers to one request: per index (grouped by kind) or "federated", one list
-  merged by relevancy with a weight per index ([multi-search](https://www.meilisearch.com/docs/capabilities/multi_search/overview),
-  [federated](https://meilisearch.com/docs/capabilities/multi_search/getting_started/federated_search)). A UI that
-  shows both a top result and groups needs both.
+  merged by relevancy with a weight per index
+  ([multi-search](https://www.meilisearch.com/docs/capabilities/multi_search/overview),
+  [federated](https://meilisearch.com/docs/capabilities/multi_search/getting_started/federated_search)). A UI that shows
+  both a top result and groups needs both.
 - Spotify shows curated top results by default and filter chips by kind under the field (Top, Artists, Songs, Playlists,
   Albums…) ([Routenote](https://routenote.com/blog/spotify-adds-filters-to-search-results-on-the-mobile-app/)).
 - NN/g: the default scope is everything; the scope shows by the field and at the top of the results; changing it
@@ -96,3 +97,8 @@ Global search shows every kind and its whole answer wherever it opens: no kind i
 shows that kind, no scope chip, no "shown above" count. The page's own search stays the page's filter, global search one
 click away. As NN/g's scoped search: results never narrowed by where one came from. Seen on 0.19.0's staging: an artist
 searched on Library showed no Records.
+
+## Amended (2026-10-29, recorded 2026-12-24): no Artists page
+
+No longer: point 4's "Library albums, Playlists, Crates, Artists use `/api/search`". The Library's Artists page is gone:
+the Library is its records alone (the owner, 2026-10-29, by question sets; commit e85b74e92).

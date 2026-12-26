@@ -8,7 +8,7 @@
 //! - **Album artist, MusicBrainz ids**: from a match with MusicBrainz's releases (`app::matching`), certain where every
 //!   track is within 2 s and has its title.
 
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueReferences;
 use cratarr_discography::serve::served_library::ServedLibrary;
 use cratarr_domain::ids::FolderKey;
 use std::path::PathBuf;
@@ -17,9 +17,9 @@ use anyhow::Result;
 
 use cratarr_base::{app::fixes_base::Choice, app::fixes_base::Fix};
 pub(crate) use cratarr_base::app::fixes_base::values;
-use cratarr_discography::discography_data::DiscographyData;
+use cratarr_discography::discography_data::UserDataReleaseTypes;
 use cratarr_catalogue::catalogue_folder_rules::CatalogueFolderRules;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueTags};
 
 /// The files a fix of an album writes: every copy's, or the copy `at` alone.
 fn track_paths(library: &std::sync::Arc<cratarr_index::serve::library::Library>, catalogue: &std::sync::Arc<cratarr_store::catalogue::Catalogue>, album: &str, at: Option<&(i64, String)>) -> Result<Vec<PathBuf>> {

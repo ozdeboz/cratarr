@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::lists_dc1b::{send, world};
 use crate::whole_router::Whole;
 use cratarr_playing::app::playing_data::PlayingData;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueScan};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 use cratarr_base::app::base_catalogue::BaseCatalogue;
 

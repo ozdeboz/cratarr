@@ -360,6 +360,11 @@ class PlayOnLink(
         }
     }
 
+    /** The next report carries the queue whole: it and Cratarr's differ. */
+    fun tellQueueAgain() {
+        queueSent = false
+    }
+
     /** One command from Cratarr, on the player (main thread): the link's own here, the player's through [commands]. */
     private fun run(json: String) {
         val m = try {

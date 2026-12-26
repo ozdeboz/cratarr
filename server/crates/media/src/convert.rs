@@ -102,7 +102,7 @@ pub fn target_rate(source_rate: u32, limit: Limit) -> u32 {
     if source_rate <= limit.rate {
         return source_rate;
     }
-    match [CD_RATE, 48_000].into_iter().find(|base| source_rate % base == 0) {
+    match [CD_RATE, 48_000].into_iter().find(|base| source_rate.is_multiple_of(*base)) {
         Some(mut rate) if rate <= limit.rate => {
             while rate * 2 <= limit.rate {
                 rate *= 2;

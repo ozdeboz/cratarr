@@ -104,3 +104,22 @@ nothing to listen to otherwise. Page to app `{type: 'live', on}`; app to page, a
 - **A switch is the whole app, the player too**: what plays pauses and is put by, the other mode's queue comes back
   paused, where it was (as built).
 - **Named Local**, the owner's own word; "This device" stays the name of the player here (where music plays, Settings).
+
+## Amended (recorded 2026-12-24): where the switch shows, and a server's mode beside Local
+
+- **The switch** (2026-10-25): it shows at the sidebar's top and as the phone's slim row only while "Mode switch in the
+  bar" is on (This device, off by default); otherwise it is at the very top of Settings (the owner, 2026-10-25;
+  2cd5dc43a).
+- **Local folders** (2026-10-25): "the first one turned on asks for Android's permission" no longer holds as said. The
+  device's music is a switch of its own in This device: on asks Android, off opens Android's settings, where only the
+  user takes the permission back; the folders show once it is allowed (the owner, 2026-10-25: "no old-school Allow
+  buttons"; 2f0fad0a0).
+- **More than two modes** (2026-11-03): each Jellyfin or Subsonic server signed in to in the app is a mode too, as
+  Local: never mixed, its own queue, one mode sounding at a time; the switch lists them all once there is more than one
+  ([0098](0098-modes-per-server.md)).
+
+## Amended (2026-12-25): Local plays and scrobbling
+
+- While the device does its own scrobbling, Local plays are scrobbled as any other play is. Kept (the owner, 2026-12-25).
+- The app also sends a Local play to Cratarr, which drops it: it is of no server Cratarr knows, so it is not counted and is in
+  no one's history.

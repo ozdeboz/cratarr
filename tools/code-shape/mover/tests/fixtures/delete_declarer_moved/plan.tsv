@@ -1,3 +1,0 @@
-unit	from	to	lines	why
-crates/a/src/old.rs	a	-	7	an old step: deleted
-crates/a/src/old/inner.rs	a	b	6	the part b keeps

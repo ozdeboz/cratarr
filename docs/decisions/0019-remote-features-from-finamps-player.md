@@ -95,3 +95,13 @@ again, without a word; an app pointed at it is pointed here. A browser that cann
 chosen has nowhere to play: asked to, it says in one line to choose a player in Where it plays; nothing is handed to
 the media server's player. The server keeps its endpoints for now (audited in 0.13). With modes per server
 (0.13) a Jellyfin mode lists that server's own players by name.
+
+## Amended (recorded 2026-12-24): the queue edited; this device's output chosen in the app
+
+- 2026-10-15: "Nothing else: no reordering or removing" no longer holds for the queue view: Cratarr holds the queue,
+  and edits (add, move, remove) change the queue that plays ([0033](0033-cratarr-holds-the-queues.md)); a swipe left
+  removes a track from it ([0023](0023-one-panel-player-and-playlists.md), amended 2026-10-19).
+- 2026-10-19: "Never: ... choosing the device's audio output" no longer holds in the app. The owner: "hardware audio
+  device selection in case of local playback, even in a group": under This device, the app lists its outputs
+  (Bluetooth, speaker, wired, USB) and plays on the one chosen, Automatic being Android's own choice
+  ([0033](0033-cratarr-holds-the-queues.md), amended 2026-10-19).

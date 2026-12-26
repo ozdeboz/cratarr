@@ -314,19 +314,7 @@ pub mod testing {
             data.extend_from_slice(&s.to_le_bytes());
             data.extend_from_slice(&s.to_le_bytes());
         }
-        let mut out = Vec::new();
-        out.extend_from_slice(b"RIFF");
-        out.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
-        out.extend_from_slice(b"WAVEfmt ");
-        out.extend_from_slice(&16u32.to_le_bytes());
-        out.extend_from_slice(&1u16.to_le_bytes());
-        out.extend_from_slice(&2u16.to_le_bytes());
-        out.extend_from_slice(&rate.to_le_bytes());
-        out.extend_from_slice(&(rate * 4).to_le_bytes());
-        out.extend_from_slice(&4u16.to_le_bytes());
-        out.extend_from_slice(&16u16.to_le_bytes());
-        out.extend_from_slice(b"data");
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        let mut out = crate::rewind::wav_header(rate, 2, data.len() as u64);
         out.extend_from_slice(&data);
         let path = std::env::temp_dir().join(format!("cratarr-analysis-{}-{name}.wav", std::process::id()));
         std::fs::write(&path, out).unwrap();

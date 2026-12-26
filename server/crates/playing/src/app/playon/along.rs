@@ -206,7 +206,7 @@ impl PlayOn {
         by_user
             .into_iter()
             .map(|(user, mut players)| {
-                players.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+                players.sort_by_key(|a| a.name.to_lowercase());
                 Leader { user, players }
             })
             .collect()
@@ -541,7 +541,7 @@ impl PlayOn {
     /// A track asked of player `player`, whose account `leader` answers (decision 0079): kept waiting and told to the
     /// leader's apps, or, `auto` (the asker is in the leader's auto_accept), added at once as if accepted (back to
     /// waiting if it cannot be added now).
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     pub async fn ask_for(
         self: &Arc<Self>,
         from: Asker,

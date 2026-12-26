@@ -600,19 +600,7 @@ pub mod fixtures {
             data.extend_from_slice(&s.to_le_bytes());
             data.extend_from_slice(&s.to_le_bytes());
         }
-        let mut b = Vec::new();
-        b.extend_from_slice(b"RIFF");
-        b.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
-        b.extend_from_slice(b"WAVEfmt ");
-        b.extend_from_slice(&16u32.to_le_bytes());
-        b.extend_from_slice(&1u16.to_le_bytes());
-        b.extend_from_slice(&2u16.to_le_bytes());
-        b.extend_from_slice(&rate.to_le_bytes());
-        b.extend_from_slice(&(rate * 4).to_le_bytes());
-        b.extend_from_slice(&4u16.to_le_bytes());
-        b.extend_from_slice(&16u16.to_le_bytes());
-        b.extend_from_slice(b"data");
-        b.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        let mut b = cratarr_media::rewind::wav_header(rate, 2, data.len() as u64);
         b.extend_from_slice(&data);
         std::fs::write(path, b).unwrap();
     }

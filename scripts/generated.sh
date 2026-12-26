@@ -32,7 +32,9 @@ made || { echo "mktemp -d made no folder to build into: '$fresh'" >&2; exit 1; }
 trap 'made && rm -rf -- "$fresh"' EXIT
 
 mkdir "$fresh/made" "$fresh/kept" "$fresh/kept/types" "$fresh/kept/bridge"
-if ! docker build --progress=plain --target generated-report --build-arg "CARGO_BUILD_JOBS=${GATE_JOBS:-8}" -o "type=local,dest=$(native "$fresh/made")" \
+# Made by hand it is timed; checked, it is the gate's step, whose time its note keeps.
+if [ "${1:-}" = --check ]; then timed=; else timed="sh scripts/timed.sh generated build"; fi
+if ! $timed docker build --progress=plain --target generated-report --build-arg "CARGO_BUILD_JOBS=${GATE_JOBS:-8}" -o "type=local,dest=$(native "$fresh/made")" \
   -f "$(native .)/Dockerfile" "$(native .)" >"$fresh/build.log" 2>&1; then
   tail -n 40 "$fresh/build.log" >&2
   exit 1

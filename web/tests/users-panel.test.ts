@@ -13,11 +13,11 @@ const { floorRow } = await import('../src/lib/requests/room.ts');
 
 const source = (file: string) => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
-test('the permissions hold Request albums and no Approve requests automatically (AL04.4)', () => {
+test('the permissions hold Request records and no Approve requests automatically (AL04.4)', () => {
   const page = source('lib/settings/UsersPart.svelte');
   const list = page.slice(page.indexOf('const PERMISSIONS'), page.indexOf('];', page.indexOf('const PERMISSIONS')));
   const labels = [...list.matchAll(/label: '([^']+)'/g)].map((m) => m[1]);
-  assert.deepEqual(labels, ['Download in apps', 'Change playlists in apps', 'Share playlists', 'Request albums', 'Answer requests']);
+  assert.deepEqual(labels, ['Download in apps', 'Change playlists in apps', 'Share playlists', 'Request records', 'Answer requests']);
   assert.ok(!page.includes('Approve requests automatically') && !page.includes('auto_approve'));
 });
 

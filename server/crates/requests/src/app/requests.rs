@@ -2,7 +2,7 @@
 //! approved, declined, cancelled); an approved one is handed to a fetcher (`ports::Fetcher`, Lidarr first), and the
 //! album's own state (being fetched, in Incoming, in the library) read beside it. Seerr's model (MIT,
 //! github.com/seerr-team/seerr), not its code. Who may ask and answer everyone's: the account's permissions
-//! (`serve::users::Permissions`), an administrator's all. Since 0.17 (AL02, the owner's "No approval per request") "Request albums"
+//! (`serve::users::Permissions`), an administrator's all. Since 0.17 (AL02, the owner's "No approval per request") "Request records"
 //! is the gate: a Want goes ahead with no one's yes, and its asker's room is a brake, not an approval: over it, a new Want waits,
 //! saying so, and goes by itself at the requests' round once they are under, oldest first. A request done in a library is
 //! delivered ((c)): kept in the history, it pulls no copy, room, right or search any more. Below the disk floor (AL03, `room::space`)
@@ -177,7 +177,7 @@ pub async fn more(app: &dyn RequestsHost, stores: &OwnStores, account: &str, whi
     Ok(shown_to(views, cratarr_accounts::serve::access::administering(Some(&*stores.accounts), acting)))
 }
 
-/// Want's right, by `decide()` at the top of each Want (CN2, CN9): without "Request albums", or by a key that changes nothing, it
+/// Want's right, by `decide()` at the top of each Want (CN2, CN9): without "Request records", or by a key that changes nothing, it
 /// is refused as a right (a 403) in the table's words, and no request is made. Its state (had, one's own request open) is the
 /// request's own to answer: asked again, the open request is the answer (CN11), and a record had is judged as it is asked for. The
 /// record's facts come with RS01's actions (DC1a): here none are read, and none is needed for a right.
@@ -240,7 +240,7 @@ pub async fn ask(app: &dyn RequestsHost, stores: &OwnStores, account: &str, key:
 /// Any album asked for by its names (0.9.3, the owner: Want for any album an artist's page says is missing): keyed as
 /// Discover keys albums (its release group, else its artist's and its name's), so its suggestion leaves Discover too; its
 /// record found or made first (`record_of_album`, C49a), whose names the request shows.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 pub async fn ask_album(app: &dyn RequestsHost, stores: &OwnStores, account: &AccountId, release_group: Option<String>, artist: &str, album: &str, year: Option<i32>, cover: Option<String>, page: Option<String>, acting: &cratarr_domain::serve::who::Acting) -> Result<Request> {
     may_want(&stores.accounts, acting)?;
     // An album with no title would be a record named nothing for life (W6).
@@ -342,7 +342,7 @@ use cratarr_discography::discography_catalogue::records::record_of_album_paged;
 /// knew, and it was asked for by Bandcamp's names). Where neither its group nor its page names a record yet and it has no group, its
 /// record is named as Bandcamp lists the album (W1, `bandcamp::named_by_page`, read as kept): Bandcamp's bot check leaves the names
 /// sent.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 pub async fn record_of_album_in(catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, release_group: Option<String>, artist: &str, album: &str, year: Option<i32>, cover: Option<String>, page: Option<String>) -> Result<i64> {
     let (cat, ud) = (catalogue.clone(), userdata.clone());
     let group = release_group.filter(|g| !g.is_empty());
@@ -383,7 +383,7 @@ pub struct Asked {
 }
 
 /// The request for `s`: the account's open one for that album where there is one, else a new one, approved at once with no one's
-/// yes ("Request albums" is the gate, checked by the caller: AL02.1) and gone ahead (`go_ahead`): handed over, or waiting for room.
+/// yes ("Request records" is the gate, checked by the caller: AL02.1) and gone ahead (`go_ahead`): handed over, or waiting for room.
 async fn ask_for(h: &Hands<'_>, stores: &OwnStores, account: &str, s: Asked, acting: &cratarr_domain::serve::who::Acting) -> Result<Request> {
     if let Some(r) = stores.userdata.open_request(&AccountId::from_raw(account) /* I2: requests next */, Some(s.record), &s.key)? {
         return Ok(r);
@@ -733,7 +733,7 @@ pub async fn reject(lidarr: Option<&dyn Fetcher>, ud: &Arc<cratarr_store::userda
 /// Each one left is handed to the fetchers again (`hand_to`), its word that Lidarr was told to stop on the arrival gone. Whether
 /// Lidarr goes on (one is left): Incoming's handler then puts back what it stopped for the copy (`Incoming::keep_fetching`), where
 /// Lidarr is away once it answers (the handler is run again then: `Incoming::catch_up`).
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 pub async fn deleted(lidarr: Option<&dyn Fetcher>, soulseek: bool, library: &cratarr_index::serve::library::Library, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, closing: &[Request], open: Vec<Request>, copy: Option<&DeletedCopy>, undo: Option<(&cratarr_store::journal::Journal, cratarr_store::journal::EventId)>) -> bool {
     // Approved now, as the copy has gone (U5).
     let open: Vec<Request> = open.into_iter().filter(|r| !closing.iter().any(|c| c.id == r.id)).collect();
@@ -929,13 +929,13 @@ pub async fn hand_after(lidarr: Option<&dyn Fetcher>, soulseek: bool, library: &
 }
 
 use cratarr_base::app::albums_base::WantCopy;
-use crate::app::requests_data::RequestsData;
+use crate::app::requests_data::{RequestsData, UserDataRequests, UserDataBandcampFound};
 use cratarr_domain::app::requests::APPROVED;
 use cratarr_domain::app::requests::PENDING;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueReferences, CatalogueHoldings, CatalogueRecordRows};
 use cratarr_catalogue::catalogue_folder_rules::CatalogueFolderRules;
 use cratarr_base::app::base_data::BaseData;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueFolders;
 use crate::app::requests_catalogue::RequestsCatalogue;
 
 /// What a request of a record the library has says once its asker's copy is made in their own music (C52).
@@ -1200,7 +1200,7 @@ async fn hand_released(h: &Hands<'_>, stores: &OwnStores, now: i64, acting: &cra
     Ok(())
 }
 
-/// 0.16's pending requests, gone ahead as any Want of an account with "Request albums" (the owner's answer to OQ-R4, 2026-11-17:
+/// 0.16's pending requests, gone ahead as any Want of an account with "Request records" (the owner's answer to OQ-R4, 2026-11-17:
 /// "go ahead" at the upgrade), oldest first: approved by no one's yes but their asker's, as a Want is, then handed or waiting for
 /// room (`go_ahead`). No request is made pending since 0.17 (AL02.1), so this is 0.16's alone, at the first round. Their ids.
 async fn pending_go_ahead(h: &Hands<'_>, stores: &OwnStores, acting: &cratarr_domain::serve::who::Acting) -> Result<Vec<i64>> {
@@ -2094,9 +2094,19 @@ fn build_marks(kept: &Arc<KeptMarks>, sk: &Arc<super::soulseek::Soulseek>, libra
     });
 }
 
+/// The records asked for: the open requests' (pending or approved, any account's), as each request names its own.
+pub async fn records_asked(userdata: &Arc<cratarr_store::userdata::UserData>) -> Result<Vec<i64>> {
+    Ok(open_now(userdata).await?.into_iter().filter_map(|r| r.record).collect())
+}
+
+/// Every open request: pending or approved, any account's.
+async fn open_now(userdata: &Arc<cratarr_store::userdata::UserData>) -> Result<Vec<Request>> {
+    Ok(userdata.blocking(move |ud| ud.requests(None, None, OPEN)).await?.into_iter().filter(|r| r.status == PENDING || r.status == APPROVED).collect())
+}
+
 /// The marks read now: the open requests, their records, and the fetcher's word of each where it is asked (`views_of`).
 async fn marks_now(sk: &super::soulseek::Soulseek, library: &cratarr_index::serve::library::Library, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, fetcher: Option<&dyn Fetcher>) -> Result<Marks> {
-    let open: Vec<Request> = userdata.blocking(move |ud| ud.requests(None, None, OPEN)).await?.into_iter().filter(|r| r.status == PENDING || r.status == APPROVED).collect();
+    let open = open_now(userdata).await?;
     let of = named(library, catalogue, &open).await;
     let views = views_of(sk, fetcher, open, &of).await;
     Ok(marks_of(&views, &of))
@@ -2128,6 +2138,7 @@ pub fn marks_of(views: &[View], of: &[Option<RecordOf>]) -> Marks {
 
 /// Who asked for what, kept while the server runs (decision 0115 point 7): when it was last read, and after how many of the library's
 /// builds.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub struct ServedRequesters {
     library: Arc<cratarr_index::serve::library::Library>,
     catalogue: Arc<cratarr_store::catalogue::Catalogue>,
@@ -2499,10 +2510,10 @@ mod tests {
     use cratarr_discography::discography_catalogue::records::record_of_album;
     use super::testing::asked_for;
     use super::testing::*;
-    use crate::app::requests_data::RequestsData;
+    use crate::app::requests_data::UserDataRequests;
     use cratarr_domain::app::requests::APPROVED;
     use cratarr_domain::app::requests::PENDING;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueCredits, CatalogueLabels, CatalogueReferences, CatalogueRecordRows};
 
     /// C49a, S12: a Want from a label's Bandcamp album page, which names the label's own account as the artist and the album
     /// "Artist - Title (Label)", makes the artist's record of that title, the label credited; another Want by its release

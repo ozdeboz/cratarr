@@ -19,7 +19,7 @@ use crate::discography_catalogue::testing::of;
 use cratarr_store::catalogue::testing::salt;
 use cratarr_store::catalogue::testing::salt_secs;
 use cratarr_store::catalogue::testing::t;
-use crate::discography_catalogue::DiscographyCatalogue;
+use crate::discography_catalogue::{CatalogueTracklists, CatalogueHoldings, CatalogueRecordRows};
 
 const MUSIC: i64 = 0;
 

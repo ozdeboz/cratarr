@@ -4,7 +4,7 @@ import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { audio, fromRest, player, runFor, server, settle, track } from '../harness/fakeStream.ts';
 
-const { clearUpcoming, dropFromQueue, jump, local, next, playNow, playQueue, previous, remove, removePlaying, setAutoplay, setRepeat, togglePlay } = player;
+const { clearUpcoming, dropFromQueue, jump, local, next, playNow, playOnCommand, playQueue, previous, remove, removePlaying, setAutoplay, setRepeat, togglePlay } = player;
 
 /** Whose sound is at the playing position. */
 const heard = () => audio.heard()?.track ?? null;
@@ -181,6 +181,54 @@ test('the only track taken out while it plays leaves nothing to show', async () 
   assert.equal(local.index, -1);
   assert.equal(local.queue.length, 0);
   assert.equal(audio.paused, true);
+});
+
+// --- The playing track excluded from another device (Play On's remove) ---
+
+test('the playing track taken out from another device gives way to the next, as when taken out here', async () => {
+  await plays(track('a', 100), track('b', 100), track('c', 100));
+  jump(1);
+  await settle();
+  await runFor(5);
+  assert.equal(heard(), 'b');
+  assert.equal(playOnCommand({ command: 'remove', index: 1 }), true, 'the next one wants sound');
+  await settle();
+  await runFor(3);
+  assert.deepEqual(local.queue.map((t) => t.id), ['a', 'c'], "the queue is the other device's");
+  assert.equal(heard(), 'c', 'nothing more of the one taken out');
+  assert.equal(shown(), 'c');
+  near(audio.heard()!.at, 3, 'from its start');
+});
+
+test('a track to come taken out from another device leaves the playing one alone', async () => {
+  await plays(track('a', 100), track('b', 100), track('c', 100));
+  await runFor(5);
+  assert.equal(playOnCommand({ command: 'remove', index: 1 }), false);
+  await settle();
+  await runFor(3);
+  assert.deepEqual(local.queue.map((t) => t.id), ['a', 'c']);
+  assert.equal(heard(), 'a');
+  near(audio.heard()!.at, 8, 'played on');
+});
+
+test('an edit that names an entry this queue does not hold does nothing, whatever stands at its number', async () => {
+  await plays(...['a', 'b', 'c', 'd'].map((id) => ({ ...track(id, 100), entry: `e-${id}` })));
+  await runFor(5);
+  for (const m of [
+    { command: 'remove', index: 1, entry: 'e-gone' },
+    { command: 'jump', index: 2, entry: 'e-gone' },
+    { command: 'move', from: 3, to: 1, entry: 'e-gone', after: 'e-a' },
+    { command: 'move', from: 3, to: 1, entry: 'e-d', after: 'e-gone' },
+  ]) {
+    assert.equal(playOnCommand(m), false, JSON.stringify(m));
+    await settle();
+    assert.deepEqual(local.queue.map((t) => t.id), ['a', 'b', 'c', 'd'], JSON.stringify(m));
+    assert.equal(heard(), 'a', JSON.stringify(m));
+  }
+  // An app from before entries names a number alone: that one, as ever.
+  playOnCommand({ command: 'remove', index: 1 });
+  await settle();
+  assert.deepEqual(local.queue.map((t) => t.id), ['a', 'c', 'd']);
 });
 
 // --- Nothing left to come (the audit's 73) ---

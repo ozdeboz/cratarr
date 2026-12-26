@@ -7,9 +7,11 @@ The orders, the repeats and the verdict are the step's (scripts/gate/memory-step
         in weeks; prints the library's checksum
     python -I tools/image-memory/measure.py open <image> <base folder> <new folder>
         a copy of its data started by this image until it is at rest: what is new to it is worked out and written
-    python -I tools/image-memory/measure.py run <image> <prepared folder> <load> <new folder for the run>
+    python -I tools/image-memory/measure.py run <image> <prepared folder> <load> <new folder for the run> [<ceiling> [cut]]
         a run of `quiet` or `busy`, its start measured too, or of `upgrade`: the image's first start on a folder another
-        image prepared. Prints a line of JSON a load; the samples and the log stay in the run's folder, packed
+        image prepared. Prints a line of JSON a load; the samples and the log stay in the run's folder, packed. After
+        <ceiling> seconds it is ended as it stands, a job's wait for memory not counted; with `cut` also a minute into such a
+        wait. Its record says so (`cut`)
 
 The loads, as version LOADS; another list of them is another version, and its runs are never compared with these:
     start     the container's start on its own data, until it is at rest
@@ -45,6 +47,8 @@ PEOPLE = (ADMIN, 'bob', 'cy', 'dee')
 SINGLES = 30
 # Seconds: how long a start may take, how long the first reading of every file, and how long nothing happens at rest.
 START, READING, REST = 900, 2700, 25
+# What is waited for beside a job that may wait a quarter of an hour for memory.
+BUILD = START + figures.MOST_WAIT
 # The first reading of 38,000 files is no load of the list: it has the room it asks for, in MB.
 ROOM = 4096
 
@@ -177,7 +181,7 @@ def asked(server, wanted):
 def start(server):
     """The start measured: its figures, the memory at rest after it."""
     healthy = server.healthy(START)
-    built = server.seen(FACTS, 0, START)
+    built = server.seen(FACTS, 0, BUILD)
     calm = server.at_rest(REST, START)
     # From the first sample: before it Docker made the container, and nothing of the server ran.
     since = server.samples[0][0] if server.samples else server.started
@@ -202,7 +206,7 @@ def new_album(server, load, music, people):
         must(server.ask('GET', told))
         compared = server.seen(COMPARED, first, START)
         asks = asked(server, wanted) if compared else []
-        built = server.seen(FACTS, first, START)
+        built = server.seen(FACTS, first, BUILD)
         calm = server.at_rest(REST, START) and calm and built is not None
         until = time.time()
         return figures.of(figures.Run(list(server.samples), since, until, compared, calm, asks, [line for _, line in server.lines[first:]]))
@@ -212,7 +216,7 @@ def new_album(server, load, music, people):
             added.parent.rmdir()
 
 
-def run(image, prepared, load, out):
+def run(image, prepared, load, out, ceiling=None, at_wait=False):
     """A run's records, one a load it measured, without what the step adds: whose image, where and when."""
     out.mkdir(parents=True)
     data, music = out / 'data', (prepared / 'music').resolve()
@@ -223,11 +227,15 @@ def run(image, prepared, load, out):
         with Server(image, data, music, LIMIT, user()) as server:
             if not server.alive() and not server.ended()['exit']:
                 raise RuntimeError('not measured here: this machine does not show a container\'s memory in /proc')
+            server.ceiling = ceiling
             records.append({'load': 'upgrade' if load == 'upgrade' else 'start', **start(server)})
-            if load != 'upgrade' and server.alive():
+            if load != 'upgrade' and server.alive() and not server.cut():
+                server.wait_from = len(server.lines) if at_wait else None
                 records.append({'load': load, **new_album(server, load, music, people)})
             # Whatever ended it did so in the last load begun.
-            records[-1] |= {'ended': True, **server.ended()}
+            records[-1] |= {'ended': True, 'lasted': round(time.time() - server.started), **server.ended()}
+            if not records[-1]['rested'] and server.cut():
+                records[-1]['cut'] = server.cut()
             for earlier in records[:-1]:
                 earlier |= {'ended': True, 'killed': False, 'restarts': 0, 'exit': 0}
             with gzip.open(out / 'samples.tsv.gz', 'wt') as packed:
@@ -246,9 +254,10 @@ def main(args):
         print(base(args[1], Path(args[2]).resolve(), int(args[3])))
     elif len(args) == 4 and args[0] == 'open':
         opened_copy(args[1], Path(args[2]).resolve(), Path(args[3]).resolve())
-    elif len(args) == 5 and args[0] == 'run' and args[3] in ('quiet', 'busy', 'upgrade'):
+    elif 5 <= len(args) <= 7 and args[0] == 'run' and args[3] in ('quiet', 'busy', 'upgrade') and args[6:] in ([], ['cut']):
         image = docker('inspect', '-f', '{{.Id}}', args[1])
-        for record in run(args[1], Path(args[2]).resolve(), args[3], Path(args[4]).resolve()):
+        ceiling = int(args[5]) if len(args) > 5 else None
+        for record in run(args[1], Path(args[2]).resolve(), args[3], Path(args[4]).resolve(), ceiling, len(args) > 6):
             print(json.dumps({'image': image, 'limit': LIMIT, 'loads': LOADS, **record}))
     else:
         sys.exit(__doc__)

@@ -147,7 +147,7 @@ fn is_guess(how: &str, confirmed: bool) -> bool {
 #[cfg(test)]
 mod sourced_tests {
     use super::*;
-    use crate::discography_catalogue::DiscographyCatalogue;
+    use crate::discography_catalogue::CatalogueReferences;
 
     /// Issue #3, as the owner ruled it (0.19.8: "No source, only when none at all"; 2026-12-20, by question: a search hit is a
     /// source the record page shows): a record is sourced by any reference of its own at any source, its files', a link's, a
@@ -185,7 +185,7 @@ mod sourced_tests {
 #[cfg(test)]
 mod listed_unsettled_tests {
     use super::*;
-    use crate::discography_catalogue::DiscographyCatalogue;
+    use crate::discography_catalogue::CatalogueArtists;
 
     /// The owner, 2026-12-08: an artist with a list's MusicBrainz id and no reference of one is unsettled; one a reference speaks for
     /// is settled, whatever its lists say; a list's other ids (Discogs) are not this.

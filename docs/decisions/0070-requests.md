@@ -69,3 +69,20 @@ albums into Incoming. Music also comes from elsewhere than Soulseek, so Lidarr s
 - The page reads Lidarr's Wanted and queue while it is open (Lidarr is asked, not watched), so a Lidarr that is slow or
   down shows as such and nothing else waits on it.
 - A new store in the data folder (requests, with their statuses and history), and three permissions on each account.
+
+## Amended (recorded 2026-12-24): two more ways a request closes; every fetcher connected
+
+- **Rejected and delivered** (2026-11-16 and 2026-11-17). Beside "*pending*, *approved*, *declined* … or *cancelled*":
+  a request whose arrival is rejected closes as *rejected*, and a copy in the trash never counts as had (the owner,
+  2026-11-16, by question); one whose record is done in a library closes as *delivered*, kept in the history and pulling
+  no copy, room or search any more (the owner, 2026-11-17, by question: "Closes when done"). Wanted again, either is a
+  new request.
+- **Every fetcher connected** (2026-11-03). No longer: Lidarr as the one fetcher, another one that "could take Lidarr's
+  place". A request goes to every fetcher connected, Lidarr and Soulseek as siblings, and Requests lists one list per
+  fetcher ([0099](0099-soulseek-in-cratarr.md)'s amendment of 2026-11-03).
+
+## Amended (2026-11-18, recorded 2026-12-25): taken back while it runs
+
+"An approved one only by those who manage requests" no longer holds. With every Want approved at once (AL02, the owner,
+2026-11-18: "No approval per request"), no request is left pending for the one who asked to cancel. So an open request is
+taken back by the one who asked, or by those who manage requests.

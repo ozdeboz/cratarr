@@ -19,3 +19,11 @@ export function signBox(frame: Rect, heldBottom: number | null, innerHeight: num
   if (heldBottom !== null && heldBottom > seenTop) top = Math.min(heldBottom, Math.max(seenTop, seenBottom - SIGN_ROOM));
   return { left: frame.left, width, top, height: seenBottom - top };
 }
+
+/** The element whose box a place is: `el`, or the nearest round it that has one (`display: contents` has none, its size 0: under
+ *  App's `.listed` the pages' sign never came). */
+export function boxOf(el: HTMLElement | null | undefined): HTMLElement | null {
+  let at = el ?? null;
+  while (at && getComputedStyle(at).display === 'contents') at = at.parentElement;
+  return at;
+}

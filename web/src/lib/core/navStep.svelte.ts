@@ -2,13 +2,13 @@
 // what is asked (App keeps `navPlace`; the panel's `shown` is lib/ui/Hold's). Who lets go of what is said where it lives:
 // the search's words (lib/globalSearch), the player over the page and a closed panel's layer (App).
 import { untrack } from 'svelte';
-import { arm, MOVE_MS, step, type Leave, type Pending, type Where } from './navStep';
+import { arm, MOVE_MS, step, wordsArrive, type Leave, type Pending, type Where } from './navStep';
 import { panel } from './panel.svelte';
 import { hrefOf, pageHere } from './addresses';
 
 /** App's page as asked and as shown (lib/ui/Hold), App's to keep; `layerHeld`: a closed panel's layer stays over the page
- *  until the page gone to shows. */
-export const navPlace = $state({ page: '', shownPage: '', layerHeld: false });
+ *  until the page gone to shows; `wordsGo`: the search's words are the page before's still, and go once that page shows. */
+export const navPlace = $state({ page: '', shownPage: '', layerHeld: false, wordsGo: false });
 
 const letGo: ((l: Leave) => void)[] = [];
 /** What lets go of its part of a step, once it arrives. */
@@ -19,13 +19,32 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 const asked = (): Where => ({ page: navPlace.page, viewed: panel.viewed, hash: hrefOf(pageHere()) });
 const shown = (): Where => ({ page: navPlace.shownPage, viewed: panel.shown });
 
+/** What a step on its way holds, said to who shows it. */
+function told() {
+  navPlace.layerHeld = !!pending?.leave.layer;
+  navPlace.wordsGo = pending?.leave.search === 'clear' || !!pending?.leave.restore;
+}
+/** What a step leaves, let go of. */
+const apply = (l: Leave) => {
+  for (const f of letGo) f(l);
+};
+
 function run() {
   if (!pending) return;
   const r = step(pending, asked(), shown(), Date.now());
   pending = r.pending;
-  navPlace.layerHeld = !!pending?.leave.layer;
+  told();
   if (!pending) clearTimeout(timer);
-  if (r.apply) for (const f of letGo) f(r.apply);
+  if (r.apply) apply(r.apply);
+}
+
+/** The search opened: its words are here, whether or not the page shows yet (APP-7). */
+export function searchOpens() {
+  if (!pending) return;
+  const r = wordsArrive(pending);
+  pending = r.pending;
+  told();
+  if (r.apply) apply(r.apply);
 }
 
 /** A step: what it leaves let go of when where it goes shows. Called before the move (a tap's), or with `moved` after
@@ -33,7 +52,7 @@ function run() {
  *  it opens, where it says (a search's result): one showing already lets go within STILL_MS, nothing having moved. */
 export function leaveOnArrival(leave: Leave, moved = false, until?: string, goes?: string) {
   pending = arm(pending, leave, untrack(asked), Date.now(), moved, until, goes);
-  navPlace.layerHeld = !!pending.leave.layer;
+  told();
   clearTimeout(timer);
   timer = setTimeout(() => untrack(run), MOVE_MS + 50);
   if (moved) untrack(run);
@@ -52,7 +71,7 @@ export function leavePlayer() {
   leaveOnArrival({ player: true });
   const go = () => {
     if (pending?.leave.player) pending = { ...pending, leave: { ...pending.leave, player: false } };
-    for (const f of letGo) f({ player: true });
+    apply({ player: true });
   };
   setTimeout(() => {
     if (!pending || pending.to || !pending.leave.player) return;

@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use marks::{AlbumView, Answers, ArtistView, Library, Marks, PlaylistView, TrackView};
 use store::{IMPORT, LIVE, Store};
-use crate::app::requests_data::RequestsData;
+use crate::app::requests_data::UserDataRequests;
 
 /// The live lists are read again after this long.
 const AGAIN: Duration = Duration::from_secs(6 * 3600);

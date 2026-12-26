@@ -259,16 +259,22 @@ pub(super) fn list_known_in(db: &Connection, artist: ArtistId, refs: &mut Vec<(R
 
 /// The records not had of an artist and their rows no record holds, one album one row (`rules::one_list`): `records` the records not
 /// had credited to them (`missing_of`'s rule); each row a record holds by a reference is that record's (shown where it is not had and of
-/// a kind shown), one the house has by its names (`held_by_names_in`, Z6) is had and not shown, any other its own row. `names` read
-/// once for every call that passes it. On the caller's connection.
+/// a kind shown), one the house has by its names or by a record of its title that credits them (`held_by_names_in`, Z6) is had and not
+/// shown, any other its own row. Two albums are told there as among the rows themselves (`rules::two_albums`; the owner, 2026-12-25): by
+/// two release groups or two masters. A release is one issue of an album, and one album may stand on two Bandcamp pages. A request keeps
+/// the stricter `contradicts`: the edition asked for is not held by another (R26, N8). A record not had is judged so last, by its own
+/// references and those of the rows placed on it (`had_as_listed`): a row on it goes with it. `names` read once for every call that
+/// passes it.
+/// On the caller's connection.
+#[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
 pub fn not_had_in(db: &Connection, artist: ArtistId, records: Vec<Requested>, names: &mut super::records::FoldedNames) -> Result<Vec<NotHad>> {
     // SE2: the records' tables read here, made as the records.
     let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
     use cratarr_domain::identity::title_key;
     let rows: Vec<ArtistRow> = rows_in(db, artist)?.into_iter().filter(|r| rules::shown_kind(r.kind.as_deref())).collect();
     let mut shown: BTreeSet<i64> = records.iter().map(|q| q.row.id).collect();
-    if rows.is_empty() {
-        return Ok(records.into_iter().map(NotHad::Record).collect());
+    if rows.is_empty() && records.is_empty() {
+        return Ok(Vec::new());
     }
     // SCENARIOS-CI CI.6: the record holding a row's reference is that row's, credited or not: it joins the records the rows are
     // placed on, so no row goes by its title to another record while one holds its release group.
@@ -302,18 +308,21 @@ pub fn not_had_in(db: &Connection, artist: ArtistId, records: Vec<Requested>, na
         }
     }
     let mut out: Vec<NotHad> = records.iter().cloned().map(NotHad::Record).collect();
-    // Each row of its own with the references of every row placed on it.
+    // Each row of its own with the references of every row placed on it, and what the rows placed on a record say of it.
+    let mut said: BTreeMap<i64, Vec<rules::Key>> = BTreeMap::new();
     let mut groups: BTreeMap<usize, Vec<Ref>> = BTreeMap::new();
     for (i, p) in placed.iter().enumerate() {
         match p {
             rules::Placed::Own => groups.entry(i).or_default().extend(rows[i].refs()),
             rules::Placed::Row(at) => groups.entry(*at).or_default().extend(rows[i].refs()),
-            rules::Placed::Record(_) => {}
+            rules::Placed::Record(r) => said.entry(records[*r].row.id).or_default().extend(rows[i].refs().iter().map(key)),
         }
     }
     let name: String = db.prepare_cached("SELECT name FROM artists WHERE id = ?1")?.query_row([artist.number()], |r| r.get(0)).optional()?.unwrap_or_default();
+    let credited = super::records::titled_of(db, artist)?;
     for (i, refs) in groups {
         let row = &rows[i];
+        let named: Vec<rules::Key> = refs.iter().map(key).collect();
         match super::records::found_by_reference(db, &Listing { refs, ..Listing::default() })? {
             Some(record) => {
                 if !shown.insert(record) {
@@ -321,11 +330,12 @@ pub fn not_had_in(db: &Connection, artist: ArtistId, records: Vec<Requested>, na
                 }
                 let Some(q) = super::records::read_records_in(db, &[record], names)?.into_iter().next() else { continue };
                 if q.holder.is_none() && q.row.retired_at.is_none() && rules::shown_kind(q.row.kind.as_deref()) {
+                    said.entry(record).or_default().extend(named);
                     out.push(NotHad::Record(q));
                 }
             }
             None => {
-                let held = super::records::held_by_names_in(db, &[(row.reference.clone(), name.as_str(), row.title.as_str())], names)?;
+                let held = super::records::held_by_names_in(db, &[(super::records::ROW, row.refs().iter().map(key).collect(), name.as_str(), row.title.as_str())], &credited, names)?;
                 if held.first().copied().flatten().is_none() {
                     // One album, one row: it names what every row of its album names, and takes the facts it lacks from them.
                     let mut shown = row.clone();
@@ -347,5 +357,14 @@ pub fn not_had_in(db: &Connection, artist: ArtistId, records: Vec<Requested>, na
             }
         }
     }
+    let asked: Vec<super::records::Asked<'_>> = out
+        .iter()
+        .filter_map(|n| match n {
+            NotHad::Record(q) => Some((q.row.id, q.refs.iter().cloned().chain(said.remove(&q.row.id).unwrap_or_default()).collect(), q.row.artist.as_str(), q.row.title.as_str())),
+            NotHad::Row(_) => None,
+        })
+        .collect();
+    let had = super::records::had_as_listed(db, &asked, &credited, names)?;
+    out.retain(|n| n.record().is_none_or(|r| !had.contains(&r)));
     Ok(out)
 }

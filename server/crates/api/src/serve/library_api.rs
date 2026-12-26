@@ -19,7 +19,7 @@ use serde_json::json;
 
 use cratarr_served::serve::Serve;
 use cratarr_store::userdata::Kind;
-use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_listening::app::listening_data::{ListeningData, UserDataAnnotations};
 use cratarr_catalogue::catalogue_data::CatalogueData;
 use cratarr_playing::app::playing_data::PlayingData;
 use cratarr_index::index_data::IndexData;
@@ -337,9 +337,9 @@ mod tests {
     use axum::http::Request;
     use tower::ServiceExt;
     use cratarr_catalogue::catalogue_data::CatalogueData;
-    use cratarr_listening::app::listening_data::ListeningData;
+    use cratarr_listening::app::listening_data::UserDataAnnotations;
     use cratarr_playing::app::playing_data::PlayingData;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::CatalogueRecordRows;
 
     fn server() -> Arc<Serve> {
         let cat = Arc::new(cratarr_catalogue::catalogue::testing::open_with_folders(None, vec!["/music".into()]).unwrap());

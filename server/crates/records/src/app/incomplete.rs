@@ -11,10 +11,10 @@ use std::sync::Mutex;
 
 use anyhow::Result;
 
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueReferences;
 use cratarr_discography::serve::served_library::ServedLibrary;
 use cratarr_domain::incomplete::Incomplete;
-use cratarr_discography::discography_data::DiscographyData;
+use cratarr_discography::discography_data::UserDataReleaseMatches;
 
 /// A track's length within this of a release's (s).
 const SLACK_SECS: i64 = 5;

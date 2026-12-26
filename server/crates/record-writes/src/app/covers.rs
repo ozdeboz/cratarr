@@ -17,7 +17,7 @@ use cratarr_records::app::covers::kept_dir;
 use cratarr_records::app::covers::kind_of;
 use cratarr_records::app::covers::print_at;
 use cratarr_records::app::covers::said;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueFolders;
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
 /// A picture as a run, as 0.17's Change cover made one: one file of the run a copy, each said as it stands now. What a 0.17 run's

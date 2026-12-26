@@ -178,12 +178,32 @@ async function keep(req, r, mine) {
   const copy = new Response(await r.clone().arrayBuffer(), { status: r.status, statusText: r.statusText, headers });
   await (await caches.open(cacheName)).put(req, copy);
 }
+/** The asks on their way to Cratarr, each until its answer starts, by the page and its name there (lib/core/letGo: an ask's own, a
+ *  picture's address). A browser ends none of them when the page lets go of what it asked: the page says so, and the fetch here
+ *  ends too, its connection free for the next. */
+const onTheirWay = new Map();
+const nameOf = (page, ask) => `${page} ${ask}`;
+/** A page's ask sent on, until the page lets go of it. */
+function sendOn({ request: req, clientId }) {
+  const url = new URL(req.url);
+  const name = nameOf(clientId, req.headers.get('X-Cratarr-Ask') ?? url.pathname + url.search);
+  const ask = new AbortController();
+  onTheirWay.set(name, ask);
+  return fetch(req, { signal: ask.signal }).finally(() => onTheirWay.get(name) === ask && onTheirWay.delete(name));
+}
+/** It failed because its page let go of it: no word on whether Cratarr is there. */
+const wasLetGo = (e) => e?.name === 'AbortError';
+self.addEventListener('message', (event) => {
+  if (event.data?.type !== 'let-go' || !Array.isArray(event.data.asks)) return;
+  for (const ask of event.data.asks) onTheirWay.get(nameOf(event.source?.id, ask))?.abort();
+});
+
 /** Network first; its last copy where the network does not answer in time (the fetch going on to keep a fresh one), fails, or
  *  meets the proxy's refusal (403 or a 5xx without Cratarr behind it). Not found or signed out stay the server's answer. */
 function keptRead(event, req) {
   // Whose it is goes by who asked: the answer is that session's, whoever has signed in by the time it comes.
   const mine = ours(DATA);
-  const net = fetch(req).then(
+  const net = sendOn(event).then(
     (r) => {
       if (r.ok) event.waitUntil(keep(req, r, mine).catch(() => {}));
       // Cratarr's own answer (the proxy's refusal or its empty 5xx are not).
@@ -191,7 +211,7 @@ function keptRead(event, req) {
       else setAway(true);
       return r;
     },
-    () => (setAway(true), null),
+    (e) => (wasLetGo(e) || setAway(true), null),
   );
   event.waitUntil(net);
   return new Promise((resolve) => {
@@ -305,7 +325,7 @@ self.addEventListener('fetch', (event) => {
       return cacheName ? caches.match(url.pathname, { cacheName }) : undefined;
     };
     event.respondWith(
-      fetch(req)
+      sendOn(event)
         .then(async (r) => {
           if (!r.ok) return (await kept()) || (r.status !== 404 && (await smallCover(url.pathname))) || r;
           // Kept whole for the player away from home: a list's size of it never takes its place.
@@ -315,7 +335,7 @@ self.addEventListener('fetch', (event) => {
           }
           return r;
         })
-        .catch(async () => (await kept()) || (await smallCover(url.pathname)) || Response.error()),
+        .catch(async (e) => (!wasLetGo(e) && ((await kept()) || (await smallCover(url.pathname)))) || Response.error()),
     );
     return;
   }

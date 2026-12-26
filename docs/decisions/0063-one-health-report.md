@@ -14,7 +14,8 @@ Each domain said what was wrong in its own way and place: the files on the Healt
 playlist at a time behind its menu, Incoming's upgrades and duplicates on the Library's switches, AudioMuse's coverage
 on a tile of its own, a server or Lidarr out of reach on its Settings card, the players, the sign-in and the server's
 slow answers and runaway clients as events in the diagnostics log. The Health page showed one domain of eight, Home's
-Home's tile (then called Needs you) began as a second collector of its own, and nothing outside could ask Cratarr how it is beyond "up".
+Home's tile (then called Needs you) began as a second collector of its own, and nothing outside could ask Cratarr how it
+is beyond "up".
 
 ## Decision
 
@@ -47,8 +48,8 @@ read its last hour there ("23 slow answers in the last hour"), so what comes and
 
 ## Consequences
 
-- System status (lib/HomeStatus; called Needs you until the owner renamed it, 2026-10-23; first built reading the albums and an AudioMuse endpoint of its own) reads the report;
-  `/api/audiomuse/progress` becomes the analysis check.
+- System status (lib/HomeStatus; called Needs you until the owner renamed it, 2026-10-23; first built reading the albums
+  and an AudioMuse endpoint of its own) reads the report; `/api/audiomuse/progress` becomes the analysis check.
 - The Health page's file sections move under the files domain; the files check is the catalogue's counts as before.
 - First checks, each small: files (the catalogue's issues), playlists (missing and repeated, all one's playlists),
   incoming (upgrades and duplicates waiting; conversions failed), analysis (AudioMuse's coverage; tracks without

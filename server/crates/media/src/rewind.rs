@@ -128,7 +128,7 @@ impl Rewind {
     pub fn new(rate: u32, channels: usize, from_ms: u64, shape: Shape) -> Self {
         let out_rate = if rate <= 48_000 {
             rate
-        } else if rate % 44_100 == 0 {
+        } else if rate.is_multiple_of(44_100) {
             44_100
         } else {
             48_000
@@ -242,6 +242,7 @@ impl Rewind {
     }
 
     /// The WAV, header first, a block at a time to `send`; one that answers false (the player stopped reading) ends it.
+    #[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
     pub fn render(&self, sound: &mut dyn Sound, mut send: impl FnMut(Vec<u8>) -> bool) -> Result<()> {
         if !send(self.header()) {
             return Ok(());
@@ -398,10 +399,10 @@ impl Level {
 }
 
 /// The half-band filter's odd taps, nearest first (Blackman-windowed sinc, summing to 1 with the middle's 0.5).
-fn half_band() -> &'static [f32; (HALF + 1) / 2] {
-    static TAPS: std::sync::OnceLock<[f32; (HALF + 1) / 2]> = std::sync::OnceLock::new();
+fn half_band() -> &'static [f32; HALF.div_ceil(2)] {
+    static TAPS: std::sync::OnceLock<[f32; HALF.div_ceil(2)]> = std::sync::OnceLock::new();
     TAPS.get_or_init(|| {
-        let mut t = [0.0f64; (HALF + 1) / 2];
+        let mut t = [0.0f64; HALF.div_ceil(2)];
         for (k, v) in t.iter_mut().enumerate() {
             let o = (2 * k + 1) as f64;
             let w = 0.42 + 0.5 * (PI * o / (HALF + 1) as f64).cos() + 0.08 * (2.0 * PI * o / (HALF + 1) as f64).cos();

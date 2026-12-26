@@ -64,3 +64,9 @@ through what is connected; and the **unindexed universe**, what only a live sear
 - Every settled search spends a few calls to MusicBrainz and Discogs; the cache keeps repeats free.
 - The search's dedupe needs the known-elsewhere lists matched against each other and against the library by release
   group first, names second.
+
+## Amended (2026-11-16, recorded 2026-12-25): a result opens its record
+
+"Opened as a missing album is … Bandcamp's preview where found, else the menu with Want and the source's page" no longer
+holds. A result that is not in the library opens its record, as every album not in the library does since 0.17
+([changelog](../CHANGELOG.md)).

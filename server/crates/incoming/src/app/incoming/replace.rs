@@ -21,8 +21,8 @@ pub(crate) use cratarr_base::app::replace_base::rows_of_copy;
 use cratarr_store::{journal::Entry, journal::Event, journal::TrackMove};
 pub use cratarr_base::app::incoming_base::{ReplaceCovers, ReplacePreview, ReplaceRefused, ReplaceSheet, TagDiff};
 use crate::app::incoming_catalogue::IncomingCatalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_catalogue::catalogue_ext::{CatalogueChanges, CatalogueFolders, CatalogueScan, CatalogueTags, CatalogueFiles, CatalogueMoves, CatalogueTracks};
+use cratarr_discography::discography_catalogue::CatalogueCovers;
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
 /// What a plan's sheet shows.
@@ -42,7 +42,7 @@ pub(super) fn moved_pairs(event: &Event, back: bool) -> Vec<((i64, String), (i64
 
 /// What a Replace from someone's own copy's player follows (`playing_among`): its tracks in order, each one's id before and after
 /// (a copy is on its old file's track), and the old files leaving.
-#[allow(clippy::type_complexity)]
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn playing_of_copy(event: &Event) -> (Vec<i64>, Vec<(i64, i64)>, Vec<(i64, String)>) {
     let Event::AlbumReplacedFromCopy { copies, replaced, .. } = event else { return Default::default() };
     let order: Vec<i64> = copies.iter().filter_map(|m| m.track).collect();
@@ -709,6 +709,7 @@ impl IncomingService {
     /// stands written (false). Where the old files cannot be put back, an error is logged and it says written (true), so the intent
     /// stays for the next pass: never Music's album in its trash with no entry. A failure once the copies stand says so too (true).
     /// `held`: the action's mark as under way, kept through its files. The servers hear of the main library's folders alone.
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     pub(super) async fn finish_from_copy(&self, turn: &Turn, id: EventId, event: &Event, hold_gone: bool, held: Option<super::Underway>, told: Option<(cratarr_runner::Stepper, String, u64)>) -> Result<(), (bool, anyhow::Error)> {
         let Event::AlbumReplacedFromCopy { replaced, title, stamps, .. } = event else { return Ok(()) };
         let (before, after) = (|e: anyhow::Error| (false, e), |e: anyhow::Error| (true, e));
@@ -770,6 +771,7 @@ impl IncomingService {
     /// by the next tap or by the pass, what is in the trash under its second counting as done; one that cannot go on puts back what it
     /// took (`put_back_undo`), so Music never holds neither copy. Held to itself by its caller (`UndoAlone`): one Undo of an entry at
     /// a time. The own copy is never touched. Once.
+    #[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
     pub(super) async fn undo_from_copy(&self, turn: &Turn, entry: &Entry, _: &super::UndoAlone, acting: &cratarr_domain::serve::who::Acting) -> Result<String, ToggleError> {
         let gone = || ToggleError::Refused("that can no longer be undone".into());
         let Event::AlbumReplacedFromCopy { source, title, to_dir, copies, replaced, .. } = &entry.event else { return Err(gone()) };
@@ -902,7 +904,7 @@ impl IncomingService {
     /// new server items (handlers). Undo puts it all back.
     /// Lossless files above that library's quality limit are converted first, in the queue: the plan is checked now,
     /// so a refusal shows at once.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     pub async fn replace(&self, source_id: &str, album_id: &str, from: Option<&str>, to: Option<&str>, year: Option<&str>, keep: bool, carry: bool, acting: &cratarr_domain::serve::who::Acting) -> Result<KeepResult, ToggleError> {
         // "Replace and carry over" writes into the new copy: refused whole, nothing moved (T-COU-5, GEN.58).
         if carry {
@@ -1008,6 +1010,7 @@ impl IncomingService {
     }
 
     /// Replace's moving.
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     async fn replacing(&self, turn: &Turn, asked: MoveAsked<'_>, acting: &cratarr_domain::serve::who::Acting) -> Result<KeepResult, ToggleError> {
         let MoveAsked { at, into, year, converted, job, by } = asked;
         // Nothing put inside or beside the new copy (COU.12, GEN.58): its files go as they arrived.
@@ -1160,7 +1163,7 @@ mod tests {
     use super::super::testing::{RY01_DIR, bobs_copy, copy_at, lying, ry01_file, with_three_own};
     use super::*;
     use cratarr_base::moves::Step;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueFiles, CatalogueTracks};
 
     /// Each file under `dir`, its bytes alone, whatever it is called.
     fn bytes_under(dir: &std::path::Path) -> std::collections::BTreeSet<Vec<u8>> {

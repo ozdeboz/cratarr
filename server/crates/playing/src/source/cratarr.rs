@@ -15,12 +15,11 @@ use cratarr_core::run::Blocking;
 
 use anyhow::{Context, Result, bail};
 
-use cratarr_core::source::AlbumTrack;
 use cratarr_store::userdata::parts::annotations::Kind as Item;
 use cratarr_core::source::cratarr::blocking;
 use cratarr_index::source::cratarr::card;
-use cratarr_listening::app::listening_data::ListeningData;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_listening::app::listening_data::UserDataAnnotations;
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueArtistJoins};
 use cratarr_index::index_data::IndexData;
 
 /// An artist's works by their id for life (`ar-<n>`; C55: an artist page asks by id, so one of two artists of a name is that
@@ -40,18 +39,7 @@ pub async fn artist_works_of(library: &std::sync::Arc<cratarr_index::serve::libr
                 plays: a.map_or(0, |a| a.play_count),
                 played: a.and_then(|a| a.play_date),
                 album_id: t.album_id.clone(),
-                track: AlbumTrack {
-                    id: t.id,
-                    title: t.title,
-                    artist: Some(t.artist).filter(|a| !a.is_empty()),
-                    album: Some(t.album),
-                    album_artist: Some(t.display_album_artist).filter(|a| !a.is_empty()),
-                    year: t.year,
-                    path: Some(t.path),
-                    duration_secs: Some(t.duration as f64),
-                    disc: t.disc_number,
-                    number: t.track,
-                },
+                track: t.into(),
             }
         })
         .collect();

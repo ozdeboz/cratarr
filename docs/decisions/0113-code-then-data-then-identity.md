@@ -32,3 +32,11 @@ it starts.
   file is 0.21's.
 - Each version proves one kind of change: the code (same answers), the data (each migration part resumable, rehearsed on
   production's copy), identity (its scenarios).
+
+## Amended (2026-12-11, recorded 2026-12-24): the move is 0.20, data and state 0.21, identity 0.22
+
+The owner, 2026-12-11, by question, split 0.20, reversing 2026-12-10's one release: "0.20: data and state" and "0.21:
+identity" no longer hold. [0.20](../versions/0.20.md) is the move alone: each piece of code with its owner
+([0115](0115-owners-by-meaning-calls-point-down.md)), no behavior changed beyond what the moves need.
+[0.21](../versions/0.21.md) holds what point 2 gave 0.20 (J, SE2's second part, one migration framework per store, running
+state into SQLite, the renames of stored names), on the moved code. Identity is [0.22](../versions/0.22.md).

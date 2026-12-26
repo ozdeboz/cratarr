@@ -5,7 +5,7 @@ use rusqlite::{OptionalExtension, params};
 
 use cratarr_store::catalogue::Catalogue;
 use cratarr_domain::settings::LibraryKind;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueRecordRows;
 use crate::app::app_catalogue::AppCatalogue;
 
 const KINDS: [(i64, LibraryKind); 5] =

@@ -124,6 +124,11 @@ impl From<StoreError> for ToggleError {
     }
 }
 
+/// `f` off the async workers: its answer, or its failure (its own, or that it never ended) as the services tell one.
+pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> Result<T, ToggleError> {
+    Ok(crate::run::spawn_blocking(f).await.map_err(|e| anyhow::anyhow!("{e}"))??)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

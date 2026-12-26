@@ -47,7 +47,7 @@ export const DEFAULT_LIMITS: Required<Limits> = {
 
 /** The room a drawn look's effects have (65): what the limits leave above the most the flame itself does
  *  (`USUAL_MOST`), at the quietest passage's budget (Wild's middle, no activity: `budgetOf`'s least), raw a
- *  second as the effects report it (effects.ts). A look drawn for a track, by Another look or the dice is held to it
+ *  second as the effects report it (effects.ts). A look drawn for a track or by the dice is held to it
  *  (flame.ts), so it never needs the sidechaining; effects chosen by hand are not. */
 export const DRAWN_ROOM: Readonly<Record<'motion' | 'shapeChurn' | 'colourChurn' | 'zoomPumping', number>> = {
   motion: (DEFAULT_LIMITS.motion - USUAL_MOST.motion) * budgetOf(1, 0.5, 0),

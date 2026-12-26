@@ -49,8 +49,8 @@ pub(super) fn merge_in(tx: &Connection, from: i64, into: i64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::discography_catalogue::DiscographyCatalogue;
-    use crate::discography_data::DiscographyData;
+    use crate::discography_catalogue::{CatalogueOwed, CatalogueRecordRows};
+    use crate::discography_data::UserDataOverrides;
 
     const T1: i64 = 1_772_539_200;
     const T2: i64 = T1 + 86_400;

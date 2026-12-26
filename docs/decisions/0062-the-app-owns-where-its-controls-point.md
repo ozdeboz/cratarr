@@ -52,3 +52,10 @@ player is started only by the page or by a Play On command, which turns the scre
   pointed at the tablet, then Play On to the phone from elsewhere (Home Assistant, another device); the app restarted
   (an install) while pointed at the tablet and playing; the page reloaded while pointed at the tablet. (Pointed at the
   tablet, the lock screen, a headset and a car control the tablet: they reach the session.)
+
+## Amended (2026-10-30, recorded 2026-12-24): no `server` target
+
+No longer: the target "`self`, `player:<name>`, or `server`". The media server's player is gone from Cratarr's mode
+([0019](0019-remote-features-from-finamps-player.md)'s amendment of 2026-10-30, the owner): the target is `self` or
+`player:<name>`, and a `server` kept from before reads as `self`. The rule:
+[PON-6](../reference/spec/playing.md#pon-6-a-devices-controls-point-at-one-place-sounding-here-means-controls-here).

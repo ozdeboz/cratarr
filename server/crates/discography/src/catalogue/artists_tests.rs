@@ -7,7 +7,7 @@ use serde_json::Value;
 use cratarr_store::catalogue::Catalogue;
 use cratarr_catalogue::catalogue::identity::Ref;
 use cratarr_domain::ids::served as ids;
-use crate::discography_catalogue::DiscographyCatalogue;
+use crate::discography_catalogue::{CatalogueArtists, CatalogueCredits, CatalogueReferences};
 
 /// Which of the vectors' verdicts the catalogue's joins give: `today` until a join moves into identity, then `identity` (MATCH.6:
 /// they agree but on the named rows).

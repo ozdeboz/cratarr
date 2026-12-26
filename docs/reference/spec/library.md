@@ -46,7 +46,8 @@ From: [decision 0110](../../decisions/0110-linked-by-id-is-named-by-it.md).
 
 A track shows its file's title where no single link of the right kind exists: no recording id; on a classical record, neither one
 work nor a recording; or a linked name not read yet. Files are never written: a copy Cratarr makes that leaves the server (an Opus
-copy, an MP3 or CD FLAC export) carries the shown title over its file's (one rule per shown fact); a file sent as it is keeps its own tags.
+copy, an MP3 or CD FLAC export) carries the shown title over its file's (one rule per shown fact); a file sent as it is keeps
+its own tags.
 
 From: [decision 0110](../../decisions/0110-linked-by-id-is-named-by-it.md).
 

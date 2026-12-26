@@ -74,3 +74,12 @@ Options not taken:
   directory is down (no runtime dependency, 0030). Subsonic logins stay Cratarr's own accounts or API keys.
 - The proxy's stopgap for the old app (a 503 to it away from home) goes once the app with this sign-in is on the
   owner's devices.
+
+## Amended (recorded 2026-12-24): a sign-in at home too; sessions backed up
+
+- **At home** (the owner, 2026-10-17: "Yes, to sign in everywhere"): "away from home only" and "no sign-in on the home
+  network" no longer hold. Cratarr itself requires a session, an API key or a signed link on every request, from
+  anywhere; the proxy's check stays in front of it ([0043](0043-sign-in-everywhere.md)).
+- **Backups** (2026-10-17): `sessions.sqlite` is no longer left out of the backups: it holds the API keys' hashes, the
+  signed links' secret and whether the requirement is on, so the backups dump it with the other databases
+  ([0043](0043-sign-in-everywhere.md), amended 2026-10-17).

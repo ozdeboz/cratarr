@@ -4,9 +4,10 @@
 // It is in the address as `?view=…` (repeated for each playlist) and `&tab=…` on whichever page shows (a reload brings
 // it back), and it stays viewed across pages: the navigation keeps it in its links (`keepViewed`).
 // The panel keeps its own history (its trail, below; the owner, 2026-11-02). One step of the page's history stands for the
-// trail, so Back (the device's, the browser's, Android's gesture in the app) steps back through it, closes the panel, and
-// only then moves the page: over the page and beside it alike (BACK, the owner 2026-11-20, in place of 2026-11-02's "the
-// page's Back leaves the beside panel as it is"). Beside the list a page keeps it by (Settings, Health on a roomy window), its
+// trail, so Back steps back through it, closes the panel, and only then moves the page: over the page and beside it alike (BACK,
+// the owner 2026-11-20). A step the page takes while the panel is open (`pageStep`) goes under the panel's on a touch device,
+// whose browser's Back is the device's; on a computer it lies over it, as its browser's Back follows its history as it is, and
+// the page's own Back takes the panel's first all the same (`panelBack`, APP-6). Beside the list a page keeps it by (Settings, Health on a roomy window), its
 // first level is the page's own part: Back walks what was opened over it, and then moves the page.
 
 import { leaveOnArrival } from './navStep.svelte';
@@ -325,25 +326,82 @@ function guard() {
     // player closed the album it opened, and showed the page).
     // The search a result was opened from stays on the step it was left on (lib/lists/searchScope rememberSearch), not this
     // one: back to it, as the full player's closing, is to the panel as it was, never the search over it (the owner, testing
-    // 0.16.0).
-    const { player, search: _search, ...rest } = (history.state ?? {}) as Record<string, unknown>;
+    // 0.16.0). Nor the globe's mark, which is that step's own.
+    const { player, search: _search, globe: _globe, closed: _closed, ...rest } = (history.state ?? {}) as Record<string, unknown>;
     const st = { ...rest, panelGuard: true, trail, pk: at };
     if (player) history.replaceState(st, '', location.href);
     else history.pushState(st, '', location.href);
   }
-  else if (!want && has && history.state.overGuard) {
-    // A page's own step taken over the guard (a filter's pick, lib/listFilter; global search's Show all, lib/globalSearch): the
-    // panel closes on it, in place, the step kept;
-    // a key of its own, so Back from it to the guard below is a step the panel sees (the trail comes back, as it was).
-    const { panelGuard: _g, trail: _t, overGuard: _o, ...rest } = history.state as Record<string, unknown>;
-    at = key();
-    history.replaceState({ ...rest, pk: at }, '', location.href);
-  }
+  // A page's own step taken over the guard (`pageStep`): the panel closes under it, in place, the step kept.
+  else if (!want && has && history.state.overGuard) closedUnder(history.state.pk);
   else if (!want && has && !dropping) {
     dropping = [];
     history.back();
   }
 }
+/** The guard that lies closed under the page's step shown (its key), if one does. */
+let under: string | null = (history.state?.closed as string | undefined) ?? null;
+/** The page's step shown, let go of the panel that closed under it: it remembers the guard (`closed`), which Back then passes, so
+ *  one Back takes the step and never opens the panel again. A key of its own, so Back from it is a step the panel sees. */
+function closedUnder(guard: string) {
+  const { panelGuard: _g, trail: _t, overGuard: _o, ...rest } = history.state as Record<string, unknown>;
+  under = guard;
+  at = key();
+  history.replaceState({ ...rest, pk: at, closed: guard }, '', pageAddress());
+}
+/** The search a page's list or its results are narrowed to: its words, and where they search. */
+export type PageSearch = { q: string; scope: 'page' | 'everywhere' };
+/** Global search's part in the panel's Back, given by lib/lists/searchScope: the search in sight, and it brought back. */
+let searches: { here: () => PageSearch | null; back: (s: PageSearch) => void } | null = null;
+export const panelSearch = (s: NonNullable<typeof searches>) => void (searches = s);
+/** How many steps of its own the page has taken since it was gone to. */
+const ownHere = (): number => (history.state?.own as number | undefined) ?? 0;
+/** The search what shows in the panel was opened from, with the page it was on and how many steps that had taken: brought back
+ *  as the panel closes, not a level before (APP-6). */
+let openedFrom: (PageSearch & { page: PageId; own: number }) | null = null;
+/** Before a level opens: the search in sight is what it is opened from; a panel opened without one has none. */
+function cameFrom() {
+  const s = searches?.here() ?? null;
+  if (s || !trail.length) openedFrom = s && { ...s, page: pageHere(), own: ownHere() };
+}
+/** The search what closed was opened from, back in its page: once the steps the page took meanwhile are taken back, as they are
+ *  newer; not on another page. */
+function searchBack() {
+  if (trail.length || !openedFrom) return;
+  const { page, own, ...s } = openedFrom;
+  if (page === pageHere() && ownHere() > own) return;
+  openedFrom = null;
+  if (page === pageHere()) searches?.back(s);
+}
+/** No search comes back as the panel closes: Home's button, a page gone to from it. */
+export const forgetSearch = () => void (openedFrom = null);
+
+/** Whether the browser's Back is the device's own (`setTouchBack`), which takes the panel's steps first. */
+let touchBack = false;
+/** Set by App: a touch device, a phone or a tablet, whose Back in its browser is the device's Back (APP-6; the owner, 2026-12-25). */
+export const setTouchBack = (touch: boolean) => void (touchBack = touch);
+
+/** A step of the page's own (a filter's pick, the globe, Show all), with what it `marks` its place in the history by. Taken while
+ *  the panel has a step, the panel stays. On a computer it lies over the panel's, marked so (`overGuard`): the panel closes under
+ *  it, the step kept (the owner, 2026-12-04: Classical picked with a panel open, the panel closed, Records). On a touch device it
+ *  goes under the panel's: the guard it was taken over is left as one closed under it, which Back passes, and the panel has a new
+ *  one on top, which Back takes first. `own` counts the page's own steps, which Back takes before it leaves the page. */
+export function pageStep(marks: Record<string, unknown>) {
+  const st = history.state ?? {};
+  const own = ownHere() + 1;
+  if (!st.panelGuard) return history.pushState({ ...st, ...marks, own }, '');
+  if (!touchBack) return history.pushState({ ...st, ...marks, own, overGuard: true }, '');
+  const { panelGuard: _g, trail: _t, ...rest } = st;
+  at = key();
+  under = st.pk;
+  history.pushState({ ...rest, ...marks, own, pk: at, closed: st.pk }, '');
+  show();
+}
+/** Whether the panel has a step Back takes: a level of its history, a split page's own part left alone. */
+export const panelHasStep = () => trail.length > floor();
+/** Back takes the panel's step, the page as it is (APP-6): one level back, or the panel closed. */
+export const panelBack = () => backOne();
+
 /** `then` once the page's history is settled (a guard being taken back is not immediate). */
 function settled(then?: () => void) {
   if (!then) return;
@@ -373,6 +431,7 @@ function onAddress() {
   if (pk && pk === at) return;
   if (!pk) {
     at = key();
+    under = null;
     history.replaceState({ ...(history.state ?? {}), pk: at }, '', location.href);
     for (const f of alongside) f();
     const q = query();
@@ -380,18 +439,28 @@ function onAddress() {
     const tab = isTab(q.get('tab')) ? (q.get('tab') as Tab) : 'tracks';
     const t = trail.at(-1);
     if (!names.length || !t || names.join('\n') !== t.names.join('\n') || tab !== t.tab) leave();
+    if (names.length) cameFrom();
     if (!names.length) trail = [];
     else if (!t || names.join('\n') !== t.names.join('\n') || tab !== t.tab) (trail = [...trail, level(names, tab, 'view', t)]), (reached = 'forward');
     show();
     return;
   }
   at = pk;
+  const left = under;
+  under = (history.state.closed as string | undefined) ?? null;
   if (dropping) {
     const then = dropping;
     dropping = null;
     show();
+    searchBack();
     for (const f of then) f();
     return;
+  }
+  // Back from a step the panel closed under: another of the page's steps over the same guard, which lets go of it too; or the
+  // guard itself, with nothing of the page's in it, so Back goes on to the step before.
+  if (left === pk && history.state.panelGuard && !trail.length) {
+    if (!history.state.overGuard) return history.back();
+    closedUnder(pk);
   }
   if (!history.state.panelGuard && trail.length > floor()) {
     // Back over the guard: the panel's own Back, to the step before at its place (F25.5 (b)), or the panel closed (BACK).
@@ -400,12 +469,14 @@ function onAddress() {
     reached = 'back';
     if (!trail.length) didMove('close');
     show();
+    searchBack();
     return;
   }
   // Back to the guard from a page gone to over the panel: the trail comes back, its places with it (F25.5 (c)).
   if (history.state.panelGuard && !trail.length && Array.isArray(history.state.trail)) (trail = history.state.trail), (reached = 'back');
   for (const f of alongside) f();
   show();
+  searchBack();
 }
 addEventListener('popstate', onAddress);
 addEventListener('hashchange', onAddress);
@@ -419,6 +490,7 @@ function step(asked: string[], tab: Tab, how: Step['how'] = 'view') {
   const names = viewable(asked, opener);
   if (!names.length) return;
   leave();
+  cameFrom();
   if (!trail.length) didMove('open');
   trail = [...trail, level(names, tab, how, trail.at(-1))];
   reached = 'forward';
@@ -429,6 +501,7 @@ function swap(asked: string[], tab: Tab, how: Step['how'] = 'view') {
   const names = viewable(asked, opener);
   if (!names.length) return;
   leave();
+  cameFrom();
   trail = [...trail.slice(0, -1), level(names, tab, how, trail.at(-1))];
   reached = 'forward';
   show();
@@ -542,10 +615,12 @@ export function backOne() {
 /** What shows was opened a step deeper (openStep): the level above it is the step before. */
 export const isStep = () => steps.how === 'thing' && steps.n > 1;
 
-/** Closes the panel, its whole history with it; `then` once the page's history is settled. */
+/** Closes the panel, its whole history with it, the search it was opened from back in the page; `then` once the page's history is
+ *  settled, where it closes to go elsewhere: no search comes back then. */
 export function closePlaylist(then?: () => void) {
   panel.playerTop = false;
   leave();
+  if (then) forgetSearch();
   if (trail.length) didMove('close');
   trail = [];
   reached = 'forward';

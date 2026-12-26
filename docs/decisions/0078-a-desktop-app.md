@@ -92,3 +92,13 @@ own.
 - The same shell builds for Windows and macOS when wanted (electron-builder), unsigned for now.
 - Not in it, as in a browser: leading a sync group (0037), the app's tape engine, the local library (0052). They stay
   the Android app's.
+
+## Amended (recorded 2026-12-24): a hidden window is throttled; closing hides it only where a tray shows
+
+- **A hidden window** (2026-12-10). No longer: "A hidden or covered window keeps its timers". Hidden to the tray or
+  minimized, the page is hidden and Chromium throttles it again (`backgroundThrottling` back on), so it draws nothing;
+  the player's own fix keeps a start from rest and a handover on time (the owner, 2026-12-10, by question;
+  [plans](../plans.md), 0.19.2; shipped in 0.19.2).
+- **Closing the window** (2026-12-16). No longer, everywhere: "Closing the window leaves it running in the tray". It
+  hides to the tray only where a tray shows; else the app ends, never hidden with no way back (the owner, 2026-12-16,
+  by question; [plans](../plans.md), 0.19.6).

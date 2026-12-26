@@ -17,7 +17,7 @@ exclude = ["rules-ffi"]
 
 # One version for every package of the server (scripts/version.sh writes it).
 [workspace.package]
-version = "0.20.0"
+version = "0.20.1"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/ozdeboz/cratarr"
@@ -32,10 +32,16 @@ publish = false
 [workspace.lints.cargo]
 unused_dependencies = "deny"
 
+[workspace.lints.clippy]
 # Every ignored test says why (the owner, 2026-12-13): `#[ignore = "<why>"]`. Warned, so the warnings' list (warnings.txt) fails
 # a new bare one; domain's gate test holds it too.
-[workspace.lints.clippy]
 ignore_without_reason = "warn"
+# Complexity by Clippy's own rules (decision 0117): its `complexity` group, where a function's arguments, its nesting (the limit in
+# clippy.toml) and its types are, and the pedantic group's lint on its length, each at Clippy's own limit. A function that was over
+# one when the rule came carries `#[expect(clippy::<lint>, reason = "…")]`; once it needs it no longer the compiler warns, and the
+# warnings' list fails it.
+complexity = { level = "deny", priority = -1 }
+too_many_lines = "deny"
 
 # Every dependency's one spec: each package names what its files use (`x.workspace = true`), so a dependency has the
 # same features whichever package is built.

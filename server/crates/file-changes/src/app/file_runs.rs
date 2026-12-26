@@ -34,9 +34,9 @@ use cratarr_store::{
 
 use cratarr_base::{app::file_runs_base::FieldView, app::file_runs_base::flat, app::file_runs_base::Planned, app::file_runs_base::PlanView, app::file_runs_base::Proposal, app::file_runs_base::RecordView, app::file_runs_base::Status, app::file_runs_base::view_of};
 use cratarr_core::source::FilesState;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueScan};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueCovers;
 
 /// What a run's id and undo token start with (a kept run: its journal id).
 pub const RUN: char = 'r';
@@ -731,7 +731,7 @@ fn runs_on(app: &dyn RunsHost, since: i64) -> Result<Vec<Status>> {
     out.retain(|s| s.state != cratarr_base::app::file_runs_base::RunState::Done);
     let mut kept: Vec<Status> = app.journal().file_runs_since(since)?.into_iter().map(|(id, at, run, undone)| kept_status(id, at, &run, undone)).collect();
     kept.extend(app.journal().album_events_since(since)?.iter().filter(|(id, ..)| !out.iter().any(|s| s.id == format!("{MOVE}{id}"))).map(|(id, at, e, undone)| moved_status(app, *id, *at, e, *undone)));
-    kept.sort_by(|a, b| b.at.cmp(&a.at));
+    kept.sort_by_key(|k| std::cmp::Reverse(k.at));
     out.extend(kept);
     Ok(out)
 }
@@ -886,6 +886,7 @@ pub async fn undo<H: RunsHost>(app: &Arc<H>, token: &str, albums: Option<Vec<Str
 
 /// `undo`, on its host.
 #[allow(clippy::await_holding_invalid_type, reason = "0092's one turn over the libraries' files: one change at a time by design")]
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 async fn undo_on(app: Arc<dyn RunsHost>, token: &str, albums: Option<Vec<String>>, acting: &cratarr_domain::serve::who::Acting) -> Result<Status> {
     // An album action: its own Undo (Incoming's), then its status as the list has it.
     if let Some(key) = token.strip_prefix(MOVE) {

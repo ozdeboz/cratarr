@@ -4,7 +4,7 @@
 //! reference speaks for is Health's item.
 //!
 //! - **Kept in the catalogue** (decision 0100, `catalogue::records`): what each source knows the record by, and the tracklist
-//!   each gives. What 0.14 kept as one JSON an album (`Chosen`, in `record_references`) moved there at 0.17's step.
+//!   each gives. What 0.14 kept as one JSON an album (`record_references`) moved there at 0.17's step.
 //! - **One measure of agreeing:** a source's list agrees with the files as `identity::agrees` says, row and count alike, and
 //!   the one that counts is `identity::counting`'s, worked out whenever a list arrives (`work_out`) unless chosen by hand: "Use
 //!   this", or a link pasted.
@@ -72,7 +72,7 @@ mod tests {
     use cratarr_records::app::references::sources;
     use cratarr_records::app::references::tracklist;
     use cratarr_records::app::references::testing::wanted;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueReferences, CatalogueTracklists, CatalogueRecordRows};
     use cratarr_records::app::records_catalogue::RecordsCatalogue;
 
     /// R23 (N16): with MusicBrainz switched off, a record not had is judged by its next list in the order; one MusicBrainz alone

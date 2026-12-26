@@ -18,6 +18,7 @@
     back = null,
     name = null,
     picker = null,
+    waits = false,
     el = $bindable(),
   }: {
     /** The panel's left part, where it handed its glass: in place of the rest. */
@@ -29,6 +30,8 @@
     /** What the page shows, as a control page's name (the owner, 2026-10-25): the Library's kind of record, Discover's
      *  mode (the owner, 2026-10-29). */
     picker?: 'library' | 'discover' | null;
+    /** The page is not shown yet (lib/ui/Hold): nothing here takes a tap till it is. */
+    waits?: boolean;
     el?: HTMLElement;
   } = $props();
 
@@ -37,7 +40,7 @@
   // whole while the search is open (the owner, 2026-11-03). One decision for the row: nothing here measures the pill.
 </script>
 
-<span class="lead glass-part" bind:this={el} {@attach glassPart({ radius: 26 })}>
+<span class="lead glass-part" inert={waits || undefined} bind:this={el} {@attach glassPart({ radius: 26 })}>
   <span class="shade" aria-hidden="true"></span><span class="glass" aria-hidden="true"></span>
   {#if left}
     {@render left()}

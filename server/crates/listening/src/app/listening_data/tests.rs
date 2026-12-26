@@ -52,7 +52,7 @@ mod turn {
     use cratarr_outside::app::turn::MUSICBRAINZ;
     use cratarr_outside::app::turn::Paused;
     use cratarr_outside::app::turn::Turn;
-    use crate::app::listening_data::ListeningData;
+    use crate::app::listening_data::UserDataImports;
 
     /// DS3 (DI01's `a_pause_reads_back_after_reopening`): AcoustID held until t0+600, Bandcamp for its bot check's day (its own
     /// deadline), MusicBrainz until t0+30, each in its `source_pauses` row as the turn sets it, a shorter hold later leaving the longer.
@@ -131,7 +131,7 @@ pub mod userdata_testing {
     use cratarr_domain::ids::AccountId;
     use super::super::*;
     use cratarr_store::userdata::UserData;
-    use crate::app::listening_data::ListeningData;
+    use crate::app::listening_data::UserDataAnnotations;
 
     /// The songs `me` starred.
     pub fn my_songs(u: &UserData) -> Vec<String> {
@@ -150,7 +150,7 @@ mod userdata_tests {
     use crate::app::listening_data::testing::my_songs;
     use cratarr_store::userdata::Starred;
     use cratarr_store::userdata::UserData;
-    use crate::app::listening_data::ListeningData;
+    use crate::app::listening_data::{UserDataAnnotations, UserDataPlays, UserDataImports, UserDataScrobbles};
 
     #[test]
     fn play_stats_are_a_users_count_and_last_play() {
@@ -418,7 +418,7 @@ mod userdata_tests {
         use cratarr_domain::store::{PATIENCE_MS, readers};
         use std::sync::Barrier;
         use std::time::{Duration, Instant};
-        use crate::app::listening_data::ListeningData;
+        use crate::app::listening_data::UserDataAnnotations;
 
         /// A user data on a file of its own, in a folder of its own (`name`), and the folder, removed at the end.
         fn on_file(name: &str) -> (UserData, std::path::PathBuf) {

@@ -10,8 +10,8 @@ use cratarr_index::serve::library::Library;
 use cratarr_store::catalogue::Catalogue;
 use cratarr_store::userdata::UserData;
 
-use crate::discography_catalogue::DiscographyCatalogue;
-use crate::discography_data::DiscographyData;
+use crate::discography_catalogue::{CatalogueArtists, CatalogueRecordRows};
+use crate::discography_data::{UserDataReleaseTypes, UserDataReleaseMatches, UserDataMusicBrainz};
 
 /// Each record's type as the Library list serves it (GOTO.S1, S4), by album id: a had record's kept `release_type` and
 /// `secondary` (the build's rule with the hand's `set`), a record not had's kept `records.kind`; another server's or no record's

@@ -127,6 +127,7 @@ pub struct Notes {
 
 /// The fixes as a proposal: each track's tags now (read again from its file) → what its fixes give, said where from.
 /// Blocking.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub fn proposal(library: &Arc<cratarr_index::serve::library::Library>, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, kind: &str, fixes: &[Fix], at: Option<&(i64, String)>) -> Result<(Proposal, Notes)> {
     let mut p = Proposal { kind: kind.to_string(), title: title_of(kind), ..Proposal::default() };
     let mut notes = Notes::default();
@@ -258,11 +259,13 @@ async fn plan_on(app: &dyn IncomingHost, kind: &str, from: Option<&str>, acting:
 
 /// The ticked records written (an administrator's yes on the sheet): only the fields ticked of each, a genre as chosen,
 /// each record set aside where it is no longer what the sheet showed (its stamp). A run on the one path.
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 pub async fn apply<H: IncomingHost>(app: &Arc<H>, kind: &str, from: Option<&str>, albums: Vec<String>, stamps: Option<HashMap<String, String>>, chosen: Chosen, acting: &cratarr_domain::serve::who::Acting, by: cratarr_outside::app::outside::By) -> Result<cratarr_base::app::file_runs_base::Status> {
     apply_on(app.clone(), kind, from, albums, stamps, chosen, acting, by).await
 }
 
 /// `apply`, on its host.
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 async fn apply_on(app: Arc<dyn IncomingHost>, kind: &str, from: Option<&str>, albums: Vec<String>, stamps: Option<HashMap<String, String>>, chosen: Chosen, acting: &cratarr_domain::serve::who::Acting, by: cratarr_outside::app::outside::By) -> Result<cratarr_base::app::file_runs_base::Status> {
     anyhow::ensure!(!quiet(kind), "{}", cratarr_incoming::app::incoming::QUIET);
     anyhow::ensure!(!albums.is_empty(), "No records ticked");
@@ -274,7 +277,7 @@ async fn apply_on(app: Arc<dyn IncomingHost>, kind: &str, from: Option<&str>, al
 
 /// `apply` once its lookups are done: the plan's fixes as found (`at`: for this copy alone), the ticked records written as `apply`
 /// writes them.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 pub async fn apply_found(
     app: Arc<dyn IncomingHost>,
     kind: &str,

@@ -115,7 +115,7 @@ pub enum Refusal {
 impl Refusal {
     pub fn message(&self) -> &'static str {
         match self {
-            Refusal::Bad(m) | Refusal::Conflict(m) => *m,
+            Refusal::Bad(m) | Refusal::Conflict(m) => m,
             Refusal::Missing => "There is no such account.",
             Refusal::Unsaved => "The accounts could not be saved.",
         }

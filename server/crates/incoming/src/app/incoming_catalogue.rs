@@ -8,7 +8,7 @@ use cratarr_catalogue::catalogue_ext::folders::CopiesMoving;
 use cratarr_catalogue::catalogue_ext::folders::TRASH_DIR;
 use cratarr_catalogue::catalogue_ext::served::item_at;
 use cratarr_catalogue::catalogue_ext::served::album_lengths_in;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueMoves;
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 

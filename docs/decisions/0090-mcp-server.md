@@ -31,3 +31,14 @@ reach a music server through its API from outside, and none knows Cratarr's type
 
 - An assistant reads what the page shows, with the reasons, from the key the owner makes and can revoke.
 - The page and the MCP server share one set of reads; a tool is a few lines over them.
+
+## Amended (2026-12-20, recorded 2026-12-24): a requests tool
+
+The six tools above gain a seventh (the owner, 2026-12-20): `requests`, read only. It gives the key's account's requests
+as its Requests page reads them (each one's state and what fetches it, or why nothing does), and the ones waiting for an
+answer where the account answers requests; optionally one state.
+
+## Amended (2026-12-25): the health tool is for administrators
+
+The `health` tool answers only a key whose account is an administrator. Built so by rule in 0.19.3; confirmed by the owner,
+2026-12-25.

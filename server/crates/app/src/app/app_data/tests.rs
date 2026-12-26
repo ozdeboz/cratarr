@@ -8,7 +8,7 @@ mod userdata_tests {
     use cratarr_store::userdata::Followed;
     use cratarr_store::userdata::UserData;
     use cratarr_index::index_data::IndexData;
-    use cratarr_listening::app::listening_data::ListeningData;
+    use cratarr_listening::app::listening_data::{UserDataAnnotations, UserDataPlays, UserDataLeftOut, UserDataImports, UserDataScrobbles};
     use crate::app::app_data::AppData;
     use cratarr_playing::app::playing_data::PlayingData;
     use cratarr_crates::app::crates_data::CratesData;
@@ -186,7 +186,7 @@ mod offline_tests {
     use cratarr_store::userdata::offline::testing::key;
     use cratarr_store::userdata::offline::KEEP_SECS;
     use cratarr_store::userdata::offline::now;
-    use cratarr_listening::app::listening_data::ListeningData;
+    use cratarr_listening::app::listening_data::UserDataPlays;
     use crate::app::app_data::AppData;
     use cratarr_playlists::app::playlists_data::PlaylistsData;
     use cratarr_base::app::base_data::BaseData;

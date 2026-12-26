@@ -53,6 +53,9 @@ import { albumCoverUrl, coverUrl } from './lib/listening/calls';
   import { whenReadsMove } from './lib/core/deviceIndex.svelte';
   import { askDevicePlays, backHere, devicePlays, LOCAL_PARTS, newestHere, playHereAlbums } from './lib/home/localHome.svelte';
   import { errorWords } from './lib/core/said';
+  import { GivingWay } from './lib/core/viewAsks';
+  import { pageSearched } from './lib/lists/searchScope.svelte';
+  import { letGoOfPictures } from './lib/ui/letGoPictures';
 
   const WEEK = `${LIKE}week`;
   const NEWEST_HERE = 'Newest on this device';
@@ -75,6 +78,22 @@ import { albumCoverUrl, coverUrl } from './lib/listening/calls';
   /** Local mode (lib/localHome): the device's own Home, nothing asked of Cratarr; nor in a server's. */
   const local = localMode() || !!server;
   if (localMode()) askDevicePlays();
+  // Searched, Home gives way (APP-7; the owner, 2026-12-26: "loading homepage is less important than showing search results"): the
+  // browser keeps few connections to one server, so what Home still waits for would keep the search waiting. Its asks and its
+  // pictures are let go of at the first word, none starts meanwhile, and they are asked again once the search is over.
+  const asks = new GivingWay();
+  const giving = $derived(pageSearched());
+  untrack(() => asks.give(giving));
+  let homeEl = $state<HTMLElement>();
+  let picturesBack: (() => void) | null = null;
+  $effect(() => {
+    asks.give(giving);
+    if (giving) picturesBack ??= homeEl ? letGoOfPictures(homeEl) : null;
+    else {
+      picturesBack?.();
+      picturesBack = null;
+    }
+  });
   // What Home showed last (lib/homeKept): shown at once on its return, each answer asked again quietly behind it.
   const kept = homeKept(prefs.source, hiddenLibraries());
   // The moment and its sky only while they still hold (half an hour, the same part of the day): else the fresh one.
@@ -98,7 +117,7 @@ import { albumCoverUrl, coverUrl } from './lib/listening/calls';
   const newest = $derived(local ? newestHere().map((a) => ({ source: DEVICE, a })) : serverNewest);
   const newestIn = $derived(local ? device.tracks !== null : serverNewestIn);
   const readNewest = () =>
-    getHomeNew().then(
+    asks.ask(getHomeNew).then(
       (r) => ((serverNewest = kept.newest = r.albums.map(({ source, ...a }) => ({ source, a }))), delete failed.newest, (serverNewestIn = true)),
       (e) => (kept.newest === null && fail('newest', e), (serverNewestIn = true)),
     );
@@ -138,7 +157,7 @@ import { albumCoverUrl, coverUrl } from './lib/listening/calls';
   let week = $state<HomeWeek | null>(kept.week ?? null);
   let weekIn = $state(kept.week !== undefined);
   const readWeek = () =>
-    getHomeWeek(prefs.source || undefined, hiddenLibraries()).then(
+    asks.ask((signal) => getHomeWeek(prefs.source || undefined, hiddenLibraries(), signal)).then(
       (r) => ((week = kept.week = r.week), delete failed.week, (weekIn = true)),
       (e) => (kept.week === undefined && fail('week', e), (weekIn = true)),
     );
@@ -169,7 +188,7 @@ import { albumCoverUrl, coverUrl } from './lib/listening/calls';
   const showMoment = (m: Moment) => ((moment = kept.moment = m), (kept.momentAt = Date.now()), (kept.momentPart = partOfDay()), delete failed.moment, (momentIn = true));
   // From wherever reads come from (lib/momentHere): read again when they move, so Cratarr's own moment is back with it, weather and all.
   const readMoment = () =>
-    momentNow(prefs.source || undefined, hiddenLibraries(), kept.moment?.albums).then(showMoment, (e) => (!moment && fail('moment', e), (momentIn = true)));
+    asks.ask((signal) => momentNow(prefs.source || undefined, hiddenLibraries(), kept.moment?.albums, signal)).then(showMoment, (e) => (!moment && fail('moment', e), (momentIn = true)));
   onMount(() => {
     if (local) return void (momentIn = true);
     readMoment();
@@ -225,7 +244,8 @@ import { albumCoverUrl, coverUrl } from './lib/listening/calls';
     void backAgain;
     const [player] = JSON.parse(key) as [string | null, string];
     let current = true;
-    getHomeBack(player).then(
+    // An older key's, let go of and asked again: not asked, as nobody waits for it.
+    asks.ask((signal) => (current ? getHomeBack(player, signal) : Promise.reject(new Error('older')))).then(
       (r) => current && ((serverBack = kept.back = r.items), delete failed.back, (serverBackIn = true)),
       (e) => current && (kept.back === null && fail('back', e), (serverBackIn = true)),
     );
@@ -237,7 +257,7 @@ import { albumCoverUrl, coverUrl } from './lib/listening/calls';
   let dug = $state<Digging | null>(kept.dug ?? null);
   let dugIn = $state(kept.dug !== undefined);
   const readDug = () =>
-    getDigging(prefs.source || undefined, hiddenLibraries()).then(
+    asks.ask((signal) => getDigging(prefs.source || undefined, hiddenLibraries(), signal)).then(
       (d) => ((dug = kept.dug = d), delete failed.dug, (dugIn = true)),
       (e) => (!dug && fail('dug', e), (dugIn = true)),
     );
@@ -284,12 +304,12 @@ import { albumCoverUrl, coverUrl } from './lib/listening/calls';
   let favAlbumsAsked = false;
   let favTracksAsked = false;
   const readFavAlbums = () =>
-    getFavoriteAlbums('cratarr').then(
+    asks.ask((signal) => getFavoriteAlbums('cratarr', signal)).then(
       (ids) => ((favAlbumIds = kept.favAlbumIds = ids), delete failed.favAlbums),
       (e) => (favAlbumIds === null && fail('favAlbums', e), (favAlbumIds ??= [])),
     );
   const readFavTracks = () =>
-    getFavoriteTracks().then(
+    asks.ask(getFavoriteTracks).then(
       (r) => ((favRows = kept.favRows = r.rows.filter((x) => x.id && !x.missing)), delete failed.favTracks),
       (e) => (favRows === null && fail('favTracks', e), (favRows ??= [])),
     );
@@ -350,7 +370,7 @@ import { albumCoverUrl, coverUrl } from './lib/listening/calls';
   // Each asked once a visit, its kept shelf showing meanwhile.
   const asking = new Set<string>();
   const readCrate = (id: string) =>
-    Promise.all([crateRows(id, 0, 300, prefs.source || undefined, undefined, undefined, { without: withoutFor(id) }), getCrate(id)]).then(
+    asks.ask((signal) => Promise.all([crateRows(id, 0, 300, prefs.source || undefined, undefined, undefined, { without: withoutFor(id) }, null, signal), getCrate(id, signal)])).then(
       ([page, def]) => {
         const albums: CrateShelf['albums'] = [];
         for (const r of page.rows) {
@@ -450,7 +470,7 @@ import { albumCoverUrl, coverUrl } from './lib/listening/calls';
   /** The sections a first screen shows: the lead and the one after it. */
   const FIRST_SCREEN = 2;
   $effect(() => {
-    if (skyIn) return;
+    if (skyIn || giving) return;
     if (!heroLead) return void (skyIn = true);
     const t = setTimeout(() => (skyIn = true), 2500);
     if (!((prefs.flowPictureOnHome && backdropUrl()) || momentIn) || !skyPhoto) return () => clearTimeout(t);
@@ -460,6 +480,7 @@ import { albumCoverUrl, coverUrl } from './lib/listening/calls';
     img.src = new URL(skyPhoto, document.baseURI).href;
     return () => {
       gone = true;
+      img.removeAttribute('src');
       clearTimeout(t);
     };
   });
@@ -594,7 +615,7 @@ import { albumCoverUrl, coverUrl } from './lib/listening/calls';
 {#if playlistOfMenu}<PlaylistMenu playlists={[playlistOfMenu]} onclose={() => (playlistMenu = null)} />{/if}
 {#if queuesOpen}<QueuesSheet onclose={() => (queuesOpen = false)} />{/if}
 
-<div class="home">
+<div class="home" bind:this={homeEl}>
   {#if server}
     {#each SERVER_ROWS as [which, title] (which)}
       {#if serverFailed[which]}
@@ -806,12 +827,12 @@ import { albumCoverUrl, coverUrl } from './lib/listening/calls';
 
 {#snippet explorePart()}
   <!-- Artists to explore (lib/home/ArtistsToExplore; the owner, 2026-10-23). -->
-  <div class="turn" class:held={!turn('explore')}><ArtistsToExplore onsettled={() => (exploreIn = true)} bind:failed={exploreFailed} /></div>
+  <div class="turn" class:held={!turn('explore')}><ArtistsToExplore ask={asks.ask} onsettled={() => (exploreIn = true)} bind:failed={exploreFailed} /></div>
 {/snippet}
 
 {#snippet statusPart()}
   <!-- System status (lib/health/HomeStatus): an administrator's, shown only when something waits. -->
-  <div class="turn" class:held={!turn('status')}><HomeStatus onsettled={() => (statusIn = true)} bind:failed={statusFailed} /></div>
+  <div class="turn" class:held={!turn('status')}><HomeStatus ask={asks.ask} onsettled={() => (statusIn = true)} bind:failed={statusFailed} /></div>
 {/snippet}
 
 {#snippet favAlbumsPart()}

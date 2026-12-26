@@ -6,7 +6,7 @@ use cratarr_store::catalogue::Catalogue;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::discography_catalogue::DiscographyCatalogue;
+    use crate::discography_catalogue::{CatalogueOwed, CatalogueBandcampPages, CatalogueTracklists, CatalogueRecordRows};
 
     fn owed_now(cat: &Catalogue) -> Vec<(i64, crate::record_log::Now)> {
         let owed = cat.owed_records(100).unwrap();

@@ -53,7 +53,7 @@ struct Row {
 }
 
 /// The accounts: root (an administrator), the reading key (an API key root made, scope Read), alice and bob (users with
-/// "Request albums", "Download in apps" and "Upload music", their own music OWN-A and OWN-B), carol (none of them).
+/// "Request records", "Download in apps" and "Upload music", their own music OWN-A and OWN-B), carol (none of them).
 fn viewer(name: &str) -> Viewer {
     let user = May { request: true, offline: true, playlists: true, share: true };
     match name {
@@ -86,7 +86,7 @@ fn incoming_lib(folder: FolderId, fetcher: Fetcher, uploader: Option<&str>) -> T
 }
 
 fn copy(target: Target, added: i64) -> RecordCopy {
-    RecordCopy { folder: target.folder, library: target.library, added, converting: false, arrival: None }
+    RecordCopy { folder: target.folder, library: target.library, added: Some(added), converting: false, arrival: None }
 }
 
 fn waiting(target: Target, asked_by: &[&str]) -> RecordCopy {

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::app::App;
 use cratarr_served::serve::Serve;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueScan, CatalogueTracks};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 use crate::app::app_serve::AppServe;
 

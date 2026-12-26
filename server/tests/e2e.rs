@@ -891,6 +891,7 @@ async fn an_artist_asked_by_name_alone_is_made_by_reference_end_to_end() {
 /// alone; opened from the label's page, it is one of its rows.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "the end-to-end suite: the Dockerfile's e2e stage"]
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 async fn a_labels_page_from_kept_rows_end_to_end() {
     let root = temp("label-page");
     let (music, data) = (root.join("music"), root.join("data"));
@@ -1222,7 +1223,7 @@ async fn layout_settled(s: &Server, who: &Caller<'_>) {
     .await;
     let folders = || async {
         let rows = index_of(who).await.rows();
-        let shores = rows.records.iter().find(|r| r.title == "Both Shores").map(|r| r.id.clone());
+        let shores = rows.records.iter().find(|r| r.title == "Both Shores").map(|r| r.id);
         rows.tracks.iter().find(|t| Some(&t.record) == shores.as_ref()).map_or(0, |t| t.facts.folders.len())
     };
     s.until("the index's facts hold the four copies", Duration::from_secs(120), || async { folders().await == 4 }).await;
@@ -3601,7 +3602,7 @@ async fn a_requests_story_is_its_askers_and_the_administrators_end_to_end() {
     std::fs::remove_dir_all(&root).ok();
 }
 
-/// CN2 (SB8): Want follows "Request albums". Carol, without it, posts a Want anyway: refused 403 in the table's words, and no request
+/// CN2 (SB8): Want follows "Request records". Carol, without it, posts a Want anyway: refused 403 in the table's words, and no request
 /// row is made; alice's goes ahead. Never a 409 for a right. Red first: refused 409 (`Refused`), the words alone.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "the end-to-end suite: the Dockerfile's e2e stage"]
@@ -3625,7 +3626,7 @@ async fn a_want_without_request_albums_is_refused_403_end_to_end() {
     let (alice, carol) = (s.sign_in("alice", "alice pw").await, s.sign_in("carol", "carol pw").await);
     let (status, answer) = carol.send(Method::POST, "/api/requests/want", json!({ "artist": "Kite Theory", "album": "Answered" })).await;
     assert_eq!(status, 403, "a right is a 403, never a 409: {answer}");
-    assert_eq!(answer["error"].as_str(), Some("Requesting albums is not on for this account"), "{answer}");
+    assert_eq!(answer["error"].as_str(), Some("Requesting records is not on for this account"), "{answer}");
     let db = rusqlite::Connection::open(data.join("userdata.sqlite")).unwrap();
     db.busy_timeout(Duration::from_secs(10)).unwrap();
     let rows = |db: &rusqlite::Connection| -> i64 { db.query_row("SELECT count(*) FROM request", [], |r| r.get(0)).unwrap() };
@@ -4558,6 +4559,7 @@ fn a_new_library(at: &Path, title: &str, from: &Path) {
 /// forward from the LI8 sweep into batch 1), its id, rows and switches kept, never a path followed.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "the end-to-end suite: the Dockerfile's e2e stage"]
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 async fn a_library_changing_place_changes_nothing_a_listener_owns_end_to_end() {
     let mut shelves = Shelves::made("resync");
     let mut findings: Vec<String> = Vec::new();
@@ -4881,6 +4883,7 @@ fn handled(data: &Path, handler: &str) -> Option<Value> {
 }
 
 /// A library's rows in the catalogue: (path, size, time, shared, gone, trashed), by path.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn own_rows(data: &Path, library: &Path) -> Vec<(String, i64, i64, i64, Option<i64>, Option<String>)> {
     let db = rusqlite::Connection::open(data.join("catalogue.sqlite")).unwrap();
     db.busy_timeout(Duration::from_secs(10)).unwrap();
@@ -5828,7 +5831,6 @@ async fn short_of_space_is_a_flag_and_a_health_item_end_to_end() {
 /// A slskd for the floor's fetches to meet (AL03.2): each batch asked for recorded by the user it is asked of, taken and complete at
 /// once, `file` in the folder its batch names under `completed`; while refusing is on, a batch asked of `refused` is a violation,
 /// answered 409, and fetches nothing. Its address, the users asked in order, the refusing switch, and the violations.
-#[allow(clippy::type_complexity)]
 async fn slskd_watching(completed: PathBuf, file: PathBuf, refused: &'static str) -> (String, Arc<std::sync::Mutex<Vec<String>>>, Arc<std::sync::atomic::AtomicBool>, Arc<std::sync::Mutex<Vec<String>>>) {
     use axum::routing::{get, post};
     let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -6086,6 +6088,7 @@ struct OneAtATime {
 }
 
 impl OneAtATime {
+    #[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
     async fn start(completed: PathBuf, file: PathBuf, holding: bool, slow: u64) -> Self {
         use axum::extract::Path as Part;
         use axum::response::IntoResponse;
@@ -6406,6 +6409,7 @@ async fn a_want_is_fetched_from_a_certain_folder_with_no_tick_end_to_end() {
 /// `shares`, root and alice, the floor at 0, alice's Wants of `wants` (album, year); then Soulseek's queue holding each as waiting
 /// with its list (no recordings), and the server started again acting as root. The server, its data folder, Music, Incoming,
 /// slskd's completed folder, the requests, Music's audio before, and when the second start began.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 async fn sk6_run(root: &Path, shares: &[&Share], busy: usize, wants: &[(&str, i32, &[(&str, u32)])]) -> (Server, PathBuf, PathBuf, PathBuf, PathBuf, Vec<Value>, Vec<String>, i64, Sharing) {
     use reqwest::Method;
     let (library, data, completed) = (root.join("library"), root.join("data"), root.join("slskd"));

@@ -21,7 +21,7 @@ import { getVisualsSnapshots } from '../settings/calls';
   import { stopMusic } from './music.svelte';
   import { setVisualsSide, visuals } from '../playing/shown.svelte';
   import { STANDARD } from './shared.svelte';
-  import { held } from './held.svelte';
+  import { asked, held } from './held.svelte';
   import Help from './Help.svelte';
   import SnapshotsSheet from './SnapshotsSheet.svelte';
   import VisualsPanel from './VisualsPanel.svelte';
@@ -420,7 +420,7 @@ import { getVisualsSnapshots } from '../settings/calls';
           class:on={diceRow}
           aria-label="Randomize"
           aria-expanded={diceRow}
-          use:held={'randomise'}
+          use:asked={'randomise'}
           use:longpress={() => (roll('everything'), showChrome())}
           onpointerdown={(e) => e.stopPropagation()}
           onpointerup={(e) => e.stopPropagation()}

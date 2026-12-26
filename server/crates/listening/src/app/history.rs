@@ -6,7 +6,7 @@ use cratarr_domain::timestamp::{civil, days_of};
 use anyhow::Result;
 
 use cratarr_store::{userdata::parts::annotations::Ended, userdata::parts::annotations::Logged, userdata::UserData};
-use crate::app::listening_data::ListeningData;
+use crate::app::listening_data::UserDataPlays;
 
 /// Older listening counts less: half as much this long before now.
 pub const HALF_LIFE_SECS: f64 = 3.0 * 24.0 * 3600.0;

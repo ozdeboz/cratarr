@@ -19,8 +19,9 @@ const whole = { rest: 250, gap: 0.05, rested: true, triggered: true, ended: true
 /** A session over a machine whose runs hold `most(image, load, n)` MB, the n-th of that image's and load's; its verdict, the runs
  *  asked for and the records kept. */
 function played(most, over = {}, past = []) {
-  const [asked, kept, times] = [[], [], new Map()];
-  const measure = (image, load) => {
+  const [asked, kept, times, hows] = [[], [], new Map(), []];
+  const measure = (image, load, how) => {
+    hows.push({ key: `${image.tree} ${load}`, ...how });
     const key = `${image.tree} ${load}`;
     const n = times.get(key) ?? 0;
     times.set(key, n + 1);
@@ -34,7 +35,7 @@ function played(most, over = {}, past = []) {
     ours: OURS, references: [LAST], past, measure, keep: (r) => kept.push(r), id: 's1', now: () => new Date(1e12 + 1000 * at++).toISOString(), ...over,
   });
   const count = (key) => asked.filter((a) => a === key).length;
-  return { verdict, asked, kept, count };
+  return { verdict, asked, kept, count, hows };
 }
 
 test('the loads are mixed, each spread over the whole, and two images take turns at going first', () => {
@@ -87,6 +88,23 @@ test('a void run is made again, twice a load at most; then the step was not meas
   assert.equal(always.count('b quiet'), 0);
 });
 
+test("the first run that waits for memory runs out, the image's later ones of that load are ended at the wait", () => {
+  const { hows, verdict } = played((image, load, n) => (image.tree === 'a' && load === 'busy' && n >= 1 ? { waits: [{ job: 'crate:facts', need: 134, used: 430, seconds: null }] } : {}));
+  const cuts = (key) => hows.filter((h) => h.key === key).map((h) => h.cut);
+  assert.deepEqual(cuts('a busy'), [false, false, true, true, true, true, true, true, true]);
+  assert.ok(!cuts('a quiet').some(Boolean) && !cuts('b busy').some(Boolean));
+  assert.equal(verdict.state, 'finding');
+});
+
+test('each run is given its ceiling, and one ended at it is not made again', () => {
+  const { hows, count, verdict } = played((image, load, n) => ({ lasted: 200, ...(load === 'quiet' && image.tree === 'a' && n === 1 ? { cut: 'at the ceiling', rested: false, triggered: false, lasted: 600 } : {}) }));
+  const quiet = hows.filter((h) => h.key === 'a quiet').map((h) => h.ceiling);
+  assert.deepEqual(quiet, [900, 600, 600, 600, 600]);
+  assert.equal(count('a quiet'), 5);
+  assert.equal(verdict.state, 'not measured');
+  assert.match(verdict.findings.join(), /^quiet: a run was still at it after 600 s and was ended$/);
+});
+
 test('a kill ends the step at once', () => {
   const { verdict, asked } = played((image, load) => (load === 'busy' ? { killed: true, ended: false } : {}));
   assert.equal(verdict.state, 'failed');
@@ -109,11 +127,12 @@ test('a record holds whose run it was, where and when', () => {
 });
 
 test('the lines the loads wait for are the ones the server logs', () => {
-  const wanted = [...read('tools/image-memory/figures.py').matchAll(/^(FACTS|COMPARED|BEGINS|ENDS) = '([^']+)'$/gm)].map((m) => [m[1], m[2]]);
-  assert.deepEqual(wanted.map(([name]) => name), ['FACTS', 'COMPARED', 'BEGINS', 'ENDS']);
+  const wanted = [...read('tools/image-memory/figures.py').matchAll(/^(FACTS|COMPARED|BEGINS|ENDS|ROOM|GOES) = '([^']+)'$/gm)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(wanted.map(([name]) => name), ['FACTS', 'COMPARED', 'BEGINS', 'ENDS', 'ROOM', 'GOES']);
   const passes = 'server/crates/catalogue/src/catalogue_ext/folders.rs';
   const said = {
     FACTS: 'server/crates/app/src/app/app_catalogue/mod.rs', COMPARED: 'server/crates/discography/src/serve/served_library.rs', BEGINS: passes, ENDS: passes,
+    ROOM: 'server/crates/core/src/memwatch.rs', GOES: 'server/crates/core/src/memwatch.rs',
   };
   for (const [name, text] of wanted) assert.match(read(said[name]), new RegExp(`tracing::info!\\(target: "[a-z]+", .*"${text}`), `${name}: ${text}`);
 });

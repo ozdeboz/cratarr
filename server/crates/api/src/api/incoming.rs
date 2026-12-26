@@ -412,7 +412,7 @@ async fn requests_ask_lidarr(ctx: Ctx, Path(id): Path<i64>) -> Result<Json<crata
     let (serve, account) = discoverer(&ctx)?;
     cratarr_requests::app::requests::ask_lidarr_by_hand(cratarr_requests::app::requests::fetcher(&*app).as_deref(), ctx.own_stores()?, &account, id, &ctx.acting).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
     use cratarr_core::run::Blocking as _;
-    use cratarr_requests::app::requests_data::RequestsData as _;
+    use cratarr_requests::app::requests_data::UserDataRequests as _;
     let r = serve.userdata.blocking(move |ud| ud.request(id)).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?.ok_or_else(|| ToggleError::Refused("That request is gone".into()))?;
     Ok(Json(cratarr_requests::app::requests::as_viewed(&app, ctx.own_stores()?, &account, r, &ctx.acting).await))
 }

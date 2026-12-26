@@ -16,7 +16,7 @@ mod turn {
         app::turn::Pinned, app::turn::Refused, app::turn::Stuck, app::turn::Turn,
     };
     use cratarr_domain::failures::Failure;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::CatalogueReferences;
 
     /// A slskd at a local address whose batches answer `status`, Retry-After `said`, `body`; its own state `state`.
     async fn slskd(status: u16, said: Option<&'static str>, body: serde_json::Value, state: serde_json::Value) -> cratarr_fetchers::slskd::Slskd {
@@ -68,6 +68,7 @@ mod turn {
     /// user's; never a deadline before now, nor past a quarter hour but Bandcamp's day and GitHub's reset, each to its own cap.
     #[tokio::test]
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
+    #[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
     async fn every_failure_has_its_class() {
         use cratarr_store::{
             app::switches::BACKGROUND, app::switches::MUSICBRAINZ as MUSICBRAINZ_ON, app::switches::set_for_tests,

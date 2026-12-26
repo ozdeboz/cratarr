@@ -23,7 +23,7 @@ use cratarr_base::moves::Step;
 pub use cratarr_base::app::incoming_base::{Action, JobView, State};
 use crate::app::incoming_catalogue::IncomingCatalogue;
 use cratarr_base::turn::Turn;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueChanges, CatalogueFolders, CatalogueScan, CatalogueFiles};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
 /// How long a finished job is kept, for the page to say how it went.
@@ -296,7 +296,7 @@ pub enum Outcome {
 
 impl IncomingService {
     /// Queue Keep or Replace of an album whose `files` need converting first. Returns at once.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     pub(super) fn enqueue(&self, source_id: &str, at: Located, action: Action, year: Option<&str>, files: Vec<String>, limit: cratarr_domain::convert::Limit, to: String, target: i64, acting: &cratarr_domain::serve::who::Acting) -> KeepResult {
         let title = at.album.title.clone();
         // The library its target folder is, as the pages key it.
@@ -339,6 +339,7 @@ impl IncomingService {
 
     /// Queue Keep or Replace into `target` while that library's layout is still being learnt (PL1): it waits there, saying so
     /// (`waits`), and is placed by the layout once it is known. Returns at once.
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     pub(super) fn enqueue_waiting(&self, source_id: &str, at: Located, action: Action, year: Option<&str>, target: i64, waits: String, acting: &cratarr_domain::serve::who::Acting) -> KeepResult {
         let queued = self.enqueue(source_id, at, action, year, Vec::new(), cratarr_domain::convert::CD, String::new(), target, acting);
         self.queue.change(|jobs| {
@@ -441,6 +442,7 @@ impl IncomingService {
     }
 
     #[allow(clippy::await_holding_invalid_type, reason = "0092's one turn over the libraries' files: one change at a time by design")]
+    #[expect(clippy::too_many_lines, clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
     pub async fn run_job(&self, job: Job, acting: &cratarr_domain::serve::who::Acting) -> Outcome {
         let Some(root) = self.lib.catalogue().folders().get(job.folder).cloned() else {
             return Outcome::Failed("that Incoming folder is not in use any more".into());

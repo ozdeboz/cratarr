@@ -1,5 +1,5 @@
 // The coverage map (plans 0.20, "Coverage as a map, not a gate"): the files no test reaches, read from the three tools'
-// reports (the server's by cargo llvm-cov over nextest and the page's by vitest's v8 coverage, both as LCOV; Android's by
+// reports (the server's by cargo llvm-cov over nextest and the page's by node's own coverage, both as LCOV; Android's by
 // Kover, as its XML). A map, never a gate: no percentage is said, and nothing it finds fails; the weekly set (`gate.sh
 // scheduled`) runs it. Only a report missing or unreadable fails, so a map is never drawn from nothing.
 //

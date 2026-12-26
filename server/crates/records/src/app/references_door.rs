@@ -275,6 +275,7 @@ pub fn prints(userdata: Option<&Arc<cratarr_store::userdata::UserData>>, outside
 /// violation, answered with an error and kept (`violations`); every question is kept as asked (`asked`).
 #[cfg(any(test, feature = "test-utils"))]
 #[derive(Default)]
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub struct StandIn {
     lists: std::sync::Mutex<Vec<(Ref, Answer<Option<Listing>>)>>,
     prints: std::sync::Mutex<Option<Answer<Vec<Found>>>>,

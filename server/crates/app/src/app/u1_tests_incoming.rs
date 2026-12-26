@@ -34,7 +34,7 @@ mod soulseek {
     use cratarr_domain::failures::Failure;
     use cratarr_catalogue::catalogue::identity::Ref;
     use cratarr_fetchers::slskd::Slskd;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueReferences, CatalogueTracklists};
 
     /// A list read standing in for MusicBrainz's (`read_reference`): "Tide Tables"' list.
     fn listed_by_musicbrainz(_: Ref) -> std::future::Ready<Result<Option<cratarr_records::app::references::Read>>> {

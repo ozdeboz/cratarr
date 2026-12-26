@@ -16,8 +16,8 @@ use crate::app::app_catalogue::testing::MUMIA_DIR;
 use cratarr_store::catalogue::testing::MUSIC;
 use super::wm_tests::{electronicfresh, mumia_in_music};
 use cratarr_domain::incoming::{AlbumFile, KeepRefusal, ReplaceRefusal, plan_keep, plan_replace};
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_discography::discography_catalogue::{CataloguePlacing, CatalogueRecordRows};
+use cratarr_catalogue::catalogue_ext::{CatalogueTags, CatalogueTracks};
 
 /// MUSIC's template in COU.15: `{albumartist}/{album} ({originalyear})/{track:00} {title}`, two digits.
 fn template() -> cratarr_domain::naming::Template {

@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use crate::tags;
 use cratarr_core::run::pace::Gate;
 use super::testing::dir;
-use crate::catalogue_ext::CatalogueExt;
+use crate::catalogue_ext::CatalogueScan;
 
 /// A 2 MB cover, as every file of the library carries one.
 fn cover() -> lofty::picture::Picture {

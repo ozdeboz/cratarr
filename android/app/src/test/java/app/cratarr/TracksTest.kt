@@ -26,6 +26,18 @@ class TracksTest {
         assertFalse(identityOf(JSONObject().put("source", "cratarr").put("id", "tr-1")).has("asked_by"))
     }
 
+    /** An entry the queue does not hold is no place at all, never what stands at its number; a number alone (Cratarr from before
+     *  entries) is that place. */
+    @Test
+    fun a_command_that_names_an_entry_not_held_names_no_other_track() {
+        val held = listOf("e-a", "e-b", null, "e-c")
+        assertEquals(3, placeNamed(held, "e-c", 1))
+        assertEquals(-1, placeNamed(held, "e-gone", 1))
+        assertEquals(1, placeNamed(held, null, 1))
+        assertEquals(-1, placeNamed(held, null, 4))
+        assertEquals(-1, placeNamed(held, null, -1))
+    }
+
     @Test
     fun a_tracks_copy_stays_with_its_entry_kept_and_told_as_its_identity() {
         val track = JSONObject().put("entry", "e-1").put("source", "cratarr").put("id", "tr-9").put("name", "So What").put("from", COPY)

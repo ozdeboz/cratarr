@@ -406,7 +406,7 @@ pub fn print_parts(print: &str) -> Vec<(&'static str, &str)> {
 }
 
 /// A build from the marks that failed (S4.14), logged: why its marks were not trusted, every row compared instead. Its own
-/// function so the builds that call it keep to their complexity lines (decision 0114).
+/// function, so the builds that call it stay short.
 pub fn marks_failed(e: &anyhow::Error) -> &'static str {
     tracing::warn!(target: "library", reason = %format!("{e:#}"), "the build from the marks failed: every row compared");
     "the build from the marks failed"
@@ -1116,7 +1116,7 @@ impl Library {
     /// Counts, for the log and tests: (songs, albums, artists).
     /// Every copy's album, catalogue folder and when the album came (`created`), and every file's song, album, catalogue
     /// folder and place in it: Insights' overview and its period.
-    #[allow(clippy::type_complexity)]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     pub fn album_arrivals(&self) -> Result<(Vec<(String, i64, Option<i64>)>, Vec<(String, String, i64, String)>)> {
         let db = self.reader()?;
         let mut st = db.prepare("SELECT c.album, c.folder, a.created FROM copies c JOIN albums a ON a.id = c.album")?;
@@ -1182,7 +1182,7 @@ impl Library {
 
     /// Every album artist's albums: (artist id, name, MusicBrainz id, album id, its copies' catalogue folders, its
     /// tracks). Home's Artists to explore.
-    #[allow(clippy::type_complexity)]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     pub fn artist_albums(&self) -> Result<Vec<(String, String, Option<String>, String, Vec<i64>, i64)>> {
         let db = self.reader()?;
         let mut st = db.prepare(

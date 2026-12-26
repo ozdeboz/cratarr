@@ -5,7 +5,7 @@ mod catalogue {
     use cratarr_catalogue::catalogue::testing::identified;
     use cratarr_store::catalogue::testing::music_and_incoming;
     use cratarr_catalogue::catalogue::testing::walked_and_read;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueLinks, CatalogueLines};
     use crate::app::playlists_catalogue::PlaylistsCatalogue;
 
     #[test]

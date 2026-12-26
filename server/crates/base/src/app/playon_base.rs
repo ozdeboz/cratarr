@@ -635,6 +635,10 @@ pub struct Notice {
 /// Health's players' check names the player from them (0.19.2). Here, below both, as Health shares Play On's tier (OWN-1).
 pub const STOPPED_STUCK: &str = "stopped: stuck on a run-out link of Cratarr's";
 
+/// The log's words when a player is found playing a track its queue let go of, and is sent its queue again, the player named: Health's
+/// players' check names the player from them, as [STOPPED_STUCK].
+pub const STRAYED: &str = "played on a track its queue let go of";
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[cfg_attr(test, ts(export, rename = "PlayOnPlayer"))]

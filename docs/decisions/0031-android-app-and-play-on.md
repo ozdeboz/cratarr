@@ -208,3 +208,9 @@ and the reports say Android's media volume, watched as it changes (the keys, the
 Home Assistant, a group's sliders and the media controls of a device that drives it move one and the same. The player
 plays at the duck times the track's levelling only (decision 0035). In a browser, which has no slider of its own for a
 page, the Play On sheet shows the page's volume under This device.
+
+## Amended (2026-10-23, recorded 2026-12-24): a page follows a group
+
+The 2026-10-16 amendment's "No sync play: a browser joins no group, and none joins it" no longer holds: since
+[0037](0037-sync-play.md)'s amendment of 2026-10-23, a page in a browser follows a group, and never leads one. The
+rule as it stands: [SYNC-1](../reference/spec/playing.md#sync-1-a-group-is-one-queue-on-several-players).

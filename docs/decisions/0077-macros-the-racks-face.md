@@ -86,3 +86,11 @@ As Ableton's Racks: macros per rack, racks nested, the dice rolling macros only.
    knob, Remove), a knob's What moves it (its macro, Map it to one). Nothing jumps as a knob is mapped or let go.
 
 Left: Map to macro from a knob's long press in the graph (the panel's What moves it has it); a macro's name changed.
+
+## Amended (recorded 2026-12-24): twelve scopes, on the row a tap opens
+
+- **Twelve scopes** (2026-10-30). No longer: "The long press keeps the eleven scopes". Motion joined them; Colours,
+  Spatial, Lightness and Motion roll every knob of that meaning in any module (the owner, 2026-10-30: "all nodes should
+  select by what they mean"; the prototype approved, "keep it all in", commit 0d0eac528). The Dice module gained Glide.
+- **Where the scopes are** (2026-10-22). They are on the row the dice's tap opens, one button each; a long press rolls
+  everything ([0057](0057-one-engine.md)'s amendment, recorded 2026-12-24).

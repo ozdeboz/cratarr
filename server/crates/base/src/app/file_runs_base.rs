@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use cratarr_store::{journal::FileWrite, journal::RunFailed, journal::RunRecord};
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueFolders;
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
 /// What a writer proposes: its kind and title, its records, each file's change.
@@ -24,6 +24,7 @@ pub struct Proposal {
 /// A change a writer makes itself (a track added to its record), planned before anything changes: its proposal, its files as they
 /// will be written, kept as a run before the first of them changes (decision 0092: "in before its first file"); then `write`, the
 /// change itself, under the same turn.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub struct Planned {
     pub proposal: Proposal,
     pub write: Box<dyn FnOnce(&crate::turn::Turn) -> anyhow::Result<()> + Send>,

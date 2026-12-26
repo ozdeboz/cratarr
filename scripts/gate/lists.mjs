@@ -11,8 +11,6 @@
 //   node scripts/gate/lists.mjs move knip|clones|warnings|uncalled|untested|placements|asserts <list> <from> <to> [<from> <to>...]
 //   node scripts/gate/lists.mjs split clones <report> <list> <from> <to> [<to>...]
 //   node scripts/gate/lists.mjs merge clones <report> <list> <merged-in line's report> <fork's report> [<from> <to>...]
-//   node scripts/gate/lists.mjs total clones <base's report> <moved tree's report>
-//   node scripts/gate/lists.mjs copies clones <moved tree's report> <mover's summary> <prefix> <base's root> <moved tree's root>
 //
 // check: the answer above, every line higher and every line lower named, with both totals (a clone paired with another of its
 // copies raises one line and lowers another); a list missing fails, however little the tool found. start: writes the list from the report, once, while it names nothing (a starting list is the
@@ -29,24 +27,15 @@
 // jscpd counts now. A pair the merge itself made (in no line's report) gets nothing and still fails, as does what grew past
 // both lines' share; each such pair is named. Every other line kept as listed for the check to judge. The files the merge
 // moved (0.20's page owners' folders) given as move's, the merged-in line's and the fork's pairs are read at their new paths.
-// total and copies: a move's landing re-makes the clone list from the moved tree (B1a's landing; the owner, 2026-12-22), on
-// one condition: the move copied no code. total says jscpd's duplicated lines on the base and on the moved tree, a report
-// alone: rewriting paths and putting code side by side makes text that was already there read alike, and raises it with no
-// code added. copies judges each clone of the moved tree by its text (paths cut to their last segment, use statements
-// dropped, whitespace collapsed): counted in the files the clone names, and in the base in the files their code came from
-// (the mover's summary's moved lines, `<prefix>` before each path; a tests' file written beside its file takes its file's;
-// a file the move left keeps its own). Found more often after than before is a copy, named, and fails. A text the base
-// holds nowhere in those files (the move rewrote more than paths) and a file nothing says the origin of are listed, unjudged.
 // The placements kind is the page meaning check's (meaning.mjs): its record (page-placements.txt, `<unit>\t<why>`, no
 // counts), its list (page-meaning.txt), a unit naming a file's export (`<file>#<name>`) following its file, each why kept,
 // and its route table (page-route-owners.txt), a key following the server's file or route that moves or is renamed.
 // The asserts kind is the asserts check's record (asserts.mjs; test-asserts.txt, `<file>\t<name>\t<why>`, no counts): a
-// helper's line follows its function (`<file>#<name>`, as the complexity list's moves name a cut file's functions), else
+// helper's line follows its function (`<file>#<name>`), else
 // its file moved whole, each why kept; a move that would give two lines one file and name refuses, writing nothing.
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { join } from 'node:path';
 
 const TAB = '\t';
 const slash = (path) => path.replaceAll('\\', '/').replace(/^\.\//, '');
@@ -151,9 +140,9 @@ export function clonesFound(text) {
 }
 
 /** cargo's JSON messages, a report per build: the gate gives two (the owner, 2026-12-16), the complexity step's Clippy run
- * over every target, which allows Clippy's lints but its score, and production's build, where the tests' feature is off, so a
+ * over every target, and production's build, where the tests' feature is off, so a
  * function only tests call is dead there. Each of the compiler's warnings once (a file checked for several targets, or in
- * both builds, warns once), `<file>\t<lint>`. Clippy's own (the score, complexity.txt's) and a vendored dependency's code are
+ * both builds, warns once), `<file>\t<lint>`. Clippy's own (its complexity rules are errors) and a vendored dependency's code are
  * not this list's. An error is a failure: the check did not pass; so is a report whose build never finished well (empty: the
  * tool not there; cut short; failed), which would read as no warnings, and so is no report at all. */
 export function warningsFound(...texts) {
@@ -177,7 +166,7 @@ export function warningsFound(...texts) {
       if (level !== 'warning' || !spans?.length) continue;
       const span = spans.find((s) => s.is_primary) ?? spans[0];
       const file = slash(span.file_name);
-      // Vendored code (vendor/*/VENDORED.md) is a path dependency's own, as the complexity ratchet reads it.
+      // Vendored code (vendor/*/VENDORED.md) is a path dependency's own.
       if (/(^|\/)vendor\//.test(file) || /^([A-Za-z]:)?\//.test(file)) continue;
       const lint = code?.code ?? 'warning';
       if (lint.startsWith('clippy::')) continue;
@@ -381,8 +370,6 @@ const USAGE = [
   'move knip|clones|warnings|uncalled|untested|placements|asserts <list> <from> <to> [<from> <to>...]',
   'split clones <report> <list> <from> <to> [<to>...]',
   "merge clones <report> <list> <merged-in line's report> <fork's report> [<from> <to>...]",
-  "total clones <base's report> <moved tree's report>",
-  "copies clones <moved tree's report> <mover's summary> <prefix> <base's root> <moved tree's root>",
 ].join('\n');
 
 /** move: the list's lines following the moved files, written back; nothing written where the move refuses. Its exit code. */
@@ -456,122 +443,8 @@ function merge(kind, [report, list, theirsReport, forkReport, ...paths]) {
   return 0;
 }
 
-/** total: jscpd's duplicated lines on the base and on the moved tree, both said, with how many more or fewer; its exit code, 1
- * only where a report cannot be read. */
-function total(kind, [base, moved, ...more]) {
-  if (kind !== 'clones' || !base || !moved || more.length) {
-    console.error(USAGE);
-    return 2;
-  }
-  const lines = (path) => {
-    const n = existsSync(path) ? json(readFileSync(path, 'utf8'))?.statistics?.total?.duplicatedLines : undefined;
-    if (!Number.isInteger(n)) throw new Error(`${path}: no jscpd report with its total of duplicated lines`);
-    return n;
-  };
-  let was;
-  let now;
-  try {
-    [was, now] = [lines(base), lines(moved)];
-  } catch (e) {
-    console.error(e.message);
-    return 1;
-  }
-  console.log(`clones total: base ${was}, moved ${now} duplicated lines (${now >= was ? '+' : ''}${now - was})`);
-  return 0;
-}
-
-/** A clone's text as copies compares it: use statements dropped, each path cut to its last segment, whitespace collapsed. */
-export function plainText(text) {
-  return text
-    .replace(/^\s*(?:pub(?:\([^)]*\))?\s+)?use\s[^;]*;/gm, '')
-    .replace(/(?:\b\w+\s*::\s*)+/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-/** How many times `part` is in `text`, none overlapping. */
-const times = (text, part) => {
-  let n = 0;
-  for (let at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + part.length)) n += 1;
-  return n;
-};
-
-/** The copies a move made, by its clones (`report`, jscpd's of the moved tree) against the files their code came from
- * (`summary`, the mover's; `moved\t<from>\t<to>`, workspace paths under `prefix`): each clone judged, copied, or listed
- * unjudged ([`plainText`]; the header's rules). */
-export function copiesMade(report, summary, prefix, read) {
-  const from = new Map();
-  for (const line of summary.split('\n')) {
-    const [kind, a, b] = line.split(TAB);
-    if (kind === 'moved' && a && b) from.set(prefix + b, [...(from.get(prefix + b) ?? []), prefix + a]);
-  }
-  const plain = new Map();
-  const textOf = (side, path) => {
-    const key = `${side}\0${path}`;
-    if (!plain.has(key)) {
-      const t = read(side, path);
-      plain.set(key, t === undefined ? undefined : plainText(t));
-    }
-    return plain.get(key);
-  };
-  const origins = (path) => {
-    const host = path.endsWith('_tests.rs') ? `${path.slice(0, -'_tests.rs'.length)}.rs` : undefined;
-    const came = [...(from.get(path) ?? []), ...((host && from.get(host)) ?? [])];
-    if (came.length) return textOf('base', path) === undefined ? came : [...came, path];
-    return textOf('base', path) === undefined ? undefined : [path];
-  };
-  const out = { judged: 0, copied: [], unjudged: [], noOrigin: new Set() };
-  const seen = new Set();
-  for (const d of report.duplicates ?? []) {
-    const text = plainText(d.fragment ?? '');
-    const files = [...new Set([slash(d.firstFile.name), slash(d.secondFile.name)])].sort();
-    const key = `${text}\0${files.join(TAB)}`;
-    if (!text || seen.has(key)) continue;
-    seen.add(key);
-    const each = files.map(origins);
-    files.forEach((f, i) => each[i] || out.noOrigin.add(f));
-    if (each.some((o) => !o)) continue;
-    const before = [...new Set(each.flat())].reduce((n, f) => n + times(textOf('base', f) ?? '', text), 0);
-    const after = files.reduce((n, f) => n + times(textOf('moved', f) ?? '', text), 0);
-    if (!before) out.unjudged.push(files);
-    else if (after > before) out.copied.push({ files, before, after });
-    else out.judged += 1;
-  }
-  out.judged += out.copied.length;
-  return out;
-}
-
-/** copies: the move's copies said and failed; the unjudged and origin-less listed. Its exit code. */
-function copies(kind, [report, summary, prefix, base, moved, ...more]) {
-  if (kind !== 'clones' || !report || !summary || prefix === undefined || !base || !moved || more.length) {
-    console.error(USAGE);
-    return 2;
-  }
-  const roots = { base, moved };
-  const read = (side, path) => {
-    const at = join(roots[side], path);
-    return existsSync(at) ? readFileSync(at, 'utf8') : undefined;
-  };
-  let found;
-  try {
-    const r = json(readFileSync(report, 'utf8'));
-    if (!Array.isArray(r?.duplicates)) throw new Error(`${report}: no jscpd report`);
-    found = copiesMade(r, readFileSync(summary, 'utf8'), prefix, read);
-  } catch (e) {
-    console.error(e.message);
-    return 1;
-  }
-  for (const c of found.copied) console.log(`copied: ${c.before} before, ${c.after} after: ${c.files.join(' ')}`);
-  for (const files of found.unjudged) console.log(`unjudged (its text is in none of the base's origins): ${files.join(' ')}`);
-  for (const f of [...found.noOrigin].sort()) console.log(`no origin: ${f}`);
-  console.log(`clones copies: ${found.judged} judged, ${found.copied.length} copied, ${found.unjudged.length} unjudged, ${found.noOrigin.size} files with no origin`);
-  return found.copied.length ? 1 : 0;
-}
-
 function main() {
   const [mode, kind, ...rest] = process.argv.slice(2);
-  if (mode === 'total') return total(kind, rest);
-  if (mode === 'copies') return copies(kind, rest);
   if (mode === 'move') return move(kind, rest);
   if (mode === 'split') return split(kind, rest);
   if (mode === 'merge') return merge(kind, rest);

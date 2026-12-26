@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use anyhow::Result;
 
 use cratarr_index::serve::read::TrackRow;
-use crate::app::listening_data::ListeningData;
+use crate::app::listening_data::UserDataAnnotations;
 
 /// The account's plays, when it last played and its favourites, on the rows. Blocking.
 pub fn of_account(userdata: &cratarr_store::userdata::UserData, user: &str, rows: &mut [TrackRow]) -> Result<()> {

@@ -60,8 +60,8 @@ counts. Nothing holds a record one does not have yet, nor an artist or a label.
 ## Amended 2026-11-18: built in 0.17's first preview
 
 0.16 built the records you have. The rest of this decision came in 0.17's first preview. How it is built is in
-[records-and-copies.md](../explanation/records-and-copies.md); what the build settled is here. The open points took the recommended
-answer unless the owner chose otherwise, as noted.
+[records-and-copies.md](../explanation/records-and-copies.md); what the build settled is here. The open points took the
+recommended answer unless the owner chose otherwise, as noted.
 
 - **Merging (point 4)** is `same_listing`. A link from either side decides, both ways. A release or a Bandcamp album
   names one record; two release groups or masters that differ are two, and the same one says nothing, as a deluxe

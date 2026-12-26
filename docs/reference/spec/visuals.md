@@ -5,7 +5,9 @@ rule not built yet carries its target version ("Planned: 0.20") until it ships.
 
 ## Rules
 
-Not written yet: the rules move here from the decisions and the plan's scenarios, area by area; outside sources first.
+Waits for the interface text catalog: this page is generated from it, never written by hand
+([TX-5](interface-text.md#tx-5-the-docs-reference-is-made-from-the-catalog)).
+Until then each visuals setting's help is shown where it is set.
 
 ## History
 

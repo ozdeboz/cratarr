@@ -8,7 +8,7 @@ use anyhow::Result;
 use cratarr_store::catalogue::Catalogue;
 use cratarr_domain::ids::FolderKey;
 use cratarr_index::serve::library::Library;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueMoves};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
 /// The list's file, in the data folder.

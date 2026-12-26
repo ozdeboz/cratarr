@@ -1,6 +1,8 @@
 # Every push and pull request runs the gate's quick steps (0.19, decision 0114: one gate, in the repository; 0.20's steps run
-# alone), on a clean machine: `scripts/gate.sh steps versions,deny,page,desktop,android,pure,privacy,complexity,ratchet,plan` (the version numbers, the page's, desktop's and Android's unit tests and checks, the pure
-# core's tests, the server's type check and the complexity ratchet; the script says why each is there). The server's
+# alone), on a clean machine: `scripts/gate.sh steps versions,deny,page,desktop,android,pure,complexity,plan` (the version numbers, the page's, desktop's and Android's unit tests and checks, the pure
+# core's tests, the server's type check and each codebase's complexity; the script says why each is there). Not the privacy
+# step: it reads a list and a history that are never on GitHub, so it can't answer there (scripts/gate/ci.test.mjs); it runs at
+# every landing and before every push, on the project's own machines. The server's
 # dependencies (cargo-deny) are a job of their own: they compile nothing, so they answer first. Every server test, the
 # images and the browser suite are the landing tier's, run on the project's own machine; a release still builds from a version
 # tag only (release.yml).
@@ -55,7 +57,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+      # Its open cache (MIT): the default, `enhanced`, is closed code under Gradle's own terms (the owner, 2026-12-25).
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-provider: basic
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         id: buildx
       # GitHub's cache for the gate's docker builds (GATE_CACHE=gha): the runtime's token, which buildx's gha cache reads.
@@ -77,7 +82,7 @@ jobs:
           for i in $(seq 50); do DISPLAY=:99 xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id' && break; sleep 0.2; done
           DISPLAY=:99 xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id' || { echo "::error::no window manager on :99"; exit 1; }
       - run: git config user.name gate && git config user.email gate@localhost
-      - run: sh scripts/gate.sh steps versions,deny,page,desktop,android,pure,privacy,complexity,ratchet,plan
+      - run: sh scripts/gate.sh steps versions,deny,page,desktop,android,pure,complexity,plan
         env:
           GATE_CACHE: ${{ env.CACHE_WRITE == 'true' && 'gha' || 'gha-read' }}
           DISPLAY: ":99"

@@ -30,6 +30,7 @@ pub(crate) const SAME_TAGS: &str = "(placements.heard IS NULL OR placements.hear
 
 /// A placed file's told place while it is as placed (T-COU-17): its place on its record's list, where its size, time and tags are the
 /// ones first read (none read yet: as placed).
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub(super) fn told_of(db: &Connection, folder: FolderKey, rel: &str, size: i64, mtime: i64) -> Result<Option<(u32, u32)>> {
     let row: Option<(Option<u32>, Option<u32>, Option<i64>, Option<i64>)> = db
         .prepare_cached(&format!("SELECT disc, number, size, mtime FROM placements WHERE folder = ?1 AND path = ?2 AND number IS NOT NULL AND {SAME_TAGS}"))?

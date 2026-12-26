@@ -93,7 +93,7 @@ mod tests {
     use cratarr_records::app::related::asked;
     use cratarr_records::app::related::kept_or_look;
     use cratarr_records::app::related::marked;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueReferences};
     use cratarr_records::app::records_data::RecordsData;
 
     /// C55: About, related artists and the photo go by the artist asked for (`asked`): by id, that one, named as the catalogue
@@ -186,6 +186,7 @@ mod tests {
 
     // ---- F8 (preview 1's fix batch): the recommendations say what they read, and what they could not
 
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn fake(similar: fn() -> Result<Vec<(String, String, f64)>>) -> Arc<Fake> {
         Arc::new(Fake { asked: Default::default(), similar })
     }

@@ -105,3 +105,10 @@ Open, for the owner:
   knows (work titles, opus numbers), is no genre, style or tag; its raw value stays as the file's fact.
 - **Old MOOD tags taken in.** Recommended: the clean-up first writes their genre and style words into GENRE (and their
   tags into GROUPING where Tags are written), then clears MOOD; a MOOD that Cratarr wrote is never listed.
+
+## Amended (2026-11-20, recorded 2026-12-24): writing into files quiet
+
+The owner, 2026-11-20: "Quiet until 0.19". Since 0.18 nothing is written into the files: no kind is set to "Write
+Cratarr's", Write puts nothing into GENRE, and Health has no rows for the words (files that differ, STYLE words that
+are no style, old MOOD tags), "the Health rows" being quiet too. Pages show what Cratarr knows. Writeback stays planned
+([0092](0092-one-way-to-change-files.md)'s amendment of 2026-11-20).

@@ -26,7 +26,7 @@ use cratarr_domain::settings::LibraryKind;
 use crate::source;
 use cratarr_core::{source::Choice, source::Field, source::FieldKind, source::Source, source::Status, source::Values};
 use crate::app::base_catalogue::BaseCatalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueScan};
 
 /// Set by the container, so shown but not editable.
 #[derive(Debug, Serialize)]
@@ -667,6 +667,7 @@ fn valid_id(id: &str) -> bool {
 
 /// Check a list from the page, keep only fields the plugin declares (with the right shape), and fill blank secrets
 /// from the saved source with the same id, unless a field the secret is bound to has changed.
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 pub fn merge(saved: &[SourceConfig], draft: Vec<SourceConfig>) -> Result<Vec<SourceConfig>, ChangeError> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::with_capacity(draft.len());
@@ -844,7 +845,7 @@ mod merge_tests {
         assert_eq!(out[0].values.get("folders"), Some(&serde_json::json!(["/music", "/incoming"])));
         // Only as a list, and only Cratarr's own: another kind's undeclared values still go.
         let out = merge(&[], vec![own(serde_json::json!("/music"))]).unwrap();
-        assert!(out[0].values.get("folders").is_none());
+        assert!(!out[0].values.contains_key("folders"));
     }
 
     #[test]

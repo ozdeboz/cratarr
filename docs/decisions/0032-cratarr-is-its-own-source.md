@@ -35,3 +35,13 @@ Another source (Jellyfin, a Subsonic server) can still be added beside it; Jelly
   once Jellyfin is off for music; they move to Cratarr (Subsonic apps, the Android app, Play On) or stay with what
   Jellyfin last had.
 - The ids the pages and the players use change from Jellyfin's to Cratarr's: a queue held over the change is dropped.
+
+## Amended (recorded 2026-12-24): playlists in Cratarr's database; libraries chosen
+
+- **Playlists** (2026-11-02): "the playlists are the `.m3u` files, as always" no longer holds. Playlists are Cratarr's
+  own, kept in its database by track; each one's `.m3u` copy is written out after every change, into a folder of its
+  own, and never read back ([0096](0096-libraries-equal.md) point 1;
+  [0101](0101-own-music-one-track-id-library-on-the-device.md) point 12).
+- **Libraries** (2026-10-17 and 2026-11-02): "the folders Cratarr sees" are now the folders chosen in Settings ›
+  Libraries, the ones it finds only suggested ([0044](0044-folders.md)); each is a main library or an Incoming one, with
+  any number of main libraries ([0096](0096-libraries-equal.md) points 2 and 3).

@@ -11,12 +11,12 @@ use cratarr_domain::can::{Decision, Scope, Viewer, Why, said};
 use cratarr_domain::change::{Change, ChangeId, ChangeKind, Refusal};
 use serde::{Deserialize, Serialize};
 
-use cratarr_core::app::error::ToggleError;
+use cratarr_core::app::error::{ToggleError, blocking};
 use cratarr_base::{
     app::commands::Applied, app::commands::Boxed, app::commands::Command, app::commands::Commands, app::commands::Failed,
-    app::commands::Plan, app::commands::Planned, app::commands::Shows, app::commands::Undoable, app::commands::Undone,
+    app::commands::Plan, app::commands::Planned, app::commands::Shows, app::commands::Undoable, app::commands::Undone, app::commands::undone_by,
 };
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueArtists;
 use crate::app::crates_data::CratesData;
 use cratarr_index::index_data::IndexData;
 
@@ -109,10 +109,6 @@ pub fn shown_name(catalogue: &cratarr_store::catalogue::Catalogue, artist: Artis
 /// Changing what one's own account picks: a sign-in or a full key; a key that reads or controls changes none of it.
 fn may(v: &Viewer) -> Decision {
     if v.scope == Scope::Full { Decision::Allow } else { Decision::Deny(Why::Right(said::KEY)) }
-}
-
-fn blocking<T: Send + 'static>(f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> impl std::future::Future<Output = Result<T, ToggleError>> {
-    async move { Ok(cratarr_core::run::spawn_blocking(f).await.map_err(|e| anyhow::anyhow!("{e}"))??) }
 }
 
 /// The account's list as it stands: `key`'s row, if they are on it, named as the list shows it (`named_list`).
@@ -239,9 +235,7 @@ impl Undoable for OutKind {
                 return Err(Failed::Refused(Refusal::ChangedSince(None)));
             }
             let back = Out { catalogue: self.catalogue.clone(), userdata: self.userdata.clone(), key: d.key, name: d.name, out: !d.out };
-            let answer = path.run(by, None, &back).await.map_err(Failed::Error)?;
-            let redo = answer.undo.as_deref().and_then(ChangeId::of).ok_or(Failed::Refused(Refusal::ChangedSince(None)))?;
-            Ok(Undone { rev: Some(answer.rev), redo: Some(redo), records: Vec::new() })
+            undone_by(path, by, &back).await
         })
     }
 }

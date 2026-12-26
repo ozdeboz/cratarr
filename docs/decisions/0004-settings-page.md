@@ -34,3 +34,10 @@ changed. The page has no login (LAN only, as for playlist edits), and the API ke
   shared. Losing it falls back to the environment.
 - A broken saved setting that still passed the check (say, wrong library folders) is fixed from the page, or by
   deleting `settings.json`.
+
+## Amended (recorded 2026-12-24): sign-in, and the administrators' settings
+
+- 2026-10-17: "The page has no login (LAN only)" and "Anyone on the LAN can change the connection settings" no longer
+  hold: Cratarr asks a sign-in on every request, from anywhere ([0043](0043-sign-in-everywhere.md)).
+- 2026-10-19: the server's settings, the sources among them, are the administrators' alone
+  ([0051](0051-several-users.md)).

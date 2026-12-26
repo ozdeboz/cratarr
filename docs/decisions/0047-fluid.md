@@ -116,3 +116,11 @@ its parts are lit and settling in a quiet section; at 100 % the light is smoke.
   hue-keeping soft shoulder instead of each channel's clip removed that (24 % to 0) but did not add contrast (the
   centre's spread 0.30 to 0.25): the flatness is the log display squeezing dense areas. Local exposure (brightness
   against the density around a point) is the lead; not taken yet.
+
+## Amended (2026-10-20, recorded 2026-12-24): Fluid a module, moved by cables, not shared in a group
+
+- "A route column can drive it", and 64.1's Stir, Flow and Swirl columns: the route grid is gone, so they are cables
+  into the Fluid's knobs ([0056](0056-patch.md), amended 2026-10-20).
+- Fluid is a module of its own, where the pushes land a `points` input normalled to the flame's parts
+  ([0057](0057-one-engine.md) §4h; the owner, 2026-10-20: "Yes, this is what I want").
+- "It is shared by a sync group" no longer holds: the patch is not shared in a group ([0057](0057-one-engine.md) §7c).

@@ -26,7 +26,7 @@ pub const MOST_BYTES: usize = 5 * 1024 * 1024;
 pub const AHEAD: &str = "covers:ahead";
 
 use cratarr_discography::discography_catalogue::records::Of;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueCovers, CatalogueReferences, CatalogueRecordRows};
 
 /// One of a record's pictures (F16.2), as its cover tries them in turn.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -451,7 +451,7 @@ pub mod testing {
     use cratarr_store::catalogue::Catalogue;
     use cratarr_catalogue::catalogue::identity::Ref;
     use std::sync::Arc;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::CatalogueReferences;
 
     /// A fetched picture's bytes.
     pub const PNG: &[u8] = b"\x89PNG\r\n\x1a\nnight walks";
@@ -514,7 +514,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
             use cratarr_discography::discography_catalogue::records::Of;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::CatalogueReferences;
 
     /// F16.2: a record's cover tries each of its pictures in turn until one gives one: "Break Synonyms", its group answering none,
     /// gives its Bandcamp page's picture, asked after the group and its Discogs master; "Wabi Sabi", an i.discogs.com thumb and a

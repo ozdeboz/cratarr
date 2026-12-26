@@ -74,6 +74,11 @@ fun entryOf(item: MediaItem): String? =
 /** The place of an entry in the player's queue; -1 when it is not there. */
 fun placeOf(player: Player, entry: String): Int = (0 until player.mediaItemCount).firstOrNull { entryOf(player.getMediaItemAt(it)) == entry } ?: -1
 
+/** The place in a queue of [entries] a command names: of its [entry], or [place] where it names none (Cratarr from before entries); -1
+ *  when it is not there. An entry not held is never its number: that was a place in a queue this one differs from. Pure. */
+fun placeNamed(entries: List<String?>, entry: String?, place: Int): Int =
+    if (entry != null) entries.indexOf(entry) else place.takeIf { it in entries.indices } ?: -1
+
 /**
  * The most played tracks the queue keeps behind the playing one (the 12-10 audit's Android 12; the owner, 2026-12-17, by
  * question: "500"): the rules crate's QUEUE_MOST, the most one play holds, so repeat all's next round, made from the

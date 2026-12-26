@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueMoves;
 use cratarr_core::serve::now;
 use cratarr_domain::ids::FolderKey;
 use cratarr_domain::ids::served as ids;
@@ -13,7 +13,7 @@ use cratarr_index::serve::library::Library;
 use cratarr_media::serve::art;
 use cratarr_store::catalogue::Catalogue;
 
-use crate::discography_catalogue::DiscographyCatalogue;
+use crate::discography_catalogue::CatalogueCovers;
 
 /// An album's art as it is: (content type, bytes, its fingerprint), by the record's one picture resolver (COU.11, FA14): its
 /// kept cover where chosen (Cratarr's store, no file); else the folder's cover file, else the picture in its first track; else

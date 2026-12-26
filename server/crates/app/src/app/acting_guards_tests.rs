@@ -10,7 +10,7 @@ use super::App;
 use super::filter_builds_tests::fixture_app;
 use cratarr_domain::serve::who::{Acting, Scope};
 use cratarr_store::userdata::Kind;
-use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_listening::app::listening_data::{UserDataAnnotations, UserDataPlays};
 
 /// Long enough on a slow machine; reached only when a test fails.
 const LONG: Duration = Duration::from_secs(60);

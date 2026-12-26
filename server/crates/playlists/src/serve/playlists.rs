@@ -7,7 +7,7 @@
 
 use cratarr_store::catalogue::Catalogue;
 use cratarr_domain::ids::FolderKey;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueTracks, CatalogueLines};
 
 pub const PLAYLIST: &str = "pl-";
 

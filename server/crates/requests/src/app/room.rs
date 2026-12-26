@@ -29,8 +29,8 @@ use cratarr_catalogue::serve::library::Places;
 use cratarr_accounts::serve::users::User;
 use cratarr_domain::settings::LibraryKind;
 use cratarr_store::userdata::UserData;
-use crate::app::requests_data::RequestsData;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use crate::app::requests_data::UserDataRequests;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueMoves};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
 /// A GB as room counts it (OQ-R5): 10^9 bytes.

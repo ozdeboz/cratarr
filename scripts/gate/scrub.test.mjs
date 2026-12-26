@@ -2,6 +2,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { fieldsOf, historyTimes, pathOf, pseudonym, ruleOf, scrubJson, scrubValue } from './scrub.mjs';
 
 const NL = String.fromCharCode(10);
@@ -108,4 +109,80 @@ test("a JSON file's values by their paths, a map's keys by its rule, a path with
   const q = scrubJson(SECRET, FIELDS, 'queues.json', queues);
   assert.deepEqual(q.value, { [pseudonym(SECRET, 'player', 'Kitchen')]: { owner: pseudonym(SECRET, 'account', 'someone'), tracks: [{ name: 'A Song' }] } });
   assert.deepEqual(q.unknown, []);
+});
+
+/** Values that between them hold every field of a type the server writes out for the page (web/src/lib/generated/<name>.ts): each
+ *  variant of a union once, each optional field filled, a list with one of each of its kind. */
+function samplesOf(name) {
+  const text = readFileSync(new URL(`../../web/src/lib/generated/${name}.ts`, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const tokens = text.slice(text.indexOf('export type')).match(/"[^"]*"|\w+|[{}[\]<>|?:,;=()]/g).slice(4);
+  let i = 0;
+  const next = (want) => {
+    if (want && tokens[i] !== want) throw new Error(`${name}: ${want} wanted, ${tokens[i]} there`);
+    return tokens[i++];
+  };
+  const union = () => {
+    if (tokens[i] === '|') i++;
+    const all = single();
+    while (tokens[i] === '|') {
+      i++;
+      all.push(...single());
+    }
+    return all;
+  };
+  const PLAIN = { number: 1, string: 'text', boolean: true, null: null };
+  const single = () => {
+    const t = next();
+    if (t.startsWith('"')) return [t.slice(1, -1)];
+    if (t in PLAIN) return [PLAIN[t]];
+    if (t === '{') return object();
+    if (t !== 'Array' && t !== '[') return samplesOf(t);
+    // A list: `Array<of>`, or a tuple's places in one.
+    const of = [];
+    if (t === 'Array') next('<');
+    const end = t === 'Array' ? '>' : ']';
+    while (tokens[i] !== end) {
+      of.push(...union());
+      if (tokens[i] === ',') i++;
+    }
+    next(end);
+    return [of];
+  };
+  const object = () => {
+    let made = [{}];
+    while (tokens[i] !== '}') {
+      const key = next().replaceAll('"', '');
+      if (tokens[i] === '?') i++;
+      next(':');
+      // Each value of the field once, the others as in the first made: enough to have every path.
+      made = union().flatMap((v, n) => (n ? made.slice(0, 1) : made).map((m) => ({ ...m, [key]: v })));
+      if (tokens[i] === ',') i++;
+    }
+    next('}');
+    return made;
+  };
+  return union();
+}
+
+test("a type's samples hold every field of each of its variants", () => {
+  const values = samplesOf('CrateValue');
+  assert.deepEqual([...new Set(values.map((v) => v.kind))].sort(), ['all_of', 'any_of', 'like', 'moment', 'range', 'text', 'yes']);
+  const like = values.filter((v) => v.kind === 'like');
+  assert.ok(like.some((v) => v.avoid.traits.some((t) => t.kind === 'tempo' && 'lo' in t) && Array.isArray(v.weights)), JSON.stringify(like[0]));
+});
+
+test("every value a kept crate and a queue's Autoplay can hold has its rule: a field added stops here, not at a rehearsal", () => {
+  const list = fieldsOf(readFileSync(new URL('./scrub-fields.txt', import.meta.url), 'utf8'));
+  const [conditions, autoplays] = [samplesOf('Condition'), samplesOf('Autoplay')];
+  const crates = { version: 1, crates: samplesOf('CrateDefinition'), added: { 'like:week': conditions }, fits: { 'like:week': { rules: conditions, dismissed: ['style:Dub'] } } };
+  for (const file of ['crates.json', 'users/account/crates.json']) assert.deepEqual(scrubJson(SECRET, list, file, crates).unknown.sort(), [], file);
+  const queues = autoplays.flatMap((autoplay) => scrubJson(SECRET, list, 'queues.json', { Kitchen: { autoplay, kept: [{ autoplay }] } }).unknown);
+  assert.deepEqual([...new Set(queues)].sort(), [], 'queues.json');
+});
+
+test('a title a crate asks for is kept, as the names of records are; its own name is not', () => {
+  const list = fieldsOf(readFileSync(new URL('./scrub-fields.txt', import.meta.url), 'utf8'));
+  const conditions = [{ axis: 'title', not: false, value: { kind: 'text', how: 'starts', text: 'Adventures' } }];
+  const { value, unknown } = scrubJson(SECRET, list, 'crates.json', { crates: [{ id: 'cr-1', name: 'Mine', conditions }] });
+  assert.deepEqual([value.crates[0], unknown], [{ id: 'cr-1', name: pseudonym(SECRET, 'crate', 'Mine'), conditions }, []]);
 });

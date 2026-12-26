@@ -17,7 +17,7 @@ use cratarr_store::catalogue::Catalogue;
 use cratarr_domain::ids::FolderKey;
 use cratarr_core::run::pace::Gate;
 use cratarr_base::app::analysis_pass_base::Mode;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueScan;
 use crate::analyses_catalogue::AnalysesCatalogue;
 
 static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());

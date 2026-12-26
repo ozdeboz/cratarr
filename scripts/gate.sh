@@ -8,7 +8,6 @@
 #   scripts/gate.sh steps <step,...> [commit]       those steps alone, then what the check tier proposes left unproven
 #   scripts/gate.sh proven <tier> [commit]          exit 0 when the tier is proven for the tree, else its steps not green
 #   scripts/gate.sh scheduled [commit]              the weekly set, never blocking: each failure a finding, not a failure
-#   scripts/gate.sh ratchet start|shrink [commit]   complexity.txt written from the tools' scores, into this checkout
 #   (on the project's own machines, nothing pushed for them: the owner, 2026-12-07)
 #
 # The tiers by purpose (scripts/gate/tiers.mjs): check, a peer's work handed back unrun: the quick checks of the whole
@@ -24,8 +23,8 @@
 #   versions, sources; the Dockerfile's deny stage, which compiles nothing); the page's unit tests, its check and its complexity report; the desktop app's tests and check;
 #   Android's unit tests; the pure core's tests (the Dockerfile's pure stage); the privacy check over the range since the
 #   shape baseline, names, identities, shape and secrets (the privacy stage, server/crates/privacy/README.md);
-#   Clippy's complexity scores, which type-check
-#   the server's every target, and detekt's (its complexity-report stage); the ratchet (scripts/gate/complexity.mjs); the server's warnings, knip on the
+#   the complexity of each codebase by its tool's own rules (decision 0117: Clippy's, which type-checks the server's every
+#   target, detekt's, both the Dockerfile's complexity-report stage, and ESLint's); the server's warnings, knip on the
 #   page and duplicated code over the codebases, lists that only shrink (scripts/gate/lists.mjs against warnings.txt, knip.txt
 #   and clones.txt); the plan check (scripts/gate/plan.mjs, its vectors, the page's imports by owner and its placements'
 #   meaning against page-imports.txt and page-meaning.txt,
@@ -83,13 +82,8 @@ proven)
 scheduled)
   commit=${2:-HEAD}
   ;;
-ratchet)
-  how=${2:-}
-  case "$how" in start | shrink) ;; *) echo "ratchet start|shrink [commit]" >&2 && exit 2 ;; esac
-  commit=${3:-HEAD}
-  ;;
 *)
-  echo "check|landing|release [commit], steps <step,...> [commit], proven <tier> [commit], scheduled [commit], or ratchet start|shrink [commit]" >&2
+  echo "check|landing|release [commit], steps <step,...> [commit], proven <tier> [commit], or scheduled [commit]" >&2
   exit 2
   ;;
 esac
@@ -133,6 +127,7 @@ failed=0
 : >"$OUT/summary"
 
 . "$REPO/scripts/gate/limit.sh"
+. "$REPO/scripts/gate/most.sh"
 # limit_of <step>: its time limit in seconds, about twice its longest green run in the gate notes up to 2026-12-10
 # (server-tests 4,158 s, edits 2,054, image 1,751, browser 830, the rest under 500); the red step's until its build is
 # grouped (the dev cycle's audit, theme 2). GATE_LIMIT=<seconds> sets one for every step of a run, for an unusual one.
@@ -156,11 +151,15 @@ step() {
   name=$1
   shift
   start=$(date +%s)
-  rm -rf "$OUT/$name-report" "$OUT/$name-lines"
+  rm -rf "$OUT/$name-report" "$OUT/$name-lines" "$OUT/$name.most"
+  most_watch "$OUT/$name.most" >/dev/null 2>&1 &
+  watch=$!
   if (cd "$TREE" && export GATE_STEP="$name" && run_limited "$(limit_of "$name")" "$@") >"$OUT/$name.log" 2>&1; then s=0; else s=$?; fi
+  took=$(($(date +%s) - start))
+  kill "$watch" 2>/dev/null || true
   crates=$(grep -c ' Compiling ' "$OUT/$name.log" || true)
-  sent=$(cd "$TREE" && js node scripts/gate/timing.mjs context "$OUT/$name.log" || true)
-  line="$name $s $(($(date +%s) - start))s $crates crates compiled$sent"
+  extras=$(cd "$TREE" && js node scripts/gate/timing.mjs extras "$OUT/$name.log" "$OUT/$name.most" || true)
+  line="$name $s ${took}s $crates crates compiled$extras"
   echo "$line" | tee -a "$OUT/summary"
   # A browser run's report (scripts/browser-e2e.sh): its environment and tests, or what failed in its setup, under its line.
   if [ -d "$OUT/$name-report" ]; then (cd "$TREE" && js node scripts/gate/browser.mjs lines "$OUT/$name-report") | tee -a "$OUT/summary"; fi
@@ -220,17 +219,20 @@ privacy() {
   rm -f "$WORK/by-hand"
   return "$s"
 }
-# The tools' scores: the server's and Android's from the image (first: their export fills the folder), the page's after.
-complexity() { take complexity-report complexity && cd web && js corepack pnpm install --frozen-lockfile && js corepack pnpm complexity; }
-ratchet() { js node scripts/gate/complexity.mjs "$1" .gate/complexity "$2"; }
-# The complexity step's reports, taken again when this run has none (that step proven before): the ratchet and the
-# warnings read them.
-scored() { if [ -z "$(ls .gate/complexity 2>/dev/null)" ]; then (complexity) || return 1; fi; }
-ratchet_check() { scored && ratchet check complexity.txt; }
+# The tools' own answers (decision 0117): the server's and Android's from the image (first: their export fills the folder), the
+# page's after.
+complexity() {
+  take complexity-report complexity && js node scripts/gate/held.mjs .gate/complexity &&
+    cd web && js corepack pnpm install --frozen-lockfile && js corepack pnpm complexity
+}
 # The server's warnings against warnings.txt (scripts/gate/lists.mjs), from the complexity step's two builds: the compiler's
-# own warnings over every target, Clippy's lints allowed there but its score, and over production's build, the tests' feature
-# off, where code only tests call warns as dead (the owner, 2026-12-16).
-warnings() { scored && js node scripts/gate/lists.mjs check warnings .gate/complexity/server.json .gate/complexity/server-production.json warnings.txt; }
+# own warnings over every target, an `#[expect]` no longer needed among them, and over production's build, the tests' feature
+# off, where code only tests call warns as dead (the owner, 2026-12-16). The reports are taken again when this run has none
+# (that step proven before).
+warnings() {
+  if [ -z "$(ls .gate/complexity 2>/dev/null)" ]; then take complexity-report complexity || return 1; fi
+  js node scripts/gate/lists.mjs check warnings .gate/complexity/server.json .gate/complexity/server-production.json warnings.txt
+}
 # knip on the page against knip.txt (its entries in web/knip.jsonc), and jscpd's duplicated code over the codebases against
 # clones.txt (web/.jscpd.json): each tool's JSON report, read by scripts/gate/lists.mjs.
 knip() {
@@ -249,7 +251,7 @@ generated() { sh scripts/generated.sh --check; }
 # step runs before the page step installs them (2026-12-11, b1-0a8's gate).
 plan() {
   (cd web && js corepack pnpm install --frozen-lockfile) && js node --test scripts/gate/*.test.mjs && js node scripts/gate/plan.mjs check . plan-known.txt &&
-    js node scripts/gate/notes.mjs check docs/changes docs/CHANGELOG.md && py -I tools/code-shape/test_judge.py &&
+    js node scripts/gate/notes.mjs check docs/changes docs/CHANGELOG.md &&
     py -I tools/image-memory/test_library.py && py -I tools/image-memory/test_figures.py &&
     js node scripts/gate/imports.mjs check . && js node scripts/gate/meaning.mjs check . && js node scripts/gate/reads.mjs check web/tests web/e2e
 }
@@ -374,7 +376,7 @@ candidate() {
 # pass of all 7,715), as GATE_MUTANTS_PARALLEL shards side by side within the gate's job limit. Its misses held to
 # mutants-known.txt, a list that only shrinks (scripts/gate/mutants.mjs), answered and rewritten only for the mutants the run
 # tested: a new miss in code it touched fails it. GATE_MUTANTS=start|shrink writes the list into the repository's working
-# tree, as the ratchet's start does.
+# tree.
 mutants() {
   mkdir -p .gate/mutants-in
   git -C "$REPO" diff --relative=server "${GATE_BASE:-$sha^}" "$sha" -- server/rules/src server/crates/domain/src >.gate/mutants-in/changes.diff
@@ -465,7 +467,8 @@ red_run() {
     desktop) cd desktop && js npm ci && js node --test "${2#desktop/}" ;;
     python) py -I "$2" ;;
     android) cd android && ./gradlew --console=plain testDebugUnitTest --tests "$3" ;;
-    # The mover's tests index their fixtures with rust-analyzer (rustup's component of the pinned toolchain).
+    # The mover's tests, in the commits before it went: no tree since holds one, and once a release tag holds those commits the
+    # red step takes none of them. They index their fixtures with rust-analyzer (rustup's component of the pinned toolchain).
     mover) cargo test --locked --manifest-path tools/code-shape/mover/Cargo.toml --test "$3" ;;
     # Its unit tests, in a source file's own module: those whose path starts with the module's (cut::), in its binary.
     # $3 is the target and the module's path (red.mjs: `--lib cut::`), two words.
@@ -574,7 +577,6 @@ run() {
     privacy) step privacy privacy ;;
     plan) step plan plan ;;
     complexity) step complexity complexity ;;
-    ratchet) step ratchet ratchet_check ;;
     warnings) step warnings warnings ;;
     knip) step knip knip ;;
     clones) step clones clones ;;
@@ -601,14 +603,7 @@ run() {
   esac
 }
 
-echo "gate $mode ${how:-}${asked:-} $sha (tree $tree)"
-case "$mode" in
-ratchet)
-  step complexity complexity
-  if [ "$failed" = 0 ]; then step ratchet ratchet "$how" "$(native "$REPO")/complexity.txt"; fi
-  exit "$failed"
-  ;;
-esac
+echo "gate $mode ${asked:-} $sha (tree $tree)"
 
 # The tree's results so far, and the diff the check tier reaches from.
 git -C "$REPO" notes --ref=gate show "$tree" >"$OUT/note" 2>/dev/null || : >"$OUT/note"
@@ -665,9 +660,8 @@ for k in $known; do
   case " $(echo $wanted) " in *" $k "*) run "$k" ;; esac
 done
 
-# Each run holds its times (the edits, the server suite) to their median over every earlier note (scripts/gate/timing.mjs),
+# Each run holds its times (the steps, the edits) to their median over this machine's earlier notes (scripts/gate/timing.mjs),
 # read before this run's goes on: a time over it by a quarter is one more finding, kept on the note, never the run's failure.
-# A run that timed none of them finds nothing.
 if [ -s "$OUT/summary" ]; then
   git -C "$REPO" notes --ref=gate list | while read -r blob _; do git -C "$REPO" cat-file -p "$blob"; done >"$OUT/past"
   if ! (cd "$TREE" && js node scripts/gate/timing.mjs "$OUT/past" "$OUT/summary") >"$OUT/slower"; then

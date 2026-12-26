@@ -147,6 +147,7 @@ import type { Changes } from './changeLog';
 import { artistAsk } from './artistIds';
 import { serverSaid, shown } from './pageLog';
 import { Said } from './said';
+import { named } from './letGo';
 
 /** What a page says while Cratarr is out of reach (lib/core/reach.svelte.ts). */
 export const UNREACHED = 'Cannot reach the Cratarr server';
@@ -283,7 +284,7 @@ function watched(path: string, init?: RequestInit, background = false): Promise<
     };
     look();
     if (background) most = setTimeout(() => letGo(busy ? new TooLong(path) : new TypeError('Cratarr does not answer')), watch.mostMs);
-    fetch(path, { ...init, signal }).then(
+    fetch(path, named({ ...init, signal })).then(
       (r) => {
         if (done) return;
         settle();
@@ -902,7 +903,7 @@ export function withWaiting(list: string[], of: (item: string) => string, waitin
 }
 
 /** Cratarr's own favourite tracks as rows (Home's Favourite tracks), at most 100. */
-export const getFavoriteTracks = () => quietly<FavoriteTracksAnswer>(route('/api/favorites/{source}/tracks', 'cratarr'));
+export const getFavoriteTracks = (signal?: AbortSignal) => quietly<FavoriteTracksAnswer>(route('/api/favorites/{source}/tracks', 'cratarr'), { signal });
 
 export type { HeardEvent };
 /** Home's looks back (the owner, 2026-10-23): Blast from the past, the favourite tracks unplayed longest; Grave digging,
@@ -915,24 +916,24 @@ export const heardAlbums = (ids: string[]) => post<HomeHeardAnswer>(route('/api/
 import type { HomeNewAnswer } from '../generated/HomeNewAnswer';
 /** Home's sections the server puts together (app::home, the owner 2026-10-24): New for you, Jump back in (the asking
  *  player's queues among it), Sounds like your week. */
-export const getHomeNew = () => quietly<HomeNewAnswer>(route('/api/home/new'));
+export const getHomeNew = (signal?: AbortSignal) => quietly<HomeNewAnswer>(route('/api/home/new'), { signal });
 import type { HomeBackAnswer } from '../generated/HomeBackAnswer';
 import type { HomeBack } from '../generated/HomeBack';
 export type { HomeBack };
-export const getHomeBack = (player: string | null) =>
-  quietly<HomeBackAnswer>(withQuery(route('/api/home/back'), player ? `?${new URLSearchParams({ player })}` : ''));
+export const getHomeBack = (player: string | null, signal?: AbortSignal) =>
+  quietly<HomeBackAnswer>(withQuery(route('/api/home/back'), player ? `?${new URLSearchParams({ player })}` : ''), { signal });
 import type { HomeWeekAnswer } from '../generated/HomeWeekAnswer';
 import type { HomeWeek } from '../generated/HomeWeek';
 export type { HomeWeek };
-export const getHomeWeek = (source: string | undefined, without: string[] | undefined) =>
-  quietly<HomeWeekAnswer>(withQuery(route('/api/home/week'), `?${new URLSearchParams({ ...(source ? { source } : {}), without: (without ?? []).join(',') })}`));
+export const getHomeWeek = (source: string | undefined, without: string[] | undefined, signal?: AbortSignal) =>
+  quietly<HomeWeekAnswer>(withQuery(route('/api/home/week'), `?${new URLSearchParams({ ...(source ? { source } : {}), without: (without ?? []).join(',') })}`), { signal });
 /** Home's Artists to explore: artists in a random order, the first open (its TheAudioDB description and photo, the
  *  server's artist store), each with its biggest albums (Cratarr's ids). */
 import type { ExploredArtist } from '../generated/ExploredArtist';
 export type { ExploredArtist };
 export type { FoundTrack };
-export const getDigging = (source?: string, without?: string[]) =>
-  quietly<Digging>(withQuery(route('/api/home/digging'), `?${new URLSearchParams({ ...(source ? { source } : {}), ...(without?.length ? { without: without.join(',') } : {}) })}`));
+export const getDigging = (source?: string, without?: string[], signal?: AbortSignal) =>
+  quietly<Digging>(withQuery(route('/api/home/digging'), `?${new URLSearchParams({ ...(source ? { source } : {}), ...(without?.length ? { without: without.join(',') } : {}) })}`), { signal });
 /** Home's moment (the owner, 2026-10-23): named after the weather Home Assistant tells and the time of day ("Music for a Rainy
  *  Evening"), a few albums near it (Cratarr's ids); its radio plays inside the crate `like:now`. */
 /** `sky`: the canvas Home paints (sunny, clear, fewclouds, cloudy, foggy, rainy, stormy, snowy, windy, hot, plain); `dark`

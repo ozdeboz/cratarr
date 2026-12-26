@@ -15,9 +15,6 @@ server/crates/analyses/src/analyses_catalogue/mod.rs	server/crates/analyses/src/
 server/crates/analyses/src/analyses_catalogue/tests.rs	server/crates/base/src/app/base_catalogue/guard.rs	6
 server/crates/analyses/src/analyses_catalogue/tests.rs	server/crates/playing/src/app/playing_catalogue/tests.rs	6
 server/crates/analyses/src/analysis/band_wave.rs	server/crates/analyses/src/analysis/rhythm.rs	7
-server/crates/analyses/src/analysis/band_wave.rs	server/crates/base/src/fixtures_base.rs	6
-server/crates/analyses/src/analysis/band_wave.rs	server/crates/base/src/opus_copy_base.rs	11
-server/crates/analyses/src/analysis/band_wave.rs	server/crates/catalogue/src/tags.rs	10
 server/crates/analyses/src/analysis/mod.rs	server/crates/media/src/analysis/mod.rs	20
 server/crates/analyses/src/app/analysis_an1_tests.rs	server/crates/analyses/src/app/analysis_pass.rs	6
 server/crates/analyses/src/app/analysis_an1_tests.rs	server/crates/requests/src/app/peaks.rs	7
@@ -38,7 +35,6 @@ server/crates/api/src/idempotent.rs	server/crates/core/src/web.rs	6
 server/crates/api/src/serve/accounts.rs	server/crates/api/src/serve/accounts.rs	8
 server/crates/api/src/serve/along.rs	server/crates/api/src/serve/along.rs	8
 server/crates/api/src/serve/guest.rs	server/crates/api/src/serve/guest.rs	9
-server/crates/api/src/serve/guest.rs	server/crates/playing/src/app/play.rs	10
 server/crates/api/src/serve/library_api.rs	server/crates/api/src/serve/library_api.rs	25
 server/crates/api/src/serve/library_api.rs	server/crates/api/src/serve/review.rs	10
 server/crates/api/src/serve/review.rs	server/crates/api/src/serve/routes.rs	6
@@ -70,7 +66,7 @@ server/crates/app/src/app/app_serve_tests.rs	server/crates/records/src/app/cover
 server/crates/app/src/app/core/artists.rs	server/crates/app/src/app/core/artists.rs	23
 server/crates/app/src/app/core/artists.rs	server/crates/app/src/app/core/credit_hand.rs	23
 server/crates/app/src/app/core/artists.rs	server/crates/app/src/app/core/labels.rs	25
-server/crates/app/src/app/core/labels.rs	server/crates/crates/src/app/crates/out.rs	14
+server/crates/app/src/app/core/labels.rs	server/crates/crates/src/app/crates/out.rs	7
 server/crates/app/src/app/core/records.rs	server/crates/domain/src/change.rs	8
 server/crates/app/src/app/device_covers.rs	server/crates/app/src/app/device_covers.rs	6
 server/crates/app/src/app/device_covers.rs	server/crates/app/src/app/device_index.rs	6
@@ -99,15 +95,10 @@ server/crates/app/src/app/track_intake.rs	server/crates/store/src/intake.rs	6
 server/crates/app/src/app/track_intake_base.rs	server/crates/outside/src/app/turn.rs	6
 server/crates/app/src/insights.rs	server/crates/app/src/insights.rs	9
 server/crates/app/src/playlists.rs	server/crates/app/src/playlists.rs	22
-server/crates/app/src/source/cratarr.rs	server/crates/app/src/source/cratarr.rs	24
-server/crates/app/src/source/cratarr.rs	server/crates/playing/src/source/cratarr.rs	12
-server/crates/base/src/fixtures_base.rs	server/crates/catalogue/src/tags.rs	15
-server/crates/base/src/fixtures_base.rs	server/crates/requests/src/fixtures/gate.rs	30
+server/crates/app/src/source/cratarr.rs	server/crates/app/src/source/cratarr.rs	12
 server/crates/base/src/folders.rs	server/crates/base/src/folders.rs	6
-server/crates/base/src/opus_copy_base.rs	server/crates/media/src/convert.rs	8
 server/crates/catalogue/src/catalogue/identity.rs	server/crates/domain/src/facts.rs	7
 server/crates/catalogue/src/catalogue/mod.rs	server/crates/catalogue/src/catalogue/mod.rs	33
-server/crates/catalogue/src/catalogue/mod.rs	server/crates/outside/src/acoustid.rs	7
 server/crates/catalogue/src/catalogue/mod.rs	server/crates/playing/src/app/playing_catalogue/tests.rs	7
 server/crates/catalogue/src/catalogue_data/mod.rs	server/crates/catalogue/src/catalogue_ext/mod.rs	12
 server/crates/catalogue/src/catalogue_data/mod.rs	server/crates/discography/src/discography_data/mod.rs	12
@@ -126,7 +117,7 @@ server/crates/discography/src/discography_catalogue/mod.rs	server/crates/discogr
 server/crates/discography/src/discography_catalogue/mod.rs	server/crates/discography/src/discography_data/mod.rs	18
 server/crates/discography/src/discography_catalogue/records.rs	server/crates/discography/src/discography_catalogue/records.rs	31
 server/crates/discography/src/discography_catalogue/tests.rs	server/crates/discography/src/discography_catalogue/tests.rs	28
-server/crates/discography/src/discography_data/mod.rs	server/crates/discography/src/discography_data/mod.rs	18
+server/crates/discography/src/discography_data/mod.rs	server/crates/discography/src/discography_data/mod.rs	12
 server/crates/discography/src/discography_data/mod.rs	server/crates/incoming/src/app/incoming_data.rs	6
 server/crates/discography/src/serve/served_library.rs	server/crates/discography/src/serve/served_library.rs	20
 server/crates/discography/src/serve/served_library_tests.rs	server/crates/discography/src/serve/served_library_tests.rs	8
@@ -266,9 +257,6 @@ server/src/sizes.rs	server/src/sizes.rs	6
 server/tests/e2e.rs	server/tests/e2e.rs	420
 server/tests/sk6_harness/slskd_sharing.rs	server/tests/sk6_harness/slskd_sharing.rs	21
 web/e2e/announce.e2e.mjs	web/e2e/find-fold.e2e.mjs	7
-web/e2e/announce.e2e.mjs	web/e2e/library-type-panel.e2e.mjs	11
-web/e2e/announce.e2e.mjs	web/e2e/player-full-back.e2e.mjs	8
-web/e2e/announce.e2e.mjs	web/e2e/show-all-panel.e2e.mjs	11
 web/e2e/backdrop-step.e2e.mjs	web/e2e/cut.e2e.mjs	7
 web/e2e/backdrop-step.e2e.mjs	web/e2e/index.e2e.mjs	10
 web/e2e/backdrop-step.e2e.mjs	web/e2e/offline.e2e.mjs	12
@@ -276,11 +264,10 @@ web/e2e/backdrop-step.e2e.mjs	web/e2e/views.mjs	6
 web/e2e/cut.e2e.mjs	web/e2e/offline.e2e.mjs	26
 web/e2e/cut.e2e.mjs	web/e2e/views.mjs	11
 web/e2e/front-touch.e2e.mjs	web/e2e/front-touch.e2e.mjs	11
-web/e2e/library-type-panel.e2e.mjs	web/e2e/show-all-panel.e2e.mjs	15
 web/e2e/measure.e2e.mjs	web/e2e/tape.e2e.mjs	8
 web/e2e/offline-pages.e2e.mjs	web/e2e/offline.e2e.mjs	6
 web/e2e/offline.e2e.mjs	web/e2e/several.e2e.mjs	6
-web/e2e/player-full-back.e2e.mjs	web/e2e/player-over-panel.e2e.mjs	81
+web/e2e/player-full-back.e2e.mjs	web/e2e/player-over-panel.e2e.mjs	7
 web/e2e/sessions.e2e.mjs	web/e2e/sessions.e2e.mjs	6
 web/e2e/tape.e2e.mjs	web/e2e/tape.e2e.mjs	6
 web/scripts/check-phone.mjs	web/scripts/visuals-inputs.mjs	16

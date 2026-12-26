@@ -572,6 +572,7 @@ fn like(of: &[String], count: usize, a: Also) -> Value {
 
 /// Every axis, what the crate's own conditions add unseen, every crate made when asked for, and the ways a Sounds like reads
 /// its seeds: `expected` is filled in by `write`.
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 fn crate_cases(lib: &Shared) -> Vec<CrateCase> {
     let strings = |v: &[&str]| -> Vec<String> { v.iter().map(|s| s.to_string()).collect() };
     let any = |v: &[&str]| Value::AnyOf { values: strings(v) };
@@ -1147,6 +1148,7 @@ struct Device {
     own_bob: index::Marks,
 }
 
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 fn device_library() -> Device {
     let library = |id: i64, key: &str, name: &str, kind, colour: &str, owner: Option<&str>| Library {
         id,
@@ -1318,6 +1320,7 @@ fn the_feed_of_those_files_applied_is_the_index_and_the_sounds_after_it_to_the_b
 
 #[test]
 #[ignore = "not a test: writes the vectors: only when a rule changes on purpose"]
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 fn write() {
     if std::env::var("CRATARR_RULES_WRITE").as_deref() != Ok("1") {
         return;

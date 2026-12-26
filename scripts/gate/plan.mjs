@@ -1,9 +1,12 @@
 // The plan check (0.20's order; the spec's rule ids, docs/reference/spec/README.md): the plan and the spec kept in step.
-// Three kinds of finding: a rule id cited where no `### <ID> ` rule defines it, or defined twice; an item of a version file
-// with an Order section that its Order does not name; a rule whose "Planned: X" names a version whose file does not hold it
-// (whether another version's does or none does), or a version VERSION says has shipped. A point release's mark (0.18.9)
-// belongs to its version (0.18) and ships by its own number, a theme's mark ("later (Interface text)") is not judged, and a
-// file holds a rule when it names its id or one of its "Also:" ids outside a note of what moved out. The findings known today are held in plan-known.txt, each with its reason: a
+// Three kinds of finding: a rule id cited where no `### <ID> ` rule defines it (in the spec, the version files or the
+// runway, docs/plans.md), or defined twice; an item of a version file with an Order section that its Order does not name; a
+// rule whose "Planned: X" names a version whose file does not hold it (whether another version's does or none does), or a
+// version VERSION says has shipped. A point release's mark (0.18.9) belongs to its version (0.18) and ships by its own
+// number; the runway's point-release list holds it too, by that release's entry (decision 0112, amended 2026-12-04: a
+// point release's items live there; the owner, 2026-12-24, by question). A theme's mark ("later (Interface text)") is not
+// judged, and a file or an entry holds a rule when it names its id or one of its "Also:" ids outside a note of what moved
+// out. The findings known today are held in plan-known.txt, each with its reason: a
 // new one fails, and one gone fails too until the list drops it, so the list only shrinks. And SRV-15: the window SRV-9
 // states held to the start check's vectors (server/crates/domain/tests/vectors/opening.json).
 //
@@ -103,10 +106,28 @@ export function shipped(mark, version) {
   return a !== x ? a < x : b !== y ? b < y : c <= z;
 }
 
-/** Every finding over the spec's files ({ name, text }), its index and the version files ({ name, version, text }), sorted:
- * a mark no version file holds, or naming a version the repository's `version` (VERSION, where given) has shipped, among
- * them (the audit of 2026-12-10). */
-export function findings({ readme, specs, versions, opening, version }) {
+/** The runway's point-release list (decision 0112, amended 2026-12-04): each bullet of the plans that opens on a point
+ * release's number in bold ("- **0.20.1, decided** …"), wherever it stands, with the lines indented under it, as
+ * { version, text }; its notes of what moved out left out, as a version file's. */
+export function pointReleases(plans) {
+  const entries = [];
+  const lines = plans.replaceAll('\r\n', '\n').split('\n');
+  const under = (line) => /^\s+\S/.test(line ?? '');
+  for (let i = 0; i < lines.length; i += 1) {
+    const head = lines[i].match(/^- \*\*(\d+\.\d+\.\d+)\b/);
+    if (!head) continue;
+    let end = i + 1;
+    while (end < lines.length && (under(lines[end]) || (!lines[end].trim() && under(lines[end + 1])))) end += 1;
+    entries.push({ version: head[1], text: heldText(lines.slice(i, end).join('\n')) });
+    i = end - 1;
+  }
+  return entries;
+}
+
+/** Every finding over the spec's files ({ name, text }), its index, the version files ({ name, version, text }) and the
+ * plans (docs/plans.md's text, where given), sorted: a mark nothing holds, or naming a version the repository's `version`
+ * (VERSION, where given) has shipped, among them (the audit of 2026-12-10). */
+export function findings({ readme, specs, versions, plans, opening, version }) {
   const out = [];
   const rules = rulesOf(specs);
   for (const [id, r] of rules) if (r.count > 1) out.push(`rule ${id}: defined ${r.count} times`);
@@ -114,7 +135,7 @@ export function findings({ readme, specs, versions, opening, version }) {
   const codes = codesOf(readme);
   if (codes.length) {
     const cited = new RegExp(`(?<![\\w-])(?:${codes.join('|')})-\\d+(?!\\w)`, 'g');
-    const citing = [{ name: 'README.md', text: readme }, ...specs, ...versions];
+    const citing = [{ name: 'README.md', text: readme }, ...specs, ...versions, ...(plans === undefined ? [] : [{ name: 'plans.md', text: plans }])];
     for (const { name, text } of citing) {
       const missing = new Set();
       for (const m of text.matchAll(cited)) if (!rules.has(m[0])) missing.add(m[0]);
@@ -131,14 +152,15 @@ export function findings({ readme, specs, versions, opening, version }) {
     }
   }
 
-  const holding = versions.map((v) => ({ version: v.version, text: heldText(v.text) }));
+  // A version file holds a rule for its version and its point releases; a point release's entry in the plans, for that release.
+  const holding = [...versions.map((v) => ({ version: v.version, text: heldText(v.text) })), ...(plans === undefined ? [] : pointReleases(plans))];
   for (const [id, r] of rules) {
     if (!r.planned) continue;
-    const held = holding.filter((v) => [id, ...r.also].some((t) => names(v.text, t))).map((v) => v.version);
+    const held = [...new Set(holding.filter((v) => [id, ...r.also].some((t) => names(v.text, t))).map((v) => v.version))];
     const series = r.planned.split('.').slice(0, 2).join('.');
     if (version && shipped(r.planned, version)) out.push(`planned ${id}: says ${r.planned}, shipped in ${version}`);
     else if (!held.length) out.push(`planned ${id}: says ${r.planned}, held by none`);
-    else if (!held.includes(series)) out.push(`planned ${id}: says ${r.planned}, held by ${held.sort().join(', ')}`);
+    else if (!held.includes(series) && !held.includes(r.planned)) out.push(`planned ${id}: says ${r.planned}, held by ${held.sort().join(', ')}`);
   }
   // SRV-15, judged where the vectors are given (the CLI gives them, null where the file is missing).
   if (opening !== undefined) out.push(...windowFindings(specs, opening));
@@ -199,7 +221,9 @@ function main() {
   const opening = existsSync(vectors) ? JSON.parse(readFileSync(vectors, 'utf8')) : null;
   const versionFile = join(root, 'VERSION');
   const version = existsSync(versionFile) ? readFileSync(versionFile, 'utf8').trim() : undefined;
-  const found = findings({ readme: read(specDir, 'README.md').text, specs, versions, opening, version });
+  const plansFile = join(root, 'docs', 'plans.md');
+  const plans = existsSync(plansFile) ? readFileSync(plansFile, 'utf8').replaceAll('\r\n', '\n') : undefined;
+  const found = findings({ readme: read(specDir, 'README.md').text, specs, versions, plans, opening, version });
   const listPath = join(root, list);
   if (mode === 'start') {
     writeFileSync(listPath, found.map((f) => `${f}\n`).join(''));

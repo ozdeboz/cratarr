@@ -115,3 +115,21 @@ a time, every step by hand, does not reach a library with hundreds missing. Aske
   AcoustID at 0.9, else refused with why; added with its own Undo.
 - **In memory**, as single-track intake's searches: a restart forgets the queue (`GET/POST/DELETE /api/track-intake`,
   `POST /api/track-intake/approve`).
+
+## Amended (recorded 2026-12-24): kept over a restart, AcoustID's silence, placed as fetched, the library's limit
+
+- **Kept over a restart** (0.15; the owner, 2026-11-17). "Searches and fetches live in memory" and the bulk queue's "In
+  memory ... a restart forgets the queue" no longer hold. The bulk queue was kept on disk from 0.15, with the next
+  candidate and set-asides ([0099](0099-soulseek-in-cratarr.md): "The bulk intake of missing tracks takes the same
+  lessons"); from 0.18 the queue, the single searches and the fetches are kept on rows in the journal's file (the owner,
+  2026-11-17: the durable intake rows go "to 0.18, on the runner"). The download's percent stays in memory.
+- **AcoustID's silence** (the Want path's review, 2026-11-16). A file AcoustID knows nothing of is no longer refused: it
+  passes on its title and length, and only one AcoustID knows as another recording is refused
+  ([AID-1](../reference/spec/outside-sources.md#aid-1-a-fetched-file-is-named-by-its-sound)). Since 0.18.10 another
+  recording of the same title and length, or of the record's release group, passes too (planned 2026-12-06; for Replace
+  and the bulk queue, the owner, 2026-12-13).
+- **Placed as fetched** (the owner, 2026-11-20: "Quiet until 0.19"; "Cover in the database"). "tagged from MusicBrainz
+  ... its cover put inside" no longer holds: from 0.18 a passed file is placed with its bytes as fetched, no tag written
+  and no cover put inside; its record and place are told to the catalogue.
+- **The library's limit** ([0096](0096-libraries-equal.md), amended 2026-11-02). Not "hi-res is made CD format first":
+  lossless above its library's quality limit is made FLAC at that limit, as a move into that library is.

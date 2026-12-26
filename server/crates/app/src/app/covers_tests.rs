@@ -12,9 +12,9 @@ use cratarr_store::catalogue::Catalogue;
 use cratarr_served::serve::Serve;
 use super::testing::{Lib, png};
 use super::testing::uploaded;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueCovers, CatalogueReferences, CatalogueForgetting};
 use crate::app::app_catalogue::AppCatalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueTracks};
 use cratarr_requests::app::requests_catalogue::RequestsCatalogue;
 
 const MUSIC: usize = 0;
@@ -40,6 +40,7 @@ async fn surfaces(serve: &Arc<Serve>, album: &str) -> Vec<(&'static str, Option<
 /// surface shows it, from the one resolver, its stamp moved; no file changes; Undo gives back the cover shown before; Reset drops the
 /// choice and the files' picture shows; a copy shown as a copy shows its own files' picture; the services off, it still shows.
 /// Red first: Change cover wrote the picture into and beside every copy's files, and nothing kept the choice.
+#[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
 #[tokio::test]
 async fn a_chosen_cover_is_kept_and_shown_everywhere_without_a_file() {
     let lib = Lib::new("cou11");
@@ -67,13 +68,14 @@ async fn a_chosen_cover_is_kept_and_shown_everywhere_without_a_file() {
     let music = MUSIC.to_string();
     assert_eq!(lib.serve.library.copy_cover_bytes(&album, &music).await.unwrap().map(|(_, b)| b), Some(theirs.clone()), "a copy as a copy: its own files' picture");
     // The services off: the kept bytes still show (T-COU-7).
-    for s in [cratarr_store::app::switches::MUSICBRAINZ, cratarr_store::app::switches::DISCOGS] {
-        cratarr_store::app::switches::set_for_tests(s, false);
-    }
+    let one = cratarr_store::app::switches::TEST_STATE.write().await;
+    let were = [cratarr_store::app::switches::MUSICBRAINZ, cratarr_store::app::switches::DISCOGS]
+        .map(|s| (s, cratarr_store::app::switches::set_for_tests(s, false)));
     assert_eq!(cratarr_discography::pictures::cover_bytes(&lib.serve.library, lib.serve.catalogue(), &album).await.unwrap().map(|(_, b)| b), Some(picked.clone()), "with the services off");
-    for s in [cratarr_store::app::switches::MUSICBRAINZ, cratarr_store::app::switches::DISCOGS] {
-        cratarr_store::app::switches::set_for_tests(s, true);
+    for (s, was) in were {
+        cratarr_store::app::switches::set_for_tests(s, was);
     }
+    drop(one);
     // Undo: the cover shown before.
     let token = answer.undo.expect("its Undo");
     let undone = path.undo(&root(), &[token], &HashMap::new()).await;

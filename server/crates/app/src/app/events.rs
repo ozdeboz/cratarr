@@ -74,6 +74,7 @@ impl PlayerWatch {
 }
 
 /// One page's stream: the state for the source it follows, the queue, and list changes, from now on.
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 pub fn connect(app: &Arc<App>, follow: Option<String>, acting: &cratarr_domain::serve::who::Acting) -> tokio::sync::mpsc::Receiver<Message> {
     let (out, rx) = tokio::sync::mpsc::channel::<Message>(16);
     let mut player = app.events.subscribe(app);
@@ -558,7 +559,7 @@ mod tests {
     use cratarr_domain::ids::AccountId;
     use super::*;
     use cratarr_index::{serve::changes::RecordChanged, serve::changes::RecordsChanged};
-    use cratarr_requests::app::requests_data::RequestsData;
+    use cratarr_requests::app::requests_data::UserDataRequests;
 
     fn changed(rev: i64, ids: std::ops::Range<i64>) -> RecordsChanged {
         RecordsChanged { rev, ids: ids.map(|n| RecordChanged { id: format!("al-{n}"), op: "changed", into: None }).collect() }

@@ -713,3 +713,29 @@ went back once. Taps: "+10 s", "+30 s", "+60 s", "−10 s", "−90 s" as asked, 
 - 64.2's dice rolled each column's slider from a half to all of it, and came out calmer than 64.1's by a median 12 to
   24% per meter. Asked whether to keep 64.1's liveliness by rolling from three quarters, the owner: "Yes". Now 5 to 12%
   calmer than 64.1, 26 of 440 recipes refused (64.1: 47; 64.2: 7); Standard measures as before.
+
+## Amended (recorded 2026-12-24): the patch, one engine and the macros in place of the routes, settings and dice
+
+- **The route grid** (2026-10-20): gone; the graph and the rack are the only ways to cable, the routes kept as cables
+  ([0056](0056-patch.md), amended 2026-10-20: "No matrix").
+- **How the music moves the picture** (2026-10-20): the parts this record built in (the loudness envelope, Flash, the
+  walks and the rest) are modules and cables on one engine, shown in the graph
+  ([0057](0057-one-engine.md) §2, §3). Look and Behaviour gave way to five categories (§3b); Drift is Random (§3), and
+  Flash is Accent (§7e).
+- **The dice and a track's look** (2026-10-20, 2026-10-29): the dice became Randomize, an action that keeps what is
+  pinned ([0057](0057-one-engine.md) §4d); the dice and a new track's look roll the rack's macros
+  ([0077](0077-macros-the-racks-face.md)). The governor and its limits: [0048](0048-governor.md)'s note.
+- **Shared in a sync group** (2026-10-20): no longer holds. The patch is kept on each device and not shared in a group
+  ([0057](0057-one-engine.md) §7c: "since I won't be sync grouping in the upcoming version, spend no time on this").
+- **Snapshots** (2026-10-20, 2026-10-22): saved patches ([0057](0057-one-engine.md) §7), each account's own, the
+  owner's shown beside them in every account's library ([0051](0051-several-users.md)'s note).
+
+## Amended (2026-10-20, recorded 2026-12-25): Standard, and what a recall brings back
+
+- **Standard** is no longer the look and settings "as it was then". It does what Reset everything does: it brings back
+  the library's snapshot named Default, or an empty rack where there is none ([0057](0057-one-engine.md)'s note on Reset
+  everything).
+- **"A recall pins every look setting"** no longer holds: a snapshot is a saved patch and brings back the pins it was
+  saved with (0057 §4d: "when loading a preset, its pinned knobs stay pinned").
+- **The settings each device keeps its own** no longer come back with a snapshot: Quality, FPS and Brightness stay as
+  the device has them (0057, the switch's step S1).

@@ -62,3 +62,11 @@ size and modification time once cached; the incoming folder (1,170 files) 0.15 s
   with an older reader are read again when the reader improves.
 - Each server's ids are linked by a paged listing (500 per page, about 5 s each on Jellyfin 10.11 under load): in
   full once a day, otherwise only tracks the server saved since the last pass.
+
+## Amended (recorded 2026-12-24): kept, not derived; Health; tag rules per library
+
+- 2026-10-12: "The database is derived data: deleting it only costs a refill" no longer holds: it holds the track ids
+  that playlists refer to, so it is kept with the data folder ([0011](0011-architecture.md), Consequences).
+- 2026-10-14: files with problems are listed on Health, not Repairs ([0025](0025-the-panel-a-subject-in-tabs.md)).
+- 2026-11-20, the owner (by question: "Per library in 0.18"): tag splitting is each library's own, its separators and
+  never-split lists set on that library's page; at the upgrade every library took the one set there was.

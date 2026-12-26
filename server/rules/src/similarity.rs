@@ -401,7 +401,7 @@ impl Profile {
         let n = if self.mass > 0.0 { self.mass } else { 1.0 };
         for k in 0..WORDS.len() {
             self.weights[k] =
-                self.counts[k].iter().map(|(&w, &c)| (w, c as f64 / n * lib.idf(k, w))).filter(|(_, x)| *x > 0.0).collect();
+                self.counts[k].iter().map(|(&w, &c)| (w, c / n * lib.idf(k, w))).filter(|(_, x)| *x > 0.0).collect();
             self.norms[k] = self.weights[k].values().map(|x| x * x).sum::<f64>().sqrt();
             self.telling[k] = self.weights[k].keys().any(|&w| lib.telling(k, w));
         }
@@ -872,6 +872,17 @@ mod tests {
         let common = seed.to_track(&lib, 5, &tracks[5]).get(Signal::Genres).unwrap();
         let none = seed.to_track(&lib, 19, &tracks[19]).get(Signal::Genres).unwrap();
         assert!(rare > 0.99 && common < 0.1 && none == 0.0, "{rare} {common} {none}");
+    }
+
+    /// A word weighs the share of the set's tracks having it times its rarity; one on every track tells nothing and is none of the
+    /// set's words.
+    #[test]
+    fn a_word_weighs_its_share_of_the_set_times_its_rarity() {
+        // Genre 1 on all four, genre 2 on two of them; the set holds one of those two.
+        let tracks: Vec<Track> = [vec![1, 2], vec![1], vec![1, 2], vec![1]].into_iter().map(|genres| Track { genres, ..Track::default() }).collect();
+        let lib = Library::new(&tracks, Vec::new());
+        let set = Profile::of(&lib, &[0, 1], |i| &tracks[i]);
+        assert_eq!(set.words(Signal::Genres), [(2, 0.5 * 2.0_f64.ln())]);
     }
 
     #[test]
@@ -1413,6 +1424,7 @@ mod tests {
 
     /// SIM.5: what a seed is known by (rule 3, T-SIM-2): the kinds the weights count, a word kind through a telling word.
     #[test]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn a_seed_known_by_fewer_than_two_kinds_is_too_little_known() {
         let (k, small) = (f_kinds(1000, 300), f_kinds(200, 70));
         reaches_as_written(&k, true);

@@ -13,6 +13,10 @@ What a page reads shows only what Cratarr has kept, and asks no outside source. 
 Cratarr's runner, started when a person opens a record, an artist or a label, or by a schedule. So the runner's pace, pause and
 limits hold for every lookup.
 
+Seven reads don't keep to this yet and ask as the page reads them: a Bandcamp album's view, its cover, a Bandcamp track's details,
+an artist's Bandcamp preview, a record's cover, its list of covers, and a release group's cover. Planned: later (0.18's polish and
+outside services).
+
 From: [decision 0104](../../decisions/0104-the-domain-core.md) (amended 2026-11-27).
 
 ### SRC-2 Each source at its own pace
@@ -52,8 +56,8 @@ Also: O4, O5, O6, PC1-PC4 (the plan's scenarios).
 An administrator can switch every source the server asks off one by one, and Soulseek: off, Cratarr asks it nothing of its own,
 and what it already kept stays shown. A person's own account's questions go on (their Last.fm and ListenBrainz scrobbles and
 imports, their own Spotify), so Spotify, asked only for those who connected it, has no switch. Each source is a row in Settings ›
-Connections with its own page: its switch, its state and its pace. "Pause background reading" stops everything Cratarr reads on its own (lists, years, artist
-facts, Spotify's looks, a fetch's checks) at its next question; what a person opens is still read.
+Connections with its own page: its switch, its state and its pace. "Pause background reading" stops everything Cratarr reads on
+its own (lists, years, artist facts, Spotify's looks, a fetch's checks) at its next question; what a person opens is still read.
 
 Not yet held: a fetch's single-track and bulk AcoustID checks go on through a pause (the audit of 0.18.8, 2026-12-03); fixed in
 0.18.9.
@@ -430,15 +434,20 @@ fingerprinted (Chromaprint, over its first two minutes). AcoustID is asked which
 file's check: for a record fetched whole, before it arrives in Incoming; for a single track or the bulk queue's tracks, before
 it's added to its album. It's asked only once the file's sound has passed, and only for a track whose list names a MusicBrainz
 recording: Discogs' and Bandcamp's lists name none, so their files pass on their sound and length. The file passes when AcoustID
-knows it as that recording at a score of 0.9 or more, and is refused when AcoustID knows it only as another recording; a file
-AcoustID knows nothing of passes on its title and length, by which its folder was found. Where AcoustID can't be asked (away, at
-its limit, or, for a record fetched whole, while background reading is paused), the file isn't judged: a record fetched whole and
-the bulk queue's tracks hold at their check, with nothing set aside and nobody blamed, and ask again later; a single track's fetch
-stops and says why.
+knows it as that recording at a score of 0.9 or more, or, at the same score, as a twin of it, since MusicBrainz can list one sound
+twice: another recording with the same title and a length that fits, or one in the record's own release group. Known only as any
+other recording, it's refused, unless AcoustID has no fingerprint of the recording asked for: the file is then judged as one it
+knows nothing of. A file AcoustID knows nothing of passes on its title and length, by which its folder was found.
+
+Where AcoustID can't be asked (away, at its limit, or, for a record fetched whole, while background reading is paused), the file
+isn't judged: a record fetched whole and the bulk queue's tracks hold at their check, with nothing set aside and nobody blamed,
+and ask again later; a single track's fetch stops and says why.
 
 - **Never:** AcoustID asked before a file's sound has passed; a file judged by AcoustID's silence.
 
 From: single-track fetch (0.9.8) and the owner's gate of 2026-10-26 (a score of 0.9); the references door (0.17).
+
+Also: SKR1.2 to SKR1.6 (the plan's scenarios: the twin rule, 2026-12-06).
 
 ### AID-2 A record in Incoming is heard when its card is opened
 

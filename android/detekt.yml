@@ -1,5 +1,5 @@
 # detekt, for one rule (0.19, decision 0114): cognitive complexity per function, limit 15 (Sonar's), scored in the
-# Dockerfile's complexity-android stage; complexity.txt is its ratchet. Every other rule set is off: Android's style is
+# Dockerfile's complexity-android stage; its old findings are detekt-baseline.xml's (decision 0117). Every other rule set is off: Android's style is
 # the build's and lint's, not detekt's.
 complexity:
   active: true
@@ -7,7 +7,7 @@ complexity:
     active: true
     threshold: 15
     # The rules bridge's Kotlin is UniFFI's, written anew from server/rules-ffi (scripts/rules-android.sh) and never by
-    # hand: not the app's to score, as the server's vendored code is not (scripts/gate/complexity.mjs). Scored, each new
+    # hand: not the app's to score, as the server's vendored code is not. Scored, each new
     # rules function grew its checksum check past its line (the owner, 2026-12-16, by question: "Leave generated out").
     excludes: ['**/app/cratarr/rules/cratarr_rules_ffi.kt']
 comments:

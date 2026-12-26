@@ -21,7 +21,7 @@ mod file_runs {
     };
     use cratarr_base::app::file_runs_base::Proposal;
     use cratarr_catalogue::tags::fixtures::*;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::CatalogueFolders;
     use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
     /// An `App` with no server, for what asks it: its journal, the list of runs.
@@ -227,8 +227,8 @@ mod meets_requests {
     use cratarr_incoming::app::incoming::testing::{copy_at, folder, in_both, lying, on_disk};
     use cratarr_store::journal::EventId;
     use cratarr_store::settings;
-    use cratarr_requests::app::requests_data::RequestsData;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_requests::app::requests_data::UserDataRequests;
+    use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueScan, CatalogueTracks};
     use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
     /// The service told Requests of its arrivals, as the top hands it in (`App::new`), with Soulseek's fetching of its own.

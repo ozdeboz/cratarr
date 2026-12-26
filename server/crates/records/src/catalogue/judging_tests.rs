@@ -8,7 +8,7 @@ use cratarr_discography::discography_catalogue::testing::judging_keep;
 use cratarr_store::catalogue::testing::judging_record;
 use cratarr_discography::discography_catalogue::testing::of;
 use cratarr_store::catalogue::testing::salt;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueRecordRows;
 use crate::app::records_catalogue::RecordsCatalogue;
 
 /// VR3's and VR40's store half (H3): a source's "asked, none" is a `facts` row whose value is none, with its time, never an empty

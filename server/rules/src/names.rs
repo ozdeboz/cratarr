@@ -551,6 +551,7 @@ mod tests {
     /// separator printed; never a files' phrase where the files name other artists; never the hand split's phrase replaced. Red
     /// first: `credit_text` took one phrase for the whole credit (rules/names.rs:117).
     #[test]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn the_printed_phrase_is_the_hands_then_the_files_then_a_sources() {
         // Each row: the credit's two names, the phrase each place offers between them, the text.
         let rows: Vec<(&'static str, &'static str, [&'static str; 2], Option<&'static str>, Option<&'static str>, bool, Vec<&'static str>, &'static str)> = vec![

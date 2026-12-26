@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use cratarr_base::app::backup_list_write::paths;
 use crate::app::incoming_catalogue::IncomingCatalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueMoves;
 
 /// RY01.11, on the catalogue alone with the rows a Replace from Bob's copy makes and its Undo puts back (`rows_of_copy`,
 /// `rows_back_of_copy`). Case 1: Ann's MP3 is a Copy to of Music's MP3, listed; after the Replace (its copies sharing blocks, as
@@ -16,6 +16,7 @@ use cratarr_catalogue::catalogue_ext::CatalogueExt;
 /// (T2b's own rule): as case 2, then Bob's original trashed after the Replace: it covers neither Ann's copy nor
 /// Music's new rows, and Ann's leaves the list, backed up.
 #[test]
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn the_backup_list_follows_a_replace_from_a_copy() {
     use cratarr_store::{journal::Event, journal::TrackMove};
     let roots = ["/music", "/inc", "/ann", "/bob"].map(PathBuf::from);

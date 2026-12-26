@@ -3,7 +3,7 @@
 /// From `crate::catalogue`'s tests.
 #[cfg(test)]
 mod app_moved_tests_catalogue {
-    use cratarr_discography::discography_data::DiscographyData;
+    use cratarr_discography::discography_data::UserDataDiscogs;
 
     #[test]
     fn a_label_from_discogs_reads_the_crate_facts_again_as_a_word_does() {
@@ -101,7 +101,7 @@ mod app_moved_tests_library {
     use cratarr_catalogue::serve::library::testing::*;
     use cratarr_index::serve::library::testing::*;
     use cratarr_discography::serve::served_library::testing::*;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueFiles, CatalogueTracks};
 
     /// What plays stays what it was until the copy is all there: Music's, in another kept library as in Incoming, whatever its quality.
     /// Named by `from`, the copy is heard for what it holds, and a track it lacks is passed over, not asked of it.
@@ -300,7 +300,7 @@ mod app_moved_tests_listener {
 mod incoming_moved_tests_catalogue {
     use cratarr_store::catalogue::testing::*;
     use cratarr_incoming::app::incoming_catalogue::IncomingCatalogue;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueTracks};
     use cratarr_playing::app::playing_catalogue::PlayingCatalogue;
 
     #[test]

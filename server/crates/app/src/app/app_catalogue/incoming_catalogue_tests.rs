@@ -6,7 +6,7 @@ mod device_index {
     use crate::app::device_index::testing::{device_of, in_step, with_album};
     use crate::app::device_index::testing::served;
     use cratarr_incoming::app::incoming_catalogue::IncomingCatalogue;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::CatalogueTracks;
 
     #[test]
     fn a_keep_comes_by_the_feed() {
@@ -96,7 +96,7 @@ mod requests {
     use cratarr_requests::app::requests::undeliver;
     use crate::app::app_catalogue::testing::with_accounts;
     use cratarr_incoming::app::incoming_catalogue::IncomingCatalogue;
-    use cratarr_requests::app::requests_data::RequestsData;
+    use cratarr_requests::app::requests_data::UserDataRequests;
 
     /// AL02.3 (Q2, Q3): ann over room with three Wants waiting, asked at t1 < t2 < t3 (kept in another order). Once she is under, by
     /// (i) root raising her room, (ii) her deleting an album of hers into the trash, or (iii) an arrival of hers deleted (rejected),
@@ -265,8 +265,8 @@ mod retention {
     use cratarr_requests::app::retention::testing::FERRO_ID;
     use cratarr_requests::app::retention::testing::NOW;
     use cratarr_incoming::app::incoming_catalogue::IncomingCatalogue;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueReferences};
+    use cratarr_catalogue::catalogue_ext::CatalogueTracks;
 
     /// Both Shores' folder.
     const BOTH_SHORES: &str = "Salt Meridian/Both Shores (2020)";
@@ -326,8 +326,8 @@ mod room {
     use cratarr_requests::app::room::Floor;
     use crate::app::room::testing::user;
     use cratarr_incoming::app::incoming_catalogue::IncomingCatalogue;
-    use cratarr_requests::app::requests_data::RequestsData;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_requests::app::requests_data::UserDataRequests;
+    use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueMoves};
 
     /// AL01.1: the rule's cases, each on its own rows (`room_shape`), 1 GB = 10^9 bytes. Never one file in two accounts' room nor
     /// twice in one's (`total`), nor Music's, a trash's or a parked folder's bytes counted.
@@ -584,9 +584,9 @@ mod soulseek_tests {
     use cratarr_requests::app::soulseek::{Kept, State, items_of, requests_taken, take_requests, words_in};
     use cratarr_requests::app::soulseek::testing::{asked, days_ago, of, round, two_tracks};
     use cratarr_incoming::app::incoming_catalogue::IncomingCatalogue;
-    use cratarr_requests::app::requests_data::RequestsData;
+    use cratarr_requests::app::requests_data::UserDataRequests;
     use crate::app::app_catalogue::AppCatalogue;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::CatalogueTracks;
 
     /// T8.3, rebuilt by RF4 (the review of runs 11 and 12, RB4): a copy Soulseek placed in Incoming and a pass read, then read as
     /// another record's: retagged, its file rows keep their places and their tracks, and those tracks move on to the record their
@@ -794,9 +794,9 @@ mod catalogue {
     use cratarr_incoming::app::incoming_catalogue::IncomingCatalogue;
     use cratarr_catalogue::serve::served_catalogue::ServedCatalogue;
     use cratarr_analyses::analyses_catalogue::AnalysesCatalogue;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueMoves, CatalogueTracks, CatalogueServedRows};
     use crate::app::app_catalogue::AppCatalogue;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::CatalogueRecordRows;
     use cratarr_playing::app::playing_catalogue::PlayingCatalogue;
 
     #[test]

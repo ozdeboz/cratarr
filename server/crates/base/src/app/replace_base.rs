@@ -5,12 +5,13 @@ use cratarr_domain::ids::FolderKey;
 use anyhow::Result;
 
 use cratarr_store::journal::Event;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFiles, CatalogueMoves};
 
 /// The catalogue rows after a Replace from someone's own copy's files (`finish_from_copy`), safe to repeat: the main library's old
 /// rows into its trash, marked trashed with the token, letting go of their tracks (as Replace's old files do); the copies' rows made
 /// from the own copy's (`Catalogue::copy_rows`: on the same tracks, read and analysed), each shared as its copy is (`shared`, in
 /// the copies' order). The own copy's rows as they were (OQ-E). Blocking.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub fn rows_of_copy(c: &cratarr_store::catalogue::Catalogue, event: &Event, shared: &[bool]) -> Result<()> {
     let Event::AlbumReplacedFromCopy { copies, replaced, token, .. } = event else { return Ok(()) };
     for r in replaced {

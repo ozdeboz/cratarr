@@ -245,7 +245,7 @@ pub(crate) fn fragment(sequence: u32, base: u64, samples: &[(u32, u32)], data: &
     out
 }
 use cratarr_media::tags::mp3_frame;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueFiles};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 use crate::app::playing_catalogue::PlayingCatalogue;
 

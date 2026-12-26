@@ -30,10 +30,10 @@ pub mod testing {
     use cratarr_store::userdata::parts::annotations::Kind as Item;
     use cratarr_index::serve::copies;
     use cratarr_served::serve::testing::add;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::CatalogueChanges;
     use crate::app::app_serve::AppServe;
-    use cratarr_listening::app::listening_data::ListeningData;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_listening::app::listening_data::UserDataAnnotations;
+    use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueArtistLists};
 
     /// A server on two kept folders with a catalogue of them, for a test named `name`; nothing builds its facts (OWN-1: app's
     /// `testing::on_two_folders_watched` does).
@@ -86,7 +86,7 @@ pub mod testing {
     /// tracks; Incoming (folder 1) a copy of its names as FLAC under `B`, of `incoming`'s numbered tracks, each three seconds
     /// longer than Music's: a record of its own (the lengths tell two records, `identity::same_record`), as production's five
     /// are two only because Music's copy is untagged. The folders, the catalogue, the server, Music's record and the copy waiting.
-    #[allow(clippy::type_complexity)]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     pub fn split_from_music(name: &str, incoming: &[(&str, &str)]) -> ([PathBuf; 2], Arc<Catalogue>, Arc<Serve>, i64, (String, copies::Copy)) {
         let (roots, cat, serve) = on_two_folders(name);
         serve.library.set_kinds(vec![(0, Kind::Main), (1, Kind::Incoming)]);
@@ -137,10 +137,10 @@ mod tests {
     use cratarr_base::app::base_data::BaseData;
     use crate::app::app_serve::AppServe;
     use crate::app::app_catalogue::AppCatalogue;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
-    use cratarr_listening::app::listening_data::ListeningData;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
-    use cratarr_discography::discography_data::DiscographyData;
+    use cratarr_catalogue::catalogue_ext::{CatalogueChanges, CatalogueFolders, CatalogueScan, CatalogueLinks, CatalogueTracks};
+    use cratarr_listening::app::listening_data::{UserDataAnnotations, UserDataPlays};
+    use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueArtistLists, CatalogueRecordRows};
+    use cratarr_discography::discography_data::UserDataOverrides;
     use cratarr_analyses::analyses_catalogue::AnalysesCatalogue;
     use cratarr_index::index_data::IndexData;
 
@@ -703,7 +703,7 @@ pub mod commands_testing {
     use cratarr_domain::change::UndoState;
     use cratarr_base::app::commands::testing::T0;
     use cratarr_base::app::commands::UndoAnswer;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueOwed, CatalogueRecordRows};
     use cratarr_base::app::base_journal::BaseJournal;
     use cratarr_base::app::base_data::BaseData;
 
@@ -927,7 +927,7 @@ mod commands_tests {
     use cratarr_base::app::commands::Stop;
     use cratarr_index::index_data::IndexData;
     use cratarr_base::app::base_journal::BaseJournal;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueOwed, CatalogueRecordRows};
     use crate::app::app_serve::AppServe;
 
     /// AP1: a new kind joins the path by its `Undoable` alone (its kind with its scope, its command, its Undo): no route,
@@ -1118,9 +1118,9 @@ mod incomplete {
             use cratarr_domain::incomplete::Incomplete;
             use cratarr_discography::facts::still_short;
     use cratarr_records::app::incomplete::due_albums;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueTracks};
     use crate::app::app_serve::AppServe;
-    use cratarr_discography::discography_data::DiscographyData;
+    use cratarr_discography::discography_data::UserDataReleaseMatches;
 
     /// A3.4.1, A3.4.2: a row "of 12, has 10" beside its album now holding 12 tracks (a Replace landed since its look) is read by nothing
     /// (`still_short`: Health's records missing tracks, a record's own health rows and their "Ask for the full album", the missing tracks'
@@ -1329,9 +1329,9 @@ mod track_fetch_tests {
     use cratarr_requests::app::track_fetch::staged;
     use cratarr_requests::app::track_fetch::tidy;
     use cratarr_requests::app::track_fetch::track_for;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueTracks};
     use crate::app::app_serve::AppServe;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::CatalogueCovers;
 
     /// CU15.1: the gate asks through the door. A stand-in door expecting the recordings of one print, answering 0.97 for recording
     /// `rec-r1`; a staged FLAC of a release track `rec-r1` of its length. Soulseek's gate (`gate_track`) and the single fetch's (`gate`)

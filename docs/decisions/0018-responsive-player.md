@@ -108,3 +108,10 @@ that act on what a server plays.
 The owner: in the full player, over the page and beside it, swipe up opens the queue, not the playlists. The
 playlists that hold the track are the top bar's add-to-playlist button. The output is the player pill over the title
 (a button); the bottom row's output button is gone, its place kept for radio.
+
+## Amended (recorded 2026-12-24): the navigation folds, and the bar goes where the user puts it
+
+- 2026-10-17: "the sidebar from 1024 px stays as it is" no longer holds: it folds to a strip of icons and back
+  ([0042](0042-columns-and-a-folding-sidebar.md)).
+- 2026-10-25, the owner: below 1024 px the bar of pages runs along the top or the bottom, the user's choice in Display,
+  in place of the top alone.

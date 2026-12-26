@@ -361,8 +361,9 @@ Planned: later (0.18's polish and outside services), with the Soulseek fetching 
   lost to a new file; a copy left short of a track it had.
 
 From: [0.20](../../versions/0.20.md) (the owner, 2026-12-06, moved from 0.19 on 2026-12-07): a held MP3 record whose 7 of 14
-tracks end in a pop, which the flaw check names exactly; [decision 0101](../../decisions/0101-own-music-one-track-id-library-on-the-device.md)
-(a single track's better copy hands its id over); [decision 0013](../../decisions/0013-keep-and-replace.md).
+tracks end in a pop, which the flaw check names exactly; [decision
+0101](../../decisions/0101-own-music-one-track-id-library-on-the-device.md) (a single track's better copy hands its id over);
+[decision 0013](../../decisions/0013-keep-and-replace.md).
 
 ### CPY-8 Adding or moving a copy never interrupts it
 
@@ -590,8 +591,6 @@ From: [decision 0105](../../decisions/0105-no-source-ranks-above-another.md) (po
 
 A tracklist is the files' by default, and unmarked. Any other list names its sources, every agreeing one. So a record not had is
 always marked, and a record had only after a pick.
-
-Planned: 0.20.1 (today one agreeing source is marked, and none on a record had).
 
 From: [decision 0105](../../decisions/0105-no-source-ranks-above-another.md) (point 4).
 

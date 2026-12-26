@@ -12,7 +12,7 @@ use cratarr_core::app::error::ToggleError;
 use crate::ctx::Ctx;
 use super::common::{ApiError, SwitchedOn, TasteQuery, started, switches_of, without_of};
 use cratarr_index::index_data::IndexData;
-use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_listening::app::listening_data::{UserDataPlays, UserDataScrobbles};
 
 pub(crate) fn routes() -> Router<Arc<App>> {
     Router::new()

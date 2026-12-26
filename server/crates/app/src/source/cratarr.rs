@@ -33,9 +33,9 @@ use cratarr_playing::source::cratarr::artist_favorite_of;
 use cratarr_playing::source::cratarr::artist_works_of;
 use cratarr_core::source::cratarr::blocking;
 use cratarr_index::source::cratarr::chips;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueLinks};
 use cratarr_catalogue::catalogue_data::CatalogueData;
-use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_listening::app::listening_data::UserDataAnnotations;
 use crate::app::app_catalogue::AppCatalogue;
 
 /// How the library makes this source (`OwnSource`), at the start and as Settings changes it: over the app's server. An app without one,
@@ -629,23 +629,7 @@ impl Source for CratarrSource {
             let s = self.serve.clone();
             let (lib, id) = (s.library.clone(), album_id.to_string());
             let album = blocking(move || lib.album(&id)).await?.context("no such album")?;
-            Ok(album
-                .song
-                .unwrap_or_default()
-                .into_iter()
-                .map(|t| AlbumTrack {
-                    id: t.id,
-                    title: t.title,
-                    artist: Some(t.artist).filter(|a| !a.is_empty()),
-                    album: Some(t.album),
-                    album_artist: Some(t.display_album_artist).filter(|a| !a.is_empty()),
-                    year: t.year,
-                    path: Some(t.path),
-                    duration_secs: Some(t.duration as f64),
-                    disc: t.disc_number,
-                    number: t.track,
-                })
-                .collect())
+            Ok(album.song.unwrap_or_default().into_iter().map(AlbumTrack::from).collect())
         })
     }
 
@@ -655,23 +639,7 @@ impl Source for CratarrSource {
             let s = self.serve.clone();
             let (lib, ids) = (s.library.clone(), albums.to_vec());
             let songs = blocking(move || lib.songs_of_albums(&ids)).await?;
-            Ok(songs
-                .into_iter()
-                .map(|t| {
-                    (t.album_id.clone(), AlbumTrack {
-                        id: t.id,
-                        title: t.title,
-                        artist: Some(t.artist).filter(|a| !a.is_empty()),
-                        album: Some(t.album),
-                        album_artist: Some(t.display_album_artist).filter(|a| !a.is_empty()),
-                        year: t.year,
-                        path: Some(t.path),
-                        duration_secs: Some(t.duration as f64),
-                        disc: t.disc_number,
-                        number: t.track,
-                    })
-                })
-                .collect())
+            Ok(songs.into_iter().map(|t| (t.album_id.clone(), t.into())).collect())
         })
     }
 

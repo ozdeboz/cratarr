@@ -8,7 +8,7 @@ use std::sync::Arc;
 use super::tests::{folder, on_disk};
 use super::*;
 use cratarr_base::{app::library::Layout, app::library::learning_words};
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueScan, CatalogueTags};
 
 /// What the Settings page asks of the playlists: none here.
 struct NoPlaylists;

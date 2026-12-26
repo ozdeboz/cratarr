@@ -21,6 +21,18 @@ test('one sign alone is no match, nor a step the entry does not read', () => {
   assert.deepEqual(ids('page', `${SIGN_IN}\n${PROXY}`), []);
 });
 
+test('a compiler or a linker killed from outside is the environment, never a test', () => {
+  for (const log of [
+    'error: could not compile `cratarr-app` (lib test)\n\nCaused by:\n  process didn\'t exit successfully: `rustc --crate-name app` (signal: 9, SIGKILL: kill)',
+    '  = note: collect2: fatal error: ld terminated with signal 9 [Killed]\n          compilation terminated.',
+    'ERROR: failed to solve: process "/bin/sh -c cargo build" did not complete successfully: exit code: 137',
+  ]) {
+    assert.deepEqual(ids('server-tests', log), ['killed-from-outside'], log);
+    assert.deepEqual(ids('image', log), ['killed-from-outside'], log);
+  }
+  assert.deepEqual(ids('server-tests', 'test a_killed_run_is_said ... FAILED\nprocess exited: signal: 6, SIGABRT'), []);
+});
+
 test("a match's line names it, its cause and what to do, indented under its step", () => {
   const [e] = entriesOf(LIST);
   assert.ok(e, 'the list read, its first entry the sign-in one');

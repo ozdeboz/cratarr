@@ -7,8 +7,11 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::lists_dc1b::{send, world};
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueLines};
+use cratarr_discography::discography_catalogue::CatalogueCovers;
+use cratarr_app::app::app_serve::AppServe;
+use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
+use cratarr_requests::app::requests_data::UserDataRequests;
 
 /// Several records' tracks in one call, in the order asked: Night Ferry's one track, Two Rooms' one.
 #[tokio::test]
@@ -111,4 +114,47 @@ async fn a_records_renumber_is_looked_at() {
     let task = l.w.finished(&me, &started["task"]["id"]).await;
     assert!(task["error"].is_null(), "{task}");
     assert_eq!((&task["result"]["from"], task["result"]["tracks"].as_array().map(Vec::len)), (&json!("files"), Some(1)), "{task}");
+}
+
+/// An administrator's Delete of what came for a request closes it as rejected (W4), of a record whose tracks were known long before
+/// it was asked for too: Night Ferry's track 3 in MUSIC for a year, alice's request an hour ago, its copy in Incoming now.
+#[tokio::test]
+async fn a_deleted_arrival_closes_the_request_of_a_record_known_before() {
+    const NIGHT: &str = "Glass Harbour/Night Ferry/03 Track 3.wav";
+    let w = crate::entities_dc1b::world("al-arrival", &[]).await.w;
+    let (music, inc) = (w.dir().to_path_buf(), w.incoming_dir());
+    let cat = w.app.library.catalogue();
+    let (m, i) = (cat.folders().id_of(&music).expect("MUSIC's folder"), cat.folders().id_of(&inc).expect("Incoming's folder"));
+    let now = cratarr_core::now();
+    cat.execute_for_tests(&format!("UPDATE tracks SET born = {}", now - 365 * 86_400));
+    cat.came_for_tests(m, now - 365 * 86_400);
+    cat.came_for_tests(i, now);
+    w.served.refresh(crate::run::job::Builder::Job(crate::run::job::Job::for_tests())).unwrap();
+    let song = cat.track_of_line(&cat.line_of(m, NIGHT).unwrap()).unwrap();
+    let album = w.served.library.songs_by_id(&[song]).unwrap().pop().expect("Night Ferry's song").album_id;
+    let ud = &w.served.userdata;
+    let asked = cratarr_store::userdata::Request {
+        id: 0,
+        user: cratarr_domain::ids::AccountId::from_raw("alice"),
+        album_key: cratarr_domain::ids::AlbumKey::from_raw("night-ferry"),
+        artist_key: "glass-harbour".into(),
+        release_group: None,
+        album: "Night Ferry".into(),
+        artist: "Glass Harbour".into(),
+        year: None,
+        cover: None,
+        at: now - 3_600,
+        status: "approved".into(),
+        reason: None,
+        decided_by: None,
+        decided_at: None,
+        fetched: None,
+        record: cratarr_domain::ids::served::record_number(&album),
+    };
+    let id = ud.file().write_blocking(|ud_tx| ud.add_request(ud_tx, &asked)).unwrap();
+    let from = json!({ "from": i.number().to_string() });
+    let (status, deleted) = send(&w, &w.session("me"), Method::POST, &format!("/api/albums/cratarr/{album}/delete"), from).await;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    assert!(!inc.join(NIGHT).exists() && music.join(NIGHT).exists(), "the arrival went, MUSIC's stays");
+    assert_eq!(ud.request(id).unwrap().unwrap().status, "rejected", "its request with it");
 }

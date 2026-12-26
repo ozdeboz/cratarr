@@ -29,8 +29,8 @@ mod tests {
     use cratarr_listening::app::listenbrainz::loves_in;
     use cratarr_listening::app::listenbrainz::undo;
     use cratarr_listening::app::listenbrainz::undo_loves;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
-    use cratarr_listening::app::listening_data::ListeningData;
+    use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueTracks};
+    use cratarr_listening::app::listening_data::{UserDataAnnotations, UserDataPlays};
 
     /// One song served, Hunter by Björk; its id and a matcher that knows it.
     fn one_song(name: &str) -> (std::path::PathBuf, Arc<cratarr_served::serve::Serve>, String, Matcher) {

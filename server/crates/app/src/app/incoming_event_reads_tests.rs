@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use crate::app::testing::{arrival, reads_job, release_id, release_json, served, settled};
-use cratarr_discography::discography_data::DiscographyData;
+use cratarr_discography::discography_data::{UserDataReleaseTypes, UserDataMusicBrainz, UserDataWorks};
 
 const DAY: i64 = 86_400;
 

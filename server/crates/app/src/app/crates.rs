@@ -82,8 +82,8 @@ mod undo_tests {
     use cratarr_crates::app::crates::CrateLook;
     use cratarr_crates::app::crates::NotArtist;
     use cratarr_crates::app::crates::out;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
-    use cratarr_listening::app::listening_data::ListeningData;
+    use cratarr_discography::discography_catalogue::CatalogueArtists;
+    use cratarr_listening::app::listening_data::UserDataLeftOut;
     use cratarr_crates::app::crates_data::CratesData;
 
     #[tokio::test]
@@ -252,5 +252,40 @@ mod undo_tests {
         assert!(path.run(&cratarr_base::app::requests_base::viewer(&served.accounts, &me), None, &air).await.is_err(), "the view's failure said");
         let left = served.userdata.excluded_artist_list(&AccountId::from_raw("me")).unwrap();
         assert!(left.is_empty(), "not out, as the answer said: {} on the list", left.len());
+    }
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::*;
+    use cratarr_crates::app::crates::CrateService;
+    use cratarr_media::serve::art::testing::{most_open, stay_open_until_asked};
+
+    /// Three crates' own pictures set at the same moment, as `PUT /api/crates/{id}/image` sets each: never two of them read whole at
+    /// once. Counted, not timed: the first stays open until all three have been asked for.
+    #[tokio::test]
+    async fn crate_pictures_set_at_once_are_read_one_at_a_time() {
+        let data = std::env::temp_dir().join(format!("cratarr-crate-pictures-{}", std::process::id()));
+        std::fs::create_dir_all(&data).unwrap();
+        let (d, playlists) = crate::app::playlists::testing::service_in(None, Some(data.to_string_lossy().into_owned())).await;
+        let s = CrateService::new(Arc::new(playlists));
+        let who = cratarr_domain::serve::who::Acting::Cratarr;
+        let mut ids = Vec::new();
+        for genre in ["Jazz", "House", "Dub"] {
+            let condition = cratarr_rules::crates::Condition::new("genre", false, cratarr_rules::crates::Value::AnyOf { values: vec![genre.into()] });
+            let (id, _) = s.crate_save(None, genre, vec![condition], &who).await.unwrap();
+            ids.push(CrateId::from_raw(id));
+        }
+        let mut picture = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(1200, 900, image::Rgb([200, 30, 30])).write_to(&mut picture, image::ImageFormat::Png).unwrap();
+        let picture = picture.into_inner();
+        stay_open_until_asked(3);
+        let set = |n: usize| s.set_crate_image(&ids[n], picture.clone(), &who);
+        let (a, b, c) = tokio::join!(set(0), set(1), set(2));
+        assert!(a.is_ok() && b.is_ok() && c.is_ok(), "{a:?} {b:?} {c:?}");
+        assert_eq!(most_open(), 1, "open at the same moment");
+        for d in [d, data] {
+            std::fs::remove_dir_all(&d).ok();
+        }
     }
 }

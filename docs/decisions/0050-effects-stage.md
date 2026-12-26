@@ -4,8 +4,8 @@
   and X going 65"; "maybe the whole touch interaction should be deferred to 66, since we have sufficient for 65"; on the
   open questions: "Yes, agree with the softness slider and the square or hex lattice working in the fluid only. Now,
   we'd probably do best by putting this under the looks section with the looks dice. I don't care about old snapshots.
-  And yes, sync the group properly in 65, all at once"). The sections below on the envelope, Haze and Quality, filled in, are agreed too (the owner,
-  2026-10-18: "Agree").
+  And yes, sync the group properly in 65, all at once"). The sections below on the envelope, Haze and Quality, filled
+  in, are agreed too (the owner, 2026-10-18: "Agree").
 - Date: 2026-10-18
 - Builds on: 0046 (the visuals, their routes and settings), 0047 (the fluid), 0048 (the randomisation and its limits);
   0049 (the pulse) is separate
@@ -36,8 +36,8 @@ Touch, the first layer one could play by hand, was planned with the stage. The o
 The envelope comes from the hits and the band's level (an attack, a hold while the sound holds, a release), with its
 signal row and its limits in the precheck. Presence is in the drawing: a band's part weighs in the
 chaos game (its transform's share of the points) by a new **Presence** route column, so a part can come and go with its
-sound, not only light up. Lighting is renamed **Linger** (how long a part's light rings on). The fifth band, Presence until now, is renamed **Upper mid** so the
-column alone has the name (the owner chose it over renaming the column).
+sound, not only light up. Lighting is renamed **Linger** (how long a part's light rings on). The fifth band, Presence
+until now, is renamed **Upper mid** so the column alone has the name (the owner chose it over renaming the column).
 
 **The envelope**: each band's own, 0 to 1, a new band signal row **Envelope** that any route can take
 (by default each band's Envelope into its Presence at 100%; Hits into Lights stays as it is). Followed each frame, the
@@ -298,3 +298,17 @@ a made-up track) and wants both: "Basically, yes, I want both, so this is seriou
 - The effects' reports, the governor's hold on them and the precheck all take the routed Amounts and controls; the
   Look's rows mark where the routes have them now. No default routes go into these columns, and the dice leave them as
   they are (a roll keeps base's routes into them), so nothing changes on screen until the owner routes something.
+
+## Amended (2026-10-20, recorded 2026-12-24): effects as modules, cables for the route columns, no double tap's room
+
+- **The effects stage's slots** no longer hold: every effect is a module of its own, wired freely, as many as wanted, in
+  any order, the Loop effect the same modules in the flame's own loop (the owner, 2026-10-20: "effects on a layer, as in
+  completely modular effects, is also in the current version plan": [0057](0057-one-engine.md) §3). Kept slots convert
+  to their effect's module (effect-modules.ts).
+- **The route columns** (Presence, Effects, Facets, Waves and the rest) are cables: the route grid is gone
+  ([0056](0056-patch.md), amended 2026-10-20).
+- **The double tap's room for the whole group** goes with the governor and the double tap's roll
+  ([0057](0057-one-engine.md) §4d; [0048](0048-governor.md)'s note).
+- **Quality in snapshots**: "kept in a snapshot as Points, Steps and Resolution were" no longer holds. A snapshot is a
+  saved patch, and this device's own settings (Quality, FPS, Brightness) are kept apart from it
+  ([0057](0057-one-engine.md), the switch's step S1).

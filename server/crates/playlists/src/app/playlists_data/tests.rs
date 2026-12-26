@@ -200,6 +200,24 @@ mod import_tests {
     use cratarr_store::userdata::playlists::testing::v;
     use crate::app::playlists_data::PlaylistsData;
     use cratarr_base::app::base_data::BaseData;
+    use cratarr_index::index_data::testing::changes;
+
+    /// The files can come in once a device has read the log (the Music folder named later): each playlist is then a change
+    /// like any other, by its id, so the device reads what came, and what was logged before stays.
+    #[test]
+    fn a_playlist_brought_in_is_told_as_any_change() {
+        let u = UserData::open(None).unwrap();
+        let ann = AccountId::from_raw("ann");
+        u.file().write_blocking(|ud_tx| log(ud_tx, &ann, ChangeKind::Excluded, "tracks", Op::Changed, false)).unwrap(); // 1
+        let found = [("Evening", 50), ("Night", 60)].map(|(name, at)| ("ann".to_string(), name.to_string(), v(&["A/1.mp3"]), at));
+        assert_eq!(u.file().write_blocking(|ud_tx| u.import_playlists(ud_tx, &found, &none())).unwrap(), 2);
+        let ids = ["Evening", "Night"].map(|name| u.playlist(&ann, name).unwrap().unwrap().0.id);
+        let since = u.changes_since(Some(1), &ann, "ann", &ChangeKind::ALL, 10).unwrap();
+        assert!(matches!(since, Since::Changes { .. }), "what came, not all read again: {since:?}");
+        assert_eq!(changes(since).1, [(2, "playlist", ids[0].clone(), "changed"), (3, "playlist", ids[1].clone(), "changed")]);
+        let all = changes(u.changes_since(Some(0), &ann, "ann", &ChangeKind::ALL, 10).unwrap()).1;
+        assert_eq!(all.len(), 3, "the change before them still told: {all:?}");
+    }
 
     #[test]
     fn the_folders_files_are_brought_in_once() {
@@ -216,8 +234,9 @@ mod import_tests {
         assert_eq!((e.live.len(), dates), (2, vec![None, None]), "when a line came, its file does not say");
         let (chill, _) = u.playlist(&AccountId::from_raw(""), "Chill").unwrap().unwrap();
         assert_eq!((chill.created, chill.shared), (60, false));
-        // The log as the import leaves it: no playlist's row, its floor at the last rev there was.
-        assert_eq!(u.changes_since(Some(0), &ann, "ann", &ChangeKind::ALL, 10).unwrap(), Since::Reset { rev: 1 });
+        // The log as the import leaves it: what it held, and ann's that came; another account's is not told to ann.
+        let told = changes(u.changes_since(Some(0), &ann, "ann", &ChangeKind::ALL, 10).unwrap()).1;
+        assert_eq!(told, [(1, "playlist", "pl-gone".to_string(), "deleted"), (2, "playlist", evening.id.clone(), "changed")]);
         // The names they go by in their files lead to them.
         let moved = u.playlists_moved().unwrap();
         assert_eq!((moved["Chill"].as_str(), moved["ann/Evening"].as_str(), moved.len()), (chill.id.as_str(), evening.id.as_str(), 2));

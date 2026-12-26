@@ -49,6 +49,7 @@ pub trait DiscoverData {
     fn answer_discover(&self, tx: &UserdataTx, user: &AccountId, album: &str, artist: &str, answer: &str) -> Result<()>;
 
     /// What an answered album is called, kept with the answer (0.9.3: Insights' Discovery exclusions list it).
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     fn name_discover_answer(&self, tx: &UserdataTx, user: &AccountId, album: &str, name: &str, artist: &str, year: Option<i32>, cover: Option<&str>) -> Result<()>;
 
     /// The albums `user` left out of Discover (Not interested and Hide; not those wanted), the newest first, with what

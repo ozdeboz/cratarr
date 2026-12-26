@@ -88,3 +88,10 @@ wanted (in or out), so a retried request changes nothing more.
 - Other Jellyfin accounts no longer see these playlists, unless they are shared with them.
 - The data folder now holds state that cannot be rebuilt (catalogue track ids, the journal, the sync state), so it
   must be backed up.
+
+## Amended (2026-11-02, recorded 2026-12-24): playlists in Cratarr's database
+
+"The `.m3u` files stay the hub, in `Music/.playlists`" no longer holds: each playlist lives in Cratarr's database by
+track, and moves no longer rewrite it ([0096](0096-libraries-equal.md)). Its `.m3u` copy is written into the data folder
+after each change and never read back ([0101](0101-own-music-one-track-id-library-on-the-device.md) point 12). The
+server's copies are merged with the playlist in the database, as before ([0014](0014-sync-links.md)).

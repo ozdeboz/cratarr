@@ -684,7 +684,6 @@ mod index_exports {
     /// What to do now (`Part::step`). `network`: 0 free, 1 metered, 2 off; `mobile`: 0 unasked, 1 yes, 2 no; `told`: 1 when its feed may be asked. Its answer: a time to wait
     /// for (ms), or below zero: -1 stopped, -2 rest, -3 ask, -4 whole, -5 changes.
     #[unsafe(no_mangle)]
-    #[allow(clippy::too_many_arguments)]
     pub extern "C" fn sync_step(whole: u32, stopped: u32, lost: u32, failed: u32, tried: f64, started: f64, network: u32, mobile: u32, told: u32, now: f64) -> f64 {
         let network = [Network::Free, Network::Metered][..].get(network as usize).copied().unwrap_or(Network::Off);
         let mobile = [Mobile::Unasked, Mobile::Yes][..].get(mobile as usize).copied().unwrap_or(Mobile::No);
@@ -700,7 +699,6 @@ mod index_exports {
 
     /// What to do now with an account's own (`Part::step_stale`): as `sync_step`, `took` when it was last taken, below zero for never.
     #[unsafe(no_mangle)]
-    #[allow(clippy::too_many_arguments)]
     pub extern "C" fn sync_step_stale(whole: u32, stopped: u32, lost: u32, failed: u32, tried: f64, started: f64, network: u32, mobile: u32, took: f64, now: f64) -> f64 {
         let network = [Network::Free, Network::Metered][..].get(network as usize).copied().unwrap_or(Network::Off);
         let mobile = [Mobile::Unasked, Mobile::Yes][..].get(mobile as usize).copied().unwrap_or(Mobile::No);

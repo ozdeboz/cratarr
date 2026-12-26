@@ -29,7 +29,7 @@ const COVER_NONE_SECS: i64 = 7 * 86_400;
 /// The limit a minute Discogs said last (0: not yet).
 static PER_MINUTE: AtomicU32 = AtomicU32::new(0);
 use cratarr_store::userdata::is_mbid;
-use cratarr_discography::discography_data::DiscographyData;
+use cratarr_discography::discography_data::UserDataMusicBrainz;
 
 /// The limit a minute Discogs reported last, for Settings.
 pub fn per_minute() -> Option<u32> {
@@ -690,6 +690,7 @@ mod listing_tests {
     /// S11: an artist's list (a page of Discogs' own answer, trimmed): their masters and the release they have no master of,
     /// role Main alone; how many pages it has.
     #[test]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn an_artists_list_is_their_own_records() {
         let v = fixture("artist");
         let listed = listed_of(&v);

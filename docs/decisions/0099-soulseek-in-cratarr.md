@@ -132,3 +132,20 @@ and waiting for a tick.
   Keep. Soulseek switched off starts nothing, and nothing starts by itself while Cratarr cannot read its own requests
   and records.
 - This replaces "Fetched only with a tick" above: nothing uncertain is fetched without a tick.
+
+## Amended (recorded 2026-12-24): judged by any list, passing files kept, a bulk track held
+
+- **Judged by the record's list** ([0100](0100-cratarrs-own-records-artists-labels.md), amended 2026-11-18). "Judged by its
+  release: ... as MusicBrainz lists it" no longer holds: a record is judged by its counting list, whichever source gives
+  it. Where no list with lengths finds a folder, one without lengths judges by titles and count (the owner, 2026-11-16:
+  "we do need recourse to overcome absence of track length provenance"); a fuller folder is a ticked fallback (the Want
+  path's review, 2026-11-16).
+- **Passing files kept** (0.18.10, planned 2026-12-06 from a census of 116 set-aside folders). For a rule's refusal, "A
+  folder with a file that fails is set aside whole ... and the next folder tried" no longer holds: the files that passed
+  are held, only the missing tracks are looked for, and the uploader is not failed for it (their folder is not fetched
+  again for that track). The best refused copy waits for an administrator's word per track (Take this track anyway, or
+  look for another); the record is placed once every track holds a file.
+- **A bulk track held** (the owner's OQ-T4 (a), built 2026-11-18). The 2026-11-06 amendment's "the track stops, says why,
+  and Search now takes it up again" no longer holds: the track holds at its step under its tick until its source can be
+  asked again, then takes up the same candidate
+  ([AID-1](../reference/spec/outside-sources.md#aid-1-a-fetched-file-is-named-by-its-sound)).

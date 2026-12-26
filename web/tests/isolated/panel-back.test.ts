@@ -10,9 +10,7 @@ import { readFileSync } from 'node:fs';
 import '../harness/pageGlobals.ts';
 import { history, visit } from '../harness/pageHistory.ts';
 
-const g = globalThis as Record<string, unknown>;
-
-const { closePlaylist, panel, panelMoved, setBeside, upToPage, viewOver, viewPlaylist } = await import('../../src/lib/core/panel.svelte.ts');
+const { closePlaylist, panel, panelBack, panelHasStep, panelMoved, setBeside, upToPage, viewOver, viewPlaylist } = await import('../../src/lib/core/panel.svelte.ts');
 const { pageHere } = await import('../../src/lib/core/addresses.ts');
 const { PANEL_MS, panelMs } = await import('../../src/lib/ui/panelMotion.ts');
 
@@ -103,15 +101,16 @@ test("the device's Back on a tablet, the panel two deep: Back, Back, then the pa
   /** The visit's step (App's `navAt`): the Library is one on from Home. */
   let navAt = 1;
   const deviceBack = () => {
-    const does = backDoes({ sheet: false, over: overThePage(g.history && (g.history as { state: unknown }).state), navAt, searchAll: false, page: pageHere() });
-    if (does === 'history') history.back();
+    const does = backDoes({ sheet: false, over: overThePage(history.state), panel: panelHasStep(), navAt, searchAll: false, page: pageHere() });
+    if (does === 'panel') panelBack();
+    else if (does === 'history') history.back();
     return does;
   };
   viewPlaylist('album:cratarr/al-1');
   viewOver('artist:cratarr/ar-2');
-  assert.equal(deviceBack(), 'history');
+  assert.equal(deviceBack(), 'panel');
   assert.equal(panel.viewed, 'album:cratarr/al-1', 'Back: the panel one step back');
-  assert.equal(deviceBack(), 'history');
+  assert.equal(deviceBack(), 'panel');
   assert.equal(panel.viewed, null, 'Back: the panel closed');
   assert.equal(pageHere(), 'library');
   assert.equal(deviceBack(), 'history');

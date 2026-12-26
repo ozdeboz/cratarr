@@ -117,3 +117,20 @@ names stays in the query, unsigned, as before. The query form is no way in. Stil
 Kodi's playlist is kept good (the owner chose renewal when Cratarr reconnects to Kodi): an address of the queue's with
 less than half a day left, or of the old form, is signed anew in place, the nearest to play first, a few at a time; never
 the one playing, never one of Kodi's own. So a restart, or a queue kept longer than a day, leaves no address run out.
+
+## Amended (recorded 2026-12-24): a guest at home, Spotify's way back, and keys with an owner
+
+- **A guest at home** (2026-10-30): "Three ways in, nothing else" and "Open without a sign-in, and only these" no longer
+  hold whole. While the guest page is on, a guest at home is a cookie of its own, every guest path answering 404 away
+  from home, and the page's code (`/assets/`) is open without a session ([0079](0079-follow-and-queue-requests.md),
+  its guest page).
+- **A key acts as its account** (2026-10-19): "A key acts as the owner" now means the account the key belongs to,
+  reading or controlling as it was made, and only administrators make keys ([0051](0051-several-users.md), amended
+  2026-10-19).
+- **Spotify's way back** (2026-10-27): Spotify's way back from its sign-in, `/api/spotify/callback`, is open without a
+  session too, found by its one-time `state` ([0073](0073-spotify-library.md): "open to anyone").
+
+## Amended (2026-10-24, recorded 2026-12-25): Last.fm's way back
+
+Last.fm's way back from its sign-in, `/api/scrobble/lastfm/callback/{code}`, is open without a session, as Spotify's is: a
+one-time code, good for ten minutes, names the account, so it works in any browser (e0bb63dc5).

@@ -17,7 +17,7 @@ test('each kind of test by its own runner', () => {
   assert.deepEqual(kindOf('web/tests/shows.test.ts'), { kind: 'page', args: '' });
   assert.deepEqual(kindOf('desktop/page.test.js'), { kind: 'desktop', args: '' });
   assert.deepEqual(kindOf('tools/code-shape/test_judge.py'), { kind: 'python', args: '' });
-  // The mover's tests, in its own workspace: by their test binary.
+  // The mover's tests, which older commits name, in its own workspace: by their test binary.
   assert.deepEqual(kindOf('tools/code-shape/mover/tests/whole_file.rs'), { kind: 'mover', args: 'whole_file' });
   // Its unit tests, in a source file's own tests module: that module's tests in the mover's library, where its modules are
   // (src/lib.rs; the binary's main.rs holds none), by their path's start.
@@ -265,6 +265,27 @@ test('a line meant as a trailer that git does not read as one is named with its 
     const run = spawnSync('node', [fileURLToPath(new URL('./red.mjs', import.meta.url)), 'list', repo, base, 'HEAD'], { encoding: 'utf8' });
     assert.equal(run.status, 1);
     assert.match(run.stderr, new RegExp(`git reads no trailer in ${at(cut)}: Red-Test: a.test.mjs`));
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+// 2026-12-25: 0.20's whole line, 2,790 commits, holds 2.3 MB of messages. Node stops a command's output at 1 MB unless told
+// otherwise, so the red step died before its first pair.
+test('a range whose messages pass a megabyte is listed whole', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'red-'));
+  try {
+    const git = (input, ...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', input }).trim();
+    const commit = (message) => {
+      git(message, '-c', 'user.name=gate', '-c', 'user.email=gate@example.invalid', 'commit', '--quiet', '--allow-empty', '-F', '-');
+      return git('', 'rev-parse', 'HEAD');
+    };
+    git('', 'init', '--quiet');
+    const base = commit('the base');
+    const long = commit(`a long message\n\n${'Why it is so, a line of it.\n'.repeat(40_000)}\nRed-Test: a.test.mjs\n`);
+    const run = spawnSync('node', [fileURLToPath(new URL('./red.mjs', import.meta.url)), 'list', repo, base, 'HEAD'], { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr.match(/^.*Error: .*$/m)?.[0]);
+    assert.equal(run.stdout, `${long} a.test.mjs\n`);
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }

@@ -164,7 +164,7 @@ mod tests {
             let who = Who { user: user.into(), admin: false, scope: Scope::Full, home };
             let p = p.clone();
             let user = user.to_string();
-            async move { async move { p.list_for(Some(&user), &cratarr_domain::serve::who::Acting::of(&who)).into_iter().map(|v| v.name).collect::<Vec<_>>() }.await }
+            async move { p.list_for(Some(&user), &cratarr_domain::serve::who::Acting::of(&who)).into_iter().map(|v| v.name).collect::<Vec<_>>() }
         };
         assert_eq!(listed("bob", true).await, ["Phone", "Tablet"]);
         assert_eq!(listed("bob", false).await, ["Phone"], "away, another's shared device is left out");
@@ -413,6 +413,75 @@ mod tests {
         // Once it has it, its reports count again: the queue as it holds it, emptied too.
         p.report("tablet", Report { index: -1, queue: Some(Vec::new()), version: play["version"].as_u64(), ..Report::default() }, &cratarr_domain::serve::who::Acting::Cratarr).unwrap();
         assert_eq!(p.get("tablet", &cratarr_domain::serve::who::Acting::Cratarr).unwrap().queue_length, 0);
+    }
+
+    /// A player that plays on a track its queue let go of (the owner, 2026-12-26: an excluded track sounded under the next one's name):
+    /// what is shown is what the player says it plays, never the track that stands at its number, and its queue is sent again, once a
+    /// version. Only a report made after the player had the edit counts: one under way when the queue changed says what was, and the
+    /// next track shows at once, as ever.
+    #[tokio::test]
+    async fn a_player_on_a_track_its_queue_let_go_of_is_shown_so_and_given_its_queue_again() {
+        let acting = cratarr_domain::serve::who::Acting::Cratarr;
+        let p = play_on().await;
+        let t = |id: &str| QueueTrack { source: "cratarr".into(), id: id.into(), name: id.into(), ..QueueTrack::default() };
+        let mut laptop = p.connect_browser("Laptop", Some("tab-1"), &acting).unwrap();
+        p.command("Laptop", Command::play(vec![t("tr-1"), t("tr-2"), t("tr-3")], 0, 0), &acting).await.unwrap();
+        let play = told(&mut laptop).into_iter().find(|m| m["command"] == "play").expect("told to play");
+        let entry = |i: usize| play["tracks"][i]["entry"].as_str().unwrap().to_string();
+        let says = |i: usize, version: &serde_json::Value| {
+            let r = Report { index: 1, entry: Some(entry(i)), version: version.as_u64(), position_ms: 5_000, playing: true, ..Report::default() };
+            p.report("Laptop", r, &acting).unwrap();
+            p.get("Laptop", &acting).unwrap()
+        };
+        assert_eq!(says(1, &play["version"]).title.as_deref(), Some("tr-2"));
+        p.command("Laptop", Command::Remove { index: None, entry: Some(entry(1)) }, &acting).await.unwrap();
+        let removed = told(&mut laptop).into_iter().find(|m| m["command"] == "remove").expect("told the removal");
+
+        // Under way when the queue changed: the next track is on its way, and nothing is sent.
+        assert_eq!(says(1, &play["version"]).title.as_deref(), Some("tr-3"), "the next shows at once");
+        assert_eq!(said(&mut laptop), Vec::<String>::new());
+
+        // It had the edit and plays the track on: its queue again, from the track that came next.
+        says(1, &removed["version"]);
+        let again = told(&mut laptop);
+        let given = again.iter().find(|m| m["command"] == "play").expect("its queue sent again");
+        let ids: Vec<&str> = given["tracks"].as_array().unwrap().iter().filter_map(|t| t["id"].as_str()).collect();
+        assert_eq!((ids, given["index"].as_u64(), given["paused"].as_bool()), (vec!["tr-1", "tr-3"], Some(1), None));
+        assert!(given["version"].as_u64() > removed["version"].as_u64(), "a version of its own");
+        // What it says from before that reached it is not judged.
+        says(1, &removed["version"]);
+        assert_eq!(said(&mut laptop), Vec::<String>::new(), "once a version");
+
+        // One that cannot do it: shown as it says, and not sent its queue at every report.
+        for _ in 0..3 {
+            let v = says(1, &given["version"]);
+            assert_eq!((v.title.as_deref(), v.playing, v.index), (Some("tr-2"), true, -1), "the track it plays, at no place of the queue");
+        }
+        assert_eq!(said(&mut laptop), Vec::<String>::new());
+        // One that did.
+        let v = says(2, &given["version"]);
+        assert_eq!((v.title.as_deref(), v.index), (Some("tr-3"), 1));
+    }
+
+    /// The same where nothing comes after the track let go of: the queue ends there, paused at its last; none left, it stops.
+    #[tokio::test]
+    async fn a_player_on_the_last_track_its_queue_let_go_of_ends_there() {
+        let acting = cratarr_domain::serve::who::Acting::Cratarr;
+        for (before, command, index) in [(1, "play", Some(0)), (0, "stop", None)] {
+            let p = play_on().await;
+            let t = |i: usize| QueueTrack { source: "cratarr".into(), id: format!("tr-{i}"), name: format!("tr-{i}"), ..QueueTrack::default() };
+            let mut laptop = p.connect_browser("Laptop", Some("tab-1"), &acting).unwrap();
+            p.command("Laptop", Command::play((0..=before).map(t).collect(), 0, 0), &acting).await.unwrap();
+            let play = told(&mut laptop).into_iter().find(|m| m["command"] == "play").expect("told to play");
+            let entry = play["tracks"][before]["entry"].as_str().unwrap().to_string();
+            p.command("Laptop", Command::Remove { index: None, entry: Some(entry.clone()) }, &acting).await.unwrap();
+            let removed = told(&mut laptop).into_iter().find(|m| m["command"] == "remove").expect("told the removal");
+            let r = Report { index: before as i64, entry: Some(entry), version: removed["version"].as_u64(), playing: true, ..Report::default() };
+            p.report("Laptop", r, &acting).unwrap();
+            let again = told(&mut laptop);
+            let given = again.iter().find(|m| m["command"] == command).unwrap_or_else(|| panic!("{command}: {again:?}"));
+            assert_eq!((given["index"].as_u64(), given["paused"].as_bool()), (index, index.map(|_| true)), "{command}");
+        }
     }
 
     #[tokio::test]
@@ -1051,7 +1120,7 @@ mod tests {
         assert_eq!(p.set_delay("phone", 900, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap(), MAX_DELAY_MS);
         assert_eq!(cratarr_playing::snapcast::Groups::latency_of(p.as_ref(), "phone"), 500);
         p.set_delay("phone", 0, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
-        assert!(p.settings().delays.get("phone").is_none());
+        assert!(!p.settings().delays.contains_key("phone"));
 
         // The kitchen leaves: the phone, alone, plays on its own.
         p.command("kitchen", Command::Leave, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();

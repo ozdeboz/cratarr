@@ -16,12 +16,12 @@ use std::sync::{Arc, Mutex};
 use cratarr_rules::crates::word_list;
 
 use anyhow::Result;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueCrateFacts;
 use cratarr_base::app::base_data::BaseData;
 use cratarr_catalogue::catalogue_data::CatalogueData;
-use cratarr_discography::discography_data::DiscographyData;
+use cratarr_discography::discography_data::UserDataOverrides;
 use crate::app::records_library::RecordsLibrary;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueReferences;
 
 pub mod catalogue;
 pub mod store;
@@ -105,6 +105,7 @@ pub fn stored(catalogue: &Arc<cratarr_store::catalogue::Catalogue>) -> Result<Ar
 /// words, the household's tags and what is set by hand, and the facts' words made the store's: a file's genres,
 /// styles, moods and tags become its record's and its own, so every reader of the facts reads the store. A file of no
 /// record of the library is a record of its own. Blocking.
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 pub fn build(library: &cratarr_index::serve::library::Library, catalogue: &cratarr_store::catalogue::Catalogue, userdata: &cratarr_store::userdata::UserData, album_of: &HashMap<String, String>, facts: &mut [cratarr_rules::crates::Facts]) -> Result<()> {
     use store::{RecordIn, Said, Source, TrackIn};
     use cratarr_base::app::words::store::Kind;
@@ -325,6 +326,7 @@ fn hand_of(o: &cratarr_discography::discography_data::overrides::Overrides) -> H
 /// AudioMuse's styles and moods, and the merged words): what search finds a word by. A word shown as a genre is not
 /// also a style. The labels too (0.11, quick crates: search's label), a kind apart: a label named as a genre is both.
 /// Blocking.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub fn index(facts: &[cratarr_rules::crates::Facts], album_of: &HashMap<String, String>, off: &HashSet<i64>) -> Vec<(&'static str, String, usize)> {
     let mut by: HashMap<(&'static str, String), (HashMap<String, usize>, HashSet<&str>)> = HashMap::new();
     // Of the libraries switched on (`off`: the folders of those switched off): what a word's crate holds.

@@ -104,9 +104,9 @@ end a little early.
   kept as they would be streamed anyway. The player reads every track from the device first. Over Wi-Fi only unless
   mobile data is allowed. The page's Downloads view (in the app) plays them without a server.
 - **Away from home** (added 2026-10-16, the owner: "work when away"): Cratarr is out of reach when the proxy refuses
-  (its bare 403 off the home network; Cratarr's own 403 says why in words), a stopped Cratarr gets the proxy's empty 502 to 504, or
-  there is no network. The app then opens on Downloads, the pages say "Cannot reach the Cratarr server", the page asks
-  every 30 s instead of every 2, and the service worker keeps the downloaded albums' covers.
+  (its bare 403 off the home network; Cratarr's own 403 says why in words), a stopped Cratarr gets the proxy's empty 502
+  to 504, or there is no network. The app then opens on Downloads, the pages say "Cannot reach the Cratarr server", the
+  page asks every 30 s instead of every 2, and the service worker keeps the downloaded albums' covers.
 - **Plays are events**, as decided: the app counts them itself (90% through, with their own time), keeps them until
   Cratarr has them, and Cratarr counts each once (`POST /api/plays`).
 - **No edits to make again on reconnect, yet.** Cratarr refuses commands for a player that is not connected, so while
@@ -434,3 +434,14 @@ replaces the 2026-10-16 repeat amendment's modes and its rules 3 and 4; its rule
   Assistant's wake-up music sets repeat all on the bedroom's Kodi) would loop Cratarr's round with it, the queue growing
   again, so the wake-up music asks Cratarr for its repeat instead. Radio and Autoplay are not on Kodi today: the round
   is the first lane its driver adds itself.
+
+## Amended (recorded 2026-12-24): a browser's queues kept by Cratarr too; when a play counts
+
+- **A browser's queues** (2026-10-30): the queue history's "another browser or device does not see it" (2026-10-16)
+  and "Cratarr keeps none for it" (2026-10-19) no longer hold. Since 0.12 Cratarr keeps a browser's and the desktop
+  app's queues too, from their reports, so a device driving one can switch back; the browser's own list stays, read
+  while Cratarr is out of reach (the owner, 2026-10-30: in 0.12, after a desktop app driven from the tablet showed no
+  queues; [QUE-15](../reference/spec/playing.md#que-15-the-queues-left-are-kept)).
+- **When a play counts** (the owner, 2026-12-12, by question: the scrobble services' standard): "90% through" (step 4
+  as built) no longer holds. A track counts once it was heard for half its length or four minutes, whichever comes
+  first ([LH-2](../reference/spec/listening.md#lh-2-a-track-counts-as-played-after-half-its-length-or-four-minutes)).

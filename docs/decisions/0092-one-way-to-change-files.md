@@ -98,3 +98,12 @@ track numbers) stay as 0089 has them: fixed in the tags, never set by hand in Cr
 - Not on this path: derived files (the CD-format copies, the Opus and stream forms), made beside the library, not
   changes to its files; and playlists' `.m3u` files, which are edits of a person's own list on their own path (0025),
   journaled already.
+
+## Amended (2026-11-20, recorded 2026-12-24): writing into files quiet
+
+The owner, 2026-11-20: "Quiet until 0.19". Cratarr writes nothing it knows into the files: Write (types and years, the
+amendment to 0089 above), the genre row "Before adding", Health's fixes, Renumber and the tempo adjustment went quiet in
+0.18, and every page shows what the database knows. A chosen cover is kept in Cratarr's own store, no file written (the
+owner, later that day: "Cover in the database"). What still goes this one way: the gate's moves (adding an arrival,
+Move, Replace, the trash), Health's file repairs (length, seek table) and the Undo of runs written before. Writeback
+stays planned, under "Writing to files" in [docs/plans.md](../plans.md).

@@ -251,7 +251,7 @@ function main() {
     console.error('<owner> [repository] [--dry]');
     return 2;
   }
-  const tracked = execFileSync('git', ['-C', repo, 'ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean);
+  const tracked = execFileSync('git', ['-C', repo, 'ls-files', '-z'], { encoding: 'utf8', maxBuffer: 1 << 28 }).split('\0').filter(Boolean);
   const files = tracked.filter((f) => f.startsWith('web/src/')).map((f) => f.slice('web/'.length));
   const has = new Set(files);
   const mapFile = join(repo, 'page-owners.txt');

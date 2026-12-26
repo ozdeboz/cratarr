@@ -51,3 +51,11 @@ The owner settled what changed since: the Manage page is gone (0.2.6), playlists
 - The tab's count, size and missing files come from the catalogue (decision 0008), so they show before starting
   without asking the media server.
 - It is called **Export** in the interface.
+
+## Amended (2026-10-30, recorded 2026-12-24): one Download… for everything with tracks
+
+"Playlists only" and "It is called **Export**" no longer hold. One Download… takes the tracks of albums, artists,
+tracks, playlists, crates and genres, a selection or the queue, as the original files, FLAC at CD quality, Opus or MP3,
+in one folder or in Artist/Album folders. Several files come as one zip and one file as that file (the owner,
+2026-10-30: "Multiple files should always be a zip. A single file, always a single file, not a zip"). See
+[0058](0058-one-menu-system.md), its export step and its amendment of 2026-10-30.

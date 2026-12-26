@@ -40,3 +40,9 @@ one MusicBrainz work, and that work has one name.
 - Copies that leave the server (Opus copies, MP3 forms, exports) still carry the files' own tags until the foundation gives
   every tag of a copy its shown fact together.
 - Artists linked by id already follow this rule (CI, MATCH). Later cases follow it without another decision.
+
+## Amended (2026-12-03, recorded 2026-12-24): copies that leave carry the shown title
+
+"Copies that leave the server (Opus copies, MP3 forms, exports) still carry the files' own tags" no longer holds for the
+title. The owner, 2026-12-03 (one rule per shown fact): every surface shows a fact through one rule, the copies that leave
+the server included. Since 0.19 an Opus copy, a stream's form and a playlist's export name a track by its shown title.

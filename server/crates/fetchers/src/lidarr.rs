@@ -589,7 +589,7 @@ impl Lidarr {
         if !resp.status().is_success() {
             return Err(Answered(resp.status()).into());
         }
-        Ok(resp.json().await.context("Lidarr's answer was not understood")?)
+        resp.json().await.context("Lidarr's answer was not understood")
     }
 
     /// The folders Lidarr imported tracks into lately (its history's imports, newest first): each one's own name, once

@@ -6,7 +6,7 @@ mod userdata {
     use rusqlite::Connection;
     use cratarr_store::userdata::testing::{ANNOTATION_BEFORE, fresh};
     use cratarr_store::userdata::UserData;
-    use cratarr_listening::app::listening_data::ListeningData;
+    use cratarr_listening::app::listening_data::UserDataLeftOut;
     use crate::app::crates_data::CratesData;
 
     #[test]

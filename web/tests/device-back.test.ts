@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { backDoes, overThePage } from '../src/lib/ui/deviceBack.ts';
+import { backDoes, overThePage, ownStep } from '../src/lib/ui/deviceBack.ts';
 
 const src = (f: string) => readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const at = (page: string, navAt = 0, o: Partial<Parameters<typeof backDoes>[0]> = {}) => backDoes({ sheet: false, over: false, navAt, searchAll: false, page, ...o });
@@ -19,7 +19,7 @@ test("a cold start on #/settings: the device's Back goes Home, and then has none
   assert.match(app, /function backToHome\(\) \{\n    homeInPlace = true;\n    location\.replace\(keepViewed\(HOME\.id\)\);/);
   assert.match(app, /if \(homeInPlace\) \{\n      homeInPlace = false;\n      history\.replaceState\(\{ \.\.\.st, nav: 0 \}, ''\);/, 'Home there is the first step: no Back of its own');
   assert.ok(app.includes('back={pageBack}'), 'the Back it shows is the one the device runs');
-  assert.ok(app.includes("if (inApp) onApp('back', (m) => toApp({ type: 'back', id: m.id, done: deviceBack() }));"));
+  assert.ok(app.includes("if (inApp) onApp('back', (m) => toApp({ type: 'back', id: m.id, done: runBack() !== 'none' }));"));
 });
 
 test("the page's history first, then Home; Show all of a search is a step too", () => {
@@ -28,13 +28,24 @@ test("the page's history first, then Home; Show all of a search is a step too", 
   assert.equal(at('home', 0, { searchAll: true }), 'history');
 });
 
-test('what covers the page goes first: the panel\'s trail, the player over everything, the visuals', () => {
-  assert.equal(at('home', 0, { over: true }), 'history');
-  assert.equal(overThePage({ panelGuard: true, nav: 0 }), true);
-  assert.equal(overThePage({ player: true }), true);
+test('what covers the page goes first: the player over everything, the visuals; then the panel, then the page', () => {
+  assert.equal(at('home', 0, { over: true, panel: true }), 'history', 'the player closed, the panel under it as it was');
+  assert.equal(at('library', 2, { panel: true }), 'panel', "the panel's step before the page's");
+  assert.equal(at('home', 0, { panel: true }), 'panel', "at the visit's first step too");
+  assert.equal(at('library', 2, { sheet: true, panel: true }), 'sheet');
+  assert.equal(overThePage({ player: true, panelGuard: true }), true);
   assert.equal(overThePage({ visuals: true, rack: true }), true);
+  assert.equal(overThePage({ panelGuard: true, nav: 0 }), false, 'the panel is asked itself');
   assert.equal(overThePage({ nav: 3, scroll: 120 }), false);
   assert.equal(overThePage(null), false);
+});
+
+test("a step of the page's own on the visit's first page is taken back before Home", () => {
+  assert.equal(at('library', 0, { own: true }), 'history', 'Classical picked on the page the app opened with');
+  assert.equal(at('library', 0), 'home');
+  assert.equal(ownStep({ own: 1 }), true);
+  assert.equal(ownStep({ nav: 0 }), false);
+  assert.equal(ownStep(null), false);
 });
 
 test('an open sheet: closed first, as the page closes it (Esc, lib/ui/MenuSheet); its history Back never did', () => {

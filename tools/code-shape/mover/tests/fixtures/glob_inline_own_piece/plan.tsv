@@ -1,3 +1,0 @@
-unit	from	to	lines	why
-crates/a/src/hub.rs#hub/doubled().	a	c	4	to its owner
-crates/a/src/hub.rs#hub/testing/one().	a	b	3	test support whose users went above a

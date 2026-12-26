@@ -771,7 +771,7 @@ mod tests {
     }
 
     /// A track of an album: albumartist, album, originaldate, date, disc, track number, artist, title.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     fn t(aa: &str, album: &str, od: &str, date: &str, disc: &str, n: &str, artist: &str, title: &str) -> Track {
         let mut tags = vec![("album", album), ("artist", artist), ("title", title), ("tracknumber", n)];
         for (k, v) in [("albumartist", aa), ("originaldate", od), ("date", date), ("discnumber", disc)] {

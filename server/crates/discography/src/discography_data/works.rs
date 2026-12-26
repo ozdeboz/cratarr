@@ -18,7 +18,7 @@ pub fn mark_of(classical: bool) -> cratarr_domain::record::ClassicalMark {
 #[cfg(test)]
 mod work_titles_tests {
     use super::*;
-    use crate::discography_data::DiscographyData;
+    use crate::discography_data::UserDataWorks;
 
     /// SCENARIOS-MN MN.1: the work titles are kept (song → its work and that work's title), written only where a row differs, and
     /// never counted as a works fact (a write never rebuilds the classical index).

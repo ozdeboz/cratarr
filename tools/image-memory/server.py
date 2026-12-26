@@ -39,6 +39,8 @@ class Server:
         folders = ['-v', f'{data}:/data', '-v', f'{music}:/music']
         self.create = ['run', '-d', '--name', self.name, '--network', NETWORK, '--user', user, *room, *folders, image]
         self.samples, self.lines = [], []
+        # The seconds the run may take (None: no end), and from which log line on a job's wait for memory ends it (None: never).
+        self.ceiling, self.wait_from = None, None
         self.done = threading.Event()
 
     def __enter__(self):
@@ -84,10 +86,18 @@ class Server:
         killed, restarts, code = docker('inspect', '-f', '{{.State.OOMKilled}} {{.RestartCount}} {{.State.ExitCode}}', self.name).split()
         return {'killed': killed == 'true', 'restarts': int(restarts), 'exit': int(code)}
 
+    def cut(self):
+        """Why the run ends now, whatever is still under way (`figures.cut`); None while it goes on."""
+        at_wait = self.wait_from is not None
+        return figures.cut(self.lines[self.wait_from or 0:], time.time(), self.started, self.ceiling, at_wait)
+
+    def goes_on(self, until):
+        return time.time() < until and self.alive() and not self.cut()
+
     def seen(self, text, since, seconds):
         """When a line with `text` came after the first `since` lines, waited for so long; None where none did."""
         until = time.time() + seconds
-        while time.time() < until and self.alive():
+        while self.goes_on(until):
             for at, line in self.lines[since:]:
                 if text in line:
                     return at
@@ -97,7 +107,7 @@ class Server:
     def at_rest(self, seconds, most):
         """Whether it came to rest (`figures.at_rest`) for `seconds` within `most`."""
         until = time.time() + most
-        while time.time() < until and self.alive():
+        while self.goes_on(until):
             if figures.at_rest(list(self.lines), list(self.samples), time.time(), seconds):
                 return True
             time.sleep(0.5)

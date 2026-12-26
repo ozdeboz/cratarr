@@ -1,7 +1,7 @@
 //! A Cratarr library by its folder's id for life (CU17, SCENARIOS-LB §1): `folders.home`, as decimal text ("3"; its key
 //! `cratarr/3`), never its path. What a start reads of a source's settings to place its libraries and give their folders ids.
 #[cfg(any(test, feature = "test-utils"))]
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueFolders;
 
 /// A test's libraries chosen at `(path, kind)`, each by its folder's id for life, given now in `data`'s catalogue: as Settings
 /// names a library added by its path, so a test's settings file is the shape a start reads.

@@ -280,8 +280,8 @@ mod serve {
     use crate::serve::routes;
     use cratarr_store::userdata::Kind as Item;
     use cratarr_app::app::app_serve::AppServe;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
-    use cratarr_listening::app::listening_data::ListeningData;
+    use cratarr_catalogue::catalogue_ext::CatalogueTracks;
+    use cratarr_listening::app::listening_data::UserDataAnnotations;
 
     /// An app's saved list can hold an old id too: a heart or a rating left on it sits on an id no list shows, and once followed
     /// nothing moves it.

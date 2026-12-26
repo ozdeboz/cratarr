@@ -1,3 +1,0 @@
-unit	from	to	lines	why
-crates/a/src/calc.rs	a	b	3	used by b alone
-crates/a/src/hub.rs#hub/testing/two().	a	b	3	test support whose users all moved

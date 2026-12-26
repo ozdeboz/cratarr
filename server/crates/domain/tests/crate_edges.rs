@@ -22,7 +22,7 @@ fn read(path: &Path) -> String {
 
 /// OWN-1's tiers, from its sentence "… stands on one of <n> tiers: <tiers>. A crate uses only lower tiers.": each crate's
 /// package to its tier, counted from 0 at the bottom. The count is a word the sentence keeps in step with its list, so any
-/// word reads (as the code-shape tool's judge reads it).
+/// word reads.
 fn tiers(spec: &str) -> BTreeMap<String, usize> {
     let flat = spec.split_whitespace().collect::<Vec<_>>().join(" ");
     let lead = flat.find("stands on one of ").map(|i| i + "stands on one of ".len()).expect("OWN-1's tiers");

@@ -11,7 +11,7 @@ use cratarr_catalogue::catalogue_ext::served::file_of_in;
 use cratarr_catalogue::catalogue_ext::served::files_of;
 use cratarr_catalogue::catalogue_ext::served::track_of_source;
 use cratarr_catalogue::catalogue_ext::served::track_of_source_in;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueTags, CatalogueLinks, CatalogueServedRows};
 use rusqlite::params;
 use cratarr_discography::discography_catalogue::records::OPENED;
 
@@ -32,6 +32,7 @@ pub trait PlayingCatalogue {
     /// listener's (`Listener::among`). In one hold of the catalogue (0.10.2: the slow answers of 2026-10-30): a wind
     /// through the queue looked up its 64 tracks with three takes of the lock each, 192 waits behind whatever else held
     /// it, before its headers went. Blocking.
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn files_of_sources(&self, items: &[(&str, &str)]) -> Vec<(i64, Vec<(i64, String, Option<u64>)>)>;
 
     /// Where a track is now: its folder id and relative path; `None` when it is gone, trashed or retired. Blocking.

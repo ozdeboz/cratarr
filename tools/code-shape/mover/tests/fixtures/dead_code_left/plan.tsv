@@ -1,3 +1,0 @@
-unit	from	to	lines	why
-crates/a/src/build.rs	a	b	4	to its owner
-crates/a/src/parts.rs#parts/partTwo().	a	b	4	to its owner

@@ -210,7 +210,7 @@ impl Sessions {
 
     /// Ends every session of `user` but `keep` (its password changed, from that session).
     pub fn revoke_user(&self, user: &str, keep: Option<&str>) -> Result<usize> {
-        Ok(self.store.owned::<cratarr_core::db::marks::Served>().write_blocking(|tx| Ok(tx.execute("DELETE FROM sessions WHERE user = ?1 AND id IS NOT ?2", params![user, keep])?))?)
+        self.store.owned::<cratarr_core::db::marks::Served>().write_blocking(|tx| Ok(tx.execute("DELETE FROM sessions WHERE user = ?1 AND id IS NOT ?2", params![user, keep])?))
     }
 
     /// A new API key named `name` (decision 0043) for `owner`, reading or controlling (`scope`, decision 0051), for

@@ -5,6 +5,7 @@
 //! one short of tracks. An Incoming copy of a kept record plays only when named. Nothing here is remembered. Whether a record or
 //! a track shows is another question, and has its own one answer: `crates::on_for`.
 
+use cratarr_domain::can::added_order;
 use cratarr_domain::ids::FolderKey;
 pub use cratarr_domain::settings::LibraryKind as Kind;
 
@@ -86,7 +87,7 @@ pub fn copy_for<'a>(copies: &'a [Copy], viewer: Option<&Viewer>, off: &[i64]) ->
         return Some(c);
     }
     if viewer.is_none() && only_own {
-        return on().min_by(|a, b| (a.added.is_none(), a.added, a.order, a.folder).cmp(&(b.added.is_none(), b.added, b.order, b.folder)).then(a.dir.cmp(&b.dir)));
+        return on().min_by(|a, b| (added_order(a.added), a.order, a.folder).cmp(&(added_order(b.added), b.order, b.folder)).then(a.dir.cmp(&b.dir)));
     }
     // A record only in Incoming has nothing else to play: its copy plays, as it always has.
     best(on().filter(|c| c.kind != Kind::Incoming)).or_else(|| best(on()).filter(|_| held.iter().all(|c| c.kind == Kind::Incoming)))

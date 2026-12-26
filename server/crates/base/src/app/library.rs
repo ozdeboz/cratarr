@@ -26,7 +26,7 @@ use crate::source;
 use cratarr_core::source::Source;
 use cratarr_core::app::library::epoch_now;
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueTags};
 use crate::app::base_catalogue::BaseCatalogue;
 use cratarr_index::index_data::IndexData;
 
@@ -476,7 +476,7 @@ impl Library {
     /// `playlists_db`: where the playlists are kept (the user data). `index`: Cratarr's own library, as its server holds it.
     /// `catalogue`: as the top opened it, its folders as kept (decision 0115 point 3). `ids_named`: whether the user data names track
     /// ids, as its opener reads it (asked only of a catalogue that never gave one).
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     pub async fn new(
         data_dir: Option<String>,
         last_music: Option<String>,

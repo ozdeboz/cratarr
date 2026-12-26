@@ -96,3 +96,9 @@ history" (`DELETE /api/me/history` → `{ removed }`, which the page confirms fi
 counts, its plays waiting to be sent and its last Discover look. Its favourites, ratings and exclusions stay. The
 switch is the account's own setting, `settings.tracking` in `GET`/`PUT /api/me/settings` (absent means on), and the
 server reads it wherever listening comes in or is read.
+
+## Amended (2026-12-12, recorded 2026-12-24): when a play counts
+
+No longer: "(0022: most of the track heard)". A play counts after half its length or four minutes actually listened
+([0022](0022-the-local-player.md)'s amendment of 2026-12-12; the owner, by question: the scrobble services' standard):
+[LH-2](../reference/spec/listening.md#lh-2-a-track-counts-as-played-after-half-its-length-or-four-minutes).

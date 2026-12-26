@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use crate::analyses_catalogue::analyses::AudioMuseRow;
 use cratarr_store::catalogue::Catalogue;
 use crate::analyses_catalogue::AnalysesCatalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueLinks;
 
 /// The file the PC's task writes, in Cratarr's data folder.
 pub const FILE: &str = "audiomuse/audiomuse.jsonl";
@@ -185,7 +185,7 @@ pub fn details(row: Option<&AudioMuseRow>, stand_out: &[f64; 5]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueTracks};
     use crate::analyses_catalogue::AnalysesCatalogue;
 
     #[test]

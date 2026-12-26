@@ -26,7 +26,7 @@ pub mod store_serve_listener_testing {
     use cratarr_store::serve::listener::testing::FLAC;
     use cratarr_index::serve::listener::Listener;
     use cratarr_store::serve::listener::testing::MP3;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueMoves, CatalogueTracks};
     use cratarr_discography::serve::served_library::ServedLibrary;
 
     /// One track with a file in each of two folders, as the take leaves it: the catalogue gives both one track and the
@@ -120,7 +120,7 @@ mod store_serve_listener_tests {
     use cratarr_index::serve::listener::Listener;
     use cratarr_store::serve::listener::testing::MP3;
     use cratarr_store::serve::listener::testing::at;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueLinks, CatalogueMoves, CatalogueTracks};
 
     /// A queue can hold an id a take retired: it still names the song, and what is heard of it is what plays for the listener.
     #[test]

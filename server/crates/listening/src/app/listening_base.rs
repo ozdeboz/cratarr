@@ -7,10 +7,10 @@ use std::sync::{Arc, OnceLock};
 
 use tokio::sync::broadcast;
 
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueTracks;
 use cratarr_store::userdata::parts::annotations::Heard;
 use cratarr_index::index_data::IndexData;
-use crate::app::listening_data::ListeningData;
+use crate::app::listening_data::UserDataPlays;
 
 /// What happened.
 #[derive(Debug, Clone, PartialEq)]

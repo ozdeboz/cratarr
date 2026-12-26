@@ -1,1 +1,0 @@
-crates/store/src/userdata/notes/words/mod.rs

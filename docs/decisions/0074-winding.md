@@ -87,3 +87,16 @@ half-band pyramid); each player adds the envelope, its own vinyl ramp, never abo
 - The players do less: no second player in the end, their own ramp on a stream they already know how to play.
 - The app's swap of the playing item's source is the risky part; the small player stays until it is proven.
 - Counting rules gain one: winding is never heard.
+
+## Amended (recorded 2026-12-24): what the owner sets, and Next tapped
+
+- 2026-10-28: each of six motions has a setting of its own, and at its lowest it is off: back to the start (Previous
+  tapped), a seek back, a hold back, and the same forward. They replace the one "duration as seconds per minute wound"
+  and "seeking winds the tape". Next tapped winds on to the track's end, where "Next tapped: the next track as ever"
+  stood. The speed limit and the piece length are no longer settings: a hold's top speed is the fastest the player
+  plays (16× on a page). The settings travel as Start and stop's `tape` (`attackMs`, `brakeMs`, `gainDb`) and
+  `motions`, beside `rewind` and `edges`, in place of `startStop.wind`'s.
+- 2026-10-31: spin-up and brake start at 0.8 s, and the wind volume at -6 dB, not -12 dB (the owner: "better
+  defaults").
+
+The rules as they stand: [WIND-1 to WIND-6](../reference/spec/playing.md#winding).

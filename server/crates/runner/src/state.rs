@@ -120,6 +120,7 @@ mod tests {
     /// tries again; a scheduled job runs only at or after its time; a running job asked to stop is cancelled before its next step;
     /// a cancel and an end at once give one outcome. Never a final state left, done and cancelled both, a scheduled job run early.
     #[test]
+    #[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
     fn the_job_walk_holds_everywhere() {
         let mut walked = 0u64;
         for start in STATES {

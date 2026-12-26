@@ -441,11 +441,14 @@ pub async fn wait_for_room_of(need_mb: u64) -> Result<Place, NeverFits> {
 }
 
 /// A test's word that there is no room, on this thread.
+#[cfg(any(test, feature = "test-utils"))]
 fn full() -> bool {
-    #[cfg(any(test, feature = "test-utils"))]
-    if FULL.get() {
-        return true;
-    }
+    FULL.get()
+}
+
+/// Said by a test alone: never in the program.
+#[cfg(not(any(test, feature = "test-utils")))]
+fn full() -> bool {
     false
 }
 
@@ -480,7 +483,7 @@ fn running() -> (String, String) {
         .as_ref()
         .map(|m| m.values().map(|(p, at)| (p.clone(), at.elapsed())).collect())
         .unwrap_or_default();
-    requests.sort_by(|a, b| b.1.cmp(&a.1));
+    requests.sort_by_key(|r| std::cmp::Reverse(r.1));
     let requests = requests.iter().map(|(p, d)| format!("{p} {:.1}s", d.as_secs_f64())).collect::<Vec<_>>().join(", ");
     let decode = JOB.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(w, at)| format!("{w} {:.1}s", at.elapsed().as_secs_f64()));
     // The runner's jobs (S0.2): its list takes the runner's own locks, never this file's others.
@@ -592,7 +595,7 @@ fn oldest_named(n: usize) -> String {
         .as_ref()
         .map(|m| m.values().map(|(p, at)| (p.clone(), at.elapsed())).collect())
         .unwrap_or_default();
-    requests.sort_by(|a, b| b.1.cmp(&a.1));
+    requests.sort_by_key(|r| std::cmp::Reverse(r.1));
     requests.iter().take(n).map(|(p, d)| format!("{p} {}s", d.as_secs())).collect::<Vec<_>>().join(", ")
 }
 

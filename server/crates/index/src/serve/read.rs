@@ -380,9 +380,8 @@ const TRIGRAM_CANDIDATES: i64 = 200;
 /// at most `TRIGRAM_CANDIDATES`; of those, the ones the matcher finds (`matcher::score_name`: exact, a start, or alike
 /// at its `FLOOR` or above) that the FTS query `fq` does not (none of `have`, the FTS hits taken; none `fts` matches
 /// at all, asked only when one is left). By row number and id, the most alike first. None under three letters.
-#[allow(clippy::too_many_arguments)]
 /// `on`: what keeps a row `t` of a library switched on (`On`; nothing where none is off).
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 fn trigram_extras(db: &Connection, tri: &str, table: &str, column: &str, fts: &str, fq: &str, words: &[String], have: &[i64], on: &str) -> Result<Vec<(i64, String)>> {
     let Some(tq) = cratarr_domain::search::trigram_query(words) else { return Ok(Vec::new()) };
     let q = words.join(" ");
@@ -722,7 +721,6 @@ impl Library {
 
     /// `search3`: artists, albums and songs matching what was typed, best first; an empty query lists everything in
     /// name order (clients sync whole libraries that way).
-    #[allow(clippy::too_many_arguments)]
     pub fn search(&self, query: &str, artists: (usize, usize), albums: (usize, usize), songs: (usize, usize), folder: Option<FolderKey>) -> Result<(Vec<Artist>, Vec<Album>, Vec<Song>)> {
         let db = self.reader()?;
         let q = query.trim().trim_matches('"');
@@ -777,6 +775,7 @@ impl Library {
 
     /// `find` of what the libraries switched on hold (`off`: the catalogue folders switched off; SCENARIOS-DC1b LC7): every hit opens
     /// to something, and each kind's count is of those (the owner, 2026-11-02: "a number never promises more than you get").
+    #[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
     pub fn find_on(&self, words: &[String], limit: usize, off: &[i64]) -> Result<Found> {
         let on = On::of(off);
         let db = self.reader()?;
@@ -959,7 +958,7 @@ impl Library {
 
     /// An album's tracks for Renumber (0.9.6): (song id, its catalogue folder, path in it, title, length in ms, disc,
     /// track), in the album's order. Each with its own folder: a path means nothing beside another row's.
-    #[allow(clippy::type_complexity)]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     pub fn album_tracks(&self, album: &str) -> Result<Vec<(String, i64, String, String, u64, Option<u32>, Option<u32>)>> {
         let db = self.reader()?;
         let mut st = db.prepare_cached(
@@ -972,7 +971,7 @@ impl Library {
     }
 
     /// Every album's numbering for Health (0.9.6): (album id, name, artist, each track's (disc, track)).
-    #[allow(clippy::type_complexity)]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     pub fn numbering(&self) -> Result<Vec<(String, String, String, Vec<(Option<u32>, Option<u32>)>)>> {
         let db = self.reader()?;
         let mut albums: Vec<(String, String, String, Vec<(Option<u32>, Option<u32>)>)> = Vec::new();
@@ -1029,6 +1028,7 @@ impl Library {
         Ok(Some(Heard { mbid, musicbrainz, discogs, rule: cratarr_domain::facts::rule_secondaries(various, artists) }))
     }
 
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     pub fn kept_types(&self, ids: &[String]) -> Result<HashMap<String, (Option<String>, Vec<String>)>> {
         let db = self.reader()?;
         let mut st = db.prepare_cached("SELECT release_type, secondary FROM albums WHERE id = ?1")?;
@@ -1401,6 +1401,7 @@ impl Library {
     /// again where an older rule found them), and none typed by hand: (id, MusicBrainz release, artist, name, tracks, length in
     /// ms). By the facts kept (`release_types`), since the files alone type a record you have (the owner, 2026-11-21, "Files
     /// only") and `type_from` names no service any more: the same albums as before, so Discogs is asked no more than it was.
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     pub fn albums_to_type(&self) -> Result<Vec<(String, String, String, String, usize, u64)>> {
         let db = self.reader()?;
         let mut st = db.prepare(
@@ -1579,6 +1580,7 @@ impl Library {
     }
 
     /// One album's format, lowest bitrate and length: (songs, format, lowest bitrate, length in seconds).
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     pub fn album_facts(&self, album: &str) -> Result<Option<(u32, Option<String>, Option<u32>, Option<f64>)>> {
         let db = self.reader()?;
         let mut st = db.prepare_cached(&format!("SELECT song_count, format, min_kbps, {ALBUM_LENGTH} FROM albums a WHERE a.id = ?1"))?;
@@ -1666,6 +1668,7 @@ impl Library {
 
     /// What an album's art is found from: (catalogue folder, its folder in it, its cover id, its first track's path in
     /// the catalogue folder).
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     pub fn album_art(&self, album: &str) -> Result<Option<(FolderKey, String, Option<String>, Option<String>)>> {
         // The copy that plays, as the cover's print was made from it. `songs` lists a track it lacks from another copy, and two
         // copies can share a folder, so the folder and the first file come from that one copy's files, never from beside it.

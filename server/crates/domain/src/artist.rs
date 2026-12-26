@@ -288,8 +288,8 @@ pub fn photo_asks(of: &PhotoOf) -> PhotoAsks {
 pub fn photo_asks_all(of: &PhotoOf, more: &[By]) -> Vec<PhotoAsks> {
     let held = |id: &Option<String>| id.as_deref().map(str::trim).filter(|i| !i.is_empty()).map(str::to_string);
     let trimmed = |b: &By| match b {
-        By::Mbid(m) => Some(By::Mbid(m.trim().to_string())).filter(|_| !m.trim().is_empty()),
-        By::Discogs(d) => Some(By::Discogs(d.trim().to_string())).filter(|_| !d.trim().is_empty()),
+        By::Mbid(m) => (!m.trim().is_empty()).then(|| By::Mbid(m.trim().to_string())),
+        By::Discogs(d) => (!d.trim().is_empty()).then(|| By::Discogs(d.trim().to_string())),
         By::Name(_) => None,
     };
     let more: Vec<By> = more.iter().filter_map(trimmed).collect();

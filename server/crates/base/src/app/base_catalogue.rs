@@ -5,7 +5,7 @@ use anyhow::Result;
 use cratarr_catalogue::index_log::moved;
 
 use cratarr_store::catalogue::Catalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueExt, CatalogueChanges};
 use cratarr_core::db::file::CatalogueTx;
 use cratarr_domain::ids::FolderKey;
 use std::collections::BTreeMap;

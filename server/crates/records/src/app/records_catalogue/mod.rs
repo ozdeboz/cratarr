@@ -21,7 +21,7 @@ use cratarr_discography::discography_catalogue::editions::hidden_in;
 use cratarr_catalogue::catalogue::editions::tracks_in;
 use cratarr_domain::facts::List;
 use cratarr_discography::discography_catalogue::lists::lists_in;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueRecordRows;
 use cratarr_core::now;
 use cratarr_discography::discography_catalogue::records::Listing;
 use cratarr_discography::discography_catalogue::records::keep_rows_in;
@@ -52,6 +52,7 @@ pub trait RecordsCatalogue {
     /// what it said for that reference before where they differ; none: asked, and it names none (FA15). `guess`: the reference is a
     /// name-found match the pairing doesn't confirm, so its credits are kept unshown (T-CRED-13). Whether anything changed.
     /// Blocking.
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     fn keep_credits(&self, tx: &CatalogueTx, record: i64, source: &str, of: &str, rows: Option<&[CreditRow]>, guess: bool, at: i64) -> Result<bool>;
 
     /// How many artists here have this name's key (`ids::artist_key`): X8, a name two share is never searched by. Blocking.

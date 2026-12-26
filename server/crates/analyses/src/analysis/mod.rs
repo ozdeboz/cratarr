@@ -256,6 +256,7 @@ pub fn analyse_with_signals(path: &Path, genres: &[String], heard: Option<&Heard
     Ok((a, b.unwrap_or_default()))
 }
 
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 fn analyse_inner(path: &Path, genres: &[String], with_signals: bool, heard: Option<&Heard>) -> Result<(Analysis, Option<signals::Signals>)> {
     let mut o = open(path)?;
     let ch = o.channels;

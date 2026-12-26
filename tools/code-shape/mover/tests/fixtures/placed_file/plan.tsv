@@ -1,2 +1,0 @@
-unit	from	to	lines	why
-crates/a/src/ids.rs	a	b	5	a file whose own path in b is taken

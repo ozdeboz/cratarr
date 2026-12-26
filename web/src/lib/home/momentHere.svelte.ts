@@ -102,11 +102,11 @@ export async function weatherHere(now = Date.now()): Promise<MomentWeather | nul
 
 /** The moment, from wherever reads come from: from the device, the albums Cratarr last gave (`last`, else its last copy), under the time
  *  and weather here, never a name from before. No albums to go on: the read goes where any other goes. */
-export const momentNow = (source: string | undefined, without: string[] | undefined, last: string[] | undefined) =>
+export const momentNow = (source: string | undefined, without: string[] | undefined, last: string[] | undefined, signal?: AbortSignal) =>
   read(
-    () => getMoment(source, without),
+    () => getMoment(source, without, signal),
     async () => {
-      const albums = last ?? (await getMoment(source, without).catch(() => null))?.albums;
+      const albums = last ?? (await getMoment(source, without, signal).catch(() => null))?.albums;
       return albums?.length ? momentHere(albums) : null;
     },
   );

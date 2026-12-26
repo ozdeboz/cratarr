@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use anyhow::Result;
 
 use cratarr_store::userdata::UserData;
-use crate::app::requests_data::RequestsData;
+use crate::app::requests_data::{RequestsData, UserDataRequests};
 
 /// What keeps a record not had but Soulseek's list (`retention::protected`): every request's record, whatever its status
 /// (`UserData::request_records`), anything the user data names it in (`UserData::records_named`) and the stores in the data

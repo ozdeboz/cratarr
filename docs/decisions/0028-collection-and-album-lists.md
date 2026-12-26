@@ -34,3 +34,8 @@ album.
 - A long list (2,000 albums) is rendered whole; the browser skips laying out what is off screen
   (`content-visibility: auto`), and covers load as they come into view.
 - Collection has no actions on the library itself (no Keep, Replace or Delete): it shows and plays.
+
+## Amended (2026-10-16, recorded 2026-12-24): one Library page
+
+Collection and Incoming are no longer pages of their own: one Library page lists every record of the libraries switched
+on, a record's library one of its facts ([0034](0034-one-library-page-and-moves.md)).

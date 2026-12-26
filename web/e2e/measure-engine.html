@@ -35,6 +35,7 @@
 <audio id="el" playsinline></audio>
 <script type="module">
   import * as tape from '/src/lib/playing/tape/tape.svelte.ts';
+  import { hear, SILENT } from './first-sound.mjs';
 
   const $ = (id) => document.getElementById(id);
   const el = $('el');
@@ -177,17 +178,15 @@
       };
       route();
       headFrom(0);
-      // Heard once the place moves on from its first reading: an output just woken says its first block and then stands
-      // for as long as its device takes (half a second on a PC's first start), which is no sound, and no gap either.
-      const first = (was) => {
+      const first = (state) => {
         if (!running) return;
-        const now = tape.heardMs();
-        if (was > 0 && now > was) {
-          log.firstSoundMs = Math.round(performance.now() - t0);
-          last = { wall: performance.now(), heard: heard() };
-        } else setTimeout(() => first(now), 10);
+        const next = hear(state, performance.now(), tape.heardMs());
+        if (next.begun) {
+          log.firstSoundMs = Math.round(next.begun.at - t0);
+          last = { wall: next.begun.at, heard: next.begun.heard / 1000 };
+        } else setTimeout(() => first(next), 10);
       };
-      first();
+      first(SILENT);
     }
     session();
     clock = setInterval(sample, SAMPLE_MS);

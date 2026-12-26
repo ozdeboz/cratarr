@@ -48,7 +48,6 @@ impl Incoming for IncomingService {
         Box::pin(IncomingService::move_preview(self, source_id, album, to, year))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn replace<'a>(&'a self, source_id: &'a str, album_id: &'a str, from: Option<&'a str>, to: Option<&'a str>, year: Option<&'a str>, keep: bool, carry: bool, acting: &'a Acting) -> Asked<'a, Result<KeepResult, ToggleError>> {
         Box::pin(IncomingService::replace(self, source_id, album_id, from, to, year, keep, carry, acting))
     }

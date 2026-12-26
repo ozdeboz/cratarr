@@ -229,6 +229,7 @@ pub fn forget_hand_change(tx: &Connection, change: i64) -> Result<()> {
 /// A pick's context (MATCH.11's namesakes, PAGE9-REPORT's "What waits"): the live records crediting `artist`, each its number and
 /// title (by title), and the ids it holds, each its source and value, so a namesake is picked by what it is, never its name alone.
 /// From what is stored.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub fn pick_context(db: &Connection, artist: ArtistId) -> Result<(Vec<(i64, String)>, Vec<(String, String)>)> {
     // SE2: the records' tables read here, made as the records.
     let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();

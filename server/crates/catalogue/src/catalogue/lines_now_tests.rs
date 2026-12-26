@@ -4,7 +4,7 @@
 
 use super::testing::lines_now_album;
 use cratarr_store::catalogue::testing::gone;
-use crate::catalogue_ext::CatalogueExt;
+use crate::catalogue_ext::{CatalogueScan, CatalogueTracks, CatalogueLines};
 
 /// A file still where its line says: the line as it is.
 #[test]

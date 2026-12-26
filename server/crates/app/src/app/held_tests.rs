@@ -3,7 +3,7 @@
 
 use super::app_library::testing::build_now;
 use cratarr_analyses::analyses_catalogue::{AnalysesCatalogue, read_crate_facts};
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueServedRows};
 use cratarr_catalogue::catalogue_ext::served::ServedRow;
 use cratarr_domain::ids::FolderKey;
 use cratarr_index::serve::library::Library;

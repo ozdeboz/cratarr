@@ -93,3 +93,18 @@ one line.
 - The `.m3u` files stay the truth: entry ids are a record beside them, made again from the file when it changed
   outside Cratarr. Ids of a line rewritten outside (or by a repair) are new ones.
 - A favourite or rating changed on another server outside Cratarr (in Jellyfin's own app) is not in the log.
+
+## Amended (recorded 2026-12-25): more kinds in the change log, playlists in the database
+
+- **Crates are in the log** (2026-11-26). "Crates come later" no longer holds: `crate` is a kind, a row for the
+  account whose crate changed or was deleted. A crate's rules are still edited online only: the page sends them straight
+  to the server, not through the outbox.
+- **Kinds asked for by name:** `record`, `artist`, `label` and `crate` are read only where `kinds` names them. Without
+  `kinds`, the answer is this record's four. Record rows are pruned apart, at 50,000 of their own.
+- **Excluded** has `labels` beside `tracks` and `artists`, and a Subsonic app's rating can be on an artist
+  (`artist:<source>/<name>`).
+- **Playlists** (2026-11-02, 2026-11-03): "the `.m3u` files stay the truth" no longer holds. Playlists and their entries
+  are kept in Cratarr's database, and the `.m3u` is a copy written out, never read back
+  ([0096](0096-libraries-equal.md) point 1, [0101](0101-own-music-one-track-id-library-on-the-device.md) point 12). So no
+  file changed from outside is matched again. A playlist's id is its own (`pl-` and 12 hex digits), kept through a
+  rename, not its name.

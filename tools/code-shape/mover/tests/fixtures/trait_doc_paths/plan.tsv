@@ -1,3 +1,0 @@
-unit	from	to	lines	why
-crates/store/src/journal.rs#journal/impl#[Journal]weight().	store	listening	3	owner Listening
-crates/store/src/view.rs#view/View#	store	listening	3	owner Listening

@@ -71,6 +71,48 @@ pub fn title_key(title: &str) -> String {
     title.split(|c: char| !c.is_alphanumeric()).filter(|w| type_named(w).is_none()).map(fold).collect()
 }
 
+/// The words that may stand beside "deluxe" or "expanded" where a title names such an edition and nothing else.
+const EDITION_WORDS: [&str; 9] = ["deluxe", "expanded", "super", "the", "edition", "version", "anniversary", "limited", "and"];
+
+/// Whether these words name a deluxe or expanded edition and nothing else: one of the two, beside `EDITION_WORDS` and numbers alone
+/// ("20th Anniversary Super Deluxe Edition"). "Live Deluxe Edition" and "Remastered & Expanded" say more, so they name another recording
+/// or issue.
+fn names_edition(text: &str) -> bool {
+    let words: Vec<String> = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
+    words.iter().any(|w| w == "deluxe" || w == "expanded") && words.iter().all(|w| EDITION_WORDS.contains(&w.as_str()) || w.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// An album's title without the words of its deluxe or expanded edition (the owner, 2026-12-21: such an edition is had where its regular
+/// one is): a bracket that names one and nothing else, such an ending after a dash or a colon, or "Deluxe" and "Expanded" themselves at
+/// the end, "Super" before and "Edition" or "Version" after them. Any other title, and one that is nothing else ("Deluxe"), as it is.
+pub fn without_edition(title: &str) -> String {
+    let mut plain = String::with_capacity(title.len());
+    let mut rest = title;
+    while let Some(open) = rest.find(['(', '[']) {
+        let (before, bracket) = rest.split_at(open);
+        let end = bracket.find([')', ']']).map_or(bracket.len(), |at| at + 1);
+        plain.push_str(before);
+        if !names_edition(&bracket[..end]) {
+            plain.push_str(&bracket[..end]);
+        }
+        rest = &bracket[end..];
+    }
+    plain.push_str(rest);
+    let ending = [" - ", " – ", " — ", ": "].iter().filter_map(|mark| plain.rfind(mark)).max();
+    if let Some(at) = ending.filter(|at| names_edition(&plain[*at..])) {
+        plain.truncate(at);
+    }
+    let mut words: Vec<&str> = plain.split_whitespace().collect();
+    let last_is = |words: &[&str], of: &[&str]| words.last().is_some_and(|w| of.contains(&w.to_lowercase().as_str()));
+    let named = words.len() - usize::from(last_is(&words, &["edition", "version"]));
+    if last_is(&words[..named], &["deluxe", "expanded"]) {
+        words.truncate(named - 1);
+        words.truncate(words.len() - usize::from(last_is(&words, &["super"])));
+    }
+    let plain = words.join(" ");
+    if alike_key(&plain).is_empty() { title.to_string() } else { plain }
+}
+
 /// Whether two names are one artist's name (`artist_key`'s fold): what an artist's name rule compares by (NAMES.1).
 pub fn one_name(a: &str, b: &str) -> bool {
     artist_key(a.trim()) == artist_key(b.trim())
@@ -383,6 +425,33 @@ pub fn split_joins(how: &str, into_holds_files: bool, into_live: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A title without its deluxe or expanded edition's words (the owner, 2026-12-21): only where they say that and nothing else, so a
+    /// live, remixed or reissued one keeps its own.
+    #[test]
+    fn a_title_without_its_editions_words() {
+        for (title, plain) in [
+            ("Undertow (Deluxe Edition)", "Undertow"),
+            ("Undertow [Expanded]", "Undertow"),
+            ("Undertow (25th Anniversary Super Deluxe)", "Undertow"),
+            ("Undertow (Live) [Deluxe]", "Undertow (Live)"),
+            ("Undertow - Expanded Edition", "Undertow"),
+            ("Undertow: The Deluxe Edition", "Undertow"),
+            ("Undertow Super Deluxe Edition", "Undertow"),
+            ("Undertow Expanded", "Undertow"),
+            ("Undertow", "Undertow"),
+            ("Undertow (Remixes)", "Undertow (Remixes)"),
+            ("Undertow (Live Deluxe Edition)", "Undertow (Live Deluxe Edition)"),
+            ("Undertow (Remastered & Expanded)", "Undertow (Remastered & Expanded)"),
+            ("Undertow (Radio Edition)", "Undertow (Radio Edition)"),
+            ("Deluxe", "Deluxe"),
+            ("(Deluxe)", "(Deluxe)"),
+            ("Undertow (Deluxe", "Undertow"),
+            ("", ""),
+        ] {
+            assert_eq!(without_edition(title), plain, "{title}");
+        }
+    }
 
     /// P23, N14: an edition a placement made joins a live record holding no file (a parked library's counts, P3); any other link,
     /// a record with files, or one retired or merged, never. Red first: none joins.

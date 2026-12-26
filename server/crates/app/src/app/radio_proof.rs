@@ -36,8 +36,8 @@ use cratarr_core::source::cratarr::KIND;
 use cratarr_store::{userdata::Ended, userdata::Heard, userdata::Kind};
 use cratarr_domain::app::radio_base::Within;
 use cratarr_rules::{radio::Ask, radio::choose, radio::Index, radio::Mode, radio::RadioBy};
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
-use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueTracks, CatalogueCrateFacts, CatalogueLines};
+use cratarr_listening::app::listening_data::{UserDataAnnotations, UserDataPlays};
 use cratarr_analyses::analyses_catalogue::AnalysesCatalogue;
 use crate::app::app_catalogue::AppCatalogue;
 
@@ -217,6 +217,7 @@ fn heard_of(track: i64) -> AudioMuseRow {
 
 /// An account's listening on the fixture library, a turn apart from the other's: favourites, plays in the week and
 /// before it, skips, a playlist, crates of its own, what it left out and excluded.
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 async fn listens(app: &Arc<App>, served: &Serve, account: &str, turn: usize, songs: &[String], albums: &HashMap<String, String>, now: i64, acting: &cratarr_domain::serve::who::Acting) {
     let every = |n: usize| -> Vec<String> { songs.iter().enumerate().filter(|(i, _)| i % n == turn).map(|(_, s)| s.clone()).collect() };
     let ud = &served.userdata;

@@ -122,6 +122,14 @@ mod tests {
         cratarr_served::serve::Serve::open(None, &|_| None).unwrap()
     }
 
+    /// The Bedroom's driver, nothing kept in it, the fake Kodi it drives, and the server whose addresses it hands over.
+    async fn bedroom() -> (Driver, Arc<Mutex<FakeKodi>>, Arc<cratarr_served::serve::Serve>) {
+        let (url, kodi) = fake().await;
+        let cfg = KodiConfig { name: "Bedroom".into(), url, stream_from: "http://192.168.1.5:8081".into(), ..KodiConfig::default() };
+        let served = server();
+        (Driver::new(&cfg, Vec::new(), served.accounts.clone()), kodi, served)
+    }
+
     /// An address Kodi was handed, without its signature (its path's head, 0.18.8), which is checked as `served`'s (decision
     /// 0043); its query as it was.
     fn unsigned(served: &cratarr_served::serve::Serve, file: &str) -> String {
@@ -131,6 +139,33 @@ mod tests {
         let bare = u.to_string();
         assert_eq!(cratarr_accounts::serve::access::sign_with(&served.accounts.sessions.link_secret().unwrap(), &bare, exp), file, "signed by its own server");
         bare
+    }
+
+    /// An edit that names an entry Kodi's queue does not hold does nothing, whatever stands at its number, and the queue goes whole with
+    /// the next report: the two differ, and Cratarr is told.
+    #[tokio::test]
+    async fn an_edit_of_an_entry_kodi_does_not_hold_hits_no_other_track() {
+        let (url, kodi) = fake().await;
+        let cfg = KodiConfig { name: "Bedroom".into(), url: format!("{url}/jsonrpc"), stream_from: "http://192.168.1.5:8081".into(), ..KodiConfig::default() };
+        let mut d = Driver::new(&cfg, Vec::new(), server().accounts.clone());
+        d.run(Command::play(vec![t("tr-1"), t("tr-2"), t("tr-3")], 0, 0)).await.unwrap();
+        d.now = d.read().await.unwrap();
+        assert!(d.report().queue.is_some(), "told once after the play");
+        let gone = || Some("e-gone".to_string());
+        for c in [
+            Command::Remove { index: Some(1), entry: gone() },
+            Command::Jump { index: Some(2), entry: gone() },
+            Command::Move { from: Some(2), to: Some(1), entry: gone(), after: Some("e-tr-1".into()) },
+            Command::Move { from: Some(2), to: Some(1), entry: Some("e-tr-3".into()), after: gone() },
+        ] {
+            let what = format!("{c:?}");
+            let calls = kodi.lock().unwrap().calls.len();
+            d.run(c).await.unwrap();
+            assert_eq!(kodi.lock().unwrap().calls.len(), calls, "nothing asked of Kodi: {what}");
+            assert_eq!(d.queue.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["tr-1", "tr-2", "tr-3"], "{what}");
+            assert_eq!(d.report().queue.map(|q| q.len()), Some(3), "told whole: {what}");
+            assert_eq!(d.report().queue, None, "once: {what}");
+        }
     }
 
     #[tokio::test]
@@ -180,12 +215,28 @@ mod tests {
         assert_eq!(unsigned(&served, open.1["item"]["file"].as_str().unwrap()), "http://192.168.1.5:8081/api/groups/Salon%20tablet/listen.wav?player=Bedroom");
     }
 
+    /// Previous or Next held (decision 0074): nothing winds on a Kodi, so the press is the plain skip it would be, once, as a
+    /// player whose hold is off does.
+    #[tokio::test]
+    async fn a_hold_on_a_kodi_is_the_plain_skip() {
+        let (mut d, kodi, _) = bedroom().await;
+        d.run(Command::play(vec![t("tr-1"), t("tr-2"), t("tr-3")], 1, 0)).await.unwrap();
+        d.now = d.read().await.unwrap();
+        // Less than five seconds in: Previous is the track before.
+        d.now.position_ms = 1_000;
+        for (dir, to) in [("forward", "next"), ("back", "previous")] {
+            kodi.lock().unwrap().calls.clear();
+            for phase in ["start", "stop"] {
+                d.run(Command::Wind { dir: dir.into(), phase: phase.into() }).await.unwrap();
+            }
+            let gone: Vec<Value> = kodi.lock().unwrap().calls.iter().filter(|(m, _)| m == "Player.GoTo").map(|(_, p)| p["to"].clone()).collect();
+            assert_eq!(gone, [json!(to)], "{dir} held: one skip, at the press");
+        }
+    }
+
     #[tokio::test]
     async fn a_long_queue_plays_at_once_and_the_rest_follows() {
-        let (url, kodi) = fake().await;
-        let cfg = KodiConfig { name: "Bedroom".into(), url, stream_from: "http://192.168.1.5:8081".into(), ..KodiConfig::default() };
-        let served = server();
-        let mut d = Driver::new(&cfg, Vec::new(), served.accounts.clone());
+        let (mut d, kodi, served) = bedroom().await;
         d.run(Command::play((0..472).map(|i| t(&format!("tr-{i}"))).collect(), 100, 0)).await.unwrap();
         {
             // Up to a few past the track it starts with, in chunks, then it plays.

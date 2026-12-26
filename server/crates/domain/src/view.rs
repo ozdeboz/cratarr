@@ -176,7 +176,8 @@ pub struct Link {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(any(test, feature = "ts"), ts(optional))]
     pub edition: Option<String>,
-    /// The source whose list gives the record's rows (F7: "· Tracklist"): true on that one alone, absent on every other. Sources only.
+    /// A source whose list gives the record's rows (F7: "· Tracklist"), each that agrees (TRL-3): true, absent on every other.
+    /// Sources only.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(any(test, feature = "ts"), ts(optional))]
     pub tracks: Option<bool>,

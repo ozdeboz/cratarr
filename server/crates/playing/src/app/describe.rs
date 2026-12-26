@@ -9,8 +9,8 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
-use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_catalogue::catalogue_ext::CatalogueLinks;
+use cratarr_listening::app::listening_data::UserDataAnnotations;
 
 /// The most tracks described in one call.
 pub const MOST: usize = 500;

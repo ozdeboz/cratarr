@@ -26,6 +26,7 @@ pub fn to_i16(x: f32) -> i16 {
 
 /// The source, its rate out, the frame it starts at (where `from_ms` is) and its length out; `None` when it is not a
 /// lossless file.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub fn open(input: &Path, from_ms: u64) -> Result<Option<(convert::Source, u32, u64, Option<u64>)>> {
     let Some(mut source) = convert::Source::open(input)? else { return Ok(None) };
     let format = source.format.clone();

@@ -26,10 +26,10 @@ use axum::http::{Method, Request};
 use tower::ServiceExt;
 
 use cratarr_core::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueScan, CatalogueTracks};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
-use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueLabels, CatalogueReferences};
+use cratarr_listening::app::listening_data::UserDataAnnotations;
 
 /// LK.0's first waiting set (the 27 route patterns that asked a source under a GET at 3e02ffeff, SCENARIOS-LOOKUPS' table).
 const FIRST_WAITING: [&str; 15] = [

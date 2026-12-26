@@ -4,7 +4,7 @@
 mod tests {
     use super::super::*;
     use crate::catalogue::changed_files::testing::cat;
-    use crate::catalogue_ext::CatalogueExt;
+    use crate::catalogue_ext::CatalogueChanges;
 
     fn marked_now(cat: &Catalogue) -> Vec<(i64, String)> {
         let mut files = cat.changed_files().unwrap().files;

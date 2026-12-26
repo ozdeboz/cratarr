@@ -5,7 +5,7 @@
 mod catalogue {
     use cratarr_store::catalogue::testing::*;
     use crate::app::incoming_catalogue::IncomingCatalogue;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueTracks};
 
     #[test]
     fn a_library_keep_and_delete_emptied_is_no_problem() {

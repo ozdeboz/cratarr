@@ -129,7 +129,7 @@ impl IndexData for UserData {
     }
 
     fn label_changed_for(&self, tx: &UserdataTx, user: &AccountId, label: &str) -> Result<()> {
-        Ok(log(tx, user, ChangeKind::Label, label, Op::Changed, false)?)
+        log(tx, user, ChangeKind::Label, label, Op::Changed, false)
     }
 
     fn crates_changed(&self, tx: &UserdataTx, user: &AccountId, rows: &[(String, Op)]) -> Result<i64> {

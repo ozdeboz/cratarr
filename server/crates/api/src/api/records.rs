@@ -19,13 +19,13 @@ use cratarr_index::serve::listener::Listener;
 use cratarr_index::change_log::{ChangeKind, Op, item_id};
 use cratarr_app::app::core::credit_hand::ByHand;
 use super::common::{Alike, ApiError, Applied, Change, Favorite, Follow, Kept, LastWins, Membership, NamedCopy, SIMILAR_LISTS, applied, artist_pictures, bandcamp_failed, discoverer, idempotency_key, is_older, kept_search_answer, own_album, refused_as_said, replay_gain_of, request_marks, search_page, served_song, started, switches_of, want_read, without_of, words_refused};
-use cratarr_requests::app::requests_data::RequestsData;
-use cratarr_discography::discography_data::DiscographyData;
+use cratarr_requests::app::requests_data::UserDataBandcampFound;
+use cratarr_discography::discography_data::UserDataOverrides;
 use cratarr_analyses::analyses_catalogue::AnalysesCatalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueLinks, CatalogueTracks, CatalogueCrateFacts};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
-use cratarr_listening::app::listening_data::ListeningData;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_listening::app::listening_data::{UserDataAnnotations, UserDataLeftOut};
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueCredits, CatalogueHandCredits, CatalogueLabels, CatalogueReferences, CatalogueRecordRows};
 use cratarr_discover::discover_data::DiscoverData;
 use cratarr_index::index_data::IndexData;
 use cratarr_base::app::base_data::BaseData;
@@ -1006,6 +1006,7 @@ async fn moved_to(app: &Arc<App>, old: &str) -> Option<String> {
 
 /// A Bandcamp album in the panel (decision 0071, the owner 2026-10-25: "I don't see why not"): its tracks as its page
 /// gives them, each played through the relay as a preview's; the ones Bandcamp does not stream shown, not playable.
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 async fn bandcamp_album_view(ctx: &Ctx, album: &str, acting: &cratarr_domain::serve::who::Acting) -> Result<cratarr_playing::app::playing::AlbumView, ToggleError> {
     let (url, _) = cratarr_outside::bandcamp_ids::read_id(album).ok_or_else(|| ToggleError::Refused("That is not an album on Bandcamp.".into()))?;
     let a = cratarr_outside::bandcamp::Bandcamp::get().album(&url, cratarr_outside::app::outside::By::listed_page(&ctx.app.outside())).await.map_err(|e| ToggleError::Refused(bandcamp_failed(ctx.served.as_deref(), &e, acting)))?;
@@ -1973,6 +1974,8 @@ async fn artist_missing(ctx: Ctx, Query(q): Query<ArtistQuery>) -> Result<Respon
             }
         }
     };
+    // An edition asked for is on the page while its request stands, though the house has another pressing.
+    missing = cratarr_app::app::missing::with_requests(app.library.catalogue(), &serve.userdata, Some(artist), missing).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
     // An artist forgotten (RT01b) says so, by their tombstone: asked where nothing is listed nor looked for, as for one unknown.
     if missing.albums.is_empty() && !missing.read.looking {
         let (c, id) = (app.library.catalogue(), cratarr_domain::ids::served::artist(artist));

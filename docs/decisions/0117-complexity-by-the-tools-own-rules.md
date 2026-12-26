@@ -24,6 +24,9 @@ complexity group.
    - The server: Clippy's `complexity` group denied (its `excessive_nesting` among it), with the pedantic group's
      `too_many_lines`; `cognitive_complexity` dropped. Each function over them carries an `#[expect]`, which warns once
      the function no longer needs it. On the moved code, after B1b.
+     The limits are Clippy's own (100 lines, 7 arguments) but the nesting's, which has none: its default, 0, reads nothing. It
+     is 6. ESLint's `max-depth` and detekt's `NestedBlockDepth` are 4 by default, counted from the function; Clippy counts the
+     `impl` and the function's own block before that, so in a method 6 is the same 4.
    - The page: eslint-plugin-sonarjs's `cognitive-complexity` at Sonar's own default (15), now at error. Its old findings
      are ESLint's bulk suppressions (`web/eslint-suppressions.json`, written once by `eslint --suppress-rule
      sonarjs/cognitive-complexity`, never by hand). ESLint fails on a finding the file does not hold, and on a
@@ -33,7 +36,8 @@ complexity group.
      hold, but not on an entry no longer found; the gate writes a fresh baseline beside it (detekt's own
      `--create-baseline`) and fails on any entry the fresh one lacks, so this file too only shrinks.
 2. **Our own ratchet retires.** `complexity.txt` drops the page's and Android's lines now and `complexity.mjs` reads the
-   server's report alone; both retire with the server's turn.
+   server's report alone; both retire with the server's turn. (Done, with 0.20's clean-up: the gate reads each tool's own
+   answer, `scripts/gate/held.mjs` the two the image runs.)
 3. **The page's findings show before the commit.** lint-staged runs ESLint on the page's staged files in the pre-commit hook
    (the tracked hooks' `scripts/hooks/pre-commit`, after the privacy check; on once `git config core.hooksPath
    scripts/hooks` is set, never set for anyone; the owner's yes to install lint-staged). The gate still decides; the hook

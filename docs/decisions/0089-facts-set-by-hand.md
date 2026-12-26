@@ -33,3 +33,12 @@ each fix so far had its own control: classical had a mark, the rest had none.
 
 - A rule's mistake is fixed on the record, not by bending the rule; the rule stays the owner's.
 - One store and one call to read for the coming MCP server's "why" (0.13).
+
+## Amended (recorded 2026-12-24): Broadcast in place of Incomplete; nothing fixed in the tags
+
+- 2026-10-31, the owner, after this record (release types as layers: Broadcast its own type, Incomplete no type): the
+  types set by hand are album, ep, single, broadcast and other. Incomplete is a fact, never a type
+  ([0081](0081-release-types.md), amended).
+- 2026-11-20, the owner: "Quiet until 0.19". "Title, artists and track numbers are fixed in the tags (Health's fixes,
+  Renumber)" no longer holds: since 0.18 Health's fixes and Renumber write nothing into the files
+  ([0092](0092-one-way-to-change-files.md)'s amendment of 2026-11-20). These words are still never set here.

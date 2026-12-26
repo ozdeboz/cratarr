@@ -84,6 +84,7 @@ fn answer(msg: LdapMsg, people: &[Person]) -> Option<Vec<LdapOp>> {
 }
 
 /// The directory on this machine: its address (`ldap://…`).
+#[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
 async fn directory() -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ldap://{}", listener.local_addr().unwrap());

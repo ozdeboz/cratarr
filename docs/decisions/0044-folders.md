@@ -49,3 +49,22 @@ Errors are one short line; no other prose.
   library methods).
 - The browser, the folders' status (free space, writable, tracks), the settings and their one-time carry-over, the
   path mappings, and the page.
+
+## Amended (recorded 2026-12-24): main libraries, what lies under them, ids for life
+
+- **Uses** (2026-11-02): Music became main, any number of them, equal, beside Incoming and not used
+  ([0096](0096-libraries-equal.md) points 2 and 3); each account's own music lies in a folder of its own
+  ([0101](0101-own-music-one-track-id-library-on-the-device.md) point 9).
+- **What writes into a Music folder** (2026-11-02): the playlists' folder is no longer under it. Playlists are in
+  Cratarr's database, their `.m3u` copies written into a folder of their own (0096 point 1; 0101 point 12). Each library
+  keeps its own trash ([0034](0034-one-library-page-and-moves.md), amended 2026-10-16), and how long is one Retention
+  setting for every library (the owner, 2026-11-02: "we can delete from any library, so this should probably be called
+  retention instead of incoming").
+- **Ids** (2026-11-07): "The libraries' ids stay their paths" no longer holds. A library's folder has an id for life,
+  so a rename or a moved mount keeps its switches (0101, amended 2026-11-07;
+  [MTC-5](../reference/spec/records-and-copies.md#mtc-5-a-gone-file-is-found-by-its-own-facts-first-never-by-a-guess)).
+
+## Amended (2026-12-25): the path mapping row waits
+
+Point 5's path mapping row for another server is not built. It is kept for later (the owner, 2026-12-25; [Plans](../plans.md),
+*Cratarr across devices and machines*): someone else's server may see the same folders under other paths.

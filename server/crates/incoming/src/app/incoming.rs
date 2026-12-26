@@ -200,9 +200,9 @@ use cratarr_file_changes::moves::files_under;
 use cratarr_store::settings;
 use cratarr_core::source::Source;
 use crate::app::incoming_catalogue::IncomingCatalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
-use cratarr_discography::discography_data::DiscographyData;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_catalogue::catalogue_ext::{CatalogueChanges, CatalogueFolders, CatalogueScan, CatalogueTags, CatalogueFiles, CatalogueMoves, CatalogueTracks, CatalogueServedRows};
+use cratarr_discography::discography_data::UserDataOverrides;
+use cratarr_discography::discography_catalogue::{CatalogueReferences, CataloguePlacing};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
 /// The used library of a server whose files lie in a catalogue folder (its id), if any.
@@ -418,7 +418,7 @@ impl IncomingService {
         self.turns.clone()
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     pub fn new(
         lib: Arc<Library>,
         users: Option<Arc<cratarr_accounts::serve::users::Users>>,
@@ -1172,6 +1172,7 @@ impl IncomingService {
     /// files already in the trash under it counting as done, never as rewritten; one that cannot go on puts back what it took
     /// (`put_back_undo`), so the album is never left short. Held to itself by its caller (`UndoAlone`): one Undo of an entry at a
     /// time. The original as it was.
+    #[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
     async fn undo_copy(&self, turn: &Turn, entry: &Entry, _: &UndoAlone, acting: &cratarr_domain::serve::who::Acting) -> Result<String, ToggleError> {
         let gone = || ToggleError::Refused("that copy can no longer be undone".into());
         let Event::AlbumCopied { title, to_dir, copies, .. } = &entry.event else { return Err(gone()) };
@@ -1708,6 +1709,7 @@ impl IncomingService {
     /// A Copy to's files and rows (C40), safe to repeat: every file copied (`Files::copy_all`: all or none, the original's time
     /// kept), then the copies' rows made from the originals' (`Catalogue::copy_rows`), each shared as its copy is. `held`: the
     /// action's mark as under way, kept through it. A failure says whether the copies were written by then (T4).
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     async fn finish_copy(&self, turn: &Turn, id: EventId, event: &Event, held: Option<Underway>, told: Option<(cratarr_runner::Stepper, String, u64)>) -> Result<(), (bool, anyhow::Error)> {
         let Event::AlbumCopied { copies, .. } = event else { return Ok(()) };
         let (before, after) = (|e: anyhow::Error| (false, e), |e: anyhow::Error| (true, e));
@@ -2295,6 +2297,7 @@ impl IncomingService {
     }
 
     /// Each connected server with Incoming libraries, and their ids.
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn incoming_sources(&self) -> Vec<(Arc<Active>, Arc<dyn Source>, Vec<String>)> {
         self.lib
             .connected()
@@ -2333,6 +2336,7 @@ pub(super) enum Told {
 
 /// Tell each server, in its own paths, which files went and where they appeared: `(gone, came)`. The trash is
 /// hidden from the servers, so neither side is told about it.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub(super) async fn tell_moved(lib: &Library, title: &str, moved: &[((i64, String), (i64, String))], which: Told) {
     let folders = lib.catalogue().folders();
     for (a, s) in lib.connected() {
@@ -2395,7 +2399,7 @@ impl Change<'_> {
 #[cfg(any(test, feature = "test-utils"))]
 pub mod testing {
     use super::*;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueScan, CatalogueTracks};
 
     /// The service on a main library `music` (catalogue folder 0) and an Incoming `inc` (1), no server, on the disk.
     pub async fn on_disk(music: &std::path::Path, inc: &std::path::Path) -> IncomingService {
@@ -2531,7 +2535,7 @@ mod tests {
     pub(super) use super::testing::{copy_at, folder, in_both, lying, on_disk};
     use super::testing::{RY01_DIR, TITLES, bobs_copy, ry01_file, with_three_own};
     use crate::app::incoming_catalogue::IncomingCatalogue;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueScan, CatalogueLinks, CatalogueFiles, CatalogueMoves, CatalogueTracks};
     use cratarr_catalogue::serve::served_catalogue::ServedCatalogue;
     use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
@@ -2551,6 +2555,7 @@ mod tests {
     /// waiting; a second ask of the same list is answered by the one read; a list read across a clearing (`forget_lists`) is not
     /// kept after it. RED before: the one lock held across the read, so B's list waited out A's.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
     async fn h5_lists_read_side_by_side_per_source() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let (music, inc) = (folder("h5-music"), folder("h5-inc"));
@@ -3266,6 +3271,7 @@ mod tests {
     /// later Replace from Incoming took the copies' place: refused, the later album and its own Undo untouched. Never a copy moved
     /// into Bob's folder, a file of Bob's touched, a file deleted outright, an old file put back over a file at its name.
     #[tokio::test]
+    #[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
     async fn undo_of_a_replace_from_a_copy_puts_musics_copy_back_and_leaves_bobs() {
         for case in 1..=5 {
             let (svc, music, inc, ann, bob) = with_three_own(&format!("ry01-undo{case}"), RY01_DIR, RY01_DIR, Some("2019"), 2, 2).await;

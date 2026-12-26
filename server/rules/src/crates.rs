@@ -800,6 +800,7 @@ pub struct Scales {
 }
 
 /// The numbers a profile has, in its order, and where each is in a file's facts.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 const PROFILE_NUMBERS: [(&str, fn(&Facts) -> Option<f64>); 4] =
     [("tempo", |f| f.bpm), ("energy", |f| f.energy), ("danceability", |f| f.danceability), ("year", |f| f.year)];
 
@@ -1287,7 +1288,7 @@ fn keyed_count<'a, I: Iterator<Item = (String, &'a str)>>(items: &[&[&'a Facts]]
     let mut seen: HashMap<String, (String, usize)> = HashMap::new();
     for tracks in items {
         let mut here = HashSet::new();
-        for (key, n) in tracks.iter().flat_map(|f| each(*f)) {
+        for (key, n) in tracks.iter().flat_map(|f| each(f)) {
             if here.insert(key.clone()) {
                 seen.entry(key).or_insert_with(|| (n.to_string(), 0)).1 += 1;
             }
@@ -1468,6 +1469,7 @@ pub fn recount(whole: Vec<AxisView>, sets: &[u64], bits: &[(&str, u64)], count: 
 /// one each): genres, moods and styles most common first with how many items have each among their tracks, the
 /// ranges' span over the tracks, and how many items have a value on each axis. `membership` counts the playlists'
 /// items too. `now` (epoch s): Last played and Added are counted in days back from it.
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 pub fn list_axes(items: &[&[&Facts]], playlists: &[String], membership: Option<&HashMap<String, Vec<String>>>, uses: Option<&HashMap<String, Use>>, now: i64) -> Vec<AxisView> {
     let tracks = || items.iter().flat_map(|t| t.iter().copied());
     let used = |f: &Facts| uses.map(|u| u.get(&f.rel).copied().unwrap_or_default());
@@ -5044,6 +5046,7 @@ mod tests {
     /// CR1 (R8): a crate draws from its own rows (`CrateDef.off`, the libraries it leaves out), then the account's switch narrows it.
     /// Which copy plays stays the switch's (R9): no rule here is handed the crate's rows to pick a copy by.
     #[test]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn a_crate_draws_from_its_own_libraries() {
         // (the track's copies, the crate's `off`, the switch's off, in the crate)
         let table: [(&[i64], &[i64], &[i64], bool); 7] = [

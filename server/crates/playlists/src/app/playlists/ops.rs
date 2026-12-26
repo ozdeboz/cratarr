@@ -10,7 +10,7 @@ use cratarr_domain::{playlist_ops::Do, playlist_ops::plain_id};
 use cratarr_core::source::PlaylistChange;
 use crate::app::playlists_data::PlaylistsData;
 use cratarr_index::index_data::IndexData;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueFolders;
 
 /// The most operations one call carries.
 const MOST: usize = 1_000;

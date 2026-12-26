@@ -4,7 +4,7 @@
 mod tests {
     use super::super::*;
     use cratarr_store::userdata::UserData;
-    use crate::app::requests_data::RequestsData;
+    use crate::app::requests_data::UserDataRequests;
 
     /// A request of `user`'s for Air's `album` at `at`, its status `status`, nothing answered yet.
     fn request(user: &str, album: &str, at: i64, status: &str) -> Request {

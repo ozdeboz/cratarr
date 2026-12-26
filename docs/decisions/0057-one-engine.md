@@ -144,8 +144,9 @@ Each of today's hidden behaviours becomes a module with ports, in the graph:
     nothing learned. **Wild is a macro on the five thresholds**, moving each along its exponential taper (a knob's
     taper: equal steps of position multiply the value, as a frequency knob's do) from half to twice. So Wild gives
     exactly today's factor 2^(2(wild − ½)). Randomize's reach is a setting of its own, no longer Wild's.
-- **Show, split into standard modules and kept as a device** (§6; the owner: "it makes it more coherent"). Show is the flame's output stage, a
-  sound synth's channel strip, and each of its parts becomes the module it is. Only the first converts:
+- **Show, split into standard modules and kept as a device** (§6; the owner: "it makes it more coherent"). Show is the
+  flame's output stage, a sound synth's channel strip, and each of its parts becomes the module it is. Only the first
+  converts:
   | Module | Was Show's | Sound equivalent |
   |---|---|---|
   | **Tone map** (light in, picture out) | the log-density display, its Brightness (`glow`) | compressor / limiter |
@@ -542,11 +543,11 @@ supersede what §3, §4b, §4e and §7e say of Track, the Loudness and the depth
 - **Track folds into Music.** Music gives **New track** (a trigger) and **Track seed** (0..1, the same for the same
   track). No Track module, no Track logic.
 - **A track's look is the dice's own Randomize** (the owner, 2026-10-20: "same randomize", not a Random per knob): a
-  **Dice** module (the owner: beside Random, the value generator, it is called Dice), the panel's dice as a module, with a `trigger` and a `seed` input and its scope as a knob (Everything,
-  Sources, Effects, Mixers, Modulators, Cables). It draws as the dice do: the flame's settings rolled together and
-  checked until the flame draws something (`drawing`/`survey`), pins kept. Music's New track → Dice, seeded by
-  Track seed, so every track keeps exactly today's look. The dice in the panel trigger the same Randomize with a fresh
-  seed.
+  **Dice** module (the owner: beside Random, the value generator, it is called Dice), the panel's dice as a module, with
+  a `trigger` and a `seed` input and its scope as a knob (Everything, Sources, Effects, Mixers, Modulators, Cables). It
+  draws as the dice do: the flame's settings rolled together and checked until the flame draws something
+  (`drawing`/`survey`), pins kept. Music's New track → Dice, seeded by Track seed, so every track keeps exactly today's
+  look. The dice in the panel trigger the same Randomize with a fresh seed.
 - **Track's pulse** ("all of it as a track starts, gone over its first beat") is New track → an ADSR whose release is
   about a beat.
 - **No depth normal.** A cable has no depth unless one is cabled. The loudness scales once at the source: a
@@ -667,3 +668,21 @@ signals rather than its port's channels, so the picture changed.
 - Whether a band's six outputs show as one row with six channels (VCV's polyphonic cables) or as six ports. The graph's
   "Level · 6 bands" bundle suggests channels.
 - Where the Compressors' reduction shows in the rack.
+
+## Amended (recorded 2026-12-24): the dice's tap and long press, what a new track rolls, Reset everything
+
+- **The dice's tap and long press** (2026-10-22). No longer: "a tap randomizes everything. A long press opens the app's
+  menu … with the scopes". A tap shows a row with one button for each scope and rolls nothing; a long press (or a
+  right-click) rolls everything. The menu is gone: the row is it (the owner, 2026-10-22; commit bd873bcb3).
+- **What the dice and a new track roll** (2026-10-29). No longer: a new track as "a seeded Randomize … scope
+  **Everything**", and "The precheck and the dice read the same thresholds". The dice, a new track's look and Reset to
+  seed roll the rack's face, its macros, and nothing checks the picture against the track:
+  [0077](0077-macros-the-racks-face.md).
+- **Reset everything** (2026-10-20). No longer: "back to an empty patch (Start from scratch)". It recalls the snapshot
+  library's Default, else an empty rack (the owner, 2026-10-20: "that snapshot library needs to be used"; commit
+  c46ab6bfe).
+
+## Amended (recorded 2026-12-25): Another look is the dice
+
+"Another look", the same Randomize with a new seed, has no button of its own since the switch to the rack (ad2a0f4de,
+2026-10-20). A roll of the dice is that action: always a fresh seed. The track's own look comes back with Reset.

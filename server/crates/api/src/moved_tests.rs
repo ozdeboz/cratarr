@@ -10,7 +10,7 @@ mod retention {
     use cratarr_app::app::retention::testing::*;
     use cratarr_requests::app::retention::testing::*;
         use cratarr_base::app::retention_base::unknown_album;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::CatalogueForgetting;
 
     /// RT01: Cratarr's album forgotten answers "no longer known" (410), by its tombstone; one never known, as before.
     #[test]

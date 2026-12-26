@@ -127,3 +127,10 @@ Hexagonal architecture was the starting point for this decision; what follows ta
    Cratarr.
 4. The journal and events, starting with Delete (rejection). Keep (adopt) and Replace are then built on them.
 5. Jellyfin playlists of the user's own, synced both ways (its own decision).
+
+## Amended (2026-11-02, recorded 2026-12-24): the `.m3u` file is a copy written out
+
+§5's two copies "kept in step both ways" no longer holds for the `.m3u` file: playlists live in Cratarr's database by
+track ([0096](0096-libraries-equal.md)), and the `.m3u` is a copy written out after each change, never read back
+([0101](0101-own-music-one-track-id-library-on-the-device.md) point 12). A media server's copy is still merged both ways
+([0014](0014-sync-links.md)).

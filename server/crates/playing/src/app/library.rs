@@ -10,7 +10,7 @@ use cratarr_base::app::library::Library;
 use cratarr_base::app::library::TOP_KEY;
 use cratarr_base::app::library::top_in_stores;
 use crate::app::playing_data::PlayingData;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueScan;
 
 /// Starts the ids afresh after they were lost (the owner's choice for a lost catalogue.sqlite, 0101): the new
 /// catalogue's tracks and records become the truth, numbered from the next million above every old id the user data

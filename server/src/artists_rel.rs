@@ -21,10 +21,10 @@ use crate::artists_lookups::{asks_of, reads_job, scoped};
 use cratarr_catalogue::catalogue::identity::Ref;
 use crate::whole_router::Whole;
 use cratarr_records::app::records_data::RecordsData;
-use cratarr_discography::discography_data::DiscographyData;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_data::UserDataDiscogs;
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueReferences};
 use cratarr_app::app::app_serve::AppServe;
-use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_listening::app::listening_data::UserDataAnnotations;
 
 const NOEL: &str = "aaaa0000-0000-4000-8000-0000000b0203";
 const MITCH: &str = "aaaa0000-0000-4000-8000-0000000b0204";
@@ -495,6 +495,7 @@ async fn an_alias_finds_and_never_joins() {
 /// nobody's open asks anything of MusicBrainz's relations or Discogs. (e) a month on, Discogs switched off: bob's open asks Discogs
 /// nothing; the stored stay. Red first: the Discogs GET asks under a GET and refuses users; the open reads neither.
 #[tokio::test]
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 async fn stored_relations_show_to_all_and_any_accounts_open_asks_discogs() {
     let _state = cratarr_records::app::references::TestState::set().await;
     let w = Whole::open_own_with_data("rel-8").await;

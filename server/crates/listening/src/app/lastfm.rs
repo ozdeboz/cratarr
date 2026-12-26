@@ -36,7 +36,7 @@ use cratarr_outside::app::lastfm::heard;
 use cratarr_outside::app::lastfm::limited;
 use cratarr_outside::app::lastfm::pro_required;
 use cratarr_outside::app::lastfm::refused;
-use crate::app::listening_data::ListeningData;
+use crate::app::listening_data::{UserDataPlays, UserDataImports};
 
 const API: &str = "https://ws.audioscrobbler.com/2.0/";
 /// Last.fm's largest page of recent tracks (and of loved ones).
@@ -235,7 +235,7 @@ fn scrobble(i: Item) -> Option<Scrobble> {
 
 /// Every page of `method` for `user` (from `from` on and up to `to`, where given), read into scrobbles; `step` says how
 /// far. With a spool, each page is kept in it as it comes (0.9.7: an import that stops resumes from there).
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 async fn read(
     method: &str,
     user: &str,
@@ -509,6 +509,7 @@ async fn scrobbles_and_loves(dir: &Path, account: &str, user: &str, auth: &Auth,
 }
 
 /// Reads Last.fm and does the work, writing nothing for a preview. Blocking parts run apart.
+#[expect(clippy::too_many_arguments, clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 async fn run(index: &Arc<cratarr_index::serve::library::Library>, userdata: &Arc<cratarr_store::userdata::UserData>, data_dir: &Option<std::path::PathBuf>, account: &str, user: &str, auth: &Auth, choice: Choice, preview: bool, progress: &Progress, by: cratarr_outside::app::outside::By) -> Result<Imported> {
     let dir = data_dir.clone().context("the history needs Cratarr's data folder")?;
     let (scrobbles, loved) = match scrobbles_and_loves(Path::new(&dir), account, user, auth, progress, by.clone()).await {
@@ -605,6 +606,7 @@ pub fn loves_into_stars(userdata: &cratarr_store::userdata::UserData, songs: &Ma
 }
 
 /// What importing `user`'s Last.fm into `account` would bring (nothing written), or imports it (decision 0067).
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 pub async fn bring(library: &Arc<cratarr_index::serve::library::Library>, userdata: &Arc<cratarr_store::userdata::UserData>, data_dir: &Option<std::path::PathBuf>, account: &str, user: &str, auth: &Auth, choice: Choice, preview: bool, progress: &Progress, by: cratarr_outside::app::outside::By) -> Result<Imported> {
     // LF.3: Last.fm's refusal said as the way that still works.
     run(library, userdata, data_dir, account, user, auth, choice, preview, progress, by).await.map_err(|e| {

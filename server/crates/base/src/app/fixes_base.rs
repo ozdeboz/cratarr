@@ -25,6 +25,7 @@ pub struct Fix {
     pub why: String,
     /// What each track's tags get (the page has no need of it).
     #[serde(skip)]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     pub writes: Vec<(PathBuf, Vec<(&'static str, Option<String>)>)>,
     /// A genre fix's choices (0.9.8, the owner: "the option to use multiple found genres"): every genre and style found
     /// for the album, each with its sources; the administrator ticks several (`choose`). `to` is the strongest.

@@ -295,10 +295,10 @@ pub struct AlbumMore {
 
 // A label as an album's view names it: as every label About shows (F9, `labels::LabelOf`).
 use cratarr_records::app::labels::LabelOf;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueCredits, CatalogueLabels, CatalogueReferences, CatalogueTracklists, CatalogueRecordRows};
 use crate::app::playing_catalogue::PlayingCatalogue;
 use cratarr_index::index_data::IndexData;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueLinks};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
 /// A credited artist as an album's view names them (M8, M9): their name and their id for life (`ar-<n>`).
@@ -357,9 +357,9 @@ pub struct SourceOf {
 /// or master, as `references::main_ref` reads them; an AcoustID reference, a recording, an artist are not named. Each with its page
 /// at its source (`references::url_of`: a MusicBrainz id, a Discogs number; a Bandcamp page made plain by `bandcamp::album_page`),
 /// only where the guard for outside hosts lets that address through (`reach::Purpose::allows`: https, the source's own hosts by
-/// name) and it carries no name, key or query. The first of `listed`'s, the source whose list the record's rows are, marked
+/// name) and it carries no name, key or query. The first of each of `listed`, the sources whose list the record's rows are, marked
 /// `tracks`. Pure.
-fn sources_of(refs: &[(String, String, String)], listed: Option<&str>) -> Vec<SourceOf> {
+fn sources_of(refs: &[(String, String, String)], listed: &[String]) -> Vec<SourceOf> {
     use cratarr_core::app::reach::Purpose;
     const SHOWN: [(&str, &str); 5] = [("musicbrainz", "release"), ("musicbrainz", "release-group"), ("discogs", "release"), ("discogs", "master"), ("bandcamp", "album")];
     let mut out: Vec<SourceOf> = Vec::new();
@@ -380,7 +380,7 @@ fn sources_of(refs: &[(String, String, String)], listed: Option<&str>) -> Vec<So
             else {
                 continue;
             };
-            let tracks = listed == Some(source) && !out.iter().any(|s| s.source == source);
+            let tracks = listed.iter().any(|l| l == source) && !out.iter().any(|s| s.source == source);
             out.push(SourceOf { source, kind, url: url.to_string(), tracks });
         }
     }
@@ -388,18 +388,25 @@ fn sources_of(refs: &[(String, String, String)], listed: Option<&str>) -> Vec<So
 }
 
 /// A record's references as About's Sources row reads them (F7; DL2 (a): the record's entity sends them): `sources_of` over its
-/// references. A record had's rows are its files, so none is marked; a record not had's, the source whose kept list its page shows
-/// (its counting source's, else the first in the design's order). Blocking.
+/// references, the list the record shows marked by every source that has it (TRL-3, `facts::tracklist_mark`). A record had shows its
+/// files, so none is marked, until an administrator picks a list; a record not had, the kept list of its page (`shown_list`).
+/// Blocking.
 pub fn source_refs(cat: &cratarr_store::catalogue::Catalogue, record: i64, had: bool) -> Result<Vec<SourceOf>> {
+    use cratarr_domain::facts::{tracklist, tracklist_mark};
+    use cratarr_records::app::records_catalogue::RecordsCatalogue;
     let refs: Vec<(String, String, String)> = cat.references_of(&cratarr_domain::ids::served::record(record))?.into_iter().map(|(r, _)| (r.source, r.kind, r.value)).collect();
-    let listed = if had {
-        None
+    let lists = cat.lists_kept(record)?;
+    // The list shown, by the reference it was read for.
+    let shown = if had {
+        cat.picked(record)?
     } else {
         let kept = cat.reference_tracks(record)?;
         let counting = cat.record(record)?.and_then(|r| r.counting);
-        shown_list(counting.as_deref(), &kept).map(|(s, _)| s.to_string())
+        let list = shown_list(counting.as_deref(), &kept);
+        list.and_then(|(source, tracks)| lists.iter().find(|l| l.reference.source == source && l.tracks == tracks)).map(|l| l.reference.clone())
     };
-    Ok(sources_of(&refs, listed.as_deref()))
+    let listed = shown.map(|by| tracklist_mark(&tracklist(had.then(|| (Vec::new(), "files@".to_string())), &lists, Some(&by)))).unwrap_or_default();
+    Ok(sources_of(&refs, &listed))
 }
 
 /// The kept list a record not had's page shows (C54; F7: About marks its source as giving the tracks): its counting source's, else
@@ -1162,6 +1169,7 @@ impl PlayingService {
         out
     }
 
+    #[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
     pub async fn album_view(&self, source_id: &str, album_id: &str, acting: &cratarr_domain::serve::who::Acting) -> Result<AlbumView, ToggleError> {
         if !cratarr_media::covers::valid_item_id(album_id) {
             return Err(ToggleError::Refused("That is not an album.".into()));
@@ -1276,7 +1284,7 @@ impl PlayingService {
             Some(w) => w.kinds.iter().filter(|k| k.kind == cratarr_base::app::words::store::Kind::Genre).flat_map(|k| k.words.iter().map(|x| x.word.clone())).collect(),
             None => genres,
         };
-        let year: Option<u32> = years.and_then(|y| y.shown).or_else(|| year.and_then(|y| u32::try_from(y).ok()));
+        let year: Option<u32> = years.and_then(|y| y.shown).or(year);
         let edition = years.and_then(|y| y.edition);
         Ok(AlbumView {
             source: source_id.to_string(),
@@ -1322,6 +1330,7 @@ impl PlayingService {
     /// `without`: the libraries switched off (`source/library` keys): their albums and tracks left out, as every list
     /// leaves them (the owner, 2026-11-02).
     /// Cratarr's own artist goes by their id for life (C55, `id`): one asked for by name is the first of it, and the view says who.
+    #[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
     pub async fn artist_view(&self, source_id: &str, name: &str, id: Option<&str>, without: &[String], acting: &cratarr_domain::serve::who::Acting) -> Result<ArtistView, ToggleError> {
         let name = name.trim();
         let own = source_id == cratarr_core::source::cratarr::KIND.id;
@@ -1695,6 +1704,7 @@ mod tests {
     /// tracks"): a record not had whose Bandcamp page has a row's track plays it from the page, whichever list it shows; a row the page
     /// has not stays unplayable. With Bandcamp switched off, no row plays.
     #[test]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn a_record_not_had_plays_the_rows_its_bandcamp_page_has() {
         let _one = cratarr_store::app::switches::TEST_STATE.blocking_write();
         let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BANDCAMP, true);
@@ -1822,5 +1832,5 @@ mod tests {
             assert!(v.get(f).is_none(), "{f} in the view: {v}");
         }
     }
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueLabels, CatalogueReferences, CatalogueTracklists, CatalogueForgetting};
 }

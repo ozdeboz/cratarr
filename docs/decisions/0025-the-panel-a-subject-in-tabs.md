@@ -22,13 +22,15 @@ The player is different: it is always about one track, in one view. The owner se
 - **Select** (the Playlists page's toolbar) lets the selection grow: a tap on a chip's name ticks or unticks it. A
   ticked chip has the border of the playlist open in the panel (one state, one look); **the circle keeps adding or
   removing the playing track**, in Select too. On a roomy window the panel shows the selection as it is ticked; on a
-  phone, where the panel covers the page, one ticks first and opens it with "Open 3 playlists". Select stays highlighted while on; a tap on it again ends it; an open panel then keeps the playlist ticked last.
+  phone, where the panel covers the page, one ticks first and opens it with "Open 3 playlists". Select stays
+  highlighted while on; a tap on it again ends it; an open panel then keeps the playlist ticked last.
   A ⋮ in the page's top right corner opens the playlist menu for the ticked playlists.
 - **One menu, one panel, for one playlist or several.** The playlist menu (a long-press, the panel's ⋮, the corner ⋮)
   takes one or more: Play, Shuffle, Play next, Add to queue (several: one playlist after another, in the order ticked,
   each track once), Open, favourite, Pin, Export…, Sync to…, Delete (one Undo for all); Spoken as… and Rename only
-  for one. The panel's bar (✕, heart, ⋮) and its Play row (on every tab, under the header) are the same for several; only one playlist has the pencil
-  (its edit mode). 0023's "Add what's playing" goes: the chips' circle adds the playing track.
+  for one. The panel's bar (✕, heart, ⋮) and its Play row (on every tab, under the header) are the same for several;
+  only one playlist has the pencil (its edit mode). 0023's "Add what's playing" goes: the chips' circle adds the
+  playing track.
 - **Tracks:** one playlist as 0023 (its edit mode only here); several as **a section per playlist**, in the order
   ticked: a header (name, count) that folds, its tracks below, read-only; a tap plays that playlist from the track.
 - **Export:** 0007, for the selection; a playlist can be left out there, and more added (Select).
@@ -110,3 +112,9 @@ files' tags), play count and last played (the owner's plays), and **Added**: whe
 write tells the user data what came and went (`playlists::on_write`), keyed as "the n-th copy of a line". Taking out
 an earlier copy of a repeated track hands the later copy its date: only repeats are touched by that, and the order is
 therefore not exact for them. Entries a playlist held before dates were kept have none and come first, in file order.
+
+## Amended (2026-10-15, recorded 2026-12-24): the Sync tab is one switch
+
+"direction and conflict rule show 'Mixed' until one is chosen for all" no longer holds: links have no direction or
+conflict rule, and the Sync tab is one switch, "Shared with everyone", with each account's copy and any problem it has
+([0014](0014-sync-links.md), its two amendments of 2026-10-15).

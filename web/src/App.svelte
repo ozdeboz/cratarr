@@ -26,7 +26,7 @@
   import { partsShown, SECTIONS, type SettingsSection } from './lib/settings/settingsSections.svelte';
   import { settingsBasic, settingsListed } from './lib/core/basic.svelte';
   import { appInfo, askDownloads, downloads, inApp, onApp, toApp } from './lib/core/app.svelte';
-  import { backDoes, overThePage } from './lib/ui/deviceBack';
+  import { backDoes, overThePage, ownStep, type BackDoes } from './lib/ui/deviceBack';
   import { keyboard } from './lib/core/keyboard.svelte';
   import './lib/playing/described.svelte';
   import { kept } from './lib/core/kept.svelte';
@@ -120,13 +120,14 @@
   import { tick, untrack } from 'svelte';
   import { inSidebar, live, panelShowsPlayer, player, screenBack, sidePanel, playerOverPage } from './lib/core/live.svelte';
   import { longpress } from './lib/ui/longpress';
-  import { followAddress, panelMoved, setBeside } from './lib/core/panel.svelte';
+  import { followAddress, panelMoved, setBeside, setTouchBack } from './lib/core/panel.svelte';
+  import { touchFirst } from './lib/core/device';
   import { PANEL_MS, panelMs, panelSlide, SLIDE_IN } from './lib/ui/panelMotion';
   import { placeBack, type Restore } from './lib/ui/placeBack';
   import RadioSheet from './lib/playing/RadioSheet.svelte';
   import ReviewSheet from './lib/files/ReviewSheet.svelte';
   import { radioSheet } from './lib/playing/radioAsk.svelte';
-  import { closePlaylist, HEALTH as HEALTH_VIEW, healthOf, INSIGHTS as INSIGHTS_VIEW, insightsOf, keepViewed, openedHere, panel, REQUESTS as REQUESTS_VIEW, requestsOf, DOWNLOADS as DOWNLOADS_VIEW, downloadsOf, SETTINGS as SETTINGS_VIEW, settingsOf, viewInPlace, viewPlaylist } from './lib/core/panel.svelte';
+  import { closePlaylist, HEALTH as HEALTH_VIEW, healthOf, INSIGHTS as INSIGHTS_VIEW, insightsOf, keepViewed, openedHere, panel, panelBack, panelHasStep, REQUESTS as REQUESTS_VIEW, requestsOf, DOWNLOADS as DOWNLOADS_VIEW, downloadsOf, SETTINGS as SETTINGS_VIEW, settingsOf, viewInPlace, viewPlaylist } from './lib/core/panel.svelte';
   import RequestsPanel from './lib/requests/RequestsPanel.svelte';
   import DownloadsPanel from './lib/downloads/DownloadsPanel.svelte';
   import { DOWNLOADS_LISTS, type DownloadsList } from './lib/search/downloadsLists.svelte';
@@ -315,6 +316,7 @@ import { getStatus } from './lib/lists/calls';
   // Back steps back through the panel, closes it, then moves the page, beside the page as over it (lib/panel; BACK, the owner
   // 2026-11-20); a split page's own part is the page's.
   $effect(() => setBeside(split || sidePanel(), split));
+  setTouchBack(touchFirst);
   // Over the page unless the player is beside it: a split page (Settings, Health, Insights) has the panel, not the
   // player, so with the player not wanted beside, the mini-player's tap opens it over the page there too (the owner,
   // 2026-10-24: in Settings › Display it would not open).
@@ -549,7 +551,8 @@ import { getStatus } from './lib/lists/calls';
   const pageKey = $derived(page === 'home' && ownMode ? `home:${appInfo.mode}` : page);
   let shownKey = $state(untrack(() => pageKey));
   /** The page whose content shows (lib/ui/Hold): until the one asked for is ready, its row is there but not yet to be
-   *  used. The bar's highlight and the row follow the tap at once (the owner, 2026-10-27: always responsive, never what
+   *  used, all but its search (APP-7; the owner, 2026-12-26: "disabled until the page loads, and that's very unhelpful").
+   *  The bar's highlight and the row follow the tap at once (the owner, 2026-10-27: always responsive, never what
    *  was there before). */
   const shownPage = $derived(shownKey.split(':')[0] as typeof page);
   const pagePill = $derived(PLAYABLE.includes(page));
@@ -661,24 +664,27 @@ import { getStatus } from './lib/lists/calls';
     location.replace(keepViewed(HOME.id));
   }
   /** The page's Back as it shows (NavigationControls), or none. */
-  const pageBack = $derived(navAt > 0 || backHome || globalSearch.all ? () => (globalSearch.all || !backHome ? history.back() : backToHome()) : null);
-  // The device's Back (the app asks; BACK's second part, lib/ui/deviceBack): exactly the page's own, a sheet first (as Esc closes it,
-  // lib/ui/MenuSheet), then what is a step over the page and the page's history, then Home; told back whether there was one, so the
-  // app goes to the background only where the page shows no Back.
-  function deviceBack(): boolean {
+  const pageBack = $derived(navAt > 0 || backHome || globalSearch.all ? () => void runBack() : null);
+  // The page's Back and the device's (the app asks; BACK's second part, lib/ui/deviceBack), one and the same: a sheet first (as Esc
+  // closes it, lib/ui/MenuSheet), then what covers the page, the panel's steps (APP-6), the page's own steps and its history, then
+  // Home; what it did, so the app goes to the background only where the page shows no Back.
+  function runBack(): BackDoes {
     const does = backDoes({
       sheet: !!document.querySelector('.sheet[aria-modal="true"]'),
       over: overThePage(history.state),
+      panel: panelHasStep(),
+      own: ownStep(history.state),
       navAt,
       searchAll: !!globalSearch.all,
       page,
     });
     if (does === 'sheet') document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    else if (does === 'panel') panelBack();
     else if (does === 'history') history.back();
     else if (does === 'home') backToHome();
-    return does !== 'none';
+    return does;
   }
-  if (inApp) onApp('back', (m) => toApp({ type: 'back', id: m.id, done: deviceBack() }));
+  if (inApp) onApp('back', (m) => toApp({ type: 'back', id: m.id, done: runBack() !== 'none' }));
   /** The page has the row (its room at its top kept for it). */
   const pageHasRow = $derived(
     phone || navAt > 0 || backHome || pagePill || page === 'settings' || page === 'insights' || page === 'discover',
@@ -1417,6 +1423,7 @@ import { getStatus } from './lib/lists/calls';
       back={pageBack}
       name={panelPage && phone ? panelPage.label : null}
       picker={page === 'library' ? 'library' : page === 'discover' ? 'discover' : null}
+      waits={page !== shownPage}
       bind:el={leadEl}
     />
   {/snippet}
@@ -1425,7 +1432,7 @@ import { getStatus } from './lib/lists/calls';
            Discover's: its search and Look again (the owner, 2026-10-24). The panel's where it handed its glass. -->
       {#if pillNow || handed?.extra}
         <span class="right" bind:this={rightEl}>
-          {#if pillNow}<SheetArea area={() => pageEl}><ContentControls {...pillNow} /></SheetArea>{/if}{#if handed?.extra}{@render handed.extra()}{/if}
+          {#if pillNow}<SheetArea area={() => pageEl}><ContentControls {...pillNow} waits={page !== shownPage} /></SheetArea>{/if}{#if handed?.extra}{@render handed.extra()}{/if}
         </span>
       {/if}
   {/snippet}
@@ -1433,13 +1440,13 @@ import { getStatus } from './lib/lists/calls';
     <!-- The page's glass, or on a phone the panel's on top (lib/glass): one row, one pill whose settings change. Below
          1024 px each half at the edge its setting says (Display: Navigation controls, Content controls). -->
     {#if !leadBottom || !rightBottom}
-      <div inert={page !== shownPage || (layerShown && !handed) || undefined} class="page-row" {@attach rowRoot()} class:away={rowAway} class:beside={besideDrawn && !handed} class:handed={!!handed} class:steady={phone && !!panelPage && !moreOpen} style:--player-w="{sideWidth}px">
+      <div inert={(handed ? page !== shownPage : layerShown) || undefined} class="page-row" {@attach rowRoot()} class:away={rowAway} class:beside={besideDrawn && !handed} class:handed={!!handed} class:steady={phone && !!panelPage && !moreOpen} style:--player-w="{sideWidth}px">
         {#if !leadBottom}{@render leadPart()}{:else}<span></span>{/if}
         {#if !rightBottom}{@render rightPart()}{/if}
       </div>
     {/if}
     {#if leadBottom || rightBottom}
-      <div inert={page !== shownPage || (layerShown && !handed) || undefined} class="page-row at-bottom" {@attach rowRoot()} class:away={rowAway} class:handed={!!handed} class:steady={phone && !!panelPage && !moreOpen}>
+      <div inert={(handed ? page !== shownPage : layerShown) || undefined} class="page-row at-bottom" {@attach rowRoot()} class:away={rowAway} class:handed={!!handed} class:steady={phone && !!panelPage && !moreOpen}>
         {#if leadBottom && !typing}{@render leadPart()}{:else}<span></span>{/if}
         {#if rightBottom}{@render rightPart()}{/if}
       </div>

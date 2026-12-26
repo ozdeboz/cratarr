@@ -7,12 +7,13 @@ mod backup_list {
     use cratarr_base::app::backup_list_write::{LIST, paths, write};
     use cratarr_base::app::backup_list::testing::{KEPT, covered, five, original_in};
     use crate::app::incoming_catalogue::IncomingCatalogue;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::CatalogueMoves;
 
     /// C41: a shared copy of an original in Music is listed; one not shared (written since, or copied byte by byte) is not; an
     /// original in Music's trash no longer covers it (T2b, which changed T2.3's "there still"), nor once it left Music: the copy
     /// is its own, and leaves the list.
     #[test]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn a_copy_whose_original_left_is_its_own() {
         // Folder 2 is Incoming: out of the kept libraries (T2b: an original moved into anyone's own music still covers its copy).
         let cat = cratarr_catalogue::catalogue::testing::open_with_folders(None, vec![PathBuf::from("/music"), PathBuf::from("/own"), PathBuf::from("/incoming")]).unwrap();
@@ -125,7 +126,7 @@ mod soulseek_tests {
     use cratarr_requests::app::soulseek::{Kept, State, take_requests, words_in};
     use cratarr_requests::app::soulseek::testing::{asked, days_ago, of, round, two_tracks};
     use crate::app::incoming_catalogue::IncomingCatalogue;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::CatalogueTracks;
 
     /// The places of a test copy's rows (`Catalogue::copy_for_tests`) of `record`, in order.
     fn rows_of(cat: &cratarr_store::catalogue::Catalogue, record: i64) -> Vec<String> {
@@ -222,7 +223,7 @@ mod catalogue {
     use cratarr_store::catalogue::testing::read_as_audio;
     use cratarr_store::catalogue::testing::retired;
     use crate::app::incoming_catalogue::IncomingCatalogue;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueLinks, CatalogueMoves, CatalogueTracks, CatalogueLines, CatalogueServedRows};
     use cratarr_analyses::analyses_catalogue::AnalysesCatalogue;
     use cratarr_playlists::app::playlists_catalogue::PlaylistsCatalogue;
 
@@ -372,7 +373,7 @@ mod records {
     use cratarr_domain::ids::FolderKey;
     use cratarr_store::catalogue::Catalogue;
     use crate::app::incoming_catalogue::IncomingCatalogue;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::CatalogueRecordRows;
 
     /// W4 (D1): a copy whose files are all in the trash makes no request had: the album deleted (rejected) is not "In the library"
     /// for the trash's days.
@@ -396,7 +397,7 @@ mod signals {
     use cratarr_analyses::analyses_signals_store::testing::signals;
     use crate::app::incoming_catalogue::IncomingCatalogue;
     use cratarr_analyses::analyses_catalogue::AnalysesCatalogue;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::CatalogueTracks;
 
     /// AN2.5: a folder moved keeps its files' signals, by the new key; a file gone takes its signals with it at the library's next
     /// pass: the pass's own sweep, which the top runs after it, never the track ids' step (the analyses sit above the catalogue).

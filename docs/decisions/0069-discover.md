@@ -118,8 +118,9 @@ are. The cards are fucking fine. What I need is a more dynamic page"; inspired b
 ("Yes, I like the gaps, I like the masonry", artifact EfDukRyZTPCM9pyh5iNbSv); the genre cloud declined.
 
 - **Pick of the day:** one suggestion large (cover, facts, why it is here as a quote), Play on Bandcamp and its menu.
-- **Discography gaps** (the owner's title; the artists most played first, as the server ranks them): per artist the library has, its albums in time order: those in the library faded,
-  the missing ones larger and lit (the discography source).
+- **Discography gaps** (the owner's title; the artists most played first, as the server ranks them): per artist the
+  library has, its albums in time order: those in the library faded, the missing ones larger and lit (the discography
+  source).
 - **Around the artists you play:** per group of seed artists ("Like A and B"), the seeds in the middle and their
   suggestions in a masonry around them.
 - **New to you:** one new artist in the light (picture, a few lines of biography, the album suggested), the other new
@@ -129,3 +130,23 @@ are. The cards are fucking fine. What I need is a more dynamic page"; inspired b
 - **Everything else** as the cards (the cards are kept as they are), the pill's search and filter over all of it.
 - **Bandcamp first:** within every section what plays on Bandcamp comes first by default, and the pick of the day is
   always one that plays (the owner, 2026-10-25).
+
+## Amended (recorded 2026-12-24): modes, not sections; a tap opens the record; ListenBrainz in Last.fm's place
+
+- **Modes, not sections** (2026-10-29). No longer: 0.9.1's page of sections (Pick of the day, Discography gaps, Around
+  the artists you play, New to you, New from artists you have, Your Weekly Exploration) and "Bandcamp first" within
+  them. Discover shows one mode, picked beside back: Fresh (records out in the last three months, newest first), Alike
+  (best fit first), Gaps (missing from the library's artists, the most played artist's first), New artists, and the
+  account's Spotify lists ([0073](0073-spotify-library.md)); each suggestion is in the one mode whose reason fits it
+  best. The pick of the day, Around and Weekly Exploration's own section are gone; "Not interested in" an artist leaves
+  out the artist and all their records (the owner, 2026-10-29, by question sets; commit e85b74e92).
+- **A tap opens the record** (2026-12-11). No longer: "A tap on a card opens its menu". A tap opens its record, else
+  its Bandcamp page; a card that opens neither opens its menu, and a long press opens the menu (the owner, 2026-12-11,
+  by question: "a card opens its record"; 0.19.4).
+- **ListenBrainz in Last.fm's place** (2026-12-02). No longer: Last.fm's similar artists "asked with one key for the
+  whole server … so every account gets them", and "Last.fm's listeners". Last.fm's reads need a Pro account now: Alike
+  and New artists come from ListenBrainz's similar artists, a key with Pro adding Last.fm's as an equal, and a card's
+  listeners are ListenBrainz's (the owner's replacement, SCENARIOS-LF LF.5 to LF.7; commit 43dd6fbb4):
+  [LFM-3](../reference/spec/outside-sources.md#lfm-3-lastfm-without-pro-a-refused-key-reads-nothing-more),
+  [LFM-4](../reference/spec/outside-sources.md#lfm-4-similar-artists-from-listenbrainz),
+  [LFM-5](../reference/spec/outside-sources.md#lfm-5-listeners-from-listenbrainz).

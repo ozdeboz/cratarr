@@ -15,7 +15,7 @@ use cratarr_index::serve::library::Library;
 use cratarr_store::catalogue::Catalogue;
 use cratarr_store::userdata::UserData;
 
-use crate::discography_catalogue::DiscographyCatalogue;
+use crate::discography_catalogue::{CatalogueArtistJoins, CatalogueOwed, CatalogueLabelJoins};
 
 /// The most owed records moved at once: a burst goes in several, each its own rev (LV12).
 const OWED_AT_ONCE: usize = 5_000;

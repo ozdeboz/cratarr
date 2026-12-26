@@ -42,7 +42,7 @@ use cratarr_domain::source::ComposerRef;
 use cratarr_rules::crates::CLASSICAL;
 use cratarr_domain::{serve::classical_works::RowWork, serve::classical_works::WorkRef};
 use cratarr_core::source::Why;
-use cratarr_discography::discography_data::DiscographyData;
+use cratarr_discography::discography_data::{UserDataOverrides, UserDataMusicBrainz, UserDataWorks, UserDataPersons};
 use crate::app::records_data::RecordsData;
 
 /// What the passes found counts at most this late (a mark, and a build, at once).
@@ -354,6 +354,7 @@ pub fn musical_key(title: &str) -> Option<String> {
 
 /// Classical and Other versions over the whole library.
 #[derive(Debug, Default)]
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub struct Index {
     /// Every album, by id.
     pub records: HashMap<String, Record>,
@@ -622,7 +623,7 @@ impl Index {
                         Some((number, l.disc, l.track, WorkTrack { id: s.clone(), part: part.map(str::to_string), duration_secs: l.duration_secs }))
                     })
                     .collect();
-                tracks.sort_by(|a, b| (a.0.is_none(), a.0, a.1, a.2).cmp(&(b.0.is_none(), b.0, b.1, b.2)));
+                tracks.sort_by_key(|a| (a.0.is_none(), a.0, a.1, a.2));
                 Some(WorkRecording {
                     album: first.album.clone(),
                     performers: self.performers.get(&album).cloned().unwrap_or_default(),
@@ -695,6 +696,7 @@ struct Weighed<'a> {
 }
 
 /// The index from what it is made of.
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 pub fn build(i: &Inputs) -> Index {
     let person = |m: &str| -> String { i.persons.get(m).map_or_else(|| m.to_string(), |p| p.0.clone()) };
     // Every MusicBrainz composer, by their person: the name (the person's, for a performance name) and sort name.
@@ -743,7 +745,7 @@ pub fn build(i: &Inputs) -> Index {
                     }
                 }
             }
-            counted.sort_by(|a, b| b.1.cmp(&a.1));
+            counted.sort_by_key(|c| std::cmp::Reverse(c.1));
             let works = counted.into_iter().map(|(k, _)| named(&k, "")).collect();
             // Its album artists: their MusicBrainz artist (the person, for a performance name); else their name, or
             // one of their Discogs names, where it names one composer alone; else the name itself.
@@ -1267,7 +1269,7 @@ mod work_titles_tests {
 #[cfg(test)]
 mod kept_tests {
     use super::*;
-    use cratarr_discography::discography_data::DiscographyData;
+    use cratarr_discography::discography_data::{UserDataOverrides, UserDataWorks};
 
     /// The index kept is its own world's: two worlds whose library, marks and works facts stand at the same stamps (here none
     /// built, none marked, none read) never share one, as the store's process-wide keys never share their entries (`UserData::id`).

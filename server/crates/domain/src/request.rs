@@ -181,7 +181,7 @@ pub struct Now {
     pub admin: bool,
     /// The record is out: no release day, or its day has come.
     pub released: bool,
-    /// The asker may ask now: active, with "Request albums" (RF20: a waiting Want of one who may not stays where it is).
+    /// The asker may ask now: active, with "Request records" (RF20: a waiting Want of one who may not stays where it is).
     pub may: bool,
 }
 

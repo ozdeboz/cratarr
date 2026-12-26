@@ -10,8 +10,8 @@ use cratarr_domain::{list_values::Encoding, list_values::Rules};
 use cratarr_served::serve::Serve;
 use cratarr_domain::settings::LibraryKind as Kind;
 use super::testing::tagged;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueCredits};
+use cratarr_catalogue::catalogue_ext::{CatalogueChanges, CatalogueFolders, CatalogueScan, CatalogueTracks};
 use crate::app::app_serve::AppServe;
 
 /// One copy of "Kruder; Dorfmeister"'s "The K&D Sessions" in `dir`: two tracks, its MusicBrainz release `release`.

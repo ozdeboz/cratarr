@@ -97,8 +97,8 @@ mod tests {
     use cratarr_discography::discography_catalogue::records::put_reference;
     use cratarr_discography::discography_catalogue::records::request_record_in;
     use crate::app::app_catalogue::AppCatalogue;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueArtistJoins, CatalogueArtistLists, CatalogueCredits, CatalogueLabels, CatalogueReferences, CatalogueTracklists, CataloguePlacing, CatalogueRecordRows, CatalogueForgetting};
+    use cratarr_catalogue::catalogue_ext::CatalogueTracks;
 
     /// As a build leaves a record's album typed (RF1, `Catalogue::keep_types`).
     fn built(cat: &Catalogue, record: i64, kind: &str) {
@@ -280,7 +280,7 @@ mod tests {
         in_tx(&|tx| give_back_where(tx, record, 1, |_, _| true).unwrap());
         held("give_back_where");
         // 8. `discogs_own`: an artist's own Discogs rows, a listing credit taken away.
-        cat.file().write_blocking(|cat_tx| cat.discogs_own(cat_tx, ArtistId::from_raw(taker), Vec::new(), 1, &Default::default())).unwrap();
+        cat.file().write_blocking(|cat_tx| cat.discogs_own(cat_tx, ArtistId::from_raw(taker), Vec::new(), 1, Some(&Default::default()))).unwrap();
         held("discogs_own");
         // 9. `request_record_in`: a request's record by its names, credited to each.
         in_tx(&|tx| {
@@ -889,7 +889,7 @@ pub mod playing_testing {
     use cratarr_playing::app::playing::page_at;
     use cratarr_playing::app::playing::record_page;
     use cratarr_playing::app::playing::said;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::CatalogueRecordRows;
 
     /// A record opened at `now` (RV12; C54, F1): its read begun at its open as a job, its sources read through `read`
     /// (`references::read_at_open`; the server's open is `POST /api/records/open`'s), and its page as a GET then gives it. The tests'.
@@ -1000,7 +1000,7 @@ mod playing_tests {
     use cratarr_playing::app::playing::record_page;
     use cratarr_playing::app::playing::source_refs;
     use crate::app::app_catalogue::AppCatalogue;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueReferences, CatalogueTracklists, CatalogueForgetting};
 
     /// A record not had's page as `record_view` answers it at `now`, its list asked for through `read`.
     async fn opened<R, F>(cat: &Arc<Catalogue>, record: i64, now: i64, read: R) -> AlbumView
@@ -1086,8 +1086,8 @@ mod playing_tests {
     // ---- F7 (preview 1's fix batch): About says where a record comes from
 
     /// F7.1: a record's About names where it comes from (`sources`). A record not had (a MusicBrainz release group, a Bandcamp page)
-    /// names both in the design's order while its list is read, none marked; once its page read its list from MusicBrainz, MusicBrainz's
-    /// is marked as giving its tracks, Bandcamp's page not read. An album had (a MusicBrainz release) names its release, none marked:
+    /// names both in the design's order while its list is read, none marked; once its page read the same list from both, both are
+    /// marked as giving its tracks (TRL-3). An album had (a MusicBrainz release) names its release, none marked:
     /// its rows are its files; its AcoustID reference is not named. A record with no reference names none, and its answer has no
     /// `sources`. Never an address the guard for outside hosts refuses (a page off Bandcamp's hosts, a name and key in it), a query
     /// (a token), an id that is no id, or a reference of another kind (a recording).
@@ -1125,12 +1125,12 @@ mod playing_tests {
         page_read_settled(&cat, record).await;
         let read = opened(&cat, record, t + 1, reads).await;
         assert_eq!(read.rows.len(), 2, "its list, read from MusicBrainz");
-        assert_eq!(named(&cat, record), [("musicbrainz", "release-group", group_page.clone(), true), ("bandcamp", "album", page_bc.to_string(), false)]);
+        assert_eq!(named(&cat, record), [("musicbrainz", "release-group", group_page.clone(), true), ("bandcamp", "album", page_bc.to_string(), true)]);
         // VR1, changed by design: every source with a reference is read, each once a round (decision 0105 rule 1).
         assert_eq!(*asked.lock().unwrap(), ["musicbrainz:release-group", "bandcamp:album"], "every source read, MusicBrainz first");
         assert_eq!(
             serde_json::to_value(source_refs(&cat, record, false).unwrap()).unwrap(),
-            serde_json::json!([{ "source": "musicbrainz", "kind": "release-group", "url": group_page, "tracks": true }, { "source": "bandcamp", "kind": "album", "url": page_bc }])
+            serde_json::json!([{ "source": "musicbrainz", "kind": "release-group", "url": group_page, "tracks": true }, { "source": "bandcamp", "kind": "album", "url": page_bc, "tracks": true }])
         );
         // An album had: its release, nothing marked; its AcoustID reference not named.
         let owned = cat.record_for_tests("Tide Tables", 2);
@@ -1170,6 +1170,36 @@ mod playing_tests {
             assert!(guard.allows(&u) && u.query().is_none() && u.username().is_empty() && u.password().is_none(), "{url}");
         }
     }
+
+    /// TRL-3: a list that is not the files' names its sources, every agreeing one. A record not had shows MusicBrainz's list and
+    /// Bandcamp's page has the same: both are marked, Discogs' longer one is not. A record had shows its files, none marked, until
+    /// an administrator picks a list: then the pick's source and each that agrees with it.
+    #[test]
+    fn every_source_agreeing_with_the_list_shown_is_marked() {
+        use cratarr_domain::facts::Reference;
+        let cat = Catalogue::open(None).unwrap();
+        let record = cat.record_for_tests("Answered", 0);
+        let [mb, dc, bc] = [
+            ("musicbrainz", "release", "00000000-0000-4000-8000-000000000711"),
+            ("discogs", "release", "2000711"),
+            ("bandcamp", "album", "https://kitetheory.bandcamp.com/album/answered"),
+        ];
+        let two = [track(1, "Lamplight"), track(2, "Morning")];
+        let longer = [track(1, "Lamplight"), track(2, "Morning"), track(3, "Night Walks")];
+        for ((source, kind, value), list) in [(mb, &two[..]), (dc, &longer[..]), (bc, &two[..])] {
+            assert!(cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &ids::record(record), &Ref::new(source, kind, value), "link")).unwrap());
+            cat.file().write_blocking(|cat_tx| cat.keep_list(cat_tx, record, &Reference::new(source, kind, value), list, 1)).unwrap();
+        }
+        let marked = |had: bool| source_refs(&cat, record, had).unwrap().into_iter().filter(|s| s.tracks).map(|s| s.source).collect::<Vec<_>>();
+        assert_eq!(marked(false), ["musicbrainz", "bandcamp"], "not had: the list shown, by both");
+        assert!(marked(true).is_empty(), "had: its files");
+        for (pick, by) in [(dc, vec!["discogs"]), (bc, vec!["musicbrainz", "bandcamp"])] {
+            cat.file().write_blocking(|cat_tx| cat.pick_list(cat_tx, record, Some(&Reference::new(pick.0, pick.1, pick.2)))).unwrap();
+            assert_eq!(marked(true), by, "had, picked: {pick:?}");
+        }
+        cat.file().write_blocking(|cat_tx| cat.pick_list(cat_tx, record, None)).unwrap();
+        assert!(marked(true).is_empty(), "had, the pick taken back: its files");
+    }
 }
 
 #[cfg(test)]
@@ -1186,7 +1216,7 @@ mod beyond {
     use cratarr_search::app::beyond::artists;
     use cratarr_search::app::beyond::known;
     use crate::app::app_catalogue::AppCatalogue;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueReferences, CatalogueRecordRows};
 
     /// C57: an album row names the record that holds its release group or its master, as merged now, and is had by the one had
     /// rule on it; a row of a had album's names that no reference ties to it names none, and is had through its names alone
@@ -1275,7 +1305,7 @@ mod cover_cache {
     use cratarr_records::app::cover_cache::named;
     use cratarr_records::app::cover_cache::of_record_with;
     use crate::app::app_catalogue::AppCatalogue;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::CatalogueReferences;
 
     /// F16.4: a picture answering none, or failing (out of reach), gives way to the next; none kept as "no cover" after a failure (the
     /// next ask fetches again); a kept picture older than a month fetched again, the old one served while that fails; a record merged
@@ -1325,7 +1355,7 @@ mod cover_cache {
 pub mod discover_testing {
     use cratarr_store::catalogue::Catalogue;
     use cratarr_catalogue::catalogue::identity::Ref;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::CatalogueReferences;
 
     /// The record that holds `r`.
     pub fn holder_of(cat: &Catalogue, r: &Ref) -> i64 {
@@ -1340,13 +1370,28 @@ mod discover_missing_tests {
     use cratarr_domain::ids::ArtistId;
     use std::sync::Arc;
     use std::time::Duration;
-    use anyhow::Result;
-    use cratarr_discover::app::discover::testing::Asking;
+    use cratarr_discover::app::discover::ArtistAsked;
     use cratarr_store::catalogue::Catalogue;
     use cratarr_discover::app::discover::ArtistList;
     use cratarr_discover::app::discover::ListRead;
     use cratarr_discover::app::discover::missing_reading_told;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::CatalogueArtists;
+
+    /// MusicBrainz, with no list of them, answering only once the test says it has looked: its read runs still at the look.
+    struct Answering(Arc<tokio::sync::Notify>);
+
+    impl ArtistList for Answering {
+        fn source(&self) -> &'static str {
+            "musicbrainz"
+        }
+
+        fn read<'a>(&'a self, _: &'a ArtistAsked, _by: cratarr_outside::app::outside::By) -> cratarr_core::source::Fut<'a, ListRead> {
+            Box::pin(async {
+                self.0.notified().await;
+                Ok(None)
+            })
+        }
+    }
 
     /// G2 (e) (SCENARIOS-S3 G2c: a Drop holds its server, set where it is made): an artist's list read begun for server A, ending on
     /// another thread (a worker's), is told to A's pages, whatever server the test's own thread names (B) or that thread knows. RED
@@ -1358,9 +1403,10 @@ mod discover_missing_tests {
         let _b = crate::app::app_serve::with_catalogue_for_tests(Arc::new(Catalogue::open(None).unwrap()));
         let artist = { let cat = a.catalogue(); cat.file().write_blocking(|cat_tx| cat.artist_for(cat_tx, "Kite Theory")) }.unwrap();
         let mut told = a.library.changes().subscribe_artists();
-        let nothing: fn() -> Result<ListRead> = || Ok(None);
-        let sources: Vec<Arc<dyn ArtistList>> = vec![Arc::new(Asking("musicbrainz", Arc::default(), nothing))];
+        let looked = Arc::new(tokio::sync::Notify::new());
+        let sources: Vec<Arc<dyn ArtistList>> = vec![Arc::new(Answering(looked.clone()))];
         assert!(missing_reading_told(&a.catalogue, &a.userdata, &crate::app::discography_db::testing::of(&a), ArtistId::from_raw(artist), &sources, cratarr_core::app::moment::now_secs(), cratarr_outside::app::outside::By::for_tests()).await.unwrap().read.looking, "its read begun");
+        looked.notify_one();
         let (id, by) = (cratarr_domain::ids::served::artist(artist), std::time::Instant::now() + Duration::from_secs(5));
         loop {
             while let Ok(c) = told.try_recv() {
@@ -1383,7 +1429,7 @@ mod discover_discogs_own_tests {
     use cratarr_discover::app::discover::testing::kept;
     use cratarr_records::app::discover::testing::listed;
     use cratarr_discover::app::discover::testing::titles;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueArtistLists, CatalogueCredits, CatalogueReferences};
     use crate::app::app_catalogue::AppCatalogue;
 
     /// A1.1.5: records an earlier Discogs read made, credited `listing` to Kite Theory, holding Discogs references alone (an untyped
@@ -1430,7 +1476,7 @@ mod discover_tests {
     use cratarr_discover::app::discover::one_list;
     use cratarr_crates::app::crates_data::CratesData;
     use cratarr_discover::discover_data::DiscoverData;
-    use cratarr_listening::app::listening_data::ListeningData;
+    use cratarr_listening::app::listening_data::UserDataLeftOut;
 
     #[test]
     fn an_artist_excluded_everywhere_is_suggested_by_no_credit_and_not_interested_stays_discovers() {
@@ -1482,7 +1528,7 @@ mod app_labels {
     use cratarr_records::app::labels::testing::{GROUP_1, GROUP_2};
     use cratarr_records::app::labels::Opened;
     use cratarr_records::app::labels::open_record;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::CatalogueReferences;
     use crate::app::app_catalogue::AppCatalogue;
 
     /// C56: a row opened twice is one record, by its reference: a record of the same names with another reference is not it, and one
@@ -1535,7 +1581,7 @@ pub mod requests_testing {
     use cratarr_base::app::albums_base::WantCopy;
     use cratarr_discography::discography_catalogue::records::record_of_album;
     use cratarr_base::app::requests_base::RequestState;
-    use cratarr_requests::app::requests_data::RequestsData;
+    use cratarr_requests::app::requests_data::UserDataRequests;
     use cratarr_domain::app::requests::APPROVED;
     use cratarr_requests::app::requests::House;
     use cratarr_requests::app::requests::OPEN;
@@ -1545,9 +1591,9 @@ pub mod requests_testing {
     use cratarr_requests::app::requests::named;
     use cratarr_requests::app::requests::story_with;
     use cratarr_requests::app::requests::views;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueFiles, CatalogueMoves};
     use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::CatalogueReferences;
 
     /// Lidarr as the scenarios' `Strict` fake: made with what it expects, it records what it is asked, and a call it does not expect
     /// is a violation, answered "not expected" (each test ends asserting there are none). `want` takes only the release groups
@@ -1668,6 +1714,7 @@ pub mod requests_testing {
     }
 
     impl House for Copies {
+        #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
         fn copy_into_own<'a>(&'a self, account: &'a str, record: i64, sharing: bool, acting: &'a cratarr_domain::serve::who::Acting) -> std::pin::Pin<Box<dyn std::future::Future<Output = WantCopy> + Send + 'a>> {
             self.asked.lock().unwrap().push((account.to_string(), record));
             self.acted.lock().unwrap().push(acting.account().map(ToString::to_string));
@@ -1686,8 +1733,8 @@ pub mod requests_testing {
         }
     }
 
-    /// AL02's accounts on `serve`, production's shape (every user with Request albums, none with a yes of their own): root, an
-    /// administrator; ann, bob and eve, users; dee, a user without Request albums.
+    /// AL02's accounts on `serve`, production's shape (every user with Request records, none with a yes of their own): root, an
+    /// administrator; ann, bob and eve, users; dee, a user without Request records.
     pub fn with_accounts(serve: &Serve) {
         for (name, admin) in [("root", true), ("ann", false), ("bob", false), ("eve", false), ("dee", false)] {
             serve.accounts.users.create(name, "pw", admin).unwrap();
@@ -1957,7 +2004,7 @@ mod requests_tests {
     use cratarr_requests::app::requests::testing::asked_for;
     use super::requests_testing::*;
     use crate::app::app_catalogue::testing::{Logged, held_in, kept_request, now_of, state_of, stops_due, upgraded};
-    use cratarr_requests::app::requests_data::RequestsData;
+    use cratarr_requests::app::requests_data::{UserDataRequests, UserDataBandcampFound};
     use cratarr_requests::app::requests::ALREADY_HAD;
     use cratarr_domain::app::requests::APPROVED;
     use cratarr_requests::app::requests::CANCELLED;
@@ -2029,8 +2076,8 @@ mod requests_tests {
     use cratarr_requests::app::requests::waiting;
     use cratarr_requests::app::requests::whose;
     use crate::app::app_catalogue::AppCatalogue;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueArtistLists, CatalogueLabels, CatalogueReferences, CatalogueTracklists, CatalogueHoldings, CatalogueRecordRows};
+    use cratarr_catalogue::catalogue_ext::CatalogueTags;
 
     /// The request `r` in the user data, by the id it got there.
     fn filed(serve: &Serve, r: Request) -> Request {
@@ -3397,7 +3444,7 @@ mod requests_tests {
     }
 
     /// A Soulseek folder of `user`'s as a search finds one (RQ01.4).
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     fn found_folder(user: &str, dir: &str, format: &str, lossless: bool, free_slot: bool, queue: i64, speed: i64, extra: usize) -> cratarr_requests::app::soulseek::Folder {
         cratarr_requests::app::soulseek::Folder { user: user.into(), dir: dir.into(), format: format.into(), lossless, free_slot, queue, speed, extra, files: Vec::new(), unchecked: None, tracks: Vec::new() }
     }
@@ -3630,8 +3677,8 @@ mod requests_tests {
     /// AL02.1 (the owner's "No approval per request"; production's shape: every user `request: true`, none with a yes of their own):
     /// ann's Want of R goes ahead at once with no administrator's answer: approved, handed (the strict Lidarr wants its group once),
     /// Soulseek woken (its line says Soulseek searches); Health has no "requests waiting" for it. Asked again: the same request,
-    /// Lidarr not asked twice. dee, without Request albums, is refused, and no row is made. Never a pending row from an account with
-    /// Request albums.
+    /// Lidarr not asked twice. dee, without Request records, is refused, and no row is made. Never a pending row from an account with
+    /// Request records.
     #[tokio::test]
     async fn a_want_goes_ahead_on_request_albums_alone() {
         const G: &str = "00000000-0000-4000-8000-000000000401";
@@ -3652,7 +3699,7 @@ mod requests_tests {
         assert_eq!((again.id, strict.wanted().len()), (asked.id, 1), "asked again: the same request, Lidarr not asked twice");
         let rows = serve.userdata.requests(None, None, LIST).unwrap().len();
         let refused = acting("dee", false, ask_record_with(&h, &own_stores(&serve), &AccountId::from_raw("dee"), r, &cratarr_domain::serve::who::Acting::Account { account: cratarr_domain::ids::AccountId::from_raw("dee"), admin: false, scope: cratarr_domain::serve::who::Scope::Full, home: true })).await.unwrap_err();
-        assert!(refused.to_string().contains("Requesting albums is not on for this account"), "{refused:#}");
+        assert!(refused.to_string().contains("Requesting records is not on for this account"), "{refused:#}");
         assert_eq!(serve.userdata.requests(None, None, LIST).unwrap().len(), rows, "no row made for dee");
         assert!(serve.userdata.requests(None, Some(PENDING), LIST).unwrap().is_empty(), "never a pending row");
         assert!(strict.violations().is_empty(), "{:?}", strict.violations());
@@ -3792,7 +3839,7 @@ mod requests_tests {
     }
 
     /// AL02.7 (OQ-R4, the owner's answer, 2026-11-17: 0.16's pending requests "go ahead" at the upgrade, like any Want of an account
-    /// with Request albums): 0.16's user data with three pending requests of bob's (production's account with three). 0.17 starts:
+    /// with Request records): 0.16's user data with three pending requests of bob's (production's account with three). 0.17 starts:
     /// at its first round they go ahead as Wants, oldest first, each handed once (a strict Lidarr expecting their groups, and the
     /// first arrival's stops 0.16's rows call for), approved by no yes but bob's own; none is left pending, Health lists none waiting
     /// for an answer, and the second round asks nothing more. Never a request pending since 0.17.
@@ -4153,7 +4200,7 @@ mod requests_tests {
     const ANSWERED_GROUP: &str = "00000000-0000-4000-8000-000000002701";
     const ANSWERED_PAGE: &str = "https://kitetheory.bandcamp.com/album/answered-ep";
 
-    /// The scenarios' accounts on `serve`: root, an administrator (the first made); alice and bob, users with Request albums.
+    /// The scenarios' accounts on `serve`: root, an administrator (the first made); alice and bob, users with Request records.
     fn askers(serve: &Serve) {
         for (name, admin) in [("root", true), ("alice", false), ("bob", false)] {
             serve.accounts.users.create(name, "pw", admin).unwrap();
@@ -4445,7 +4492,7 @@ mod soulseek_tests {
     use cratarr_catalogue::catalogue::identity::Ref;
     use bulk::{Clock, FakeAcoustid, FakeSlskd, T0};
     use super::soulseek_testing::*;
-    use cratarr_requests::app::requests_data::RequestsData;
+    use cratarr_requests::app::requests_data::UserDataRequests;
     use cratarr_requests::app::soulseek::CHECK_AGAIN;
     use cratarr_requests::app::soulseek::FETCHER;
     use cratarr_requests::app::soulseek::FILES_GONE;
@@ -4493,7 +4540,7 @@ mod soulseek_tests {
     use cratarr_requests::app::soulseek::testing::track;
     use cratarr_requests::app::soulseek::with_item;
     use crate::app::app_catalogue::AppCatalogue;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueReferences, CatalogueTracklists, CatalogueRecordRows};
 
     /// F2.11 (kind 6): a record merged into another (0.17's fold) takes its Soulseek item along: the next round names the record its
     /// request reads now, one item still.
@@ -4580,7 +4627,7 @@ mod soulseek_tests {
             round(&mut k);
             let records: Vec<i64> = cratarr_requests::app::requests::records_of(&cat, &asked).unwrap().into_iter().map(|o| o.unwrap().record).collect();
             assert_eq!(records, [older, older], "{case}: both requests read the one record");
-            let searching: Vec<(i64, State)> = k.items.iter().map(|i| (i.record.request, i.state.clone())).collect();
+            let searching: Vec<(i64, State)> = k.items.iter().map(|i| (i.record.request, i.state)).collect();
             if bobs_fetching {
                 assert_eq!(searching, [(9802, State::Fetching)], "{case}: the one under way stays, never taken off; alice's waits on it, taken off");
             } else {
@@ -5058,6 +5105,7 @@ mod soulseek_tests {
     /// it is asked at once. None of it moves a miss or fails a user.
     #[tokio::test(start_paused = true)]
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
+    #[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
     async fn the_switches_are_not_pauses() {
         use cratarr_store::{
             app::switches::BACKGROUND, app::switches::MUSICBRAINZ as MUSICBRAINZ_ON, app::switches::set_for_tests, app::switches::SLSKD as SLSKD_ON, app::switches::TEST_STATE,
@@ -5256,6 +5304,7 @@ mod soulseek_tests {
     /// check (Retry-After 600): ss-6 held at its check to t0+600, b6's files in slskd's folder; ss-w waiting, its round's wait over at
     /// t0+100. The server stops at t0+60 (b6's folder emptied meanwhile where `emptied`) and starts at t0+120, AcoustID's turn made anew
     /// taking up its hold.
+    #[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
     async fn restart_mid_pause(name: &str, url: &str, emptied: bool) {
         use cratarr_outside::{app::turn::ACOUSTID, app::turn::class};
         let clock = Clock::given_at_t0();
@@ -5536,7 +5585,7 @@ mod soulseek_tests {
 mod audiomuse {
     use cratarr_analyses::app::audiomuse::Counts;
     use cratarr_analyses::app::audiomuse::import_if_changed;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueTracks};
     use crate::app::app_catalogue::AppCatalogue;
     use cratarr_analyses::analyses_catalogue::AnalysesCatalogue;
 
@@ -5597,7 +5646,7 @@ mod index_log {
     use crate::app::app_catalogue::testing::IndexLogLibrary;
     use crate::app::app_catalogue::testing::index_log_library;
     use crate::app::app_catalogue::testing::just;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueChanges, CatalogueFolders, CatalogueScan, CatalogueLinks, CatalogueFiles, CatalogueTracks};
     use crate::app::app_catalogue::AppCatalogue;
     use cratarr_analyses::analyses_catalogue::AnalysesCatalogue;
 
@@ -5971,7 +6020,7 @@ mod catalogue_labels_tests {
     use crate::app::app_catalogue::testing::{labelled_album, known_record_of};
     use cratarr_discography::discography_catalogue::labels::apart;
     use crate::app::app_catalogue::AppCatalogue;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueCredits, CatalogueLabels, CatalogueReferences};
 
     /// The labels an album's files name are its record's, each with its catalogue number, and the label lists its records.
     #[test]
@@ -6123,7 +6172,7 @@ pub mod catalogue_testing {
     use cratarr_store::catalogue::Catalogue;
     use cratarr_catalogue::catalogue::testing::files_read;
     use cratarr_store::catalogue::testing::fresh_roots;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueChanges, CatalogueFolders, CatalogueScan, CatalogueTracks, CatalogueCrateFacts, CatalogueServedRows};
     use crate::app::app_catalogue::AppCatalogue;
     use cratarr_analyses::analyses_catalogue::AnalysesCatalogue;
     use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
@@ -6415,9 +6464,9 @@ mod catalogue_tests {
     use cratarr_store::catalogue::testing::retired;
     use cratarr_catalogue::catalogue::testing::track_in_first;
     use cratarr_catalogue::catalogue::testing::walked_and_read;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueCredits, CatalogueLabels, CatalogueReferences, CatalogueTracklists, CataloguePlacing, CatalogueRecordRows};
     use crate::app::app_catalogue::AppCatalogue;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueScan, CatalogueLinks, CatalogueFiles, CatalogueProblems, CatalogueMoves, CatalogueTracks};
     use cratarr_requests::app::requests_catalogue::RequestsCatalogue;
     use cratarr_analyses::analyses_catalogue::AnalysesCatalogue;
     use cratarr_playing::app::playing_catalogue::PlayingCatalogue;

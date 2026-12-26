@@ -14,7 +14,7 @@ pub struct KeptCredit {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::discography_catalogue::DiscographyCatalogue;
+    use crate::discography_catalogue::CatalogueBandcampPages;
 
     /// BCA.4: a page keeps its last lookup by its normal form, replaced by the next; a page that is no album's keeps nothing.
     #[test]

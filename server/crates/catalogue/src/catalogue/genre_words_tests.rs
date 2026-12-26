@@ -11,7 +11,7 @@ use rusqlite::params;
 use cratarr_store::catalogue::Catalogue;
 use cratarr_domain::{list_values::Encoding, list_values::Rules};
 use cratarr_store::catalogue::normalise::FolderRules;
-use crate::catalogue_ext::CatalogueExt;
+use crate::catalogue_ext::{CatalogueFolders, CatalogueTags};
 
 fn tagged(cat: &Catalogue, folder: i64, rel: &str, genres: &[&str]) {
     let db = cat.db();

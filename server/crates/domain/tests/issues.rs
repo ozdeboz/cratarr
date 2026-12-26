@@ -199,6 +199,7 @@ fn numbers(n: &[u32]) -> Vec<(Option<u32>, Option<u32>)> {
 }
 
 /// RI.9's rows: (row, record, its tracks, Then: its line and what it lists).
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn tracks_rows() -> Vec<(&'static str, Record, Tracks, Option<(&'static str, Vec<&'static str>)>)> {
     vec![
         ("al-423: files 01, 02, 04, each TRACKTOTAL 4: a gap item, 03", rec("al-423", "Gap Rows"), Tracks::Numbers { numbers: numbers(&[1, 2, 4]), totals: vec![4, 4, 4] }, Some((NO_LIST_JUDGES, vec!["03"]))),
@@ -292,6 +293,7 @@ fn service(name: &str, label: &str, kind: ServiceKind, on: bool, trouble: Option
 }
 
 /// HL.1's rows: (row, the service, Then: its row's kind, level and line).
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn service_rows() -> Vec<(&'static str, Service, Option<(&'static str, Level, &'static str)>)> {
     let mut rows = Vec::new();
     for (name, label) in [
@@ -426,6 +428,7 @@ fn a_service_rows_word_is_its_lines_state() {
 }
 
 /// Settings › Connections' rows (HL.1's One state): (row, Health's rows as (service, word), Then: each service named with its word).
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn connections_rows() -> Vec<(&'static str, Vec<(&'static str, &'static str)>, Vec<(&'static str, Option<&'static str>)>)> {
     vec![
         ("AcoustID not answering: Health's word", vec![("acoustid", "not answering")], vec![("acoustid", Some("not answering")), ("musicbrainz", None)]),

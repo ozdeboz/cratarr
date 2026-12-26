@@ -16,7 +16,7 @@ use cratarr_rules::matcher::closeness;
 use cratarr_domain::search::words;
 
 pub use cratarr_domain::app::search_base::{Answer, Group, Item, Matched, SearchKind};
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueLabels, CatalogueHoldings};
 
 /// What a search may find, and how much each kind weighs in `top`.
 const KINDS: [(SearchKind, f32); 16] = [
@@ -127,6 +127,7 @@ fn score(title: &str, words: &[String], at: usize, of: usize) -> f32 {
 /// The library's words of one kind the words find (0.9.7, `app::words`), in the index's order, each with its score. A
 /// genre or a style by its name or one of its aliases (0.12: one matcher, genre aliases, the hand-kept list, which
 /// names Cratarr's styles too: "dnb" finds Drum and Bass); a mood, a tag or a label by its name.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn word_hits<'a>(index: &'a [(&'static str, String, usize)], kind: &str, w: &[String]) -> Vec<(&'a (&'static str, String, usize), f32)> {
     let aliased = matches!(kind, "genre" | "style");
     let found: Vec<(&(&'static str, String, usize), Option<cratarr_rules::matcher::Name>)> = index
@@ -443,6 +444,7 @@ fn excluded_items(
 }
 
 /// An album outside the library from one of the known-elsewhere lists, as search shows it.
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 fn known_item(kind: SearchKind, id: String, title: &str, artist: &str, year: Option<i32>, cover: Option<String>, why: &str, w: &[String], at: usize, of: usize) -> Option<Item> {
     let (close, matched) = album_match(title, artist, w)?;
     Some(Item {
@@ -472,6 +474,7 @@ fn known_item(kind: SearchKind, id: String, title: &str, artist: &str, year: Opt
 
 /// One album once outside the library (0076): in the first known-elsewhere kind that has it, the reasons of every kind naming it
 /// gathered there; a record by its id (`album_key`, C53b), so a missing record that is requested too is one row.
+#[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
 fn once_known(groups: &mut BTreeMap<SearchKind, Vec<Item>>) {
     let mut first: HashMap<String, (SearchKind, usize)> = HashMap::new();
     for kind in KNOWN {
@@ -647,6 +650,7 @@ fn work_items(c: &cratarr_records::app::classical::Index, w: &[String]) -> Vec<I
 /// inline by one search at a time too (0.18.1, the stall of 2026-12-02: the first search after a start found no list; each search
 /// while it was made made it again, each holding one of the catalogue's two readers for six minutes, so every read waited, health
 /// too). A search while it is made answers with the old list, or with none: no missing albums this once, never a second making.
+#[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
 async fn all_missing(app: &dyn SearchHost) -> anyhow::Result<Arc<Vec<cratarr_discover::app::discover::Missing>>> {
     type List = Vec<cratarr_discover::app::discover::Missing>;
     let cat = app.library().catalogue();
@@ -723,6 +727,7 @@ pub async fn warm_missing(app: &dyn SearchHost) {
 /// The asking account's crates with their tracks. Made once per account and libraries switched off; then the last answer comes at
 /// once and, older than `CRATES_KEEP`, is made again behind it as that account, one making at a time (F45: making every crate
 /// inside a search is not cheap).
+#[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
 async fn crate_members(app: &dyn SearchHost, without: &[String], acting: &cratarr_domain::serve::who::Acting) -> anyhow::Result<Members> {
     type Key = (Option<String>, Vec<String>);
     static KEPT: OnceLock<Mutex<HashMap<Key, (Instant, Members)>>> = OnceLock::new();
@@ -823,6 +828,7 @@ pub async fn search<H: SearchHost>(app: &Arc<H>, q: &str, kinds: &[String], limi
 }
 
 /// `search`, on its host.
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 async fn search_on(app: &dyn SearchHost, q: &str, kinds: &[String], limit: usize, offset: usize, without: &[String], acting: &cratarr_domain::serve::who::Acting) -> anyhow::Result<Answer> {
     let mut laps = Laps::new();
     let w = words(q);

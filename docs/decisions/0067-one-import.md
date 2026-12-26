@@ -79,3 +79,14 @@ servers, the most common source people move from; (3) Last.fm; (4) files.
 - **ListenBrainz's own import on the one routine (2026-11-06, the audit's finding 17).** It wrote its rows itself, so every
   listen Cratarr had sent there came back as a second play at the same second. Now it goes through `import::into_history`
   like the others, its preview too. Rows an earlier import doubled stay until that import is undone and run again.
+
+## Amended (recorded 2026-12-24): what Last.fm brings, and where imports are
+
+- 2026-10-25: Step 3's "a track loved no more there is unstarred here" holds only with "Sync un-loving" switched on,
+  and it is off at first; an import brings the scrobbles, the loved tracks, or both (the owner: "choose what comes
+  in", "leave unstarring off").
+- 2026-10-26: one's own imports (ListenBrainz, Last.fm, files) are Settings' Import, kept with one's personal
+  settings; an administrator's import from a music server, into any account, has a part of its own, Import from a
+  server (the owner: "importing is a personal concern, not the server's").
+
+The rules as they stand: [IMP-1 to IMP-6](../reference/spec/listening.md#imports).

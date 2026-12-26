@@ -6,7 +6,7 @@ pub mod credits_testing {
     use super::super::*;
     use cratarr_domain::credits::Said;
     use cratarr_store::catalogue::credits::testing::library;
-    use crate::discography_catalogue::DiscographyCatalogue;
+    use crate::discography_catalogue::CatalogueCredits;
 
     pub fn said(cat: &Catalogue, record: i64) -> Vec<Said> {
         cat.credits_read(record, &library).unwrap().said
@@ -22,7 +22,7 @@ mod credits_tests {
     use cratarr_store::catalogue::credits::testing::OWN_A;
     use cratarr_store::catalogue::credits::testing::record;
     use cratarr_store::catalogue::credits::testing::MUSIC;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueTracks};
 
     fn mixers(s: &[Said]) -> Vec<(String, String)> {
         s.iter().filter(|x| x.word == "mixer").map(|x| (x.source.clone(), x.name.clone())).collect::<std::collections::BTreeSet<_>>().into_iter().collect()
@@ -124,7 +124,7 @@ mod credits_tests {
 #[cfg(any(test, feature = "test-utils"))]
 pub mod labels_testing {
     use super::super::*;
-    use crate::discography_catalogue::DiscographyCatalogue;
+    use crate::discography_catalogue::CatalogueLabels;
 
     /// A label as a view names it (LBL.5): (name, number, namesakes).
     pub fn numbered(cat: &Catalogue, label: i64) -> (String, Option<i64>, bool) {
@@ -137,8 +137,8 @@ pub mod labels_testing {
 mod labels_tests {
     use super::super::*;
     use super::labels_testing::numbered;
-    use crate::discography_catalogue::DiscographyCatalogue;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use crate::discography_catalogue::{CatalogueArtists, CatalogueArtistLists, CatalogueLabels, CatalogueReferences, CatalogueRecordRows, CatalogueForgetting};
+    use cratarr_catalogue::catalogue_ext::CatalogueTracks;
 
     /// CR3, for labels as for records and artists: in a catalogue made anew, `la-12` named anywhere must not quietly name
     /// another label.
@@ -243,7 +243,7 @@ mod labels_tests {
 mod lists_tests {
     use super::super::*;
             use cratarr_domain::facts::Reference;
-    use crate::discography_catalogue::DiscographyCatalogue;
+    use crate::discography_catalogue::{CatalogueTracklists, CatalogueRecordRows};
 
     /// VR5 (the store's half): a pick names its reference, never a source alone; Reset chooses none, nothing worked out in its
     /// place. Red first: `counting` a source name.
@@ -282,8 +282,8 @@ pub mod catalogue_testing {
     use cratarr_store::catalogue::Catalogue;
     use cratarr_domain::ids::served as ids;
     use cratarr_store::catalogue::testing::IN;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
-    use crate::discography_catalogue::DiscographyCatalogue;
+    use cratarr_catalogue::catalogue_ext::CatalogueFolders;
+    use crate::discography_catalogue::{CatalogueReferences, CatalogueTracklists, CatalogueHoldings};
 
     /// A catalogue opened with every owner's steps as the top lists them (`open_steps::testing::for_tests`), its `folders` set
     /// in use, and the records following its tracks (discography's `Follow`), as the top attaches them.
@@ -351,7 +351,7 @@ mod catalogue_tests {
     use cratarr_store::catalogue::testing::tracks;
     use cratarr_store::catalogue::testing::GONE_KEEP_SECS;
     use cratarr_catalogue::catalogue::testing::identified;
-    use crate::discography_catalogue::DiscographyCatalogue;
+    use crate::discography_catalogue::{CataloguePlacing, CatalogueRecordRows};
 
     /// The owner's Prism (2026-12-06): Soulseek placed it in Incoming (folder 1, `expect_record`), its 11 files listed there and not yet
     /// read (state 0, no track). Its read says its placing, with the files under its folder; files beside its folder, or gone, or a
@@ -410,7 +410,7 @@ mod catalogue_tests {
 pub mod records_testing {
     use super::super::*;
     use cratarr_store::catalogue::records::testing::NOW;
-    use crate::discography_catalogue::DiscographyCatalogue;
+    use crate::discography_catalogue::{CatalogueArtists, CatalogueArtistLists, CatalogueReferences, CatalogueRecordRows, CatalogueForgetting};
 
     /// "Kite Theory (2)" as Beyond opens them (Z2: not sure, so an artist of their own), holding `id` by `search`, with three
     /// records their list made (credited `listing`).
@@ -488,8 +488,8 @@ mod records_tests {
     use cratarr_store::catalogue::records::testing::untyped;
     use cratarr_store::catalogue::records::testing::{ID_B, ID_C};
     use crate::discography_catalogue::records::MASTER_RECORD;
-    use crate::discography_catalogue::DiscographyCatalogue;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use crate::discography_catalogue::{CatalogueArtists, CatalogueArtistLists, CatalogueCredits, CatalogueLabels, CatalogueReferences, CatalogueTracklists, CataloguePlacing, CatalogueRecordRows, CatalogueForgetting};
+    use cratarr_catalogue::catalogue_ext::CatalogueTracks;
 
     /// 0.18.1, the production stall of 2026-12-02: `missing_everywhere` asks `master_record_in` once for every Discogs master its
     /// artists' list rows name that no record holds by a reference (6,956 times on production's catalogue), and each asking scanned
@@ -940,6 +940,19 @@ mod records_tests {
         assert!(![owned, discography, bandcamp, discogs, second].contains(&alone), "a clash of names again");
     }
 
+    /// A label's rows are releases at Discogs, each one issue of its album: a row of another pressing than the had record's is had (by its
+    /// names, for display alone), as an artist's page has it. A row of another master is not.
+    #[test]
+    fn a_labels_row_of_another_pressing_is_had() {
+        let cat = Catalogue::open(None).unwrap();
+        let owned = cat.record_for_tests("Two Rooms", 2);
+        for (kind, value) in [("release", "3060"), ("master", "3061")] {
+            assert!(cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &ids::record(owned), &cratarr_catalogue::catalogue::identity::Ref::new("discogs", kind, value), "files")).unwrap());
+        }
+        let row = |kind: &str, value: &str| (cratarr_catalogue::catalogue::identity::Ref::new("discogs", kind, value), "Glass Harbour", "Two Rooms");
+        assert_eq!(cat.by_reference(&[row("release", "3062"), row("master", "3063")], &[]).unwrap().named, [Some(owned), None]);
+    }
+
     /// U2: a single of an album's name is no second album of it (the kind class). A tagged owned album, its discography record, and a
     /// single of the name MusicBrainz lists (opened from Beyond or a label's page): Bandcamp's and Discogs' records of the album read
     /// had, a request by the names takes the owned album, and Beyond's row is had; the single is held by no album.
@@ -1098,6 +1111,7 @@ mod records_tests {
     /// tracks, an EP: none a single, so beside an album and a single of its name each counts once and holds the album. Two tracks
     /// whose lengths are not read yet the rule cannot place: it may be either class (`unsure`), as before, and holds nothing.
     #[test]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn the_untagged_record_is_classed_by_the_release_type_rule() {
         let cases: [(&str, Vec<Option<i64>>, Option<bool>); 4] = [
             ("Two Rooms", vec![minutes(4.0); 5], Some(false)),
@@ -2016,13 +2030,13 @@ mod bandcamp_tests {
         assert_eq!(off, [None], "switched off");
     }
 
-    use crate::discography_catalogue::DiscographyCatalogue;
+    use crate::discography_catalogue::CatalogueBandcampPages;
 }
 
 #[cfg(test)]
 mod changed_files {
     use cratarr_catalogue::catalogue::changed_files::testing::cat;
-    use crate::discography_catalogue::DiscographyCatalogue;
+    use crate::discography_catalogue::CatalogueRecordRows;
 
     /// S4.14 (red first, from production's catalogue: 57 tracks with no record and no file): a track no present file holds leaves
     /// nothing unsettled for a build to give; one a file holds does, as does one back from retirement.

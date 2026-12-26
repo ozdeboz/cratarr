@@ -100,3 +100,19 @@ them. Each step brings only as much of the mechanism as it needs, and what it ca
   fully offline, and nothing done offline is lost.
 - The desktop app's move from Electron to a Rust shell (Tauri) is natural from step 5, not required before it.
 - The server gains a sync: what changed since a version, per kind, and the merge of what comes back.
+
+## Amended (recorded 2026-12-25): the five steps as built
+
+"Not built" no longer holds:
+
+- **Steps 1 to 3** came with 0.11 and 0.12: the apps carry their own page, Downloads works offline, and what is done
+  offline is kept and sent ([0087](0087-offline-writes.md)).
+- **Steps 4 and 5** came with 0.16, not 0.13 and 0.14
+  ([0101](0101-own-music-one-track-id-library-on-the-device.md)): the library's index is on the device, and with Cratarr
+  out of reach crates, Sounds like, Radio and Autoplay are worked out there by the rules crate. The queue is kept on the
+  device for each account and mode.
+- **Online, the server works crates out** (0101 point 17); the device does so only offline. That replaces step 5's "crates,
+  radio and handovers work without the server in between" as the everyday way.
+- **Not built:** the page's copy as the Rust core's store in OPFS (amended 2026-12-14, above). The page still keeps its
+  copy in IndexedDB.
+- **Still so:** a crate's rules are edited online only, though the change log now covers crates.

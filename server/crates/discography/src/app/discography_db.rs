@@ -44,6 +44,17 @@ impl DiscographyDb {
         self.protected.protected_records()
     }
 
+    /// Why more records than `protected_records` may have to be kept (`Protected::protects_more`); none: those are all. Blocking.
+    pub fn protects_more(&self) -> Option<&'static str> {
+        self.protected.protects_more()
+    }
+
+    /// `protected_records`, where those are all there is to keep; none where more may have to be (`protects_more`). Blocking.
+    pub fn all_protected(&self) -> anyhow::Result<Option<std::collections::BTreeSet<i64>>> {
+        let kept = self.protected_records()?;
+        Ok(self.protects_more().is_none().then_some(kept))
+    }
+
     /// The outside services Records' questions go by (G4's seam; OWN-1 S7): the top's, handed down, never fetched from the server.
     pub fn outside(&self) -> &Arc<cratarr_outside::app::outside::Outside> {
         &self.outside

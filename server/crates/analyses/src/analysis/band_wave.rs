@@ -216,19 +216,7 @@ mod tests {
     /// A 16-bit stereo WAV of `tones` (Hz, amplitude) summed, `secs` long.
     fn wav(path: &Path, rate: u32, secs: f64, tones: &[(f64, f64)]) {
         let n = (f64::from(rate) * secs) as u32;
-        let mut b = Vec::new();
-        b.extend_from_slice(b"RIFF");
-        b.extend_from_slice(&(36 + n * 4).to_le_bytes());
-        b.extend_from_slice(b"WAVEfmt ");
-        b.extend_from_slice(&16u32.to_le_bytes());
-        b.extend_from_slice(&1u16.to_le_bytes());
-        b.extend_from_slice(&2u16.to_le_bytes());
-        b.extend_from_slice(&rate.to_le_bytes());
-        b.extend_from_slice(&(rate * 4).to_le_bytes());
-        b.extend_from_slice(&4u16.to_le_bytes());
-        b.extend_from_slice(&16u16.to_le_bytes());
-        b.extend_from_slice(b"data");
-        b.extend_from_slice(&(n * 4).to_le_bytes());
+        let mut b = cratarr_media::rewind::wav_header(rate, 2, u64::from(n * 4));
         for i in 0..n {
             let t = f64::from(i) / f64::from(rate);
             let v: f64 = tones.iter().map(|(hz, a)| a * (2.0 * std::f64::consts::PI * hz * t).sin()).sum();

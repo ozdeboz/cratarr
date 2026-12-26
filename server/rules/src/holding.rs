@@ -232,6 +232,7 @@ mod tests {
 
     /// The owner's Prism (2026-12-06): placed in Incoming at 23:33, its 11 files there unread at 23:40, no copy present.
     #[test]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn a_record_placed_but_not_read_is_arrived_and_being_read_while_its_files_are_there() {
         let at = 1_796_596_389;
         let now = at + 7 * 60;

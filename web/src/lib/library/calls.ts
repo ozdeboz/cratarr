@@ -87,12 +87,12 @@ export const albumsTracks = (albums: { source: string; id: string }[]) =>
     { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ albums }) },
   );
 /** The favourite albums of a server (their ids): the Library's Favourites only and the albums' hearts. */
-export const getFavoriteAlbums = (source: string) => {
+export const getFavoriteAlbums = (source: string, signal?: AbortSignal) => {
   const path = (id: string) => route('/api/albums/{source}/{album}/favorite', source, id);
   // A heart waiting for one of this server's albums: its album.
   const albumOf = (key: string) => {
     const values = valuesOf('/api/albums/{source}/{album}/favorite', key);
     return values?.[0] === source ? values[1] : null;
   };
-  return quietly<string[]>(route('/api/favorites/{source}/albums', source)).then((list) => withWaiting(list, path, albumOf));
+  return quietly<string[]>(route('/api/favorites/{source}/albums', source), { signal }).then((list) => withWaiting(list, path, albumOf));
 };

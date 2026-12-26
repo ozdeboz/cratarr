@@ -4,7 +4,7 @@
 mod overrides_tests {
     use super::super::*;
     use serde_json::json;
-    use crate::discography_data::DiscographyData;
+    use crate::discography_data::UserDataOverrides;
 
     #[test]
     fn facts_are_checked_as_they_are_set() {
@@ -42,7 +42,7 @@ mod overrides_tests {
 #[cfg(test)]
 mod words_tests {
     use super::super::*;
-    use crate::discography_data::DiscographyData;
+    use crate::discography_data::UserDataDiscogs;
 
     #[test]
     fn an_album_more_moves_the_discogs_stamp_and_a_round_asking_old_ones_again_does_not() {
@@ -62,7 +62,7 @@ mod words_tests {
 #[cfg(test)]
 mod works_tests {
     use super::super::*;
-    use crate::discography_data::DiscographyData;
+    use crate::discography_data::{UserDataMusicBrainz, UserDataWorks, UserDataPersons};
 
     #[test]
     fn a_release_and_its_works_are_kept_and_one_not_found_is_asked_again_sooner() {
@@ -145,7 +145,7 @@ mod works_tests {
 #[cfg(test)]
 mod userdata {
     use cratarr_store::userdata::UserData;
-    use crate::discography_data::DiscographyData;
+    use crate::discography_data::{UserDataReleaseTypes, UserDataDiscogs, UserDataMusicBrainz};
 
     #[test]
     fn discogs_genres_and_covers_are_kept() {

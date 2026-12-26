@@ -1,6 +1,7 @@
 // The memory step's verdict (docs/versions/0.20.md, "The image's memory and speed, measured at every release").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import * as memory from './memory.mjs';
 import { FORMAT, brokenBy, falseAlarm, lineOf, needed, recordsOf, verdictOf, voidBy } from './memory.mjs';
 
 const MOST = { name: 'most', unit: 'MB', least: 10 };
@@ -226,4 +227,51 @@ test('how often it is wrong by chance is worked out, not guessed', () => {
   assert.equal(falseAlarm(5, 1).toFixed(4), '0.0057');
   assert.equal(falseAlarm(9, 1).toFixed(4), '0.0065');
   assert.equal(falseAlarm(5, 10).toFixed(3), '0.055');
+});
+
+const wait = (over = {}) => ({ job: 'crate:facts', need: 134, used: 430, seconds: 900, ...over });
+
+test('a job that waited for memory where the last release had none waiting is a finding by itself', () => {
+  const ours = runs(OURS, [359, 351, 379, 362, 370]).map((r, i) => (i < 3 ? { ...r, waits: [wait({ used: 430 + i, seconds: i ? null : 900 })] } : r));
+  const said = judge([...EARLIER, ...ours]);
+  assert.equal(said.state, 'finding');
+  assert.deepEqual(said.findings, ['quiet: crate:facts waited for room in 3 of 5 runs, up to 900 s, for 134 MB with up to 432 MB in use; in none of 0.19.10']);
+  // No job named in the log, and no wait seen to its end.
+  const unnamed = judge([...EARLIER, ...runs(OURS, [359, 351, 379, 362, 370], { waits: [wait({ job: null, seconds: null })] })]);
+  assert.deepEqual(unnamed.findings, ['quiet: a job waited for room in 5 of 5 runs, not to its end, for 134 MB with up to 430 MB in use; in none of 0.19.10']);
+});
+
+test('a wait the last release had too is told, and no finding; against the first of the series it still is one', () => {
+  const waited = { waits: [wait()] };
+  const both = [...runs('b', [359, 351, 379, 362, 370], { ...BEFORE, ...waited }), ...runs(OURS, [359, 351, 379, 362, 370], waited)];
+  const said = judge(both);
+  assert.equal(said.state, 'green');
+  assert.match(said.notes.join(), /^quiet: crate:facts waited for room in 5 of 5 runs, .*; as with 0\.19\.10$/);
+  const older = judge([...both, ...runs('e', [359, 351, 379, 362, 370], BEFORE)], { references: [LAST, FIRST] });
+  assert.match(older.findings.join(), /; in none of 0\.19\.9$/);
+});
+
+test('a wait in a load no other release ran is a finding that says so', () => {
+  const alone = { name: 'upgrade', runs: 1, trigger: true, alone: true };
+  const said = judge([...EARLIER, ...runs(OURS, [359, 351, 379, 362, 370]), run(OURS, 360, { load: 'upgrade', waits: [wait()] })], { loads: [...LOADS, alone] });
+  assert.match(said.findings.join(), /^upgrade: crate:facts waited .*; no other release's runs to hold it to$/);
+});
+
+test('a run ended at the wait counts with what it reached, though never at rest', () => {
+  const load = LOADS[0];
+  assert.deepEqual(voidBy(run(OURS, 360, { rested: false, cut: 'at the wait' }), load), []);
+  assert.deepEqual(voidBy(run(OURS, undefined, { rested: false, cut: 'at the ceiling' }), load), ['no figure for most']);
+  assert.deepEqual(voidBy(run(OURS, 360, { rested: false }), load), ['never at rest']);
+});
+
+test('a run ended at its ceiling is a finding by itself, and three times the median of the whole runs is the ceiling', () => {
+  const ours = runs(OURS, [359, 351, 379, 362, 370]).map((r, i) => (i === 2 ? { ...r, rested: false, cut: 'at the ceiling', lasted: 660 } : r));
+  const said = judge([...EARLIER, ...ours]);
+  assert.equal(said.state, 'finding');
+  assert.deepEqual(said.findings, ['quiet: a run was still at it after 660 s and was ended']);
+  assert.equal(typeof memory.ceilingOf, 'function', 'no run has a ceiling');
+  const lasted = [200, 210, 190, 220].map((s) => run('b', 360, { lasted: s }));
+  assert.equal(memory.ceilingOf([...lasted, run('b', 360, { lasted: 1100, cut: 'at the wait' })], 'quiet'), 630);
+  assert.equal(memory.ceilingOf(lasted, 'busy'), 900);
+  assert.equal(memory.ceilingOf([run('b', 360)], 'quiet'), 900);
 });

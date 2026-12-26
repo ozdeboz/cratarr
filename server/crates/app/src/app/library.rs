@@ -14,7 +14,7 @@ use cratarr_domain::settings::LibraryKind;
 mod switched_off_tests {
     use super::*;
     use cratarr_base::app::library::Library;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::CatalogueFolders;
 
     /// CU17 (LI8's sweep): a source of Cratarr's own is handed its folders' ids at every start, whatever shape its settings are in
     /// (a 0.17 path here), so it never names a library by its folder's path.

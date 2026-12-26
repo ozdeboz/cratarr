@@ -125,7 +125,7 @@ struct Drawn {
 
 impl Drawn {
     /// An action, where `d` allows it (a yes asked first where it asks one), in its group's section or `section`.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     fn action(&mut self, d: Decision, name: &str, fill: &str, section: Option<Section>, method: Method, href: String, fields: Fields) {
         let confirm = match d {
             Decision::Allow => None,

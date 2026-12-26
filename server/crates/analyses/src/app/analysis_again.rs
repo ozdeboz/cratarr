@@ -15,7 +15,7 @@ use anyhow::Result;
 use serde::Serialize;
 
 use cratarr_store::catalogue::Catalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueFiles;
 use crate::analyses_catalogue::AnalysesCatalogue;
 
 /// The job's kind (`runner::kinds`).

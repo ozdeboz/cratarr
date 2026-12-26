@@ -274,6 +274,7 @@ mod tests {
 
     /// Who may take a hand in a stuck change, and when (the owner 12-02): Undo's rule and right first; then stuck, still taken on.
     #[test]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn a_hand_in_a_change_is_undos_rule_then_a_stuck_change_still_taken_on() {
         use crate::can::{May, Why, said};
         use crate::change::ChangeKind;

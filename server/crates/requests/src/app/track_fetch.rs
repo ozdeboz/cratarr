@@ -37,8 +37,8 @@ use cratarr_records::app::track_fetch_records::release_of;
 pub mod rows;
 #[cfg(any(test, feature = "test-utils"))]
 pub use rows::restarted;
-use cratarr_discography::discography_data::DiscographyData;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_discography::discography_data::UserDataReleaseMatches;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueScan, CatalogueMoves, CatalogueTracks};
 use crate::app::requests_catalogue::RequestsCatalogue;
 
 /// Where the connection's choices are kept (user data's server choices, as Discogs' key).
@@ -494,6 +494,7 @@ pub async fn fetch(sk: &Arc<crate::app::soulseek::Soulseek>, search: &str, candi
 /// Tests elsewhere: a single file of `user`'s fetched as [`fetch`] fetches one (single-track fetch, and the bulk queue through it),
 /// through this slskd; the fetch's id.
 #[cfg(any(test, feature = "test-utils"))]
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 pub async fn fetch_through_for_tests(sk: &Arc<crate::app::soulseek::Soulseek>, slskd: &Slskd, folder: PathBuf, staging: PathBuf, user: &str, file: cratarr_fetchers::slskd::Offered, acting: &cratarr_domain::serve::who::Acting, by: cratarr_outside::app::outside::By) -> Result<String> {
     let wanted = Wanted { album: "al-1".into(), track: track_for(1, 1, "Slack Water", "Glass Harbour", None, ""), replace: None };
     let c = Candidate { id: 0, user: user.into(), file: file.filename.clone(), format: "flac".into(), lossless: true, bitrate: None, sample_rate: None, bit_depth: None, size: file.size, length_ms: None, free_slot: true, queue: 0, speed: 1, offered: file };
@@ -506,6 +507,7 @@ pub async fn fetch_through_for_tests(sk: &Arc<crate::app::soulseek::Soulseek>, s
 
 /// Tests: [`fetch`] through this slskd, its completed-downloads folder and this staging, the file gated by `gate`.
 #[cfg(any(test, feature = "test-utils"))]
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 pub async fn fetch_through<G, Fut>(sk: &Arc<crate::app::soulseek::Soulseek>, search: &str, candidate: usize, slskd: Slskd, folder: PathBuf, staging: PathBuf, gate: G, acting: &cratarr_domain::serve::who::Acting) -> Result<String>
 where
     G: FnOnce(PathBuf, ReleaseTrack) -> Fut + Send + 'static,
@@ -537,6 +539,7 @@ fn chosen(sk: &Arc<crate::app::soulseek::Soulseek>, search: &str, candidate: usi
 
 /// The candidate `c` fetched through this slskd (its POST in slskd's lane) into its completed-downloads `folder`, moved into `staging`
 /// as it completes, then gated by `gate`; the fetch's id.
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 async fn fetching<G, Fut>(sk: &Arc<crate::app::soulseek::Soulseek>, wanted: Wanted, c: Candidate, slskd: Slskd, folder: PathBuf, staging: PathBuf, gate: G, acting: &cratarr_domain::serve::who::Acting) -> Result<String>
 where
     G: FnOnce(PathBuf, ReleaseTrack) -> Fut + Send + 'static,
@@ -556,7 +559,7 @@ where
 
 /// A fetch followed by its batch until slskd has it whole, moved into its staging and gated: its state kept on its row as it changes
 /// (never its percent: R7), told to whoever listens.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 async fn followed<G, Fut>(
     sk: Arc<crate::app::soulseek::Soulseek>,
     job: String,
@@ -1580,6 +1583,7 @@ impl TrackPlan {
 
 /// Places a passed track in its album at once, its Undo kept as `test` (the tests of placing): where it went, and its Undo.
 #[cfg(any(test, feature = "test-utils"))]
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 pub fn place_track(turn: &cratarr_base::turn::Turn, library: &Arc<cratarr_index::serve::library::Library>, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, outside: &cratarr_outside::app::outside::Outside, data_dir: &Option<std::path::PathBuf>, notices: &dyn cratarr_core::serve::notices::Notices, wanted: &Wanted, staged: &Path, by: cratarr_core::run::job::Builder) -> Result<(PathBuf, PathBuf)> {
     let plan = plan_track(library, catalogue, outside, data_dir, wanted, staged, undo_file_in(data_dir, "test")?)?;
     let (dest, kept) = (plan.dest.clone(), plan.kept.clone());
@@ -1590,7 +1594,7 @@ pub fn place_track(turn: &cratarr_base::turn::Turn, library: &Arc<cratarr_index:
 /// A new track into its album at `dest`, the one it replaces (`old`, relative to `root`) to the trash: its token. Made whole
 /// first, copied in under a hidden name and tagged there, so no walk sees it half-written and a stop in this long part
 /// leaves the album as it was; only then the two renames. The hidden name keeps its extension: the tag writer goes by it.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 fn swap_in(turn: &cratarr_base::turn::Turn, root: &Path, source: &Path, dest: &Path, old: Option<&str>, like: &Path, now: i64, tag: impl FnOnce(&Path) -> Result<()>) -> Result<Option<String>> {
     let name = dest.file_name().context("no file name")?.to_string_lossy().into_owned();
     let part = dest.with_file_name(format!(".cratarr-part-{name}"));
@@ -1852,7 +1856,7 @@ mod tests {
             path,
             |tag| {
                 for (k, v) in items {
-                    tag.insert(TagItem::new(k.clone(), ItemValue::Text(v.to_string())));
+                    tag.insert(TagItem::new(*k, ItemValue::Text(v.to_string())));
                 }
             },
             |_| Ok(()),

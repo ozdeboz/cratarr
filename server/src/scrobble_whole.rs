@@ -10,7 +10,7 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::whole_router::Whole;
-use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_listening::app::listening_data::UserDataScrobbles;
 
 /// ListenBrainz' answer to an ask at `path` with `authorization`: a token checked (alice's known), else as sent.
 fn answer(path: &str, authorization: Option<&str>) -> (u16, String) {

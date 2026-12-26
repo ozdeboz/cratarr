@@ -46,11 +46,18 @@ use cratarr_store::catalogue::parts::identify::Identified;
 use cratarr_store::catalogue::Remembered;
 use std::sync::Arc;
 use crate::catalogue_folder_rules::CatalogueFolderRules;
+
+/// A file's artist tags out of the library's sight (`artist_tags_set_aside`): its folder, then each tag's name and value in order.
+pub type TagsAside = (i64, Vec<(String, String)>);
+
 /// What catalogue asks of the catalogue.
 pub trait CatalogueExt {
-    /// The records whose present files lie under `dir` in catalogue folder `folder` (a copy there, T-COU-14). Blocking.
-    fn records_under(&self, folder: FolderKey, dir: &str) -> Result<Vec<i64>>;
+    /// `f` on a connection of its own, beside a writer in the middle of something long; in memory, the catalogue's own. Blocking.
+    fn beside<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T>;
+}
 
+/// What changed, and telling it.
+pub trait CatalogueChanges {
     /// What changed of the files since the marks were last cleared (S4.14), on a reader. Blocking.
     fn changed_files(&self) -> Result<Changed>;
 
@@ -64,23 +71,35 @@ pub trait CatalogueExt {
     /// The marks up to `upto` cleared, once what they marked is built (a file marked again since keeps its later mark). Blocking.
     fn clear_changed(&self, tx: &CatalogueTx, upto: i64) -> Result<()>;
 
-    /// The files Cratarr placed in catalogue folder `folder`, while as placed (T-COU-17): what says nothing of its copy's picture
-    /// (T-COU-15, T-COU-22). Blocking.
-    fn placed_as_placed(&self, folder: FolderKey) -> Result<std::collections::HashSet<String>>;
-
-    /// `f` on a connection of its own, beside a writer in the middle of something long; in memory, the catalogue's own. Blocking.
-    fn beside<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T>;
-
     /// Where the library's change log stands. Blocking.
     fn index_rev(&self) -> Result<i64>;
 
     /// The lowest rev a device can go on from. Blocking.
     fn index_floor(&self) -> Result<i64>;
 
-    /// Tests elsewhere: how long the facts kept took (seconds, `Kept::took`): what spaces the next build; none kept, none.
-    #[cfg(any(test, feature = "test-utils"))]
-    fn facts_took_for_tests(&self) -> Option<i64>;
+    /// Rows Cratarr changed itself, outside a pass (files read again, a record's files moved, other track ids given):
+    /// the library is told to build at once, not at its next check (a record moved and moved back by Undo was listed
+    /// where it no longer was for up to a minute, 2026-11-01). Told once a whole change is done (a record's files moved
+    /// one by one: after the last), so the library never shows half of one.
+    fn changed_outside_pass(&self);
 
+    /// [`Catalogue::changed_outside_pass`] once `tx` has committed (S11): what a write function handed its caller's
+    /// transaction asks, so the readers are told only of rows they can read, after whatever else that transaction joins.
+    fn told_after_commit(&self, tx: &CatalogueTx);
+
+    /// What a write tells outside the file once it has committed, as a handle its after-commit work owns (S11,
+    /// `Tx::after_commit`): the same readers, folders, loop and counts as this catalogue's.
+    fn telling(&self) -> folders::Telling;
+
+    /// How many times the rows were told changed (a pass ended, or `changed_outside_pass`): a look that read a lower count has not
+    /// seen the change since (RF8).
+    /// How many rows were written to what the crates' facts are read from since the start (`count_facts_writes`): a stamp of the
+    /// files' facts, which a reader keeping an answer about them keys it by (SCENARIOS-DC1b IS2: Insights).
+    fn facts_stamp(&self) -> u64;
+}
+
+/// The folders in use: their ids, paths and tag rules.
+pub trait CatalogueFolders {
     /// Every folder the catalogue knows, in use or parked, by its path: its id for life (CU17: what a library of Cratarr's own is named
     /// by). A folder parked before ids for life, with none, is left out.
     fn ids_by_path(&self) -> Result<std::collections::BTreeMap<String, i64>>;
@@ -126,6 +145,18 @@ pub trait CatalogueExt {
     /// has them, its rows and its id gone. In the caller's transaction.
     fn forget_folder(&self, tx: &CatalogueTx, p: i64, now_s: i64) -> Result<()>;
 
+    /// Each of `paths` an id for life (CU17, R3/R4): a folder's own where it has a row (in use, or parked with its `home`); else a
+    /// parked row of its own whose `home` is an id never given before (above `folder_top`, raised with it), so a library chosen whose
+    /// folder never placed, or whose mount is down, is named by an id from now on, and its files come under it when they appear. One
+    /// transaction; a path given again takes the same id.
+    fn give_ids(&self, tx: &CatalogueTx, paths: &[String]) -> Result<()>;
+
+    /// Where a file is in the catalogue's terms: its folder's id and its path there; None outside them.
+    fn place_of_path(&self, path: &Path) -> Option<(i64, String)>;
+}
+
+/// The pass over the disk: walking and reading tags.
+pub trait CatalogueScan {
     /// Ask for a pass now.
     /// When the last background pass finished, epoch seconds.
     #[cfg(any(test, feature = "test-utils"))]
@@ -156,9 +187,6 @@ pub trait CatalogueExt {
     /// finds them as they were changes nothing). Blocking.
     fn record_covers(&self, tx: &CatalogueTx, folder: FolderKey, found: &[walk::Found]) -> Result<()>;
 
-    /// Every present file's values of these named tags: (folder, path, name, value). Blocking.
-    fn tag_values(&self, names: &[&str]) -> Result<Vec<(i64, String, String, String)>>;
-
     /// Read the tags of up to `n` files waiting for it, then of those due a better reader's read (T-CRED-26). Returns how many
     /// were handled. Blocking.
     fn read_tags_batch(&self, n: usize) -> Result<usize>;
@@ -172,36 +200,135 @@ pub trait CatalogueExt {
     /// does not know are left to the pass. How many were read. Blocking.
     fn reread(&self, paths: &[PathBuf]) -> Result<usize>;
 
-    /// Rows Cratarr changed itself, outside a pass (files read again, a record's files moved, other track ids given):
-    /// the library is told to build at once, not at its next check (a record moved and moved back by Undo was listed
-    /// where it no longer was for up to a minute, 2026-11-01). Told once a whole change is done (a record's files moved
-    /// one by one: after the last), so the library never shows half of one.
-    fn changed_outside_pass(&self);
-
-    /// [`Catalogue::changed_outside_pass`] once `tx` has committed (S11): what a write function handed its caller's
-    /// transaction asks, so the readers are told only of rows they can read, after whatever else that transaction joins.
-    fn told_after_commit(&self, tx: &CatalogueTx);
-
-    /// What a write tells outside the file once it has committed, as a handle its after-commit work owns (S11,
-    /// `Tx::after_commit`): the same readers, folders, loop and counts as this catalogue's.
-    fn telling(&self) -> folders::Telling;
-
     /// The tags of these files read, and kept: how many were handled, and of them how many read otherwise than kept. A file whose
     /// named tags read as they are kept keeps its rows (T-CRED-26: it owes no change-log row), and is due no re-read now. Blocking.
     fn read_tags(&self, tx: &CatalogueTx, todo: Vec<(i64, String)>) -> Result<(usize, usize)>;
 
+    /// They are gone, on a held library (SCENARIOS-LS LS03; the owner: the next scan goes through once): `folder`'s next walk is
+    /// recorded whatever it misses, once. False for a folder the guard doesn't hold. Blocking.
+    fn let_walk_through(&self, tx: &CatalogueTx, folder: FolderKey) -> Result<bool>;
+
+    fn status(&self) -> Result<folders::Status>;
+}
+
+/// What the files' tags say.
+pub trait CatalogueTags {
+    /// Every present file's values of these named tags: (folder, path, name, value). Blocking.
+    fn tag_values(&self, names: &[&str]) -> Result<Vec<(i64, String, String, String)>>;
+
+    /// The artist tags of each file a live track keeps out of sight (RF16, the review of run 13, SA1): in a trash, in a parked
+    /// library, or gone a while, each file's `artist`, `artists`, `albumartist` and `albumartists` values in their order. What retention
+    /// keeps an artist by beside the library's credits, which leave those files out, so an Undo or a library brought back finds its
+    /// guests as themselves. Each with its folder, whose library's tag rules read it (OQ-GEN-22). On a reader where there is
+    /// one. Blocking.
+    fn artist_tags_set_aside(&self) -> Result<Vec<TagsAside>>;
+
+    /// A copy's audio files (catalogue folder `folder`, under `dir`; all of it where `dir` is empty), present, each with its track
+    /// and its numbers as its tags give them (S.1, T5). On a reader where there is one. Blocking.
+    fn numbers_under(&self, folder: FolderKey, dir: &str) -> Result<Vec<(Option<i64>, identity::FileNumbers)>>;
+
+    /// The audio files of one album folder (`dir`, relative to `folder`) with all their named tags, in path order:
+    /// what Keep names the files from (decision 0013). Read-only; blocking.
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
+    fn album_tags(&self, folder: FolderKey, dir: &str) -> Result<Vec<(String, Vec<(String, String)>)>>;
+
+    /// One copy's audio files as Replace pairs them (RF2): each present file under `dir` of catalogue folder `folder`, in path order,
+    /// with its named tags (`album_tags`) and its length where read (`album_lengths`). On a reader, never the writer's lock: the
+    /// Library and Health ask it of copies waiting while a build runs. Blocking.
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
+    fn copy_read(&self, folder: FolderKey, dir: &str) -> Result<Vec<(String, Vec<(String, String)>, Option<u64>)>>;
+
+    /// Every present file's values of the tags named in `names`, by (folder, path): what the files hold of what Cratarr
+    /// writes into them (decision 0092, `app::file_facts`). Read-only; blocking.
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
+    fn named_values(&self, names: &[&str]) -> Result<HashMap<(i64, String), HashMap<String, Vec<String>>>>;
+
+    /// Every audio file of `folder` with its tags named in `names`, in path order: what a library's naming template is
+    /// judged from (decision 0013). Read-only; blocking.
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
+    fn folder_tags(&self, folder: FolderKey, names: &[&str]) -> Result<Vec<(String, Vec<(String, String)>)>>;
+
+    /// A file's genres (an album's, a track's sheet, the analysis' tempo rules): each genre tag split by the one split, by its
+    /// folder's library encoding, each once as first met, as the crates' facts read them (0.18.4: one TCON "A;B;C" was read
+    /// as one genre). Blocking.
+    fn genres_of_file(&self, folder: FolderKey, rel: &str) -> Vec<String>;
+}
+
+/// Another server's items and the files they are.
+pub trait CatalogueLinks {
     /// Link a server's tracks to files. `stamp` marks them as seen in this pass. Blocking.
     fn record_links(&self, tx: &CatalogueTx, source: &str, library: &str, links: &[(String, i64, String)], stamp: i64) -> Result<()>;
 
     /// After a full listing: forget this library's links not seen in it. Blocking.
     fn forget_unseen(&self, tx: &CatalogueTx, source: &str, library: &str, stamp: i64) -> Result<usize>;
 
+    /// The track a server's item id stands for (decision 0012), when the item is linked to a file the catalogue
+    /// counts. Cratarr's own source (decision 0032) needs no links: its ids are the track ids. Blocking.
+    ///
+    /// Its answer is a track, never a bare number (I3):
+    ///
+    /// ```compile_fail
+    /// # use cratarr_catalogue::catalogue_ext::CatalogueLinks;
+    /// fn asked(cat: &cratarr_store::catalogue::Catalogue) -> Option<i64> {
+    ///     cat.track_of_source("cratarr", "tr-3")
+    /// }
+    /// ```
+    ///
+    /// ```no_run
+    /// # use cratarr_catalogue::catalogue_ext::CatalogueLinks;
+    /// fn asked(cat: &cratarr_store::catalogue::Catalogue) -> Option<cratarr_domain::ids::TrackId> {
+    ///     cat.track_of_source("cratarr", "tr-3")
+    /// }
+    /// ```
+    fn track_of_source(&self, source: &str, item: &str) -> Option<cratarr_domain::ids::TrackId>;
+
+    /// The file a server's item names (decision 0012): for another server its link says one file, whichever copy that is;
+    /// Cratarr's own ids name a track, so any present file. Blocking.
+    fn place_of_source(&self, source: &str, item: &str) -> Option<(i64, String)>;
+
+    /// A track's item id on a server (decision 0012), when it is linked. Blocking.
+    fn source_id_of(&self, source: &str, track: cratarr_domain::ids::TrackId) -> Option<String>;
+}
+
+/// One file: whether it is there, its size, length and format.
+pub trait CatalogueFiles {
     /// A present file's size and mtime (what an analysis is checked against). Blocking.
     fn file_stamp(&self, folder: FolderKey, rel: &str) -> Option<(u64, i64)>;
 
     /// Whether a file is in the catalogue (used to find where a server's paths lie). Blocking.
     fn has_file(&self, folder: FolderKey, rel: &str) -> bool;
 
+    #[cfg(any(test, feature = "test-utils"))]
+    fn files_newest_first(&self) -> Result<Vec<(i64, String, Option<i64>)>>;
+
+    /// A file's format ("FLAC", "MP3", …) and bit rate (kb/s) as read, when known: an export's estimates (decision
+    /// 0058). Blocking.
+    fn format_of(&self, folder: FolderKey, rel: &str) -> (Option<String>, Option<u32>);
+
+    /// Whether the catalogue has a row for this path, present or gone (a row Cratarr moves must not land on one).
+    /// Blocking.
+    fn has_row(&self, folder: FolderKey, rel: &str) -> bool;
+
+    /// Every present file of a track, by folder and path: a file in each copy of it. Blocking.
+    fn files_of(&self, track: cratarr_domain::ids::TrackId) -> Vec<(i64, String)>;
+
+    /// A file's length as read from it (milliseconds), when known.
+    /// How long a file's sound is as the analysis decoded it whole (ms), where it has (0.9.14, Health's fixes).
+    fn heard_ms(&self, folder: FolderKey, rel: &str) -> Option<i64>;
+
+    /// Files whose sound, as the analysis decoded it whole, ends more than `slack_ms` before the length they give
+    /// (0.9.14, Health): worst first, with their folder, path, given length and heard length (ms).
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
+    fn shorter_than_heard(&self, slack_ms: i64) -> Result<Vec<(i64, String, PathBuf, i64, i64)>>;
+
+    fn duration_of(&self, folder: FolderKey, rel: &str) -> Option<u64>;
+
+    /// Where a track's file is, or was last seen while it is away (gone, not yet retired). Blocking.
+    fn file_of_any(&self, track: cratarr_domain::ids::TrackId) -> Option<(i64, String)>;
+}
+
+/// Files with a problem, and tracks with no file.
+pub trait CatalogueProblems {
     /// Files with a problem, worst first ("broken", then damaged tags, …), at most `each` of every kind: a kind past
     /// the others' files still has its own (2026-11-02: one cap over all kinds left the last kind on Home with none,
     /// and its Health panel said it was no longer a problem). Blocking.
@@ -212,6 +339,23 @@ pub trait CatalogueExt {
 
     /// The problems of these files of a folder (0.14, a record's own Health): those that have one, in their order.
     fn problems_in(&self, folder: FolderKey, rels: &[String]) -> Result<Vec<folders::Problem>>;
+
+    /// What the catalogue knows of and has no file for: libraries out of use, tracks with nothing but files gone a while, and
+    /// tracks retired that nothing took. Blocking.
+    fn missing(&self) -> Result<folders::Missing>;
+
+    /// Gone, or All gone, on Health's Missing music (SCENARIOS-LS LS02; the owner: retire now): each of `tracks` whose files are
+    /// all gone retires at once, as its day passing would retire it, what it was kept and its gone rows let go; its plays, hearts
+    /// and ratings stay on its id, and a file of it found again takes the id back (0101). Skipped: one with a file, one retired or
+    /// taken already, one with a row in a parked library. Answers how many retired. Blocking.
+    fn retire_gone(&self, tx: &CatalogueTx, tracks: &[i64]) -> Result<usize>;
+}
+
+/// Files Cratarr itself moves, copies or replaces, and the room they take.
+pub trait CatalogueMoves {
+    /// The files Cratarr placed in catalogue folder `folder`, while as placed (T-COU-17): what says nothing of its copy's picture
+    /// (T-COU-15, T-COU-22). Blocking.
+    fn placed_as_placed(&self, folder: FolderKey) -> Result<std::collections::HashSet<String>>;
 
     /// Tests elsewhere: a file rewritten in place, as a tag write's row update leaves it (`carry_over`, C39): its new size and time,
     /// and a copy that shared its original's blocks shares them no more.
@@ -226,6 +370,7 @@ pub trait CatalogueExt {
     /// finds it known, read and analysed, on the same tracks: one album, two copies. A copy shares its original's blocks
     /// (`files.shared`) as `moves::copy` said; it came now. Rows a walk made there first give way, as `rekey`'s do. Each copy as
     /// (its original, the copy, shared); all in one transaction. How many were copied. Blocking.
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn copy_rows(&self, tx: &CatalogueTx, copies: &[((i64, String), (i64, String), bool)]) -> Result<usize>;
 
     /// The copies outside catalogue folder `main` sharing their blocks with an original kept in one of the folders `kept` (C41,
@@ -255,24 +400,32 @@ pub trait CatalogueExt {
     /// they follow, marked trashed with the trash token, so they retire when the trash is emptied. Blocking.
     fn move_into_trash(&self, from: (i64, &str), to: (i64, &str), token: &str) -> Result<usize>;
 
-    /// What the catalogue knows of and has no file for: libraries out of use, tracks with nothing but files gone a while, and
-    /// tracks retired that nothing took. Blocking.
-    fn missing(&self) -> Result<folders::Missing>;
+    /// The rows under `from` (a file, or a folder and everything in it) now live under `to`. `trashed` is set on them.
+    /// A walk can have seen the files at `to` first (they moved before this was called) and made rows of its own
+    /// there, with new track ids: those go, and the moved rows, with their track ids, take their place.
+    fn rekey(&self, tx: &CatalogueTx, from_folder: i64, from: &str, to_folder: i64, to: &str, trashed: Option<&str>) -> Result<usize>;
 
-    /// Gone, or All gone, on Health's Missing music (SCENARIOS-LS LS02; the owner: retire now): each of `tracks` whose files are
-    /// all gone retires at once, as its day passing would retire it, what it was kept and its gone rows let go; its plays, hearts
-    /// and ratings stay on its id, and a file of it found again takes the id back (0101). Skipped: one with a file, one retired or
-    /// taken already, one with a row in a parked library. Answers how many retired. Blocking.
-    fn retire_gone(&self, tx: &CatalogueTx, tracks: &[i64]) -> Result<usize>;
+    /// Give files these track ids, all or none (Replace: a new file takes over an old one's id and the old file lets go
+    /// of it; Undo gives them back). `None` lets go. Absolute values, so safe to repeat. An Undo from before a take names
+    /// what the take retired: it lands on the record's track, or it would split the record again (CR4). Blocking.
+    fn set_tracks(&self, tx: &CatalogueTx, files: &[((i64, String), Option<i64>)]) -> Result<()>;
 
-    /// They are gone, on a held library (SCENARIOS-LS LS03; the owner: the next scan goes through once): `folder`'s next walk is
-    /// recorded whatever it misses, once. False for a folder the guard doesn't hold. Blocking.
-    fn let_walk_through(&self, tx: &CatalogueTx, folder: FolderKey) -> Result<bool>;
+    /// The file arriving at `path` (not walked yet: a better copy Cratarr is putting in its old one's place, or its Undo)
+    /// takes `track` when it is identified, rather than a rule's match or a new id (0101 point 11: a better copy hands
+    /// its id over as Replace does); `replaced`, the file that held it there, lets go once gone. Both callers place within
+    /// one folder. Forgotten after a day unclaimed. Blocking.
+    fn hand_over(&self, tx: &CatalogueTx, path: &Path, replaced: &Path, track: i64) -> Result<()>;
 
-    fn status(&self) -> Result<folders::Status>;
+    /// A file's analysis and beats carried over to its new size and time (its audio as it was), and the file noted as
+    /// changed, its tags to read again; a copy that shared its original's blocks shares them no more (C39: a tag write makes a
+    /// file of its own). Blocking.
+    fn carry_over(&self, tx: &CatalogueTx, folder: FolderKey, rel: &str, before: (u64, i64), after: (u64, i64)) -> Result<()>;
+}
 
-    /// The server's id of the file each playlist line names (`place_of_line`), in order. Blocking.
-    fn line_track_ids(&self, source: &str, lines: &[String]) -> Result<Vec<Option<String>>>;
+/// A track's id for life: given, followed, remembered.
+pub trait CatalogueTracks {
+    /// The records whose present files lie under `dir` in catalogue folder `folder` (a copy there, T-COU-14). Blocking.
+    fn records_under(&self, folder: FolderKey, dir: &str) -> Result<Vec<i64>>;
 
     /// Give every identified file a track id: a new file that is a gone one moved (by the rules of
     /// `identity::match_moves`) takes its id, else one that is a retired track takes that id back (0101); any other gets a
@@ -284,25 +437,8 @@ pub trait CatalogueExt {
     /// Every track not retired, its files listed or parked with their library. Blocking.
     fn tracks_alive(&self) -> Result<Vec<i64>>;
 
-    /// The artist tags of each file a live track keeps out of sight (RF16, the review of run 13, SA1): in a trash, in a parked
-    /// library, or gone a while, each file's `artist`, `artists`, `albumartist` and `albumartists` values in their order. What retention
-    /// keeps an artist by beside the library's credits, which leave those files out, so an Undo or a library brought back finds its
-    /// guests as themselves. Each with its folder, whose library's tag rules read it (OQ-GEN-22). On a reader where there is
-    /// one. Blocking.
-    fn artist_tags_set_aside(&self) -> Result<Vec<(i64, Vec<(String, String)>)>>;
-
     /// Whether any track is not retired (W2): a library that credits nobody while there is one read no rows. Blocking.
     fn holds_live_tracks(&self) -> Result<bool>;
-
-    /// The rows under `from` (a file, or a folder and everything in it) now live under `to`. `trashed` is set on them.
-    /// A walk can have seen the files at `to` first (they moved before this was called) and made rows of its own
-    /// there, with new track ids: those go, and the moved rows, with their track ids, take their place.
-    fn rekey(&self, tx: &CatalogueTx, from_folder: i64, from: &str, to_folder: i64, to: &str, trashed: Option<&str>) -> Result<usize>;
-
-    /// Give files these track ids, all or none (Replace: a new file takes over an old one's id and the old file lets go
-    /// of it; Undo gives them back). `None` lets go. Absolute values, so safe to repeat. An Undo from before a take names
-    /// what the take retired: it lands on the record's track, or it would split the record again (CR4). Blocking.
-    fn set_tracks(&self, tx: &CatalogueTx, files: &[((i64, String), Option<i64>)]) -> Result<()>;
 
     /// The tracks taken whose user data has not followed yet: (what went, what took it). Blocking.
     fn tracks_to_follow(&self) -> Result<Vec<(i64, i64)>>;
@@ -315,28 +451,41 @@ pub trait CatalogueExt {
 
     fn remembered(&self, track: i64) -> Option<Remembered>;
 
-    /// The file arriving at `path` (not walked yet: a better copy Cratarr is putting in its old one's place, or its Undo)
-    /// takes `track` when it is identified, rather than a rule's match or a new id (0101 point 11: a better copy hands
-    /// its id over as Replace does); `replaced`, the file that held it there, lets go once gone. Both callers place within
-    /// one folder. Forgotten after a day unclaimed. Blocking.
-    fn hand_over(&self, tx: &CatalogueTx, path: &Path, replaced: &Path, track: i64) -> Result<()>;
+    /// The track id of a file, once it has one. Blocking.
+    fn track_of(&self, folder: FolderKey, rel: &str) -> Option<i64>;
 
-    /// A file's analysis and beats carried over to its new size and time (its audio as it was), and the file noted as
-    /// changed, its tags to read again; a copy that shared its original's blocks shares them no more (C39: a tag write makes a
-    /// file of its own). Blocking.
-    fn carry_over(&self, tx: &CatalogueTx, folder: FolderKey, rel: &str, before: (u64, i64), after: (u64, i64)) -> Result<()>;
+    /// A file's stable track id as served (`tr-N`, 0101): the record's track, whichever copy the file is (amended
+    /// 2026-11-04), by the library it is in (its root as set) and its path there. None: no file there with a track yet,
+    /// or no such library in use. Blocking.
+    fn track_by_path(&self, folder: &str, rel: &str) -> Option<String>;
 
-    /// Each of `paths` an id for life (CU17, R3/R4): a folder's own where it has a row (in use, or parked with its `home`); else a
-    /// parked row of its own whose `home` is an id never given before (above `folder_top`, raised with it), so a library chosen whose
-    /// folder never placed, or whose mount is down, is named by an id from now on, and its files come under it when they appear. One
-    /// transaction; a path given again takes the same id.
-    fn give_ids(&self, tx: &CatalogueTx, paths: &[String]) -> Result<()>;
+    /// What a track is or was (0101 point 11: a missing entry shows it): its title, artist, album, MusicBrainz recording
+    /// and length, from its file while it has one (here, or gone a while), else as kept when it retired. None: no such
+    /// track. Blocking.
+    fn record_of_track(&self, track: cratarr_domain::ids::TrackId) -> Option<i64>;
 
-    /// How many times the rows were told changed (a pass ended, or `changed_outside_pass`): a look that read a lower count has not
-    /// seen the change since (RF8).
-    /// How many rows were written to what the crates' facts are read from since the start (`count_facts_writes`): a stamp of the
-    /// files' facts, which a reader keeping an answer about them keys it by (SCENARIOS-DC1b IS2: Insights).
-    fn facts_stamp(&self) -> u64;
+    /// What a few folders' albums can settle alone: a track with no record takes the one its album's tracks say. Nothing
+    /// is born and nothing moves, as both need every album there is: a new folder held against a few would be a record
+    /// of its own for life. The next record pass does the rest. The tracks given a record. Blocking.
+    fn join_records(&self, tx: &CatalogueTx, albums: &[served::AlbumCopy]) -> Result<usize>;
+
+    /// The song an id stands for now: one a take retired names the track that took it, and a queue or an app's list can hold
+    /// it long after (`listener::song` plays it). Any other id is as given. Blocking.
+    fn song_now(&self, id: &str) -> String;
+
+    /// When a track was first seen, epoch seconds: when it came into the library.
+    fn born_of(&self, track: cratarr_domain::ids::TrackId) -> Option<i64>;
+
+    /// When a subject was forgotten (RT01): its tombstone, by which a link to it answers "no longer known". None: never
+    /// forgotten. On a reader. Blocking.
+    fn forgotten_at(&self, subject: &str) -> Result<Option<i64>>;
+}
+
+/// The crates' facts: the version kept and when it is built.
+pub trait CatalogueCrateFacts {
+    /// Tests elsewhere: how long the facts kept took (seconds, `Kept::took`): what spaces the next build; none kept, none.
+    #[cfg(any(test, feature = "test-utils"))]
+    fn facts_took_for_tests(&self) -> Option<i64>;
 
     /// The facts as a request reads them (SCENARIOS-S3.1, H2): the last complete version at once, its rebuild begun behind where
     /// due; none kept, `FactsPreparing`, never a wait for the job (ruling 5: the job may wait for the whole-library turn that
@@ -388,13 +537,12 @@ pub trait CatalogueExt {
     fn library_checked(&self);
 
     fn wake_facts(&self);
+}
 
-    /// A copy's audio files (catalogue folder `folder`, under `dir`; all of it where `dir` is empty), present, each with its track
-    /// and its numbers as its tags give them (S.1, T5). On a reader where there is one. Blocking.
-    fn numbers_under(&self, folder: FolderKey, dir: &str) -> Result<Vec<(Option<i64>, identity::FileNumbers)>>;
-
-    #[cfg(any(test, feature = "test-utils"))]
-    fn files_newest_first(&self) -> Result<Vec<(i64, String, Option<i64>)>>;
+/// A playlist's lines and the files they name.
+pub trait CatalogueLines {
+    /// The server's id of the file each playlist line names (`place_of_line`), in order. Blocking.
+    fn line_track_ids(&self, source: &str, lines: &[String]) -> Result<Vec<Option<String>>>;
 
     /// The playlist lines of the files these server track ids are, in any folder in use (`line_of`); ids not known are
     /// left out. Cratarr's own id is a track: its one line, as the crates know it (`row_line`). Blocking.
@@ -404,9 +552,6 @@ pub trait CatalogueExt {
     /// one in another folder climbs out of it ("../lidarr-music/X/01.flac", an Incoming track). `None` for a folder
     /// not in use, or one there is no way to from the Music folder.
     fn line_of(&self, folder: FolderKey, rel: &str) -> Option<String>;
-
-    /// The albums' gains reader attached; none on a catalogue no server has (a test's own): its rows hold no album's gains.
-    fn gains(&self) -> Option<&dyn cratarr_core::gains::AlbumGains>;
 
     /// A track's playlist line as the crates' facts have it (`read_crate_facts`): its row copy's. A line written now goes by
     /// this, as the lowest folder can be someone's own music or a copy waiting in Incoming. Blocking.
@@ -427,9 +572,15 @@ pub trait CatalogueExt {
     /// with nothing to follow, itself. Blocking.
     fn lines_now(&self, lines: &[(String, Option<i64>)]) -> Result<Vec<String>>;
 
-    /// A file's format ("FLAC", "MP3", …) and bit rate (kb/s) as read, when known: an export's estimates (decision
-    /// 0058). Blocking.
-    fn format_of(&self, folder: FolderKey, rel: &str) -> (Option<String>, Option<u32>);
+    /// The stable track id a playlist line names, as served: where the line points ([`Self::place_of_line`]), then that
+    /// file's track. Blocking.
+    fn track_of_line(&self, line: &str) -> Option<String>;
+}
+
+/// The rows the served library and lists are built from.
+pub trait CatalogueServedRows {
+    /// The albums' gains reader attached; none on a catalogue no server has (a test's own): its rows hold no album's gains.
+    fn gains(&self) -> Option<&dyn cratarr_core::gains::AlbumGains>;
 
     /// What the catalogue knows of each of these files of a folder, in order. Blocking.
     #[cfg(any(test, feature = "test-utils"))]
@@ -440,23 +591,6 @@ pub trait CatalogueExt {
     /// One row per album directory in `folder`: track count, formats, lowest bitrate, length, and the album tags
     /// Incoming needs to recognise an album that is already in the library. Read-only; blocking.
     fn album_facts(&self, folder: FolderKey) -> Result<Vec<served::AlbumFact>>;
-
-    /// The audio files of one album folder (`dir`, relative to `folder`) with all their named tags, in path order:
-    /// what Keep names the files from (decision 0013). Read-only; blocking.
-    fn album_tags(&self, folder: FolderKey, dir: &str) -> Result<Vec<(String, Vec<(String, String)>)>>;
-
-    /// One copy's audio files as Replace pairs them (RF2): each present file under `dir` of catalogue folder `folder`, in path order,
-    /// with its named tags (`album_tags`) and its length where read (`album_lengths`). On a reader, never the writer's lock: the
-    /// Library and Health ask it of copies waiting while a build runs. Blocking.
-    fn copy_read(&self, folder: FolderKey, dir: &str) -> Result<Vec<(String, Vec<(String, String)>, Option<u64>)>>;
-
-    /// Every present file's values of the tags named in `names`, by (folder, path): what the files hold of what Cratarr
-    /// writes into them (decision 0092, `app::file_facts`). Read-only; blocking.
-    fn named_values(&self, names: &[&str]) -> Result<HashMap<(i64, String), HashMap<String, Vec<String>>>>;
-
-    /// Every audio file of `folder` with its tags named in `names`, in path order: what a library's naming template is
-    /// judged from (decision 0013). Read-only; blocking.
-    fn folder_tags(&self, folder: FolderKey, names: &[&str]) -> Result<Vec<(String, Vec<(String, String)>)>>;
 
     /// Every file in `folder` with the facts Insights counts: format, bitrate, length, size and the tags named in
     /// `TrackRow::TAGS` (raw values, not split). Read-only; blocking.
@@ -476,114 +610,21 @@ pub trait CatalogueExt {
     /// A cheap summary of the served files (count, sizes, times, track ids): when it changes, `served_rows` would too.
     fn served_fingerprint(&self) -> Result<String>;
 
-    /// Whether the catalogue has a row for this path, present or gone (a row Cratarr moves must not land on one).
-    /// Blocking.
-    fn has_row(&self, folder: FolderKey, rel: &str) -> bool;
-
-    /// The track id of a file, once it has one. Blocking.
-    fn track_of(&self, folder: FolderKey, rel: &str) -> Option<i64>;
-
-    /// A file's stable track id as served (`tr-N`, 0101): the record's track, whichever copy the file is (amended
-    /// 2026-11-04), by the library it is in (its root as set) and its path there. None: no file there with a track yet,
-    /// or no such library in use. Blocking.
-    fn track_by_path(&self, folder: &str, rel: &str) -> Option<String>;
-
-    /// The stable track id a playlist line names, as served: where the line points ([`Self::place_of_line`]), then that
-    /// file's track. Blocking.
-    fn track_of_line(&self, line: &str) -> Option<String>;
-
-    /// What a track is or was (0101 point 11: a missing entry shows it): its title, artist, album, MusicBrainz recording
-    /// and length, from its file while it has one (here, or gone a while), else as kept when it retired. None: no such
-    /// track. Blocking.
-    fn record_of_track(&self, track: cratarr_domain::ids::TrackId) -> Option<i64>;
-
-    /// What a few folders' albums can settle alone: a track with no record takes the one its album's tracks say. Nothing
-    /// is born and nothing moves, as both need every album there is: a new folder held against a few would be a record
-    /// of its own for life. The next record pass does the rest. The tracks given a record. Blocking.
-    fn join_records(&self, tx: &CatalogueTx, albums: &[served::AlbumCopy]) -> Result<usize>;
-
-    /// Where a file is in the catalogue's terms: its folder's id and its path there; None outside them.
-    fn place_of_path(&self, path: &Path) -> Option<(i64, String)>;
-
-    /// The track a server's item id stands for (decision 0012), when the item is linked to a file the catalogue
-    /// counts. Cratarr's own source (decision 0032) needs no links: its ids are the track ids. Blocking.
-    ///
-    /// Its answer is a track, never a bare number (I3):
-    ///
-    /// ```compile_fail
-    /// # use cratarr_catalogue::catalogue_ext::CatalogueExt;
-    /// fn asked(cat: &cratarr_store::catalogue::Catalogue) -> Option<i64> {
-    ///     cat.track_of_source("cratarr", "tr-3")
-    /// }
-    /// ```
-    ///
-    /// ```no_run
-    /// # use cratarr_catalogue::catalogue_ext::CatalogueExt;
-    /// fn asked(cat: &cratarr_store::catalogue::Catalogue) -> Option<cratarr_domain::ids::TrackId> {
-    ///     cat.track_of_source("cratarr", "tr-3")
-    /// }
-    /// ```
-    fn track_of_source(&self, source: &str, item: &str) -> Option<cratarr_domain::ids::TrackId>;
-
-    /// The song an id stands for now: one a take retired names the track that took it, and a queue or an app's list can hold
-    /// it long after (`listener::song` plays it). Any other id is as given. Blocking.
-    fn song_now(&self, id: &str) -> String;
-
-    /// The file a server's item names (decision 0012): for another server its link says one file, whichever copy that is;
-    /// Cratarr's own ids name a track, so any present file. Blocking.
-    fn place_of_source(&self, source: &str, item: &str) -> Option<(i64, String)>;
-
-    /// Every present file of a track, by folder and path: a file in each copy of it. Blocking.
-    fn files_of(&self, track: cratarr_domain::ids::TrackId) -> Vec<(i64, String)>;
-
-    /// A track's item id on a server (decision 0012), when it is linked. Blocking.
-    fn source_id_of(&self, source: &str, track: cratarr_domain::ids::TrackId) -> Option<String>;
-
-    /// A file's genres (an album's, a track's sheet, the analysis' tempo rules): each genre tag split by the one split, by its
-    /// folder's library encoding, each once as first met, as the crates' facts read them (0.18.4: one TCON "A;B;C" was read
-    /// as one genre). Blocking.
-    fn genres_of_file(&self, folder: FolderKey, rel: &str) -> Vec<String>;
-
-    /// A file's length as read from it (milliseconds), when known.
-    /// How long a file's sound is as the analysis decoded it whole (ms), where it has (0.9.14, Health's fixes).
-    fn heard_ms(&self, folder: FolderKey, rel: &str) -> Option<i64>;
-
-    /// Files whose sound, as the analysis decoded it whole, ends more than `slack_ms` before the length they give
-    /// (0.9.14, Health): worst first, with their folder, path, given length and heard length (ms).
-    fn shorter_than_heard(&self, slack_ms: i64) -> Result<Vec<(i64, String, PathBuf, i64, i64)>>;
-
-    fn duration_of(&self, folder: FolderKey, rel: &str) -> Option<u64>;
-
     /// The albums' gain and peak in a folder, by album directory (an album is a folder of files, as the served library
     /// counts it), from their tracks' analyses (`analysis::AlbumGain` over their loudness blocks): only where every
     /// track of the directory has one, so a half-analysed album has none yet. Blocking. (The served library reads them
     /// through its own connection; this one is the tests', by the reader they attached.)
     #[cfg(any(test, feature = "test-utils"))]
     fn album_gains(&self, folder: FolderKey) -> Result<HashMap<String, (f32, f32)>>;
-
-    /// Where a track's file is, or was last seen while it is away (gone, not yet retired). Blocking.
-    fn file_of_any(&self, track: cratarr_domain::ids::TrackId) -> Option<(i64, String)>;
-
-    /// When a track was first seen, epoch seconds: when it came into the library.
-    fn born_of(&self, track: cratarr_domain::ids::TrackId) -> Option<i64>;
-
-    /// When a subject was forgotten (RT01): its tombstone, by which a link to it answers "no longer known". None: never
-    /// forgotten. On a reader. Blocking.
-    fn forgotten_at(&self, subject: &str) -> Result<Option<i64>>;
 }
 
 impl CatalogueExt for Catalogue {
-    fn records_under(&self, folder: FolderKey, dir: &str) -> Result<Vec<i64>> {
-        let prefix = format!("{}/", dir.trim_end_matches('/'));
-        let db = self.reader()?;
-        let mut st = db.prepare_cached(&format!(
-            "SELECT DISTINCT t.record FROM files f JOIN tracks t ON t.id = f.track
-              WHERE f.folder = ?1 AND substr(f.rel, 1, ?2) = ?3 AND t.record IS NOT NULL AND t.retired_at IS NULL AND {PRESENT_F} ORDER BY t.record"
-        ))?;
-        let rows = st.query_map(params![folder.number(), prefix.chars().count() as i64, prefix], |r| r.get(0))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    fn beside<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        f(&*self.reader()?)
     }
+}
 
+impl CatalogueChanges for Catalogue {
     fn changed_files(&self) -> Result<Changed> {
         crate::changed_files::changed(&*self.reader()?)
     }
@@ -603,24 +644,6 @@ impl CatalogueExt for Catalogue {
         crate::changed_files::clear(tx, upto)
     }
 
-    fn placed_as_placed(&self, folder: FolderKey) -> Result<std::collections::HashSet<String>> {
-        let db = self.reader()?;
-        let rows: Vec<String> = db
-            .prepare_cached(&format!(
-                "SELECT p.path FROM placements p JOIN files f ON f.folder = p.folder AND f.rel = p.path
-                 WHERE p.folder = ?1 AND p.number IS NOT NULL AND (p.size IS NULL OR p.size = f.size) AND (p.mtime IS NULL OR p.mtime = f.mtime)
-                   AND {}",
-                crate::catalogue::provenance::SAME_TAGS.replace("placements.", "p.")
-            ))?
-            .query_map([folder.number()], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(rows.into_iter().collect())
-    }
-
-    fn beside<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-        f(&*self.reader()?)
-    }
-
     fn index_rev(&self) -> Result<i64> {
         self.beside(rev_in)
     }
@@ -629,11 +652,34 @@ impl CatalogueExt for Catalogue {
         self.beside(floor_in)
     }
 
-    #[cfg(any(test, feature = "test-utils"))]
-    fn facts_took_for_tests(&self) -> Option<i64> {
-        self.facts().lock().unwrap().as_ref().map(|k| k.kept.took)
+    fn changed_outside_pass(&self) {
+        self.telling().changed_outside_pass();
     }
 
+    fn told_after_commit(&self, tx: &CatalogueTx) {
+        let tell = self.telling();
+        tx.after_commit(move || tell.changed_outside_pass());
+    }
+
+    fn telling(&self) -> folders::Telling {
+        folders::Telling {
+            progress: self.progress().clone(),
+            told: self.told_field().clone(),
+            reread: self.reread_field().clone(),
+            folders: self.folders_field().clone(),
+            poke: self.poke_field().clone(),
+            worked: self.worked_field().clone(),
+            #[cfg(any(test, feature = "test-utils"))]
+            pokes: self.pokes().clone(),
+        }
+    }
+
+    fn facts_stamp(&self) -> u64 {
+        self.facts_written().load(Ordering::Relaxed)
+    }
+}
+
+impl CatalogueFolders for Catalogue {
     fn ids_by_path(&self) -> Result<std::collections::BTreeMap<String, i64>> {
         let db = self.reader()?;
         let mut st = db.prepare("SELECT path, coalesce(home, CASE WHEN id >= 0 THEN id END) FROM folders")?;
@@ -775,6 +821,20 @@ impl CatalogueExt for Catalogue {
         Ok(())
     }
 
+    fn give_ids(&self, tx: &CatalogueTx, paths: &[String]) -> Result<()> {
+        let _as = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Catalogue>();
+        crate::folders::ids_given(tx, paths)
+    }
+
+    fn place_of_path(&self, path: &Path) -> Option<(i64, String)> {
+        self.folders().iter().find_map(|(i, f)| {
+            let rel = path.strip_prefix(f).ok()?.to_string_lossy().replace('\\', "/");
+            (!rel.is_empty()).then_some((i.number(), rel))
+        })
+    }
+}
+
+impl CatalogueScan for Catalogue {
     #[cfg(any(test, feature = "test-utils"))]
     fn last_pass(&self) -> Option<i64> {
         self.progress().lock().unwrap_or_else(|p| p.into_inner()).last_pass
@@ -857,16 +917,6 @@ impl CatalogueExt for Catalogue {
         Ok(())
     }
 
-    fn tag_values(&self, names: &[&str]) -> Result<Vec<(i64, String, String, String)>> {
-        let db = self.reader()?;
-        let list = names.iter().map(|n| format!("'{}'", n.replace('\'', ""))).collect::<Vec<_>>().join(", ");
-        let mut st = db.prepare(&format!(
-            "SELECT t.folder, t.rel, t.name, t.value FROM tags t JOIN files f ON f.folder = t.folder AND f.rel = t.rel WHERE {PRESENT_F} AND t.name IN ({list})"
-        ))?;
-        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
     fn read_tags_batch(&self, n: usize) -> Result<usize> {
         let todo = self.tags_todo(n)?;
         Ok(self.catalogue_file().write_blocking(|cat_tx| self.read_tags(cat_tx, todo))?.0)
@@ -919,28 +969,7 @@ impl CatalogueExt for Catalogue {
         Ok(read)
     }
 
-    fn changed_outside_pass(&self) {
-        self.telling().changed_outside_pass();
-    }
-
-    fn told_after_commit(&self, tx: &CatalogueTx) {
-        let tell = self.telling();
-        tx.after_commit(move || tell.changed_outside_pass());
-    }
-
-    fn telling(&self) -> folders::Telling {
-        folders::Telling {
-            progress: self.progress().clone(),
-            told: self.told_field().clone(),
-            reread: self.reread_field().clone(),
-            folders: self.folders_field().clone(),
-            poke: self.poke_field().clone(),
-            worked: self.worked_field().clone(),
-            #[cfg(any(test, feature = "test-utils"))]
-            pokes: self.pokes().clone(),
-        }
-    }
-
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn read_tags(&self, tx: &CatalogueTx, todo: Vec<(i64, String)>) -> Result<(usize, usize)> {
         let _as = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Catalogue>();
         let folders = self.folders();
@@ -960,6 +989,183 @@ impl CatalogueExt for Catalogue {
         Ok((results.len(), changed))
     }
 
+    fn let_walk_through(&self, tx: &CatalogueTx, folder: FolderKey) -> Result<bool> {
+        // SE2: the catalogue's folders and meta here, made as the catalogue.
+        let _catalogue = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Catalogue>();
+        if !tx.prepare_cached("SELECT 1 FROM meta WHERE key = ?1")?.exists([format!("{HELD}{}", folder.number())])? {
+            return Ok(false);
+        }
+        tx.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, '1')", [format!("{THROUGH}{}", folder.number())])?;
+        Ok(true)
+    }
+
+    fn status(&self) -> Result<folders::Status> {
+        let db = self.reader()?;
+        let count = |sql: &str, p: &[&dyn rusqlite::ToSql]| -> Result<u64> { Ok(db.query_row(sql, p, |r| r.get::<_, i64>(0))? as u64) };
+        let folders = self
+            .folders()
+            .iter()
+            .map(|(i, p)| {
+                Ok(folders::FolderStatus {
+                    path: p.display().to_string(),
+                    files: count(&format!("SELECT COUNT(*) FROM files WHERE folder = ?1 AND {PRESENT}"), &[&i.number()])?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let mut linked = BTreeMap::new();
+        {
+            let mut st = db.prepare("SELECT source, COUNT(*) FROM source_ids GROUP BY source")?;
+            for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+                let (s, n) = row?;
+                linked.insert(s, n as u64);
+            }
+        }
+        let mut issues = BTreeMap::new();
+        {
+            let mut st = db.prepare(&format!("SELECT issue, COUNT(*) FROM files WHERE issue IS NOT NULL AND {PRESENT} GROUP BY issue"))?;
+            for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+                let (k, n) = row?;
+                issues.insert(k, n as u64);
+            }
+        }
+        Ok(folders::Status {
+            issues,
+            folders,
+            files: count(&format!("SELECT COUNT(*) FROM files WHERE {PRESENT}"), &[])?,
+            // The files waiting and those due a better reader's read (T-CRED-26): "Reading tags: n of N".
+            tags_pending: count(&format!("SELECT COUNT(*) FROM files WHERE state = ?1 AND {PRESENT}"), &[&PENDING])?
+                + count(&format!("SELECT COUNT(*) FROM tags_due d JOIN files f ON f.folder = d.folder AND f.rel = d.rel WHERE {PRESENT_F}"), &[])?,
+            tags_failed: count(&format!("SELECT COUNT(*) FROM files WHERE state = ?1 AND {PRESENT}"), &[&FAILED])?,
+            linked,
+            progress: self.progress().lock().unwrap_or_else(|p| p.into_inner()).clone(),
+        })
+    }
+}
+
+impl CatalogueTags for Catalogue {
+    fn tag_values(&self, names: &[&str]) -> Result<Vec<(i64, String, String, String)>> {
+        let db = self.reader()?;
+        let list = names.iter().map(|n| format!("'{}'", n.replace('\'', ""))).collect::<Vec<_>>().join(", ");
+        let mut st = db.prepare(&format!(
+            "SELECT t.folder, t.rel, t.name, t.value FROM tags t JOIN files f ON f.folder = t.folder AND f.rel = t.rel WHERE {PRESENT_F} AND t.name IN ({list})"
+        ))?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn artist_tags_set_aside(&self) -> Result<Vec<TagsAside>> {
+        let read = |db: &Connection| -> Result<Vec<TagsAside>> {
+            let mut st = db.prepare(
+                "SELECT t.folder, t.rel, t.name, t.value FROM files f JOIN tracks k ON k.id = f.track AND k.retired_at IS NULL
+                 JOIN tags t ON t.folder = f.folder AND t.rel = f.rel
+                 WHERE NOT (f.folder >= 0 AND f.gone_at IS NULL AND f.trashed IS NULL) AND t.name IN ('artist', 'artists', 'albumartist', 'albumartists')
+                 ORDER BY t.folder, t.rel, t.n",
+            )?;
+            let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?;
+            let mut out: Vec<TagsAside> = Vec::new();
+            let mut at: Option<(i64, String)> = None;
+            for row in rows {
+                let (folder, rel, name, value) = row?;
+                if at.as_ref() != Some(&(folder, rel.clone())) {
+                    out.push((folder, Vec::new()));
+                    at = Some((folder, rel));
+                }
+                if let Some((_, file)) = out.last_mut() {
+                    file.push((name, value));
+                }
+            }
+            Ok(out)
+        };
+        read(&*self.reader()?)
+    }
+
+    fn numbers_under(&self, folder: FolderKey, dir: &str) -> Result<Vec<(Option<i64>, identity::FileNumbers)>> {
+        let prefix = if dir.is_empty() { String::new() } else { format!("{}/", dir.trim_end_matches('/')) };
+        let read = |db: &Connection| -> Result<Vec<(Option<i64>, identity::FileNumbers)>> {
+            let tag = |name: &str| format!("(SELECT t.value FROM tags t WHERE t.folder = f.folder AND t.rel = f.rel AND t.name = '{name}' ORDER BY t.n LIMIT 1)");
+            let sql = format!(
+                "SELECT f.track, {}, {}, {} FROM files f WHERE {PRESENT_F} AND f.folder = ?1 AND f.track IS NOT NULL AND substr(f.rel, 1, ?2) = ?3 ORDER BY f.rel",
+                tag("tracknumber"),
+                tag("totaltracks"),
+                tag("discnumber")
+            );
+            let mut st = db.prepare_cached(&sql)?;
+            let rows = st.query_map(params![folder.number(), prefix.chars().count() as i64, prefix], |r| {
+                let (n, t, d): (Option<String>, Option<String>, Option<String>) = (r.get(1)?, r.get(2)?, r.get(3)?);
+                Ok((r.get(0)?, identity::FileNumbers::of(n.as_deref(), t.as_deref(), d.as_deref())))
+            })?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        };
+        read(&*self.reader()?)
+    }
+
+    fn album_tags(&self, folder: FolderKey, dir: &str) -> Result<Vec<(String, Vec<(String, String)>)>> {
+        served::album_tags_in(&*self.reader()?, folder, dir)
+    }
+
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
+    fn copy_read(&self, folder: FolderKey, dir: &str) -> Result<Vec<(String, Vec<(String, String)>, Option<u64>)>> {
+        let read = |db: &Connection| -> Result<Vec<(String, Vec<(String, String)>, Option<u64>)>> {
+            let lengths = served::album_lengths_in(db, folder, dir)?;
+            Ok(served::album_tags_in(db, folder, dir)?.into_iter().map(|(rel, tags)| {
+                let ms = lengths.get(&rel).copied();
+                (rel, tags, ms)
+            }).collect())
+        };
+        read(&*self.reader()?)
+    }
+
+    fn named_values(&self, names: &[&str]) -> Result<HashMap<(i64, String), HashMap<String, Vec<String>>>> {
+        let db = self.reader()?;
+        let list = names.iter().map(|n| format!("'{}'", n.replace('\'', "''"))).collect::<Vec<_>>().join(", ");
+        let mut st = db.prepare(&format!(
+            "SELECT t.folder, t.rel, t.name, t.value FROM tags t JOIN files f ON f.folder = t.folder AND f.rel = t.rel
+             WHERE {PRESENT_F} AND t.name IN ({list}) ORDER BY t.folder, t.rel, t.n"
+        ))?;
+        let mut out: HashMap<(i64, String), HashMap<String, Vec<String>>> = HashMap::new();
+        for row in st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))? {
+            let (folder, rel, name, value) = row?;
+            out.entry((folder, rel)).or_default().entry(name).or_default().push(value);
+        }
+        Ok(out)
+    }
+
+    fn folder_tags(&self, folder: FolderKey, names: &[&str]) -> Result<Vec<(String, Vec<(String, String)>)>> {
+        let db = self.reader()?;
+        let mut out: Vec<(String, Vec<(String, String)>)> = Vec::new();
+        let mut index = std::collections::HashMap::new();
+        let mut st = db.prepare(&format!("SELECT rel FROM files WHERE folder = ?1 AND {PRESENT} ORDER BY rel"))?;
+        for rel in st.query_map(params![folder.number()], |r| r.get::<_, String>(0))? {
+            let rel = rel?;
+            index.insert(rel.clone(), out.len());
+            out.push((rel, Vec::new()));
+        }
+        let mut st = db.prepare("SELECT rel, name, value FROM tags WHERE folder = ?1 AND name IS NOT NULL ORDER BY rel, n")?;
+        let rows = st.query_map(params![folder.number()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
+        for row in rows {
+            let (rel, name, value) = row?;
+            if names.iter().any(|n| n.eq_ignore_ascii_case(&name))
+                && let Some(&i) = index.get(&rel)
+            {
+                out[i].1.push((name, value));
+            }
+        }
+        Ok(out)
+    }
+
+    fn genres_of_file(&self, folder: FolderKey, rel: &str) -> Vec<String> {
+        let raw: Vec<String> = self.catalogue_file().read_or_default("genres_of_file", |db| {
+            let Ok(mut st) = db.prepare_cached("SELECT value FROM tags WHERE folder = ?1 AND rel = ?2 AND name = 'genre' ORDER BY n") else {
+                return Vec::new();
+            };
+            st.query_map(params![folder.number(), rel], |r| r.get::<_, String>(0)).map(|rows| rows.flatten().collect()).unwrap_or_default()
+        });
+        let rules = self.folder_rules_field().read().unwrap_or_else(|p| p.into_inner());
+        rules.encoding(folder).words_of(raw.iter().map(String::as_str))
+    }
+}
+
+impl CatalogueLinks for Catalogue {
     fn record_links(&self, tx: &CatalogueTx, source: &str, library: &str, links: &[(String, i64, String)], stamp: i64) -> Result<()> {
         let _as = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Catalogue>();
         crate::files::links_seen(tx, source, library, links, stamp)?;
@@ -972,6 +1178,38 @@ impl CatalogueExt for Catalogue {
         crate::files::links_unseen(tx, source, library, stamp)
     }
 
+    fn track_of_source(&self, source: &str, item: &str) -> Option<cratarr_domain::ids::TrackId> {
+        // On a reader (S4.5): none on any failure, as ever.
+        served::track_of_source(&*self.plain_reader()?, source, item).map(cratarr_domain::ids::TrackId::from_raw)
+    }
+
+    fn place_of_source(&self, source: &str, item: &str) -> Option<(i64, String)> {
+        // A failed read is said here, once a call (it would show as "no file"): what was asked, and why.
+        self.catalogue_file().read_blocking("place_of_source", |c| Ok(served::place_of_source_in(c, source, item)?)).unwrap_or_else(|e| {
+            tracing::warn!(target: "library", source, item, "a source's item not placed, its file not read: {e}");
+            None
+        })
+    }
+
+    fn source_id_of(&self, source: &str, track: cratarr_domain::ids::TrackId) -> Option<String> {
+        let track = track.number();
+        self.catalogue_file().read_or_default("source_id_of", |db| db
+            .query_row(
+                &format!(
+                    "SELECT s.track_id FROM files f JOIN source_ids s ON s.folder = f.folder AND s.rel = f.rel
+                     WHERE f.track = ?2 AND s.source = ?1 AND {} LIMIT 1",
+                    PRESENT_F
+                ),
+                params![source, track],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten())
+    }
+}
+
+impl CatalogueFiles for Catalogue {
     fn file_stamp(&self, folder: FolderKey, rel: &str) -> Option<(u64, i64)> {
         self.catalogue_file().read_or_default("file_stamp", |db| db
             .prepare_cached(&format!("SELECT size, mtime FROM files WHERE folder = ?1 AND rel = ?2 AND {PRESENT}"))
@@ -991,6 +1229,95 @@ impl CatalogueExt for Catalogue {
             .is_some())
     }
 
+    /// The files present in every folder in use, newest first (when the catalogue first saw the track; a moved file
+    /// keeps its time), each with its folder and that time: what the crates are worked out on (decision 0024).
+    /// Blocking.
+    // The tests' own: nothing else uses it (no warning in the server's build).
+    #[cfg(any(test, feature = "test-utils"))]
+    fn files_newest_first(&self) -> Result<Vec<(i64, String, Option<i64>)>> {
+        let db = self.reader()?;
+        let mut st = db.prepare(&format!(
+            "SELECT folder, rel, tracks.born FROM files LEFT JOIN tracks ON tracks.id = files.track WHERE {PRESENT}
+             ORDER BY tracks.born DESC, folder, rel"
+        ))?;
+        let files = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<i64>>(2)?)))?;
+        Ok(files.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn format_of(&self, folder: FolderKey, rel: &str) -> (Option<String>, Option<u32>) {
+        self.catalogue_file().read_or_default("format_of", |db| db
+            .query_row(&format!("SELECT format, bitrate FROM files WHERE folder = ?1 AND rel = ?2 AND {PRESENT}"), params![folder.number(), rel], |r| {
+                Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?))
+            })
+            .optional()
+            .ok()
+            .flatten()
+            .map(|(f, k)| (f, k.filter(|k| *k > 0).map(|k| k as u32)))
+            .unwrap_or((None, None)))
+    }
+
+    fn has_row(&self, folder: FolderKey, rel: &str) -> bool {
+        self.catalogue_file().read_or_default("has_row", |db| db.prepare_cached("SELECT 1 FROM files WHERE folder = ?1 AND rel = ?2").and_then(|mut st| st.exists(params![folder.number(), rel])).unwrap_or(false))
+    }
+
+    fn files_of(&self, track: cratarr_domain::ids::TrackId) -> Vec<(i64, String)> {
+        let track = track.number();
+        // On a reader (S4.5); one that cannot open says so and answers none, as a failed ask here always has.
+        self.plain_reader().map(|r| served::files_of(&r, track)).unwrap_or_default()
+    }
+
+    fn heard_ms(&self, folder: FolderKey, rel: &str) -> Option<i64> {
+        self.catalogue_file().read_or_default("heard_ms", |db| db
+            .query_row(
+                "SELECT CAST(a.duration_secs * 1000 AS INTEGER) FROM analysis a JOIN files f ON f.folder = a.folder AND f.rel = a.rel AND f.size = a.size
+                 WHERE a.folder = ?1 AND a.rel = ?2",
+                params![folder.number(), rel],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .filter(|ms| *ms > 0))
+    }
+
+    fn shorter_than_heard(&self, slack_ms: i64) -> Result<Vec<(i64, String, PathBuf, i64, i64)>> {
+        let folders = self.folders();
+        let db = self.reader()?;
+        let mut st = db.prepare(&format!(
+            "SELECT f.folder, f.rel, f.duration_ms, CAST(a.duration_secs * 1000 AS INTEGER) AS heard FROM analysis a
+             JOIN files f ON f.folder = a.folder AND f.rel = a.rel AND f.size = a.size
+             WHERE {PRESENT_F} AND f.duration_ms > 0 AND a.duration_secs > 0 AND f.duration_ms - heard > ?1
+             ORDER BY f.duration_ms - heard DESC"
+        ))?;
+        let rows = st.query_map([slack_ms], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (folder, rel, given, heard) = row?;
+            if let Some(dir) = folders.get(FolderKey::of_row(folder)) {
+                out.push((folder, rel.clone(), dir.join(&rel), given, heard));
+            }
+        }
+        Ok(out)
+    }
+
+    fn duration_of(&self, folder: FolderKey, rel: &str) -> Option<u64> {
+        self.catalogue_file().read_blocking("duration_of", |c| Ok(served::duration_of_in(c, folder, rel)?)).unwrap_or_else(|e| {
+            tracing::warn!(target: "library", folder = folder.number(), rel, "a file's length not read: {e}");
+            None
+        })
+    }
+
+    fn file_of_any(&self, track: cratarr_domain::ids::TrackId) -> Option<(i64, String)> {
+        let track = track.number();
+        self.catalogue_file().read_or_default("file_of_any", |db| db
+            .query_row("SELECT folder, rel FROM files WHERE track = ?1 ORDER BY gone_at IS NOT NULL, folder, rel LIMIT 1", [track], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()
+            .ok()
+            .flatten())
+    }
+}
+
+impl CatalogueProblems for Catalogue {
     fn with_issue(&self, kind: &str) -> Result<Vec<(i64, String)>> {
         let db = self.reader()?;
         let mut st = db.prepare(&format!("SELECT folder, rel FROM files WHERE issue = ?1 AND {PRESENT} ORDER BY rel"))?;
@@ -1030,6 +1357,87 @@ impl CatalogueExt for Catalogue {
             }
         }
         Ok(out)
+    }
+
+    fn missing(&self) -> Result<folders::Missing> {
+        // SE2: the catalogue's folders and meta here, made as the catalogue.
+        let _catalogue = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Catalogue>();
+        let db = self.reader()?;
+        let mut st = db.prepare("SELECT id, path, (SELECT count(*) FROM files f WHERE f.folder = folders.id) FROM folders WHERE id < 0 ORDER BY path")?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut since = db.prepare_cached("SELECT value FROM meta WHERE key = ?1")?;
+        let mut parked = Vec::with_capacity(rows.len());
+        for (id, path, files) in rows {
+            let at: Option<String> = since.query_row([format!("parked:{id}")], |r| r.get(0)).optional()?;
+            parked.push(folders::ParkedLibrary { path, since: at.and_then(|v| v.parse().ok()), files: files as u64 });
+        }
+        let tag = |name: &str| format!("(SELECT value FROM tags t WHERE t.folder = f.folder AND t.rel = f.rel AND t.name = '{name}' ORDER BY t.n LIMIT 1)");
+        let mut st = db.prepare(&format!(
+            "SELECT f.track, {}, {}, {}, f.rel, max(f.gone_at) FROM files f WHERE f.gone_at IS NOT NULL AND f.track IS NOT NULL AND f.folder >= 0
+               AND NOT EXISTS (SELECT 1 FROM files o WHERE o.track = f.track AND o.gone_at IS NULL)
+             GROUP BY f.track ORDER BY max(f.gone_at) DESC, f.track",
+            tag("title"),
+            tag("artist"),
+            tag("album")
+        ))?;
+        let row = |r: &rusqlite::Row| -> rusqlite::Result<folders::MissingTrack> { Ok(folders::MissingTrack { track: r.get(0)?, title: r.get(1)?, artist: r.get(2)?, album: r.get(3)?, rel: r.get(4)?, since: r.get(5)? }) };
+        let gone = st.query_map([], row)?.collect::<rusqlite::Result<_>>()?;
+        let mut st = db.prepare("SELECT id, was_title, was_artist, was_album, was_rel, retired_at FROM tracks WHERE retired_at IS NOT NULL AND id NOT IN (SELECT old FROM track_moved) ORDER BY retired_at DESC, id")?;
+        let retired = st.query_map([], row)?.collect::<rusqlite::Result<_>>()?;
+        Ok(folders::Missing { parked, gone, retired })
+    }
+
+    fn retire_gone(&self, tx: &CatalogueTx, tracks: &[i64]) -> Result<usize> {
+        let _as = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Catalogue>();
+        if tracks.is_empty() {
+            return Ok(0);
+        }
+        let now = now();
+        // SE1 by type: one `write_blocking`, as identify's retire step, which this does now for a person rather than a day.
+        let mut retired = 0;
+        for &track in tracks {
+            let live: bool = tx.query_row("SELECT retired_at IS NULL FROM tracks WHERE id = ?1", [track], |r| r.get(0)).optional()?.unwrap_or(false);
+            let rows: Vec<(i64, String, bool)> = {
+                let mut st = tx.prepare_cached("SELECT folder, rel, gone_at IS NOT NULL FROM files WHERE track = ?1")?;
+                st.query_map([track], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?
+            };
+            // Only what the gone list holds: every row gone, none parked, not taken by another.
+            let gone_here = !rows.is_empty() && rows.iter().all(|(folder, _, gone)| *gone && *folder >= 0);
+            if !live || !gone_here || taken_by(tx, track)? != track {
+                continue;
+            }
+            // What it was, read while its rows are there (`REMEMBER`), then its rows let go: identify's retire step.
+            tx.execute(&format!("UPDATE tracks SET retired_at = ?2, {REMEMBER} WHERE id = ?1"), params![track, now])?;
+            for (folder, rel, _) in &rows {
+                for table in folders::FILE_TABLES {
+                    // SE2 (Q1): each table's rows written as its owner's.
+                    let _owner = cratarr_core::db::owned::acting_for(table);
+                    tx.execute(&format!("DELETE FROM {table} WHERE folder = ?1 AND rel = ?2"), params![folder, rel])?;
+                }
+            }
+            retired += 1;
+        }
+        self.tracks_changed(tx, now)?;
+        if retired > 0 {
+            self.told_after_commit(tx);
+        }
+        Ok(retired)
+    }
+}
+
+impl CatalogueMoves for Catalogue {
+    fn placed_as_placed(&self, folder: FolderKey) -> Result<std::collections::HashSet<String>> {
+        let db = self.reader()?;
+        let rows: Vec<String> = db
+            .prepare_cached(&format!(
+                "SELECT p.path FROM placements p JOIN files f ON f.folder = p.folder AND f.rel = p.path
+                 WHERE p.folder = ?1 AND p.number IS NOT NULL AND (p.size IS NULL OR p.size = f.size) AND (p.mtime IS NULL OR p.mtime = f.mtime)
+                   AND {}",
+                crate::catalogue::provenance::SAME_TAGS.replace("placements.", "p.")
+            ))?
+            .query_map([folder.number()], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows.into_iter().collect())
     }
 
     #[cfg(any(test, feature = "test-utils"))]
@@ -1140,136 +1548,101 @@ impl CatalogueExt for Catalogue {
         self.catalogue_file().write_blocking(|cat_tx| self.rekey(cat_tx, from.0, from.1, to.0, to.1, Some(token)))
     }
 
-    fn missing(&self) -> Result<folders::Missing> {
-        // SE2: the catalogue's folders and meta here, made as the catalogue.
-        let _catalogue = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Catalogue>();
-        let db = self.reader()?;
-        let mut st = db.prepare("SELECT id, path, (SELECT count(*) FROM files f WHERE f.folder = folders.id) FROM folders WHERE id < 0 ORDER BY path")?;
-        let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut since = db.prepare_cached("SELECT value FROM meta WHERE key = ?1")?;
-        let mut parked = Vec::with_capacity(rows.len());
-        for (id, path, files) in rows {
-            let at: Option<String> = since.query_row([format!("parked:{id}")], |r| r.get(0)).optional()?;
-            parked.push(folders::ParkedLibrary { path, since: at.and_then(|v| v.parse().ok()), files: files as u64 });
-        }
-        let tag = |name: &str| format!("(SELECT value FROM tags t WHERE t.folder = f.folder AND t.rel = f.rel AND t.name = '{name}' ORDER BY t.n LIMIT 1)");
-        let mut st = db.prepare(&format!(
-            "SELECT f.track, {}, {}, {}, f.rel, max(f.gone_at) FROM files f WHERE f.gone_at IS NOT NULL AND f.track IS NOT NULL AND f.folder >= 0
-               AND NOT EXISTS (SELECT 1 FROM files o WHERE o.track = f.track AND o.gone_at IS NULL)
-             GROUP BY f.track ORDER BY max(f.gone_at) DESC, f.track",
-            tag("title"),
-            tag("artist"),
-            tag("album")
-        ))?;
-        let row = |r: &rusqlite::Row| -> rusqlite::Result<folders::MissingTrack> { Ok(folders::MissingTrack { track: r.get(0)?, title: r.get(1)?, artist: r.get(2)?, album: r.get(3)?, rel: r.get(4)?, since: r.get(5)? }) };
-        let gone = st.query_map([], row)?.collect::<rusqlite::Result<_>>()?;
-        let mut st = db.prepare("SELECT id, was_title, was_artist, was_album, was_rel, retired_at FROM tracks WHERE retired_at IS NOT NULL AND id NOT IN (SELECT old FROM track_moved) ORDER BY retired_at DESC, id")?;
-        let retired = st.query_map([], row)?.collect::<rusqlite::Result<_>>()?;
-        Ok(folders::Missing { parked, gone, retired })
-    }
-
-    fn retire_gone(&self, tx: &CatalogueTx, tracks: &[i64]) -> Result<usize> {
+    fn rekey(&self, tx: &CatalogueTx, from_folder: i64, from: &str, to_folder: i64, to: &str, trashed: Option<&str>) -> Result<usize> {
         let _as = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Catalogue>();
-        if tracks.is_empty() {
-            return Ok(0);
-        }
-        let now = now();
-        // SE1 by type: one `write_blocking`, as identify's retire step, which this does now for a person rather than a day.
-        let mut retired = 0;
-        for &track in tracks {
-            let live: bool = tx.query_row("SELECT retired_at IS NULL FROM tracks WHERE id = ?1", [track], |r| r.get(0)).optional()?.unwrap_or(false);
-            let rows: Vec<(i64, String, bool)> = {
-                let mut st = tx.prepare_cached("SELECT folder, rel, gone_at IS NOT NULL FROM files WHERE track = ?1")?;
-                st.query_map([track], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?
-            };
-            // Only what the gone list holds: every row gone, none parked, not taken by another.
-            let gone_here = !rows.is_empty() && rows.iter().all(|(folder, _, gone)| *gone && *folder >= 0);
-            if !live || !gone_here || taken_by(tx, track)? != track {
-                continue;
-            }
-            // What it was, read while its rows are there (`REMEMBER`), then its rows let go: identify's retire step.
-            tx.execute(&format!("UPDATE tracks SET retired_at = ?2, {REMEMBER} WHERE id = ?1"), params![track, now])?;
-            for (folder, rel, _) in &rows {
+        let (from, to) = (from.trim_end_matches('/'), to.trim_end_matches('/'));
+        let rels: Vec<String> = {
+            let mut st = tx.prepare("SELECT rel FROM files WHERE folder = ?1 AND (rel = ?2 OR substr(rel, 1, ?3) = ?4)")?;
+            let prefix = format!("{from}/");
+            st.query_map(params![from_folder, from, prefix.chars().count() as i64, prefix], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?
+        };
+        let mut followed: Vec<((i64, String), (i64, String))> = Vec::with_capacity(rels.len());
+        for rel in &rels {
+            let new_rel = format!("{to}{}", &rel[from.len()..]);
+            followed.push(((from_folder, rel.clone()), (to_folder, new_rel.clone())));
+            if (to_folder, new_rel.as_str()) != (from_folder, rel.as_str()) {
                 for table in folders::FILE_TABLES {
                     // SE2 (Q1): each table's rows written as its owner's.
                     let _owner = cratarr_core::db::owned::acting_for(table);
-                    tx.execute(&format!("DELETE FROM {table} WHERE folder = ?1 AND rel = ?2"), params![folder, rel])?;
+                    tx.execute(&format!("DELETE FROM {table} WHERE folder = ?1 AND rel = ?2"), params![to_folder, new_rel])?;
                 }
             }
-            retired += 1;
+            tx.execute("DELETE FROM source_ids WHERE folder = ?1 AND rel = ?2", params![from_folder, rel])?;
+            tx.execute(
+                "UPDATE files SET folder = ?3, rel = ?4, trashed = ?5, gone_at = NULL WHERE folder = ?1 AND rel = ?2",
+                params![from_folder, rel, to_folder, new_rel, trashed],
+            )?;
+            for table in ["tags", "analysis", "analysis_shape", "analysis_band_wave", "beat_this"] {
+                // SE2 (Q1): each table's rows written as its owner's.
+                let _owner = cratarr_core::db::owned::acting_for(table);
+                tx.execute(&format!("UPDATE {table} SET folder = ?3, rel = ?4 WHERE folder = ?1 AND rel = ?2"), params![from_folder, rel, to_folder, new_rel])?;
+            }
         }
-        self.tracks_changed(tx, now)?;
-        if retired > 0 {
+        // Their signals by the new keys, in their own file, after the catalogue's commit (Q-AN2-2: a miss costs one recompute), told
+        // through what the analyses attached (OWN-1 S4).
+        if let Some(files) = self.files_followed().get().cloned() {
+            tx.after_commit(move || files.files_moved(&followed));
+        }
+        Ok(rels.len())
+    }
+
+    fn set_tracks(&self, tx: &CatalogueTx, files: &[((i64, String), Option<i64>)]) -> Result<()> {
+        let _as = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Catalogue>();
+        crate::files::tracks_set(tx, files)?;
+        if !files.is_empty() {
             self.told_after_commit(tx);
         }
-        Ok(retired)
+        Ok(())
     }
 
-    fn let_walk_through(&self, tx: &CatalogueTx, folder: FolderKey) -> Result<bool> {
-        // SE2: the catalogue's folders and meta here, made as the catalogue.
-        let _catalogue = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Catalogue>();
-        if !tx.prepare_cached("SELECT 1 FROM meta WHERE key = ?1")?.exists([format!("{HELD}{}", folder.number())])? {
-            return Ok(false);
+    fn hand_over(&self, tx: &CatalogueTx, path: &Path, replaced: &Path, track: i64) -> Result<()> {
+        let _as = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Catalogue>();
+        let Some((folder, rel)) = self.place_of_path(path) else {
+            anyhow::bail!("{} is in no library", path.display());
+        };
+        let replaces = self.place_of_path(replaced).filter(|(f, _)| *f == folder).map(|(_, r)| r);
+        crate::files::handed_over(tx, cratarr_domain::ids::FolderId::from_raw(folder), &rel, track, replaces.as_deref())?;
+        Ok(())
+    }
+
+    // --- A file's analysis (decision 0035) ---
+    //
+    // Kept per file as it was when analysed (its size and mtime): a file changed since, or analysed by an older
+    // `analysis::VERSION`, waits to be analysed again (`unanalysed`). It follows its file through moves, a parked
+    // folder and the trash, as the tags do.
+
+    fn carry_over(&self, tx: &CatalogueTx, folder: FolderKey, rel: &str, before: (u64, i64), after: (u64, i64)) -> Result<()> {
+        // SE1: the file's analyses and its row carried over together, in one transaction.
+        let _as = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Catalogue>();
+        for table in ["analysis", "beat_this"] {
+            // SE2 (Q1): each table's rows written as its owner's.
+            let _owner = cratarr_core::db::owned::acting_for(table);
+            tx.execute(
+                &format!("UPDATE {table} SET size = ?3, mtime = ?4 WHERE folder = ?1 AND rel = ?2 AND size = ?5 AND mtime = ?6"),
+                params![folder.number(), rel, after.0 as i64, after.1, before.0 as i64, before.1],
+            )?;
         }
-        tx.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, '1')", [format!("{THROUGH}{}", folder.number())])?;
-        Ok(true)
+        tx.execute("UPDATE files SET size = ?3, mtime = ?4, state = 0, shared = 0 WHERE folder = ?1 AND rel = ?2", params![folder.number(), rel, after.0 as i64, after.1])?;
+        Ok(())
     }
+}
 
-    fn status(&self) -> Result<folders::Status> {
+impl CatalogueTracks for Catalogue {
+    fn records_under(&self, folder: FolderKey, dir: &str) -> Result<Vec<i64>> {
+        let prefix = format!("{}/", dir.trim_end_matches('/'));
         let db = self.reader()?;
-        let count = |sql: &str, p: &[&dyn rusqlite::ToSql]| -> Result<u64> { Ok(db.query_row(sql, p, |r| r.get::<_, i64>(0))? as u64) };
-        let folders = self
-            .folders()
-            .iter()
-            .map(|(i, p)| {
-                Ok(folders::FolderStatus {
-                    path: p.display().to_string(),
-                    files: count(&format!("SELECT COUNT(*) FROM files WHERE folder = ?1 AND {PRESENT}"), &[&i.number()])?,
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let mut linked = BTreeMap::new();
-        {
-            let mut st = db.prepare("SELECT source, COUNT(*) FROM source_ids GROUP BY source")?;
-            for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
-                let (s, n) = row?;
-                linked.insert(s, n as u64);
-            }
-        }
-        let mut issues = BTreeMap::new();
-        {
-            let mut st = db.prepare(&format!("SELECT issue, COUNT(*) FROM files WHERE issue IS NOT NULL AND {PRESENT} GROUP BY issue"))?;
-            for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
-                let (k, n) = row?;
-                issues.insert(k, n as u64);
-            }
-        }
-        Ok(folders::Status {
-            issues,
-            folders,
-            files: count(&format!("SELECT COUNT(*) FROM files WHERE {PRESENT}"), &[])?,
-            // The files waiting and those due a better reader's read (T-CRED-26): "Reading tags: n of N".
-            tags_pending: count(&format!("SELECT COUNT(*) FROM files WHERE state = ?1 AND {PRESENT}"), &[&PENDING])?
-                + count(&format!("SELECT COUNT(*) FROM tags_due d JOIN files f ON f.folder = d.folder AND f.rel = d.rel WHERE {PRESENT_F}"), &[])?,
-            tags_failed: count(&format!("SELECT COUNT(*) FROM files WHERE state = ?1 AND {PRESENT}"), &[&FAILED])?,
-            linked,
-            progress: self.progress().lock().unwrap_or_else(|p| p.into_inner()).clone(),
-        })
-    }
-
-    fn line_track_ids(&self, source: &str, lines: &[String]) -> Result<Vec<Option<String>>> {
-        let db = self.reader()?;
-        lines
-            .iter()
-            .map(|l| match self.place_of_line(l) {
-                Some((folder, rel)) => served::item_at(&db, source, FolderKey::of_row(folder), &rel),
-                None => Ok(None),
-            })
-            .collect()
+        let mut st = db.prepare_cached(&format!(
+            "SELECT DISTINCT t.record FROM files f JOIN tracks t ON t.id = f.track
+              WHERE f.folder = ?1 AND substr(f.rel, 1, ?2) = ?3 AND t.record IS NOT NULL AND t.retired_at IS NULL AND {PRESENT_F} ORDER BY t.record"
+        ))?;
+        let rows = st.query_map(params![folder.number(), prefix.chars().count() as i64, prefix], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     // ----- Track identity (decision 0011 §4) -----
 
+    #[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
     fn identify(&self, tx: &CatalogueTx) -> Result<(usize, usize)> {
         let _as = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Catalogue>();
         // Its ids lost: nothing given out, nothing retired, until it is restored or started afresh (0101).
@@ -1427,82 +1800,8 @@ impl CatalogueExt for Catalogue {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    fn artist_tags_set_aside(&self) -> Result<Vec<(i64, Vec<(String, String)>)>> {
-        let read = |db: &Connection| -> Result<Vec<(i64, Vec<(String, String)>)>> {
-            let mut st = db.prepare(
-                "SELECT t.folder, t.rel, t.name, t.value FROM files f JOIN tracks k ON k.id = f.track AND k.retired_at IS NULL
-                 JOIN tags t ON t.folder = f.folder AND t.rel = f.rel
-                 WHERE NOT (f.folder >= 0 AND f.gone_at IS NULL AND f.trashed IS NULL) AND t.name IN ('artist', 'artists', 'albumartist', 'albumartists')
-                 ORDER BY t.folder, t.rel, t.n",
-            )?;
-            let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?;
-            let mut out: Vec<(i64, Vec<(String, String)>)> = Vec::new();
-            let mut at: Option<(i64, String)> = None;
-            for row in rows {
-                let (folder, rel, name, value) = row?;
-                if at.as_ref() != Some(&(folder, rel.clone())) {
-                    out.push((folder, Vec::new()));
-                    at = Some((folder, rel));
-                }
-                if let Some((_, file)) = out.last_mut() {
-                    file.push((name, value));
-                }
-            }
-            Ok(out)
-        };
-        read(&*self.reader()?)
-    }
-
     fn holds_live_tracks(&self) -> Result<bool> {
         Ok(self.reader()?.prepare_cached("SELECT 1 FROM tracks WHERE retired_at IS NULL LIMIT 1")?.exists([])?)
-    }
-
-    fn rekey(&self, tx: &CatalogueTx, from_folder: i64, from: &str, to_folder: i64, to: &str, trashed: Option<&str>) -> Result<usize> {
-        let _as = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Catalogue>();
-        let (from, to) = (from.trim_end_matches('/'), to.trim_end_matches('/'));
-        let rels: Vec<String> = {
-            let mut st = tx.prepare("SELECT rel FROM files WHERE folder = ?1 AND (rel = ?2 OR substr(rel, 1, ?3) = ?4)")?;
-            let prefix = format!("{from}/");
-            st.query_map(params![from_folder, from, prefix.chars().count() as i64, prefix], |r| r.get(0))?
-                .collect::<rusqlite::Result<_>>()?
-        };
-        let mut followed: Vec<((i64, String), (i64, String))> = Vec::with_capacity(rels.len());
-        for rel in &rels {
-            let new_rel = format!("{to}{}", &rel[from.len()..]);
-            followed.push(((from_folder, rel.clone()), (to_folder, new_rel.clone())));
-            if (to_folder, new_rel.as_str()) != (from_folder, rel.as_str()) {
-                for table in folders::FILE_TABLES {
-                    // SE2 (Q1): each table's rows written as its owner's.
-                    let _owner = cratarr_core::db::owned::acting_for(table);
-                    tx.execute(&format!("DELETE FROM {table} WHERE folder = ?1 AND rel = ?2"), params![to_folder, new_rel])?;
-                }
-            }
-            tx.execute("DELETE FROM source_ids WHERE folder = ?1 AND rel = ?2", params![from_folder, rel])?;
-            tx.execute(
-                "UPDATE files SET folder = ?3, rel = ?4, trashed = ?5, gone_at = NULL WHERE folder = ?1 AND rel = ?2",
-                params![from_folder, rel, to_folder, new_rel, trashed],
-            )?;
-            for table in ["tags", "analysis", "analysis_shape", "analysis_band_wave", "beat_this"] {
-                // SE2 (Q1): each table's rows written as its owner's.
-                let _owner = cratarr_core::db::owned::acting_for(table);
-                tx.execute(&format!("UPDATE {table} SET folder = ?3, rel = ?4 WHERE folder = ?1 AND rel = ?2"), params![from_folder, rel, to_folder, new_rel])?;
-            }
-        }
-        // Their signals by the new keys, in their own file, after the catalogue's commit (Q-AN2-2: a miss costs one recompute), told
-        // through what the analyses attached (OWN-1 S4).
-        if let Some(files) = self.files_followed().get().cloned() {
-            tx.after_commit(move || files.files_moved(&followed));
-        }
-        Ok(rels.len())
-    }
-
-    fn set_tracks(&self, tx: &CatalogueTx, files: &[((i64, String), Option<i64>)]) -> Result<()> {
-        let _as = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Catalogue>();
-        crate::files::tracks_set(tx, files)?;
-        if !files.is_empty() {
-            self.told_after_commit(tx);
-        }
-        Ok(())
     }
 
     fn tracks_to_follow(&self) -> Result<Vec<(i64, i64)>> {
@@ -1566,44 +1865,64 @@ impl CatalogueExt for Catalogue {
         })
     }
 
-    fn hand_over(&self, tx: &CatalogueTx, path: &Path, replaced: &Path, track: i64) -> Result<()> {
-        let _as = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Catalogue>();
-        let Some((folder, rel)) = self.place_of_path(path) else {
-            anyhow::bail!("{} is in no library", path.display());
-        };
-        let replaces = self.place_of_path(replaced).filter(|(f, _)| *f == folder).map(|(_, r)| r);
-        crate::files::handed_over(tx, cratarr_domain::ids::FolderId::from_raw(folder), &rel, track, replaces.as_deref())?;
-        Ok(())
+    fn track_of(&self, folder: FolderKey, rel: &str) -> Option<i64> {
+        // On a reader (S4.5); one that cannot open, or a read that fails, says so and answers none, as a failed ask here always
+        // has: a playlist line read as missing then shows why in the log.
+        self.plain_reader()?
+            .query_row(&format!("SELECT track FROM files WHERE folder = ?1 AND rel = ?2 AND {PRESENT}"), params![folder.number(), rel], |r| r.get(0))
+            .optional()
+            .inspect_err(|e| tracing::warn!(target: "store", "the catalogue's track of a file: {e:#}"))
+            .ok()
+            .flatten()
+            .flatten()
     }
 
-    // --- A file's analysis (decision 0035) ---
-    //
-    // Kept per file as it was when analysed (its size and mtime): a file changed since, or analysed by an older
-    // `analysis::VERSION`, waits to be analysed again (`unanalysed`). It follows its file through moves, a parked
-    // folder and the trash, as the tags do.
+    fn track_by_path(&self, folder: &str, rel: &str) -> Option<String> {
+        let at = self.folders().id_of(std::path::Path::new(folder))?;
+        self.track_of(at, rel).map(cratarr_rules::ids::song)
+    }
 
-    fn carry_over(&self, tx: &CatalogueTx, folder: FolderKey, rel: &str, before: (u64, i64), after: (u64, i64)) -> Result<()> {
-        // SE1: the file's analyses and its row carried over together, in one transaction.
+    fn record_of_track(&self, track: cratarr_domain::ids::TrackId) -> Option<i64> {
+        let track = track.number();
+        self.catalogue_file().read_or_default("record_of_track", |db| db.query_row("SELECT record FROM tracks WHERE id = ?1", [track], |r| r.get::<_, Option<i64>>(0)).optional().ok().flatten().flatten())
+    }
+
+    fn join_records(&self, tx: &CatalogueTx, albums: &[served::AlbumCopy]) -> Result<usize> {
         let _as = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Catalogue>();
-        for table in ["analysis", "beat_this"] {
-            // SE2 (Q1): each table's rows written as its owner's.
-            let _owner = cratarr_core::db::owned::acting_for(table);
-            tx.execute(
-                &format!("UPDATE {table} SET size = ?3, mtime = ?4 WHERE folder = ?1 AND rel = ?2 AND size = ?5 AND mtime = ?6"),
-                params![folder.number(), rel, after.0 as i64, after.1, before.0 as i64, before.1],
-            )?;
+        let held = folders::Held::read(tx)?;
+        let mut given = 0;
+        {
+            let mut join = tx.prepare_cached("UPDATE tracks SET record = ?2, disc = ?3, number = ?4 WHERE id = ?1 AND record IS NULL")?;
+            for (a, record) in albums.iter().filter_map(|a| Some((a, held.vote(a)?))) {
+                for (track, disc, number) in &a.tracks {
+                    given += join.execute(params![track, record, disc, number])?;
+                }
+            }
         }
-        tx.execute("UPDATE files SET size = ?3, mtime = ?4, state = 0, shared = 0 WHERE folder = ?1 AND rel = ?2", params![folder.number(), rel, after.0 as i64, after.1])?;
-        Ok(())
+        Ok(given)
     }
 
-    fn give_ids(&self, tx: &CatalogueTx, paths: &[String]) -> Result<()> {
-        let _as = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Catalogue>();
-        crate::folders::ids_given(tx, paths)
+    fn song_now(&self, id: &str) -> String {
+        self.track_of_source(cratarr_core::source::CRATARR, id).map_or_else(|| id.to_string(), cratarr_domain::ids::TrackId::served)
     }
 
-    fn facts_stamp(&self) -> u64 {
-        self.facts_written().load(Ordering::Relaxed)
+    fn born_of(&self, track: cratarr_domain::ids::TrackId) -> Option<i64> {
+        let track = track.number();
+        self.catalogue_file().read_or_default("born_of", |db| db.query_row("SELECT born FROM tracks WHERE id = ?1", [track], |r| r.get(0)).optional().ok().flatten())
+    }
+
+    fn forgotten_at(&self, subject: &str) -> Result<Option<i64>> {
+        let read = |db: &Connection| -> Result<Option<i64>> {
+            Ok(db.prepare_cached("SELECT at FROM forgotten WHERE subject = ?1")?.query_row([subject], |r| r.get(0)).optional()?)
+        };
+        read(&*self.reader()?)
+    }
+}
+
+impl CatalogueCrateFacts for Catalogue {
+    #[cfg(any(test, feature = "test-utils"))]
+    fn facts_took_for_tests(&self) -> Option<i64> {
+        self.facts().lock().unwrap().as_ref().map(|k| k.kept.took)
     }
 
     fn crate_facts_for_request(&self) -> Result<Arc<Vec<cratarr_rules::crates::Facts>>> {
@@ -1683,40 +2002,18 @@ impl CatalogueExt for Catalogue {
             wake(self);
         }
     }
+}
 
-    fn numbers_under(&self, folder: FolderKey, dir: &str) -> Result<Vec<(Option<i64>, identity::FileNumbers)>> {
-        let prefix = if dir.is_empty() { String::new() } else { format!("{}/", dir.trim_end_matches('/')) };
-        let read = |db: &Connection| -> Result<Vec<(Option<i64>, identity::FileNumbers)>> {
-            let tag = |name: &str| format!("(SELECT t.value FROM tags t WHERE t.folder = f.folder AND t.rel = f.rel AND t.name = '{name}' ORDER BY t.n LIMIT 1)");
-            let sql = format!(
-                "SELECT f.track, {}, {}, {} FROM files f WHERE {PRESENT_F} AND f.folder = ?1 AND f.track IS NOT NULL AND substr(f.rel, 1, ?2) = ?3 ORDER BY f.rel",
-                tag("tracknumber"),
-                tag("totaltracks"),
-                tag("discnumber")
-            );
-            let mut st = db.prepare_cached(&sql)?;
-            let rows = st.query_map(params![folder.number(), prefix.chars().count() as i64, prefix], |r| {
-                let (n, t, d): (Option<String>, Option<String>, Option<String>) = (r.get(1)?, r.get(2)?, r.get(3)?);
-                Ok((r.get(0)?, identity::FileNumbers::of(n.as_deref(), t.as_deref(), d.as_deref())))
-            })?;
-            Ok(rows.collect::<rusqlite::Result<_>>()?)
-        };
-        read(&*self.reader()?)
-    }
-
-    /// The files present in every folder in use, newest first (when the catalogue first saw the track; a moved file
-    /// keeps its time), each with its folder and that time: what the crates are worked out on (decision 0024).
-    /// Blocking.
-    // The tests' own: nothing else uses it (no warning in the server's build).
-    #[cfg(any(test, feature = "test-utils"))]
-    fn files_newest_first(&self) -> Result<Vec<(i64, String, Option<i64>)>> {
+impl CatalogueLines for Catalogue {
+    fn line_track_ids(&self, source: &str, lines: &[String]) -> Result<Vec<Option<String>>> {
         let db = self.reader()?;
-        let mut st = db.prepare(&format!(
-            "SELECT folder, rel, tracks.born FROM files LEFT JOIN tracks ON tracks.id = files.track WHERE {PRESENT}
-             ORDER BY tracks.born DESC, folder, rel"
-        ))?;
-        let files = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<i64>>(2)?)))?;
-        Ok(files.collect::<rusqlite::Result<_>>()?)
+        lines
+            .iter()
+            .map(|l| match self.place_of_line(l) {
+                Some((folder, rel)) => served::item_at(&db, source, FolderKey::of_row(folder), &rel),
+                None => Ok(None),
+            })
+            .collect()
     }
 
     fn lines_of(&self, source: &str, ids: &[String]) -> Result<std::collections::HashSet<String>> {
@@ -1738,10 +2035,6 @@ impl CatalogueExt for Catalogue {
 
     fn line_of(&self, folder: FolderKey, rel: &str) -> Option<String> {
         folders::line_in(&self.folders(), folder, rel)
-    }
-
-    fn gains(&self) -> Option<&dyn cratarr_core::gains::AlbumGains> {
-        self.gains_field().get().map(|g| g.as_ref())
     }
 
     fn row_line(&self, track: cratarr_domain::ids::TrackId) -> Option<String> {
@@ -1810,16 +2103,15 @@ impl CatalogueExt for Catalogue {
         Ok(lines.iter().zip(follow).map(|((line, _), now)| now.and_then(|track| self.row_line(cratarr_domain::ids::TrackId::from_raw(track))).unwrap_or_else(|| line.clone())).collect())
     }
 
-    fn format_of(&self, folder: FolderKey, rel: &str) -> (Option<String>, Option<u32>) {
-        self.catalogue_file().read_or_default("format_of", |db| db
-            .query_row(&format!("SELECT format, bitrate FROM files WHERE folder = ?1 AND rel = ?2 AND {PRESENT}"), params![folder.number(), rel], |r| {
-                Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?))
-            })
-            .optional()
-            .ok()
-            .flatten()
-            .map(|(f, k)| (f, k.filter(|k| *k > 0).map(|k| k as u32)))
-            .unwrap_or((None, None)))
+    fn track_of_line(&self, line: &str) -> Option<String> {
+        let (folder, rel) = self.place_of_line(line)?;
+        self.track_of(FolderKey::of_row(folder), &rel).map(cratarr_rules::ids::song)
+    }
+}
+
+impl CatalogueServedRows for Catalogue {
+    fn gains(&self) -> Option<&dyn cratarr_core::gains::AlbumGains> {
+        self.gains_field().get().map(|g| g.as_ref())
     }
 
     #[cfg(any(test, feature = "test-utils"))]
@@ -1934,59 +2226,6 @@ impl CatalogueExt for Catalogue {
         Ok(by_dir.into_values().collect())
     }
 
-    fn album_tags(&self, folder: FolderKey, dir: &str) -> Result<Vec<(String, Vec<(String, String)>)>> {
-        served::album_tags_in(&*self.reader()?, folder, dir)
-    }
-
-    fn copy_read(&self, folder: FolderKey, dir: &str) -> Result<Vec<(String, Vec<(String, String)>, Option<u64>)>> {
-        let read = |db: &Connection| -> Result<Vec<(String, Vec<(String, String)>, Option<u64>)>> {
-            let lengths = served::album_lengths_in(db, folder, dir)?;
-            Ok(served::album_tags_in(db, folder, dir)?.into_iter().map(|(rel, tags)| {
-                let ms = lengths.get(&rel).copied();
-                (rel, tags, ms)
-            }).collect())
-        };
-        read(&*self.reader()?)
-    }
-
-    fn named_values(&self, names: &[&str]) -> Result<HashMap<(i64, String), HashMap<String, Vec<String>>>> {
-        let db = self.reader()?;
-        let list = names.iter().map(|n| format!("'{}'", n.replace('\'', "''"))).collect::<Vec<_>>().join(", ");
-        let mut st = db.prepare(&format!(
-            "SELECT t.folder, t.rel, t.name, t.value FROM tags t JOIN files f ON f.folder = t.folder AND f.rel = t.rel
-             WHERE {PRESENT_F} AND t.name IN ({list}) ORDER BY t.folder, t.rel, t.n"
-        ))?;
-        let mut out: HashMap<(i64, String), HashMap<String, Vec<String>>> = HashMap::new();
-        for row in st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))? {
-            let (folder, rel, name, value) = row?;
-            out.entry((folder, rel)).or_default().entry(name).or_default().push(value);
-        }
-        Ok(out)
-    }
-
-    fn folder_tags(&self, folder: FolderKey, names: &[&str]) -> Result<Vec<(String, Vec<(String, String)>)>> {
-        let db = self.reader()?;
-        let mut out: Vec<(String, Vec<(String, String)>)> = Vec::new();
-        let mut index = std::collections::HashMap::new();
-        let mut st = db.prepare(&format!("SELECT rel FROM files WHERE folder = ?1 AND {PRESENT} ORDER BY rel"))?;
-        for rel in st.query_map(params![folder.number()], |r| r.get::<_, String>(0))? {
-            let rel = rel?;
-            index.insert(rel.clone(), out.len());
-            out.push((rel, Vec::new()));
-        }
-        let mut st = db.prepare("SELECT rel, name, value FROM tags WHERE folder = ?1 AND name IS NOT NULL ORDER BY rel, n")?;
-        let rows = st.query_map(params![folder.number()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
-        for row in rows {
-            let (rel, name, value) = row?;
-            if names.iter().any(|n| n.eq_ignore_ascii_case(&name))
-                && let Some(&i) = index.get(&rel)
-            {
-                out[i].1.push((name, value));
-            }
-        }
-        Ok(out)
-    }
-
     fn track_rows(&self, folder: FolderKey) -> Result<Vec<served::TrackRow>> {
         let db = self.reader()?;
         let mut rows: Vec<served::TrackRow> = Vec::new();
@@ -2036,175 +2275,9 @@ impl CatalogueExt for Catalogue {
         served::served_fingerprint(&*self.reader()?)
     }
 
-    fn has_row(&self, folder: FolderKey, rel: &str) -> bool {
-        self.catalogue_file().read_or_default("has_row", |db| db.prepare_cached("SELECT 1 FROM files WHERE folder = ?1 AND rel = ?2").and_then(|mut st| st.exists(params![folder.number(), rel])).unwrap_or(false))
-    }
-
-    fn track_of(&self, folder: FolderKey, rel: &str) -> Option<i64> {
-        // On a reader (S4.5); one that cannot open, or a read that fails, says so and answers none, as a failed ask here always
-        // has: a playlist line read as missing then shows why in the log.
-        self.plain_reader()?
-            .query_row(&format!("SELECT track FROM files WHERE folder = ?1 AND rel = ?2 AND {PRESENT}"), params![folder.number(), rel], |r| r.get(0))
-            .optional()
-            .inspect_err(|e| tracing::warn!(target: "store", "the catalogue's track of a file: {e:#}"))
-            .ok()
-            .flatten()
-            .flatten()
-    }
-
-    fn track_by_path(&self, folder: &str, rel: &str) -> Option<String> {
-        let at = self.folders().id_of(std::path::Path::new(folder))?;
-        self.track_of(at, rel).map(cratarr_rules::ids::song)
-    }
-
-    fn track_of_line(&self, line: &str) -> Option<String> {
-        let (folder, rel) = self.place_of_line(line)?;
-        self.track_of(FolderKey::of_row(folder), &rel).map(cratarr_rules::ids::song)
-    }
-
-    fn record_of_track(&self, track: cratarr_domain::ids::TrackId) -> Option<i64> {
-        let track = track.number();
-        self.catalogue_file().read_or_default("record_of_track", |db| db.query_row("SELECT record FROM tracks WHERE id = ?1", [track], |r| r.get::<_, Option<i64>>(0)).optional().ok().flatten().flatten())
-    }
-
-    fn join_records(&self, tx: &CatalogueTx, albums: &[served::AlbumCopy]) -> Result<usize> {
-        let _as = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Catalogue>();
-        let held = folders::Held::read(tx)?;
-        let mut given = 0;
-        {
-            let mut join = tx.prepare_cached("UPDATE tracks SET record = ?2, disc = ?3, number = ?4 WHERE id = ?1 AND record IS NULL")?;
-            for (a, record) in albums.iter().filter_map(|a| Some((a, held.vote(a)?))) {
-                for (track, disc, number) in &a.tracks {
-                    given += join.execute(params![track, record, disc, number])?;
-                }
-            }
-        }
-        Ok(given)
-    }
-
-    fn place_of_path(&self, path: &Path) -> Option<(i64, String)> {
-        self.folders().iter().find_map(|(i, f)| {
-            let rel = path.strip_prefix(f).ok()?.to_string_lossy().replace('\\', "/");
-            (!rel.is_empty()).then_some((i.number(), rel))
-        })
-    }
-
-    fn song_now(&self, id: &str) -> String {
-        self.track_of_source(cratarr_core::source::CRATARR, id).map_or_else(|| id.to_string(), cratarr_domain::ids::TrackId::served)
-    }
-
-    fn track_of_source(&self, source: &str, item: &str) -> Option<cratarr_domain::ids::TrackId> {
-        // On a reader (S4.5): none on any failure, as ever.
-        served::track_of_source(&*self.plain_reader()?, source, item).map(cratarr_domain::ids::TrackId::from_raw)
-    }
-
-    fn place_of_source(&self, source: &str, item: &str) -> Option<(i64, String)> {
-        // A failed read is said here, once a call (it would show as "no file"): what was asked, and why.
-        self.catalogue_file().read_blocking("place_of_source", |c| Ok(served::place_of_source_in(c, source, item)?)).unwrap_or_else(|e| {
-            tracing::warn!(target: "library", source, item, "a source's item not placed, its file not read: {e}");
-            None
-        })
-    }
-
-    fn files_of(&self, track: cratarr_domain::ids::TrackId) -> Vec<(i64, String)> {
-        let track = track.number();
-        // On a reader (S4.5); one that cannot open says so and answers none, as a failed ask here always has.
-        self.plain_reader().map(|r| served::files_of(&r, track)).unwrap_or_default()
-    }
-
-    fn source_id_of(&self, source: &str, track: cratarr_domain::ids::TrackId) -> Option<String> {
-        let track = track.number();
-        self.catalogue_file().read_or_default("source_id_of", |db| db
-            .query_row(
-                &format!(
-                    "SELECT s.track_id FROM files f JOIN source_ids s ON s.folder = f.folder AND s.rel = f.rel
-                     WHERE f.track = ?2 AND s.source = ?1 AND {} LIMIT 1",
-                    PRESENT_F
-                ),
-                params![source, track],
-                |r| r.get(0),
-            )
-            .optional()
-            .ok()
-            .flatten())
-    }
-
-    fn genres_of_file(&self, folder: FolderKey, rel: &str) -> Vec<String> {
-        let raw: Vec<String> = self.catalogue_file().read_or_default("genres_of_file", |db| {
-            let Ok(mut st) = db.prepare_cached("SELECT value FROM tags WHERE folder = ?1 AND rel = ?2 AND name = 'genre' ORDER BY n") else {
-                return Vec::new();
-            };
-            st.query_map(params![folder.number(), rel], |r| r.get::<_, String>(0)).map(|rows| rows.flatten().collect()).unwrap_or_default()
-        });
-        let rules = self.folder_rules_field().read().unwrap_or_else(|p| p.into_inner());
-        rules.encoding(folder).words_of(raw.iter().map(String::as_str))
-    }
-
-    fn heard_ms(&self, folder: FolderKey, rel: &str) -> Option<i64> {
-        self.catalogue_file().read_or_default("heard_ms", |db| db
-            .query_row(
-                "SELECT CAST(a.duration_secs * 1000 AS INTEGER) FROM analysis a JOIN files f ON f.folder = a.folder AND f.rel = a.rel AND f.size = a.size
-                 WHERE a.folder = ?1 AND a.rel = ?2",
-                params![folder.number(), rel],
-                |r| r.get::<_, i64>(0),
-            )
-            .optional()
-            .ok()
-            .flatten()
-            .filter(|ms| *ms > 0))
-    }
-
-    fn shorter_than_heard(&self, slack_ms: i64) -> Result<Vec<(i64, String, PathBuf, i64, i64)>> {
-        let folders = self.folders();
-        let db = self.reader()?;
-        let mut st = db.prepare(&format!(
-            "SELECT f.folder, f.rel, f.duration_ms, CAST(a.duration_secs * 1000 AS INTEGER) AS heard FROM analysis a
-             JOIN files f ON f.folder = a.folder AND f.rel = a.rel AND f.size = a.size
-             WHERE {PRESENT_F} AND f.duration_ms > 0 AND a.duration_secs > 0 AND f.duration_ms - heard > ?1
-             ORDER BY f.duration_ms - heard DESC"
-        ))?;
-        let rows = st.query_map([slack_ms], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)))?;
-        let mut out = Vec::new();
-        for row in rows {
-            let (folder, rel, given, heard) = row?;
-            if let Some(dir) = folders.get(FolderKey::of_row(folder)) {
-                out.push((folder, rel.clone(), dir.join(&rel), given, heard));
-            }
-        }
-        Ok(out)
-    }
-
-    fn duration_of(&self, folder: FolderKey, rel: &str) -> Option<u64> {
-        self.catalogue_file().read_blocking("duration_of", |c| Ok(served::duration_of_in(c, folder, rel)?)).unwrap_or_else(|e| {
-            tracing::warn!(target: "library", folder = folder.number(), rel, "a file's length not read: {e}");
-            None
-        })
-    }
-
     #[cfg(any(test, feature = "test-utils"))]
     fn album_gains(&self, folder: FolderKey) -> Result<HashMap<String, (f32, f32)>> {
         self.gains().expect("the albums' gains reader, attached").album_gains(&*self.reader()?, folder, None)
-    }
-
-    fn file_of_any(&self, track: cratarr_domain::ids::TrackId) -> Option<(i64, String)> {
-        let track = track.number();
-        self.catalogue_file().read_or_default("file_of_any", |db| db
-            .query_row("SELECT folder, rel FROM files WHERE track = ?1 ORDER BY gone_at IS NOT NULL, folder, rel LIMIT 1", [track], |r| Ok((r.get(0)?, r.get(1)?)))
-            .optional()
-            .ok()
-            .flatten())
-    }
-
-    fn born_of(&self, track: cratarr_domain::ids::TrackId) -> Option<i64> {
-        let track = track.number();
-        self.catalogue_file().read_or_default("born_of", |db| db.query_row("SELECT born FROM tracks WHERE id = ?1", [track], |r| r.get(0)).optional().ok().flatten())
-    }
-
-    fn forgotten_at(&self, subject: &str) -> Result<Option<i64>> {
-        let read = |db: &Connection| -> Result<Option<i64>> {
-            Ok(db.prepare_cached("SELECT at FROM forgotten WHERE subject = ?1")?.query_row([subject], |r| r.get(0)).optional()?)
-        };
-        read(&*self.reader()?)
     }
 }
 

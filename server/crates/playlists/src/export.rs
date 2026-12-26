@@ -332,7 +332,7 @@ fn extension(rel: &str) -> &str {
 }
 
 /// The extension a file goes out with.
-fn extension_out<'a>(t: &'a Track, how: Treatment) -> &'a str {
+fn extension_out(t: &Track, how: Treatment) -> &str {
     match how {
         Treatment::AsIs => extension(&t.rel),
         Treatment::CdFlac => "flac",
@@ -728,7 +728,7 @@ pub fn dos_time(unix: u64) -> (u16, u16) {
     let secs = unix % 86_400;
     let (year, month, day) = cratarr_domain::timestamp::civil(days);
     let year = year.clamp(1980, 2107);
-    let time = ((secs / 3600) << 11 | (secs % 3600 / 60) << 5 | (secs % 60) / 2) as u16;
+    let time = ((secs / 3600) << 11 | (secs % 3600 / 60) << 5 | ((secs % 60) / 2)) as u16;
     let date = (((year - 1980) << 9) | i64::from(month << 5) | i64::from(day)) as u16;
     (time, date)
 }
@@ -998,7 +998,7 @@ pub fn new_token() -> String {
 mod tests {
     use super::*;
     use std::io::Read;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueLines};
     use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
     fn music() -> tempfile_dir::Dir {

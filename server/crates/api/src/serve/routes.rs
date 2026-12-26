@@ -23,10 +23,10 @@ use cratarr_index::serve::read::AlbumOrder;
 use cratarr_accounts::serve::users::User;
 use cratarr_index::change_log::{ChangeKind, Op, item_id};
 use cratarr_store::{userdata::Annotation, userdata::Kind};
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueScan, CatalogueTracks};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
-use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_discography::discography_catalogue::CatalogueArtistJoins;
+use cratarr_listening::app::listening_data::UserDataAnnotations;
 use cratarr_index::index_data::IndexData;
 use cratarr_playing::app::playing_data::PlayingData;
 
@@ -248,6 +248,7 @@ fn folder_name(folder: &std::path::Path, own: Option<&std::path::Path>, user: &s
     }
 }
 
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 pub async fn handle(parts: &Parts, user: &User, method: &str, p: &Params, headers: &HeaderMap, acting: &cratarr_domain::serve::who::Acting) -> Result<Answer, Failed> {
     let serve = &parts.serve;
     let s = serve.clone();
@@ -770,8 +771,7 @@ async fn playlist_named(service: &cratarr_playlists::app::playlists::PlaylistSer
 }
 
 /// `getPlaylists`: the asking account's playlists and the shared ones, each with its songs as they play now (`PlaylistService::lines`,
-/// as the page shows them); one gone since the listing is not listed. Its own function so `handle` keeps to its complexity line
-/// (decision 0114).
+/// as the page shows them); one gone since the listing is not listed. Its own function, so `handle` stays short.
 async fn playlists_listed(parts: &Parts, acting: &cratarr_domain::serve::who::Acting) -> Result<Answer, Failed> {
     let serve = &parts.serve;
     let service = playlist_service(parts)?;
@@ -898,7 +898,7 @@ mod tests {
     use cratarr_store::userdata::AppQueue;
     use cratarr_discography::serve::served_library::FolderRows;
     use cratarr_catalogue::serve::library::testing::row;
-    use cratarr_listening::app::listening_data::ListeningData;
+    use cratarr_listening::app::listening_data::UserDataAnnotations;
     use cratarr_playing::app::playing_data::PlayingData;
 
     fn server() -> (Arc<Serve>, User) {

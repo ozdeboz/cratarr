@@ -53,6 +53,7 @@ pub trait BaseData {
     fn asked_all(&self) -> Result<std::collections::HashMap<String, Vec<(String, bool)>>>;
 
     /// Every word kept: (subject, source, word, kind, weight).
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn all_words(&self) -> Result<Vec<(String, String, String, String, f64)>>;
 
     /// Every track's own words set by hand: (track, kind, words).

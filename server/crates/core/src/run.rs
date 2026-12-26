@@ -331,6 +331,7 @@ pub mod cost {
         }
 
         #[tokio::test]
+        #[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
         async fn a_blocking_threads_wait_for_its_turn_is_counted() {
             // Every blocking thread held, so the request's work waits for one.
             let rt = tokio::runtime::Builder::new_current_thread().max_blocking_threads(1).enable_all().build().unwrap();

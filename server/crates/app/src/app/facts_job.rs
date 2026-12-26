@@ -14,7 +14,7 @@ use cratarr_index::serve::view::ServeView;
 #[cfg(test)]
 use cratarr_core::app::error::ToggleError;
 use crate::app::app_catalogue::AppCatalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueCrateFacts;
 
 /// The job's kind (Activity: "Building the crate facts").
 pub const KIND: &str = "crate:facts";
@@ -174,7 +174,7 @@ mod tests {
     use super::testing::{add_file, catalogue};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use cratarr_catalogue::app::facts_job::facts_for_request;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::CatalogueCrateFacts;
     use crate::app::app_catalogue::AppCatalogue;
 
     /// The tests that run the facts job (the runner's one key, `KIND`) or take the whole-library turn, one at a time: beside each other

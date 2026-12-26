@@ -50,6 +50,7 @@ pub mod testing {
 
     /// A server keeping playlists in memory; every change bumps the playlist's stamp.
     #[derive(Default)]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     pub struct Fake {
         pub lists: Mutex<Vec<(String, String, Vec<String>, u32)>>, // id, name, items, version
         /// Writes to these playlists fail (a server refusing one playlist).
@@ -149,7 +150,7 @@ mod tests {
     use cratarr_playlists::app::sync::Verify;
     use cratarr_base::app::sync::testing::lines;
     use cratarr_playlists::app::sync::sync_server;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueScan, CatalogueLinks, CatalogueTracks};
 
     /// A Music folder with four tracks, catalogued, identified and linked to server ids "s1".."s4".
     fn library() -> (PathBuf, Arc<Catalogue>, Store) {

@@ -609,6 +609,7 @@ fn with_links(lib: &Library, genres: KindWords, styles: &[Word]) -> KindWords {
 }
 
 /// A record's words from its inputs (decision 0097): the store's one merge, then the links (GEN-DESIGN §5).
+#[expect(clippy::too_many_lines, clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
 pub fn record(lib: &Library, r: &RecordIn) -> Words {
     let own: Vec<Gathered> = r.tracks.iter().map(|t| own_words(lib, t)).collect();
     let tracks = r.tracks.len();
@@ -780,7 +781,7 @@ mod tests {
         Said { source, word: word.into(), raw_kind: raw_kind.into(), weight }
     }
 
-    fn kind<'a>(w: &'a Words, kind: Kind) -> Vec<(&'a str, &'a [Source])> {
+    fn kind(w: &Words, kind: Kind) -> Vec<(&str, &[Source])> {
         w.kinds.iter().find(|k| k.kind == kind).map(|k| k.words.iter().map(|w| (w.word.as_str(), w.sources.as_slice())).collect()).unwrap_or_default()
     }
 
@@ -1566,6 +1567,7 @@ mod tests {
     /// only a row that gains or loses a word of its own kind becomes a hand list. The exceptions apply to a typed word, the split
     /// doesn't (GEN.1 (d)).
     #[test]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn a_routed_hand_word_edits_its_own_row_as_shown() {
         let s = |w: &[&str]| strings(w);
         let k = |list: &Option<Vec<String>>| list.as_ref().map(|l| l.iter().map(|w| super::super::key(w)).collect::<Vec<_>>());
@@ -1709,6 +1711,7 @@ mod tests {
     /// GEN.51 (Never 4): no map changes a hand list. Every hand list of sets 4 and 8, at record and track, reads exactly as
     /// `by_hand` gives it, marked by hand, under the fixture map, the empty map and one linking every style to all 26.
     #[test]
+    #[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
     fn no_map_changes_a_hand_list() {
         let hand = |r: &mut RecordIn, kind: Kind, words: &[&str]| {
             r.hand.insert(kind, strings(words));

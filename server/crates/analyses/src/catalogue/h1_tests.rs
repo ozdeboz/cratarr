@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 
 use std::path::PathBuf;
 use cratarr_catalogue::tags;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueFiles};
 use crate::analyses_catalogue::AnalysesCatalogue;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueTracklists};
 
 /// A folder of the test's own.
 fn dir(name: &str) -> PathBuf {

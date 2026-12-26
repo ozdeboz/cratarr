@@ -516,6 +516,7 @@ fn open_server(data: Option<&std::path::Path>, env: &dyn Fn(&str) -> Option<Stri
         .context("cannot open the OpenSubsonic library")
 }
 
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 async fn start(workers: usize) -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mode = mode(&args);
@@ -828,7 +829,7 @@ async fn start(workers: usize) -> Result<()> {
 /// A restart asked from Settings: in `api`, which asks it (SPLIT-PLAN P9).
 use api::RESTART;
 use cratarr_analyses::analyses_catalogue::AnalysesCatalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueFolders;
 use cratarr_base::app::base_catalogue::BaseCatalogue;
 use cratarr_app::app::app_catalogue::AppCatalogue;
 

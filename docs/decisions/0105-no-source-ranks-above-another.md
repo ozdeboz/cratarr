@@ -73,3 +73,10 @@ found, none should be chosen automatically. The same week showed:
   the record, the copy's folder and the track pairing, never through tags Cratarr wrote. With every write off, everything
   works. A feature that only works because Cratarr wrote a tag is a coupling to remove; a file write is never the fix for
   Cratarr's own data. A chosen cover is kept in Cratarr's own store.
+
+## Amended (2026-12-03, recorded 2026-12-24): a web search's hit reaches Bandcamp too
+
+The amendment above's "only through a link it already has" no longer holds whole. The owner, 2026-12-03, by question:
+"Web search via openserp is totally different than via Bandcamp." A general web search's hit, never Bandcamp's own search,
+may be read once and kept as the record's link when its tracklist matches ([0109](0109-the-bandcamp-rule.md)'s scope;
+[BC-8](../reference/spec/outside-sources.md#bc-8-a-web-search-hit-kept-only-when-its-tracklist-matches), planned).

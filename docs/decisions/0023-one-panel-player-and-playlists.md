@@ -109,3 +109,18 @@ row." Of where Play next goes: swipe right, everywhere.
   and word (red Remove, the accent's Play next) on a light tint (`lib/SwipeBehind.svelte`). The queue's swipe left
   shows its Remove the same way.
 - A row's menu says the same: "Remove from <list>" after Remove from queue's place.
+
+## Amended (recorded 2026-12-24): playlists in Cratarr's database; its own hearts
+
+- 2026-10-15: with Cratarr as its own source, a playlist's heart is the account's own in Cratarr
+  ([0032](0032-cratarr-is-its-own-source.md): favourites are Cratarr's own user data); a media server's copies carry it
+  only where that server is the one asked.
+- 2026-11-02: "the `.m3u` is the truth" no longer holds, nor do edits written to the `.m3u`: a playlist is kept in
+  Cratarr's database by track, and "the database is the truth" ([0096](0096-libraries-equal.md) point 1). Since
+  2026-11-03 its `.m3u` is a copy written out after each change, never read back
+  ([0101](0101-own-music-one-track-id-library-on-the-device.md) point 12).
+
+## Amended (2026-10-14, recorded 2026-12-25): no Names in edit mode
+
+"Names" (beside Save) went the day it was built (commit d2d3100ff): in edit mode a playlist's title is edited in place.
+The names it is spoken as (decision 0015) are set from the playlist's menu.

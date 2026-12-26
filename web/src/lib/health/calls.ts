@@ -33,7 +33,7 @@ export const relinkLine = (r: Repair) => post<Repaired>(route('/api/repairs/reli
 export const freshTrackIds = () => post<FreshIds>(route('/api/catalogue/fresh-ids'), {});
 export const getFileProblems = () => request<FileProblem[]>(route('/api/catalogue/problems'));
 /** Every domain's findings, worst first, the most recent first among equals; when each domain was checked. */
-export const getHealthReport = () => request<HealthReport>(route('/api/health/report'));
+export const getHealthReport = (signal?: AbortSignal) => request<HealthReport>(route('/api/health/report'), { signal });
 /** A track on Health's Missing music is `to` (A5): for good, so what names it follows it. */
 export const reconnectTrack = (track: string, to: string) => post<ReconnectAnswer>(route('/api/missing/reconnect'), { track, to });
 /** Tracks of Missing music let go (LS02, administrators'): each with no file left retires as a reconnect retires one, its plays

@@ -56,3 +56,12 @@ folder says so plainly (the *arrs' health checks) instead of fixing it.
   sample), so rearranging mounts does not cost a refill.
 - Placement asks each server what it did before: its library list and three sample paths per library. Each sample
   is then checked against every mounted folder.
+
+## Amended (recorded 2026-12-24): folders chosen, libraries equal
+
+- 2026-10-17: with Cratarr as its own source, folders are no longer found by themselves: they are chosen in one Folders
+  list, the ones Cratarr finds offered as suggestions, never added silently ([0044](0044-folders.md)).
+- 2026-11-02: the one Music folder that holds the playlists no longer holds: main libraries are equal, any number of
+  them, Incoming is a library's setting, one per fetcher, and playlists live in Cratarr's database, so the save
+  refusals for Music and "No Music library is set" go ([0096](0096-libraries-equal.md);
+  [INC-1](../reference/spec/records-and-copies.md#inc-1-incoming-is-a-librarys-setting-one-per-fetcher)).

@@ -9,7 +9,7 @@ mod credits_tests {
     use cratarr_store::catalogue::credits::testing::MUSIC;
     use cratarr_catalogue::catalogue::credits::CreditRow;
     use crate::app::records_catalogue::RecordsCatalogue;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueCredits, CatalogueRecordRows};
 
     /// CRED.19 (the read's half, through F54's `credit_parts`): a role value splits only where the files or a source name each
     /// person. Track 1's COMPOSER "Kerys Lae & Yann Tiersen", no source naming the composers: one name-only credit (a); track 2's
@@ -163,7 +163,7 @@ mod credits_tests {
 mod lists_tests {
     use super::super::*;
             use cratarr_domain::facts::Reference;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::CatalogueTracklists;
     use crate::app::records_catalogue::RecordsCatalogue;
 
     fn t(position: u32, title: &str, secs: i64) -> RefTrack {
@@ -220,7 +220,7 @@ mod records_tests {
     use super::super::*;
     use cratarr_discography::discography_catalogue::testing::kites;
     use cratarr_discography::discography_catalogue::records::Listing;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+    use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueArtistLists, CatalogueLabels, CatalogueReferences};
     use crate::app::records_catalogue::RecordsCatalogue;
 
     /// R1: a link pasted by hand is taken by nothing but another hand, whatever takes; a retired record holds no release, and

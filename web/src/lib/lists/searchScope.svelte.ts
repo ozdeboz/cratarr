@@ -2,7 +2,8 @@
 // globe chooses it, as a step of the history. A tapped result keeps the search for Back, and its words go once what it opened
 // shows; Home's button leaves the search. Below search (lib/search/globalSearch asks and holds the results), so the pages and
 // panels that set their own content aside read it without reaching up to search.
-import { leaveOnArrival, onArrival } from '../core/navStep.svelte';
+import { leaveOnArrival, navPlace, onArrival } from '../core/navStep.svelte';
+import { forgetSearch, pageStep, panelSearch } from '../core/panel.svelte';
 import { pageView } from './pageView.svelte';
 import { backTo, type KeptSearch } from './searchStep';
 
@@ -18,16 +19,34 @@ export const searchScope = $state({
 export function chooseScope(scope: 'page' | 'everywhere') {
   const q = pageView.query.trim();
   if (q && scope === 'page' && history.state?.globe === true) return history.back();
+  // Switched on with a panel open, its step may lie under the panel's (lib/core/panel pageStep): off is then a step of its own.
+  if (q && scope === 'page' && searchScope.scope === 'everywhere' && history.state?.panelGuard) pageStep({ search: { q, scope }, globe: false });
   if (q && scope === 'everywhere' && searchScope.scope !== 'everywhere') {
-    const st = history.state ?? {};
-    history.replaceState({ ...st, search: { q, scope: 'page' } }, '');
-    history.pushState({ ...st, search: { q, scope: 'everywhere' }, globe: true, ...(st.panelGuard ? { overGuard: true } : {}) }, '');
+    history.replaceState({ ...(history.state ?? {}), search: { q, scope: 'page' } }, '');
+    pageStep({ search: { q, scope: 'everywhere' }, globe: true });
   }
   searchScope.scope = scope;
 }
 
 /** Everywhere chosen while searching: a page's or a panel's own content set aside for everywhere's. */
 export const everywhere = () => searchScope.scope === 'everywhere' && pageView.query.trim() !== '';
+
+/** The page asked for is searched: words are there, and not only the page before's, which go once this one shows. */
+export const pageSearched = () => pageView.query.trim() !== '' && !(navPlace.wordsGo && navPlace.page !== navPlace.shownPage);
+
+// The panel's Back (lib/core/panel, APP-6): the search a result was opened from comes back as the panel closes, not over words
+// typed since.
+panelSearch({
+  here: () => {
+    const q = pageView.query.trim();
+    return q ? { q, scope: searchScope.scope } : null;
+  },
+  back: (s) => {
+    if (pageView.query.trim()) return;
+    pageView.query = s.q;
+    searchScope.scope = s.scope;
+  },
+});
 
 /** Before a tapped result goes there: the search kept with this step of the history, so back shows it again (the
  *  owner, 2026-10-25: "after clicking on a search result, clicking back should reopen those results"). */
@@ -39,6 +58,7 @@ export function rememberSearch() {
 /** Home's button undoes a search (0.19.4; the owner, 2026-12-11: "the home button undoes the search"): the words kept with
  *  this step for Back, then gone, so Home opens as Home, not as everywhere's results for words carried there. */
 export function homeLeavesSearch() {
+  forgetSearch();
   if (!pageView.query.trim()) return;
   rememberSearch();
   pageView.query = '';

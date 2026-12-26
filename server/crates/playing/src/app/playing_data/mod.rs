@@ -24,6 +24,7 @@ pub trait PlayingData {
     fn save_app_queue(&self, tx: &UserdataTx, user: &AccountId, q: &AppQueue) -> Result<()>;
 
     /// Keeps a position in a song (`pid`: its persistent id), replacing the one kept before.
+    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
     fn set_bookmark(&self, tx: &UserdataTx, user: &AccountId, item: &str, pid: Option<&str>, position_ms: u64, comment: &str, by: Option<&AccountId>) -> Result<()>;
 
     /// A user's bookmarks, the last changed first.

@@ -451,6 +451,7 @@ struct Gathered {
 
 /// The record's credits by role (CRED.2, CRED.18): every source's credits merged by who they name, one credit per role, detail
 /// and person, in the one order. `all` is the record's track numbers: a credit on each of them is the record's, no tracks named.
+#[expect(clippy::too_many_lines, clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub fn credits_of(said: &[Said], here: &Here, all: &[u32]) -> Vec<RoleView> {
     // The same record's evidence first (T-CRED-4): who each name is credited as, by reference, by any source on this record.
     let mut by_name: BTreeMap<String, BTreeSet<Who>> = BTreeMap::new();

@@ -217,6 +217,8 @@ export type PageMode = { icon: IconName; label: string; on: boolean; toggle: () 
 export type ContentControlsProps = {
   /** The page it is on (its search, its own filters and View), or null in the panel. */
   page?: string | null;
+  /** The page is not shown yet (lib/ui/Hold): its tools wait for it, all but the search, which opens at once (APP-7). */
+  waits?: boolean;
   /** The page's own button, where App says whose (lib/ui/Hold, 0.9.8: the shown page's while the next one is held);
    *  absent, the page that set it last (pageView.action). */
   action?: PageAction | null;

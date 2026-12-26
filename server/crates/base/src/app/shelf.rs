@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use super::library::{Active, Library};
 use cratarr_core::source::Source;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueServedRows};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
 /// Which catalogue folders hold a list's albums: the Music folder (catalogue folder 0) or the Incoming ones (1 on).

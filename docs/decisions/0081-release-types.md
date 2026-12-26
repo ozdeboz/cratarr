@@ -81,3 +81,25 @@ for a single.
 - **The edition rule is gone**: the first amendment's comparison with a group's first release (`edition_kind`) is
   removed; the album's own tracks and length decide. MusicBrainz's types it changed are asked again
   (`RELEASE_TYPES_RULE` = 2, every one of MusicBrainz's found by an older rule), the old type kept until then.
+
+## Amended (recorded 2026-12-24): incomplete no type, Broadcast, one song in versions, files only
+
+- **Incomplete is no type; Broadcast is one** (the owner, 2026-10-31, later that day). Rule 1 and "Incomplete is a kind
+  of its own beside Album, EP and Single" no longer hold: an album found missing tracks is typed as its whole release,
+  by that release's track count and length. Broadcast is a type of its own.
+- **One song in versions** (the owner, 2026-11-20: "Single, up to 30 min"). Rule 6's "one song in versions stays an EP
+  however long" is replaced: a record whose tracks are one song's versions, by their titles, is a single up to 30
+  minutes, else an EP, read right after the name.
+- **Files only** (the owner, 2026-11-21: "Files only (Recommended)"). For a record you have, the rule reads only the
+  files: MusicBrainz's or Discogs' type is its own version beside them, never chosen over them, so "MusicBrainz first",
+  "Discogs else", "A Single said is an EP at most" and "A Broadcast (Other) stays as said" no longer decide it; a
+  Broadcast or Other is set by hand, and `type_from` names only the hand. Secondary types are one set: the hand's, else
+  the rule's compilation and each service's together ([0105](0105-no-source-ranks-above-another.md)). Records not had
+  are unchanged.
+
+## Amended (2026-11-20, recorded 2026-12-25): a split is not a compilation
+
+- "Various Artists is a compilation" holds only for a real compilation. A Various Artists record whose tracks are by one
+  to four artists is a split, not a compilation: it shows those artists, in track order, unless a service's credit says
+  otherwise (the owner, 2026-11-20). From five track artists on, it is a compilation as above.
+- The rule is one function, `rule_secondaries` (server/crates/domain/src/facts.rs).

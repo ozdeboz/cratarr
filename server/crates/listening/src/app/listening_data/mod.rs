@@ -9,7 +9,7 @@ use anyhow::Result;
 
 use cratarr_store::userdata::UserData;
 use cratarr_store::userdata::labels::ExcludedLabel;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueLabels;
 use cratarr_core::db::file::UserdataTx;
 use std::collections::HashSet;
 use rusqlite::params;
@@ -93,29 +93,16 @@ pub fn put_label_heart(conn: &Connection, user: &AccountId, label: &str, at: Opt
 
 /// What listening asks of the user data.
 pub trait ListeningData {
-    /// The labels `user` put out everywhere, the newest first.
-    fn excluded_label_list(&self, user: &AccountId) -> Result<Vec<ExcludedLabel>>;
+    /// Answers when the database can be read. For the health check.
+    fn health(&self) -> Result<()>;
 
-    /// What `user` left out everywhere, as every pick reads it once per pick (decision 0083; LBL.7, T-DC3-23): its artists' entries
-    /// (`excluded_artists`), the labels it put out by their ids (`la-<n>`, matched against a file's record's labels by the rules'
-    /// `excluded_labels::out_of`), and every record tied to one of those labels now (`al-<n>`, for a pick that reads a record and not a
-    /// file's facts: Home's albums, Discover's cards), so a record tied later is out from the moment it is tied. Never by a name.
-    /// `cat`: the catalogue the labels' records are read in. Blocking.
-    fn out_everywhere(&self, user: &str, cat: &cratarr_store::catalogue::Catalogue) -> Result<std::collections::HashSet<String>>;
+    /// A cheap summary of a person's own words (the owner, 2026-12-07: they rebuild the crate facts at once): the household's album
+    /// tags, each track's words set by hand, and the Catalogue sheet's choices (kinds written, sources switched off, aliases).
+    fn hand_words_stamp(&self) -> Result<i64>;
+}
 
-    /// The labels `user` put out everywhere, by their ids, as every pick reads them (`excluded_labels::out_of`).
-    fn excluded_labels(&self, user: &AccountId) -> Result<std::collections::HashSet<String>>;
-
-    /// Which of these plays were counted.
-    fn plays_seen(&self, ids: &[String]) -> Result<HashSet<String>>;
-
-    /// Plays counted, by id, and when they came (epoch s). Safe to repeat.
-    fn add_plays_seen(&self, tx: &UserdataTx, seen: &[(String, i64)]) -> Result<()>;
-
-    /// The import choices kept for sources whose id starts with `prefix` (the Subsonic servers imported from, decision
-    /// 0067): (source, choice).
-    fn import_choices(&self, prefix: &str) -> Result<Vec<(String, String)>>;
-
+/// An account's hearts, ratings and counts, by item.
+pub trait UserDataAnnotations {
     /// Each of these artists' rows across every account (`ar-<n>`): how many star it, rate it, and its plays counted. Blocking.
     fn artist_rows(&self, artists: &[String]) -> Result<std::collections::BTreeMap<String, (u64, u64, u64)>>;
 
@@ -138,6 +125,19 @@ pub trait ListeningData {
 
     fn set_rating(&self, tx: &UserdataTx, user: &AccountId, kind: Kind, item: &str, rating: u8) -> Result<()>;
 
+    /// Sets an item's whole annotation for a user (a song taking over another's data, decision 0013), its own plays
+    /// never more than all of them. Safe to repeat.
+    fn set_annotation(&self, tx: &UserdataTx, user: &AccountId, kind: Kind, item: &str, pid: Option<&str>, a: &Annotation) -> Result<()>;
+}
+
+/// What an account played and heard.
+pub trait UserDataPlays {
+    /// Which of these plays were counted.
+    fn plays_seen(&self, ids: &[String]) -> Result<HashSet<String>>;
+
+    /// Plays counted, by id, and when they came (epoch s). Safe to repeat.
+    fn add_plays_seen(&self, tx: &UserdataTx, seen: &[(String, i64)]) -> Result<()>;
+
     /// One play of a song, counted on the song, its album and its artists in one go, as Navidrome's play tracker does.
     /// `at`: when it was played, epoch seconds.
     fn count_play(&self, tx: &UserdataTx, user: &AccountId, song: (&str, &str), album: &str, artists: &[String], at: i64) -> Result<()>;
@@ -159,27 +159,6 @@ pub trait ListeningData {
     /// heard anything since it exists.
     fn heard_from(&self, user: &AccountId) -> Result<Option<i64>>;
 
-    /// Sets an item's whole annotation for a user (a song taking over another's data, decision 0013), its own plays
-    /// never more than all of them. Safe to repeat.
-    fn set_annotation(&self, tx: &UserdataTx, user: &AccountId, kind: Kind, item: &str, pid: Option<&str>, a: &Annotation) -> Result<()>;
-
-    /// What earlier imports brought in for these items, by item; items never imported are left out.
-    fn imported(&self, key: ImportKey, kind: Kind, items: &[String]) -> Result<std::collections::HashMap<String, Imported>>;
-
-    /// Every item of one kind an earlier import left starred, with what it brought in.
-    fn imported_starred(&self, key: ImportKey, kind: Kind) -> Result<Vec<(String, Imported)>>;
-
-    /// Applies an import's changes to `key.account`'s annotations and keeps what the server said, all or nothing.
-    /// Annotations keep Navidrome's shape: plays add up, last played is the later one, a star keeps its first time.
-    /// Imported plays are one's own.
-    fn apply_import(&self, tx: &UserdataTx, key: ImportKey, changes: &[ImportChange]) -> Result<()>;
-
-    /// The choices of the last import from a source (the page's JSON), to offer them again.
-    /// An import undone as a whole (decision 0067): the plays it added taken off the song, its album and artists
-    /// (`groups` names them), the stars and ratings it set taken away where they are still as it set them, and what it
-    /// remembered forgotten, so a next import starts afresh. Last played and added dates stay. All or nothing.
-    fn undo_import(&self, key: ImportKey, groups: impl Fn(&str) -> Option<(String, Vec<String>)>) -> Result<Undone>;
-
     /// The tracks any account holds a play, a heart or a rating on, as served: what is worth finding again on Health's Missing list.
     fn songs_held(&self) -> Result<std::collections::HashSet<String>>;
 
@@ -198,9 +177,22 @@ pub trait ListeningData {
 
     /// Each song's play count and when it was last played, for a user (the panel's orders).
     fn play_stats(&self, user: &AccountId, songs: &[String]) -> Result<std::collections::HashMap<String, (u32, Option<i64>)>>;
+}
 
-    /// Answers when the database can be read. For the health check.
-    fn health(&self) -> Result<()>;
+/// What an account left out everywhere.
+pub trait UserDataLeftOut {
+    /// The labels `user` put out everywhere, the newest first.
+    fn excluded_label_list(&self, user: &AccountId) -> Result<Vec<ExcludedLabel>>;
+
+    /// What `user` left out everywhere, as every pick reads it once per pick (decision 0083; LBL.7, T-DC3-23): its artists' entries
+    /// (`excluded_artists`), the labels it put out by their ids (`la-<n>`, matched against a file's record's labels by the rules'
+    /// `excluded_labels::out_of`), and every record tied to one of those labels now (`al-<n>`, for a pick that reads a record and not a
+    /// file's facts: Home's albums, Discover's cards), so a record tied later is out from the moment it is tied. Never by a name.
+    /// `cat`: the catalogue the labels' records are read in. Blocking.
+    fn out_everywhere(&self, user: &str, cat: &cratarr_store::catalogue::Catalogue) -> Result<std::collections::HashSet<String>>;
+
+    /// The labels `user` put out everywhere, by their ids, as every pick reads them (`excluded_labels::out_of`).
+    fn excluded_labels(&self, user: &AccountId) -> Result<std::collections::HashSet<String>>;
 
     /// What `user` excluded everywhere, as every pick reads it once per pick (`excluded_artists::out_of`): each entry's artist id or
     /// name's key, and an entry kept as its own list's records in its place.
@@ -208,7 +200,7 @@ pub trait ListeningData {
     /// I2's red: a playlist's name where an account belongs doesn't compile (AccountId has no Borrow, AsRef or Deref):
     ///
     /// ```compile_fail
-    /// # use cratarr_listening::app::listening_data::ListeningData;
+    /// # use cratarr_listening::app::listening_data::UserDataLeftOut;
     /// # fn f(ud: &cratarr_store::userdata::UserData) {
     /// let playlist = String::from("Evening");
     /// let _ = ud.excluded_artists(&playlist);
@@ -218,14 +210,41 @@ pub trait ListeningData {
     /// and with an account it does:
     ///
     /// ```
-    /// # use cratarr_listening::app::listening_data::ListeningData;
+    /// # use cratarr_listening::app::listening_data::UserDataLeftOut;
     /// # fn f(ud: &cratarr_store::userdata::UserData) {
     /// let ann = cratarr_domain::ids::AccountId::from_raw("ann");
     /// let _ = ud.excluded_artists(&ann);
     /// # }
     /// ```
     fn excluded_artists(&self, user: &AccountId) -> Result<std::collections::HashSet<String>>;
+}
 
+/// Another server's listening brought in, and its Undo.
+pub trait UserDataImports {
+    /// The import choices kept for sources whose id starts with `prefix` (the Subsonic servers imported from, decision
+    /// 0067): (source, choice).
+    fn import_choices(&self, prefix: &str) -> Result<Vec<(String, String)>>;
+
+    /// What earlier imports brought in for these items, by item; items never imported are left out.
+    fn imported(&self, key: ImportKey, kind: Kind, items: &[String]) -> Result<std::collections::HashMap<String, Imported>>;
+
+    /// Every item of one kind an earlier import left starred, with what it brought in.
+    fn imported_starred(&self, key: ImportKey, kind: Kind) -> Result<Vec<(String, Imported)>>;
+
+    /// Applies an import's changes to `key.account`'s annotations and keeps what the server said, all or nothing.
+    /// Annotations keep Navidrome's shape: plays add up, last played is the later one, a star keeps its first time.
+    /// Imported plays are one's own.
+    fn apply_import(&self, tx: &UserdataTx, key: ImportKey, changes: &[ImportChange]) -> Result<()>;
+
+    /// The choices of the last import from a source (the page's JSON), to offer them again.
+    /// An import undone as a whole (decision 0067): the plays it added taken off the song, its album and artists
+    /// (`groups` names them), the stars and ratings it set taken away where they are still as it set them, and what it
+    /// remembered forgotten, so a next import starts afresh. Last played and added dates stay. All or nothing.
+    fn undo_import(&self, key: ImportKey, groups: impl Fn(&str) -> Option<(String, Vec<String>)>) -> Result<Undone>;
+}
+
+/// The listening services: their sign-in and the plays that wait.
+pub trait UserDataScrobbles {
     /// A listening service connected (or connected again) for `user`: its account there and what it signs in with.
     fn set_scrobble_target(&self, tx: &UserdataTx, user: &AccountId, target: &str, name: &str, secret: &str) -> Result<()>;
 
@@ -271,72 +290,36 @@ pub trait ListeningData {
     /// The services whose keys went for accounts that scrobble from each device, once the server sent what it held
     /// for them (decision 0091: the queue first, then the keys, for good). As (account, service).
     fn keys_sent(&self, tx: &UserdataTx) -> Result<Vec<(String, String)>>;
-
-    /// A cheap summary of a person's own words (the owner, 2026-12-07: they rebuild the crate facts at once): the household's album
-    /// tags, each track's words set by hand, and the Catalogue sheet's choices (kinds written, sources switched off, aliases).
-    fn hand_words_stamp(&self) -> Result<i64>;
 }
 
 impl ListeningData for UserData {
-    fn excluded_label_list(&self, user: &AccountId) -> Result<Vec<ExcludedLabel>> {
-        // SE2: the crates' tables read here, made as the crates.
-        let _crates = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Crates>();
-        let db = self.reader()?;
-        let mut st = db.prepare_cached("SELECT label, at FROM excluded_label WHERE user = ?1 ORDER BY at DESC, label")?;
-        let rows = st.query_map([user.as_str()], |r| Ok(ExcludedLabel { label: r.get(0)?, at: r.get(1)? }))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
-    fn out_everywhere(&self, user: &str, cat: &cratarr_store::catalogue::Catalogue) -> Result<std::collections::HashSet<String>> {
-        let mut out = self.excluded_artists(&AccountId::from_raw(user) /* I2: served next */)?;
-        let labels = self.excluded_labels(&AccountId::from_raw(user) /* I2: served next */)?;
-        if !labels.is_empty() {
-            let numbers: Vec<i64> = labels.iter().filter_map(|l| cratarr_domain::ids::served::label_number(l)).collect();
-            out.extend(cat.records_of_labels(&numbers)?.into_iter().map(cratarr_domain::ids::served::record));
-        }
-        out.extend(labels);
-        Ok(out)
-    }
-
-    fn excluded_labels(&self, user: &AccountId) -> Result<std::collections::HashSet<String>> {
-        Ok(self.excluded_label_list(user)?.into_iter().map(|l| l.label).collect())
-    }
-
-    fn plays_seen(&self, ids: &[String]) -> Result<HashSet<String>> {
-        // SE2: listening's play_seen read here, made as listening.
+    fn health(&self) -> Result<()> {
+        // SE2: the listening's annotation read here, made as the listening.
         let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
-        let db = self.reader()?;
-        let mut st = db.prepare_cached("SELECT 1 FROM play_seen WHERE id = ?1")?;
-        let mut out = HashSet::new();
-        for id in ids {
-            if st.exists([id])? {
-                out.insert(id.clone());
-            }
-        }
-        Ok(out)
-    }
-
-    fn add_plays_seen(&self, tx: &UserdataTx, seen: &[(String, i64)]) -> Result<()> {
-        // SE2: listening's play_seen written here, made as listening.
-        let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
-        {
-            let mut st = tx.prepare_cached("INSERT OR IGNORE INTO play_seen (id, at) VALUES (?1, ?2)")?;
-            for (id, at) in seen {
-                st.execute(params![id, at])?;
-            }
-        }
+        self.reader()?.query_row("SELECT count(*) FROM annotation", [], |r| r.get::<_, i64>(0))?;
         Ok(())
     }
 
-    fn import_choices(&self, prefix: &str) -> Result<Vec<(String, String)>> {
-        // SE2: listening's import_choices read here, made as listening.
-        let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
+    fn hand_words_stamp(&self) -> Result<i64> {
         let db = self.reader()?;
-        let mut st = db.prepare_cached("SELECT source, choice FROM import_choices WHERE substr(source, 1, length(?1)) = ?1 ORDER BY source")?;
-        let rows = st.query_map([prefix], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let (tags, tagged): (i64, i64) = db.query_row("SELECT count(*), coalesce(max(at), 0) FROM album_tags", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        // A track's own words, and the Catalogue sheet's choices (sources switched off, aliases: `words:` choices).
+        let (own, owned): (i64, i64) = db.query_row("SELECT count(*), coalesce(max(at), 0) FROM track_words", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let choices: String = db.query_row("SELECT coalesce(group_concat(source || '=' || choice, ';'), '') FROM import_choices WHERE source LIKE 'words:%'", [], |r| r.get(0))?;
+        let chosen = choices.bytes().fold(0i64, |h, b| h.wrapping_mul(131).wrapping_add(i64::from(b)));
+        Ok(tags
+            .wrapping_mul(31)
+            .wrapping_add(tagged)
+            .wrapping_mul(31)
+            .wrapping_add(own)
+            .wrapping_mul(31)
+            .wrapping_add(owned)
+            .wrapping_mul(31)
+            .wrapping_add(chosen))
     }
+}
 
+impl UserDataAnnotations for UserData {
     fn artist_rows(&self, artists: &[String]) -> Result<std::collections::BTreeMap<String, (u64, u64, u64)>> {
         // SE2: the listening's annotation read here, made as the listening.
         let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
@@ -472,6 +455,61 @@ impl ListeningData for UserData {
         Ok(())
     }
 
+    fn set_annotation(&self, tx: &UserdataTx, user: &AccountId, kind: Kind, item: &str, pid: Option<&str>, a: &Annotation) -> Result<()> {
+        // SE2: the listening's annotation written here, made as the listening.
+        let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
+        tx.execute(
+            "INSERT INTO annotation (user, item, kind, pid, play_count, play_date, rating, starred, starred_at, own_count, own_date)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             ON CONFLICT (user, item, kind) DO UPDATE SET pid = coalesce(excluded.pid, annotation.pid),
+               play_count = excluded.play_count, play_date = excluded.play_date, rating = excluded.rating,
+               starred = excluded.starred, starred_at = excluded.starred_at,
+               own_count = excluded.own_count, own_date = excluded.own_date",
+            params![
+                user.as_str(),
+                item,
+                crate::app::listening_data::kind_as_str(kind),
+                pid,
+                a.play_count,
+                a.play_date,
+                a.rating,
+                a.starred_at.is_some(),
+                a.starred_at,
+                a.own_count.min(a.play_count),
+                a.own_date
+            ],
+        )?;
+        Ok(())
+    }
+}
+
+impl UserDataPlays for UserData {
+    fn plays_seen(&self, ids: &[String]) -> Result<HashSet<String>> {
+        // SE2: listening's play_seen read here, made as listening.
+        let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
+        let db = self.reader()?;
+        let mut st = db.prepare_cached("SELECT 1 FROM play_seen WHERE id = ?1")?;
+        let mut out = HashSet::new();
+        for id in ids {
+            if st.exists([id])? {
+                out.insert(id.clone());
+            }
+        }
+        Ok(out)
+    }
+
+    fn add_plays_seen(&self, tx: &UserdataTx, seen: &[(String, i64)]) -> Result<()> {
+        // SE2: listening's play_seen written here, made as listening.
+        let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
+        {
+            let mut st = tx.prepare_cached("INSERT OR IGNORE INTO play_seen (id, at) VALUES (?1, ?2)")?;
+            for (id, at) in seen {
+                st.execute(params![id, at])?;
+            }
+        }
+        Ok(())
+    }
+
     fn count_play(&self, tx: &UserdataTx, user: &AccountId, song: (&str, &str), album: &str, artists: &[String], at: i64) -> Result<()> {
         self.record(tx, user, song, album, artists, &Heard::counted(at)).map(|_| ())
     }
@@ -558,31 +596,125 @@ impl ListeningData for UserData {
         )?)
     }
 
-    fn set_annotation(&self, tx: &UserdataTx, user: &AccountId, kind: Kind, item: &str, pid: Option<&str>, a: &Annotation) -> Result<()> {
-        // SE2: the listening's annotation written here, made as the listening.
+    fn songs_held(&self) -> Result<std::collections::HashSet<String>> {
+        // SE2: listening's plays read here, made as listening.
         let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
-        tx.execute(
-            "INSERT INTO annotation (user, item, kind, pid, play_count, play_date, rating, starred, starred_at, own_count, own_date)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-             ON CONFLICT (user, item, kind) DO UPDATE SET pid = coalesce(excluded.pid, annotation.pid),
-               play_count = excluded.play_count, play_date = excluded.play_date, rating = excluded.rating,
-               starred = excluded.starred, starred_at = excluded.starred_at,
-               own_count = excluded.own_count, own_date = excluded.own_date",
-            params![
-                user.as_str(),
-                item,
-                crate::app::listening_data::kind_as_str(kind),
-                pid,
-                a.play_count,
-                a.play_date,
-                a.rating,
-                a.starred_at.is_some(),
-                a.starred_at,
-                a.own_count.min(a.play_count),
-                a.own_date
-            ],
-        )?;
-        Ok(())
+        let db = self.reader()?;
+        let mut st = db.prepare("SELECT item FROM annotation WHERE kind = 'song' AND (play_count > 0 OR starred != 0 OR rating > 0) UNION SELECT song FROM plays")?;
+        let rows = st.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn played(&self, user: &AccountId) -> Result<std::collections::HashSet<String>> {
+        // SE2: the listening's annotation read here, made as the listening.
+        let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
+        let db = self.reader()?;
+        let mut st = db.prepare_cached("SELECT item FROM annotation WHERE user = ?1 AND kind = ?2 AND play_count > 0")?;
+        let rows = st.query_map(params![user.as_str(), crate::app::listening_data::kind_as_str(Kind::Song)], |r| r.get::<_, String>(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn song_plays(&self, user: &AccountId) -> Result<std::collections::HashMap<String, (u32, Option<i64>)>> {
+        // SE2: the listening's annotation read here, made as the listening.
+        let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
+        let db = self.reader()?;
+        let mut st = db.prepare_cached("SELECT item, play_count, play_date FROM annotation WHERE user = ?1 AND kind = ?2 AND play_count > 0")?;
+        let rows = st.query_map(params![user.as_str(), crate::app::listening_data::kind_as_str(Kind::Song)], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, i64>(1)?.max(0) as u32, r.get(2)?))))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn own_song_plays(&self, user: &AccountId) -> Result<std::collections::HashMap<String, (u32, Option<i64>)>> {
+        // SE2: the listening's annotation read here, made as the listening.
+        let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
+        let db = self.reader()?;
+        let mut st = db.prepare_cached("SELECT item, own_count, own_date FROM annotation WHERE user = ?1 AND kind = ?2 AND own_count > 0")?;
+        let rows = st.query_map(params![user.as_str(), crate::app::listening_data::kind_as_str(Kind::Song)], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, i64>(1)?.max(0) as u32, r.get(2)?))))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn plays_print(&self, user: &AccountId) -> Result<(i64, i64, i64)> {
+        // SE2: the listening's annotation read here, made as the listening.
+        let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
+        let db = self.reader()?;
+        Ok(db.query_row(
+            "SELECT count(*), total(play_count), COALESCE(max(play_date), 0) FROM annotation WHERE user = ?1 AND kind = ?2 AND play_count > 0",
+            params![user.as_str(), crate::app::listening_data::kind_as_str(Kind::Song)],
+            |r| Ok((r.get(0)?, r.get::<_, f64>(1)? as i64, r.get(2)?)),
+        )?)
+    }
+
+    fn play_stats(&self, user: &AccountId, songs: &[String]) -> Result<std::collections::HashMap<String, (u32, Option<i64>)>> {
+        // SE2: the listening's annotation read here, made as the listening.
+        let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
+        let db = self.reader()?;
+        let mut st = db.prepare_cached("SELECT play_count, play_date FROM annotation WHERE user = ?1 AND kind = ?2 AND item = ?3")?;
+        let mut out = std::collections::HashMap::new();
+        for song in songs {
+            if out.contains_key(song) {
+                continue;
+            }
+            if let Some(v) = st
+                .query_row(params![user.as_str(), crate::app::listening_data::kind_as_str(Kind::Song), song], |r| Ok((r.get::<_, i64>(0)?.max(0) as u32, r.get::<_, Option<i64>>(1)?)))
+                .optional()?
+            {
+                out.insert(song.clone(), v);
+            }
+        }
+        Ok(out)
+    }
+}
+
+impl UserDataLeftOut for UserData {
+    fn excluded_label_list(&self, user: &AccountId) -> Result<Vec<ExcludedLabel>> {
+        // SE2: the crates' tables read here, made as the crates.
+        let _crates = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Crates>();
+        let db = self.reader()?;
+        let mut st = db.prepare_cached("SELECT label, at FROM excluded_label WHERE user = ?1 ORDER BY at DESC, label")?;
+        let rows = st.query_map([user.as_str()], |r| Ok(ExcludedLabel { label: r.get(0)?, at: r.get(1)? }))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn out_everywhere(&self, user: &str, cat: &cratarr_store::catalogue::Catalogue) -> Result<std::collections::HashSet<String>> {
+        let mut out = self.excluded_artists(&AccountId::from_raw(user) /* I2: served next */)?;
+        let labels = self.excluded_labels(&AccountId::from_raw(user) /* I2: served next */)?;
+        if !labels.is_empty() {
+            let numbers: Vec<i64> = labels.iter().filter_map(|l| cratarr_domain::ids::served::label_number(l)).collect();
+            out.extend(cat.records_of_labels(&numbers)?.into_iter().map(cratarr_domain::ids::served::record));
+        }
+        out.extend(labels);
+        Ok(out)
+    }
+
+    fn excluded_labels(&self, user: &AccountId) -> Result<std::collections::HashSet<String>> {
+        Ok(self.excluded_label_list(user)?.into_iter().map(|l| l.label).collect())
+    }
+
+    fn excluded_artists(&self, user: &AccountId) -> Result<std::collections::HashSet<String>> {
+        // SE2: the crates' tables read here, made as the crates.
+        let _crates = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Crates>();
+        let db = self.reader()?;
+        let mut st = db.prepare_cached("SELECT key, records FROM excluded_artist WHERE user = ?1")?;
+        let mut out = std::collections::HashSet::new();
+        for row in st.query_map([user.as_str()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)))? {
+            match row? {
+                (_, Some(list)) => out.extend(list.split(',').filter(|s| !s.is_empty()).map(str::to_string)),
+                (key, None) => {
+                    out.insert(key);
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+impl UserDataImports for UserData {
+    fn import_choices(&self, prefix: &str) -> Result<Vec<(String, String)>> {
+        // SE2: listening's import_choices read here, made as listening.
+        let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
+        let db = self.reader()?;
+        let mut st = db.prepare_cached("SELECT source, choice FROM import_choices WHERE substr(source, 1, length(?1)) = ?1 ORDER BY source")?;
+        let rows = st.query_map([prefix], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     fn imported(&self, key: ImportKey, kind: Kind, items: &[String]) -> Result<std::collections::HashMap<String, Imported>> {
@@ -621,6 +753,7 @@ impl ListeningData for UserData {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    #[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
     fn apply_import(&self, tx: &UserdataTx, key: ImportKey, changes: &[ImportChange]) -> Result<()> {
         // SE2: listening's imported written here, made as listening.
         let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
@@ -691,6 +824,7 @@ impl ListeningData for UserData {
         Ok(())
     }
 
+    #[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
     fn undo_import(&self, key: ImportKey, groups: impl Fn(&str) -> Option<(String, Vec<String>)>) -> Result<Undone> {
         // SE1: what is undone is what its transaction deletes. The rows are read, their songs' albums and artists asked of the
         // library (`groups`, outside the writer), and the rows read again inside the transaction: an import of the key that
@@ -743,98 +877,9 @@ impl ListeningData for UserData {
         }
         Err(anyhow::anyhow!("the import from {} kept changing while it was being undone: try again", key.source))
     }
+}
 
-    fn songs_held(&self) -> Result<std::collections::HashSet<String>> {
-        // SE2: listening's plays read here, made as listening.
-        let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
-        let db = self.reader()?;
-        let mut st = db.prepare("SELECT item FROM annotation WHERE kind = 'song' AND (play_count > 0 OR starred != 0 OR rating > 0) UNION SELECT song FROM plays")?;
-        let rows = st.query_map([], |r| r.get(0))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
-    fn played(&self, user: &AccountId) -> Result<std::collections::HashSet<String>> {
-        // SE2: the listening's annotation read here, made as the listening.
-        let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
-        let db = self.reader()?;
-        let mut st = db.prepare_cached("SELECT item FROM annotation WHERE user = ?1 AND kind = ?2 AND play_count > 0")?;
-        let rows = st.query_map(params![user.as_str(), crate::app::listening_data::kind_as_str(Kind::Song)], |r| r.get::<_, String>(0))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
-    fn song_plays(&self, user: &AccountId) -> Result<std::collections::HashMap<String, (u32, Option<i64>)>> {
-        // SE2: the listening's annotation read here, made as the listening.
-        let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
-        let db = self.reader()?;
-        let mut st = db.prepare_cached("SELECT item, play_count, play_date FROM annotation WHERE user = ?1 AND kind = ?2 AND play_count > 0")?;
-        let rows = st.query_map(params![user.as_str(), crate::app::listening_data::kind_as_str(Kind::Song)], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, i64>(1)?.max(0) as u32, r.get(2)?))))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
-    fn own_song_plays(&self, user: &AccountId) -> Result<std::collections::HashMap<String, (u32, Option<i64>)>> {
-        // SE2: the listening's annotation read here, made as the listening.
-        let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
-        let db = self.reader()?;
-        let mut st = db.prepare_cached("SELECT item, own_count, own_date FROM annotation WHERE user = ?1 AND kind = ?2 AND own_count > 0")?;
-        let rows = st.query_map(params![user.as_str(), crate::app::listening_data::kind_as_str(Kind::Song)], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, i64>(1)?.max(0) as u32, r.get(2)?))))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
-    fn plays_print(&self, user: &AccountId) -> Result<(i64, i64, i64)> {
-        // SE2: the listening's annotation read here, made as the listening.
-        let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
-        let db = self.reader()?;
-        Ok(db.query_row(
-            "SELECT count(*), total(play_count), COALESCE(max(play_date), 0) FROM annotation WHERE user = ?1 AND kind = ?2 AND play_count > 0",
-            params![user.as_str(), crate::app::listening_data::kind_as_str(Kind::Song)],
-            |r| Ok((r.get(0)?, r.get::<_, f64>(1)? as i64, r.get(2)?)),
-        )?)
-    }
-
-    fn play_stats(&self, user: &AccountId, songs: &[String]) -> Result<std::collections::HashMap<String, (u32, Option<i64>)>> {
-        // SE2: the listening's annotation read here, made as the listening.
-        let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
-        let db = self.reader()?;
-        let mut st = db.prepare_cached("SELECT play_count, play_date FROM annotation WHERE user = ?1 AND kind = ?2 AND item = ?3")?;
-        let mut out = std::collections::HashMap::new();
-        for song in songs {
-            if out.contains_key(song) {
-                continue;
-            }
-            if let Some(v) = st
-                .query_row(params![user.as_str(), crate::app::listening_data::kind_as_str(Kind::Song), song], |r| Ok((r.get::<_, i64>(0)?.max(0) as u32, r.get::<_, Option<i64>>(1)?)))
-                .optional()?
-            {
-                out.insert(song.clone(), v);
-            }
-        }
-        Ok(out)
-    }
-
-    fn health(&self) -> Result<()> {
-        // SE2: the listening's annotation read here, made as the listening.
-        let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
-        self.reader()?.query_row("SELECT count(*) FROM annotation", [], |r| r.get::<_, i64>(0))?;
-        Ok(())
-    }
-
-    fn excluded_artists(&self, user: &AccountId) -> Result<std::collections::HashSet<String>> {
-        // SE2: the crates' tables read here, made as the crates.
-        let _crates = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Crates>();
-        let db = self.reader()?;
-        let mut st = db.prepare_cached("SELECT key, records FROM excluded_artist WHERE user = ?1")?;
-        let mut out = std::collections::HashSet::new();
-        for row in st.query_map([user.as_str()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)))? {
-            match row? {
-                (_, Some(list)) => out.extend(list.split(',').filter(|s| !s.is_empty()).map(str::to_string)),
-                (key, None) => {
-                    out.insert(key);
-                }
-            }
-        }
-        Ok(out)
-    }
-
+impl UserDataScrobbles for UserData {
     fn set_scrobble_target(&self, tx: &UserdataTx, user: &AccountId, target: &str, name: &str, secret: &str) -> Result<()> {
         // SE2: listening's scrobble_queue, scrobble_target written here, made as listening.
         let _listening = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Listening>();
@@ -1017,24 +1062,6 @@ impl ListeningData for UserData {
             tx.execute("DELETE FROM scrobble_target WHERE user = ?1 AND target = ?2", params![user, target])?;
         }
         Ok(gone)
-    }
-
-    fn hand_words_stamp(&self) -> Result<i64> {
-        let db = self.reader()?;
-        let (tags, tagged): (i64, i64) = db.query_row("SELECT count(*), coalesce(max(at), 0) FROM album_tags", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        // A track's own words, and the Catalogue sheet's choices (sources switched off, aliases: `words:` choices).
-        let (own, owned): (i64, i64) = db.query_row("SELECT count(*), coalesce(max(at), 0) FROM track_words", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        let choices: String = db.query_row("SELECT coalesce(group_concat(source || '=' || choice, ';'), '') FROM import_choices WHERE source LIKE 'words:%'", [], |r| r.get(0))?;
-        let chosen = choices.bytes().fold(0i64, |h, b| h.wrapping_mul(131).wrapping_add(i64::from(b)));
-        Ok(tags
-            .wrapping_mul(31)
-            .wrapping_add(tagged)
-            .wrapping_mul(31)
-            .wrapping_add(own)
-            .wrapping_mul(31)
-            .wrapping_add(owned)
-            .wrapping_mul(31)
-            .wrapping_add(chosen))
     }
 }
 

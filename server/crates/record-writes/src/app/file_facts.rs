@@ -25,7 +25,7 @@ use cratarr_base::app::base_host::BaseHost;
 use cratarr_store::{journal::FileWrite, journal::RunRecord};
 
 use cratarr_base::app::file_facts_base::is_on;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueTags};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
 /// Its kind of change.
@@ -61,6 +61,7 @@ pub struct Held {
 /// The records whose files differ, each with the fields its files lack (F27), as last counted, and the library build they were
 /// counted for: kept while the server runs, one a server, made at the top (decision 0115 point 7).
 #[derive(Default)]
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub struct Differ(Mutex<Option<(i64, HashMap<String, Vec<cratarr_core::source::FileFact>>)>>);
 
 impl Differ {
@@ -94,6 +95,7 @@ fn year_of(date: &str) -> Option<u32> {
 
 /// What one track of a record gets: each field that differs, its values before (as the file has them) and after, and
 /// where the new value comes from.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub fn track_plan(r: &Held, has: &HashMap<String, Vec<String>>) -> (Vec<(String, Vec<String>)>, Vec<(String, Vec<String>)>, Vec<(String, String)>) {
     let now = |n: &str| has.get(n).cloned().unwrap_or_default();
     let (mut before, mut after, mut from) = (Vec::new(), Vec::new(), Vec::new());
@@ -145,6 +147,7 @@ fn types_from(type_from: Option<&str>, why: Option<&str>) -> String {
 
 /// Every file of Cratarr's own records (only `albums` where given) that differs from what Cratarr holds, with what it
 /// gets. Blocking.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub fn proposal(library: &cratarr_index::serve::library::Library, catalogue: &cratarr_store::catalogue::Catalogue, userdata: &cratarr_store::userdata::UserData, albums: Option<&[String]>) -> Result<Proposal> {
     let classical = cratarr_records::app::classical::index(library, userdata)?;
     let roots = catalogue.folders();

@@ -8,6 +8,7 @@ use cratarr_domain::incoming::TrackFacts;
 
 /// A record's live tracks as Replace pairs them (`incoming::pair`, as RF2's `Serve::paired_editions` reads a copy): each by its first
 /// present file's named tags and length, its place the record's where the tags give none. In track order.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub fn tracks_in(db: &Connection, record: i64) -> Result<Vec<TrackFacts>> {
     let rows: Vec<(i64, Option<i64>, Option<i64>, Option<i64>, Option<String>, Option<i64>)> = db
         .prepare_cached(&format!(

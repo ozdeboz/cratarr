@@ -3,7 +3,7 @@
 
 use cratarr_store::catalogue::Catalogue;
 use rusqlite::params;
-use crate::discography_catalogue::DiscographyCatalogue;
+use crate::discography_catalogue::CatalogueCredits;
 
 #[test]
 fn a_join_is_backed_by_a_tied_reference_or_a_whole_credit() {

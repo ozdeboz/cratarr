@@ -143,6 +143,7 @@ impl Journal {
     }
 
     /// A queue's items, in its order, each with its steps; and its next id.
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     pub fn intake(&self, kind: &str) -> Result<(u64, Vec<(ItemRow, Vec<StepRow>)>)> {
         self.read(|rows| rows.intake(kind))
     }
@@ -296,6 +297,7 @@ impl Journal {
 
 impl Rows<'_> {
     /// A queue's items, in its order, each with its steps; and its next id (one past the highest kept where none was).
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     pub fn intake(&self, kind: &str) -> Result<(u64, Vec<(ItemRow, Vec<StepRow>)>)> {
         // SE2: the requests' tables read here, made as the requests.
         let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();

@@ -1,2 +1,0 @@
-crates/a/src/old.rs
-crates/a/src/work.rs

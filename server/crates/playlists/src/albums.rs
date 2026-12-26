@@ -99,6 +99,7 @@ pub fn suggest(albums: &[AlbumView]) -> Suggestion {
 }
 
 /// Audio files and the cover size of one album folder (blocking; run it off the async threads).
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub fn read_folder(music: &Path, folder: &str) -> Result<(Vec<(String, u64)>, Option<u64>)> {
     anyhow::ensure!(!folder.is_empty() && !folder.contains(['/', '\\', '\0']) && !folder.starts_with('.'), "bad folder name");
     let dir = music.join(folder);

@@ -25,9 +25,9 @@ read `.m3u` files is a separate feature and is not decided here.
   source sees it. The core finds the playlist folder's place on each source by stripping leading folders off sample
   track paths until the rest is a file in the playlist folder (`placement.rs`). No path is configured.
 - Library roles per source: `music` (chosen ids, or empty for every library inside the playlist folder) and an
-  optional `incoming`. Incoming tracks never go in playlists, even if the library lies inside the folder (no longer so: see the amendment of 2026-10-15). A library
-  cannot have both roles. `GET /api/status` says whether any source has an incoming library, so the page can show
-  incoming-music features only then.
+  optional `incoming`. Incoming tracks never go in playlists, even if the library lies inside the folder (no longer
+  so: see the amendment of 2026-10-15). A library cannot have both roles. `GET /api/status` says whether any source
+  has an incoming library, so the page can show incoming-music features only then.
 - Several sources may be on. The page sends `?source=` (chosen per browser in the source picker), or none:
   then the source whose track started most recently wins. Playlist changes are passed to every source. A source
   that fails does not hide the others; only when every source fails is it an error.
@@ -71,3 +71,10 @@ work the same way.
 - Keep and Replace move the line along with the file into Music; Delete takes it out of every playlist, and Undo puts
   it back (decision 0011 §6, unchanged).
 - A Shared copy holds such a line as it is; the media server finds the file as long as it can see that folder.
+
+## Amended (recorded 2026-12-24): the account Cratarr plays as, and playlists by track
+
+- 2026-10-14: "No Jellyfin user is configured" no longer holds: the Jellyfin source's "Plays as" names the account
+  whose favourites and play counts Cratarr uses ([0022](0022-the-local-player.md)).
+- 2026-11-02: the amendment's Incoming line ("../lidarr-music/X/01.flac") no longer holds: playlists are kept in
+  Cratarr's database by track, and moves no longer rewrite them ([0096](0096-libraries-equal.md)).

@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { signBox, SIGN_ROOM } = await import('../src/lib/ui/holdSign.ts');
+const { boxOf, signBox, SIGN_ROOM } = (await import('../src/lib/ui/holdSign.ts')) as Record<string, any>;
 
 const frame = { left: 100, right: 500, top: 0, bottom: 800 };
 
@@ -35,4 +35,15 @@ test('a held backdrop filling all but a sliver: the sign keeps its room at the f
 test('nothing of the place seen: no sign', () => {
   assert.equal(signBox({ ...frame, top: 900, bottom: 1200 }, null, 700), null);
   assert.equal(signBox({ ...frame, right: 100 }, null, 700), null);
+});
+
+/** 0.13.0 put the pages in an element with no box of its own (App's `.listed`, `display: contents`, its size 0): the place measured
+ *  nothing, and a page getting ready said nothing. */
+test('the box of a place is the nearest round it that has one', () => {
+  const el = (display: string, parentElement: unknown = null) => ({ display, parentElement });
+  (globalThis as Record<string, unknown>).getComputedStyle = (e: { display: string }) => e;
+  const page = el('block');
+  assert.equal(boxOf?.(el('contents', el('contents', page))), page, "the page's, through what lays nothing out");
+  assert.equal(boxOf?.(page), page, 'its own, where it has one');
+  assert.equal(boxOf?.(el('contents')), null, 'none: nowhere to show it');
 });

@@ -8,6 +8,6 @@
 *.sh text eol=lf
 server/rules/tests/vectors/index/*.bin binary
 *.rs diff=rust
-# Generated files (scripts/generated.sh writes them): no one's to simplify, so the complexity ratchet leaves them out.
+# Generated files (scripts/generated.sh writes them), marked as GitHub reads it.
 web/src/lib/generated/** linguist-generated
 android/app/src/main/java/app/cratarr/rules/cratarr_rules_ffi.kt linguist-generated

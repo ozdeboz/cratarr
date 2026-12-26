@@ -18,9 +18,9 @@ export const offlineCrate = (id: string, source?: string, without?: readonly str
 export const crateEntity = (id: string, record?: string | null) =>
   quietly<CrateEntity>(withQuery(route('/api/crates/{id}', id), record ? `?record=${encodeURIComponent(record)}` : ''));
 /** A crate's definition as its editor reads it, with the rev Cratarr answered it at (`CrateHead.rev`; none from this device's copy). */
-export const getCrate = (id: string) =>
+export const getCrate = (id: string, signal?: AbortSignal) =>
   read(
-    () => quietly<CrateDef & { rev?: number }>(route('/api/crates/{id}', id)),
+    () => quietly<CrateDef & { rev?: number }>(route('/api/crates/{id}', id), { signal }),
     () => deviceCrate<CrateDef & { rev?: number }>(id),
   );
 /** An artist left out of one crate, or taken back: the crate's list after it, and the undo. Through the outbox (lib/later,

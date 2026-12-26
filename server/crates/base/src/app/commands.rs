@@ -156,6 +156,22 @@ pub trait Undoable: Send + Sync {
     }
 }
 
+/// An Undo's write at the stores: whether it found what its Change left. Another Change since on top of it (CP5): refused, nothing
+/// changed.
+pub async fn undone(write: impl FnOnce() -> anyhow::Result<bool> + Send + 'static) -> Result<Undone, Failed> {
+    if !cratarr_core::app::error::blocking(write).await.map_err(Failed::Error)? {
+        return Err(Failed::Refused(Refusal::ChangedSince(None)));
+    }
+    Ok(Undone::default())
+}
+
+/// An Undo by the opposite Change (`back`), run on the path as `by`'s own: that one's token is the Redo.
+pub async fn undone_by<C: Command>(path: &Commands, by: &Viewer, back: &C) -> Result<Undone, Failed> {
+    let answer = path.run(by, None, back).await.map_err(Failed::Error)?;
+    let redo = answer.undo.as_deref().and_then(ChangeId::of).ok_or(Failed::Refused(Refusal::ChangedSince(None)))?;
+    Ok(Undone { rev: Some(answer.rev), redo: Some(redo), records: Vec::new() })
+}
+
 /// One Change undone, as the answer names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(any(test, feature = "test-utils"), derive(ts_rs::TS))]
@@ -552,6 +568,7 @@ impl Commands {
     /// (`steps::again_at`), stuck from its fifth failure (Health shows it, and it is still tried). One pass at a time. How many
     /// changes it settled.
     #[allow(clippy::await_holding_invalid_type, reason = "one pass over the changes' steps at a time: a person's Try again never runs a step beside the schedule's pass")]
+    #[expect(clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
     pub async fn resume(&self) -> Result<usize, ToggleError> {
         let _one = self.resuming.lock().await;
         let mut settled = 0;
@@ -992,6 +1009,7 @@ mod tests {
     /// runs its step at once, its wait or not, and answers its cause when it fails again; Drop, to who may undo it, leaves its step
     /// not run unrun and undoes its done one, the change undone and the one behind it let go on; dropped once.
     #[tokio::test]
+    #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     async fn se1b_f_a_stuck_change_is_tried_again_at_once_or_dropped_its_done_steps_undone() {
         use cratarr_domain::steps::{Hand, Planned, Refused, State as StepState, StepKind};
         let (journal, path, kind, clock) = stepping();

@@ -34,8 +34,9 @@ one.
   beside the switch, Any and All read as being about the chosen values). Folded, All is said in the summary ("…, all
   tracks"). "+ Condition" adds one. Under the cards the kind's own switches (no Clear or Save as crate buttons:
   the owner, 2026-10-23, "two buttons I did not ask for"); Save as crate is an icon at the title's end instead, a crate
-  with a plus ("I do like the save as crate option"), turning the conditions that apply into a new crate; the sheet says how many the filter lets through ("312 of 2,861"). The list itself stays clean: only the funnel shows
-  how many filters are on.
+  with a plus ("I do like the save as crate option"), turning the conditions that apply into a new crate; the sheet says
+  how many the filter lets through ("312 of 2,861"). The list itself stays clean: only the funnel shows how many filters
+  are on.
 - **Where it runs** (0059): the server's library on the server (it knows the genres and AudioMuse's values); the device's
   own music on the device, with the conditions it has facts for (genre, year, favourite), the others not offered there.
 - 0060's filter table becomes: these conditions for every kind, plus each kind's own switches (Upgrades waiting, Hide
@@ -63,5 +64,15 @@ one.
   playlist's, a crate's, an album's or an artist's tracks) answers the keys of the items that pass, `passed` of
   `total`, and its axes over all its items (values with counts, most common first; the ranges' span; the tempo
   spread). Amended (the owner, 2026-12-11, by question; 0.19.4): an axis's values are counted over the items the other
-  enabled conditions match, its own left out (disjunctive facets), in the Filter sheet as in the crate editor. A crate's rows are paged, so the filter on a crate also travels with its rows, tempo, Play and export
-  (`filter`), and its keys are not sent.
+  enabled conditions match, its own left out (disjunctive facets), in the Filter sheet as in the crate editor. A crate's
+  rows are paged, so the filter on a crate also travels with its rows, tempo, Play and export (`filter`), and its keys
+  are not sent.
+
+## Amended (recorded 2026-12-24): a panel's filter is not remembered; only conditions that can answer
+
+- **Remembered** (2026-12-10). No longer: "Remembered like sort (0060): per kind of list", for a panel's lists. A page's
+  filter is remembered; a panel's is temporary, kept only in the panel's history
+  ([0060](0060-one-set-of-sorts-and-filters.md)'s amendment of 2026-12-10).
+- **What the sheet offers** (2026-12-07). No longer: "these conditions for every kind". The sheet offers only the
+  conditions some item of that list can answer, never one that does nothing (the owner, 2026-12-07, the Filter's North
+  Star (2); [plans](../plans.md), 0.19.2).

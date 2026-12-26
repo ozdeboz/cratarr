@@ -73,7 +73,7 @@ mod tests {
     use cratarr_store::userdata::parts::annotations::{Heard, Kind};
     use super::*;
     use crate::app::app_data::AppData;
-    use cratarr_listening::app::listening_data::ListeningData;
+    use cratarr_listening::app::listening_data::{UserDataAnnotations, UserDataPlays};
     use cratarr_playing::app::playing_data::PlayingData;
     use cratarr_index::index_data::IndexData;
     use cratarr_base::app::base_data::BaseData;

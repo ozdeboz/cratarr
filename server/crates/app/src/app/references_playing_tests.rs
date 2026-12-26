@@ -26,7 +26,7 @@ use cratarr_catalogue::catalogue::identity;
 use cratarr_catalogue::catalogue::identity::Ref;
 use cratarr_domain::ids::served as ids;
 use super::testing::{Asking, first_asked, gated, opened, titles};
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueCredits, CatalogueReferences, CatalogueTracklists, CatalogueRecordRows, CatalogueForgetting};
 use crate::app::app_catalogue::AppCatalogue;
 
 // ---- F1 (preview 1's fix batch): a record not had says why it has no tracks
@@ -537,7 +537,6 @@ fn switching(mode: &Arc<std::sync::atomic::AtomicU8>, gate: &Arc<tokio::sync::Se
 }
 
 /// F13's reader with its own mode, gate and log.
-#[allow(clippy::type_complexity)]
 fn switched(mode: u8) -> (Arc<std::sync::atomic::AtomicU8>, Arc<tokio::sync::Semaphore>, Arc<std::sync::Mutex<Vec<String>>>) {
     (Arc::new(std::sync::atomic::AtomicU8::new(mode)), Arc::new(tokio::sync::Semaphore::new(0)), asks())
 }
@@ -665,7 +664,7 @@ async fn the_busy_source_counts_once_it_answers() {
         let after = opened(&cat, record, t + 1000, read.clone()).await;
         if then == GATED {
             assert_eq!(cat.record(record).unwrap().unwrap().counting, None, "(b) VR1, changed by design: its list kept, nothing counted");
-            assert_eq!((titles(&after), marked(&cat, record)), (vec!["Lamplight".to_string(), "Morning".to_string()], vec!["musicbrainz"]), "(b): MusicBrainz's rows");
+            assert_eq!((titles(&after), marked(&cat, record)), (vec!["Lamplight".to_string(), "Morning".to_string()], vec!["musicbrainz", "discogs"]), "(b): MusicBrainz's rows, Discogs' the same (TRL-3)");
             assert!(kept_sources(&cat, record).iter().any(|s| s == "discogs"), "(b): Discogs' list still kept");
         } else {
             assert_eq!(cat.record(record).unwrap().unwrap().counting, None, "(c) VR1, changed by design: the lists kept, nothing counted");

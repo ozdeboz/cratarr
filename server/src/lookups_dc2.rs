@@ -10,11 +10,11 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::whole_router::Whole;
-use cratarr_requests::app::requests_data::RequestsData;
+use cratarr_requests::app::requests_data::UserDataBandcampFound;
 use cratarr_incoming::app::incoming_data::IncomingData;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueTracks};
 use cratarr_app::app::app_serve::AppServe;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueReferences, CatalogueRecordRows};
 use cratarr_index::index_data::IndexData;
 
 /// Night Ferry's release and the next album's, as their files name them.

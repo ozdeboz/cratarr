@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use super::playing_host::PlayingHost;
 use cratarr_base::app::playon_base::QueueTrack;
-use cratarr_core::app::error::ToggleError;
+use cratarr_core::app::error::{ToggleError, blocking};
 use cratarr_rules::crates::Favourites;
 use cratarr_core::source::PlayHow;
 
@@ -101,10 +101,10 @@ pub enum Collection {
 }
 
 use cratarr_rules::{How, QUEUE_MOST, Rng};
-use cratarr_listening::app::listening_data::ListeningData;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_listening::app::listening_data::UserDataAnnotations;
+use cratarr_catalogue::catalogue_ext::CatalogueLines;
 use crate::app::playing_catalogue::PlayingCatalogue;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::CatalogueLabels;
 
 /// Where the server queues them itself: the server's player (the one that plays, or the one followed), or one of
 /// Cratarr's players by its name.
@@ -204,6 +204,7 @@ pub struct Chosen {
 /// Play, a voice assistant's play by name): the collection's playable tracks, then the rules' pick (cratarr-rules), at
 /// most `most` (at most [`QUEUE_MOST`]). `want`: the server to use, else the first connected; `owner`: whose favourites
 /// and exclusions.
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 pub async fn choose<H: PlayingHost>(
     app: &Arc<H>,
     want: Option<&str>,
@@ -218,6 +219,7 @@ pub async fn choose<H: PlayingHost>(
 }
 
 /// `choose`, on its host.
+#[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 pub async fn choose_with(
     app: &dyn PlayingHost,
     want: Option<&str>,
@@ -303,8 +305,8 @@ async fn by_name_with(app: &dyn PlayingHost, said: &str, shuffled: bool, limit: 
     Ok(cratarr_playlists::app::playlists::ByName::of(Some(found), tracks))
 }
 
-/// A song of Cratarr's own library as players hold it.
-pub(super) fn own_track(library: Option<&Arc<cratarr_index::serve::library::Library>>, catalogue: Option<&Arc<cratarr_store::catalogue::Catalogue>>, s: cratarr_index::serve::api::Song) -> QueueTrack {
+/// A song of Cratarr's own library as players hold it; its record's type where a library and catalogue are given to read it from.
+pub fn own_track(library: Option<&Arc<cratarr_index::serve::library::Library>>, catalogue: Option<&Arc<cratarr_store::catalogue::Catalogue>>, s: cratarr_index::serve::api::Song) -> QueueTrack {
     let named = |s: String| Some(s).filter(|s| !s.is_empty());
     // Its record's type (GOTO.S1), read as the track is described, in the caller's server.
     let (album_type, album_secondary) = library.zip(catalogue)
@@ -358,6 +360,7 @@ async fn own_candidates(app: &dyn PlayingHost, what: &Collection, owner: Option<
     Ok(Candidates { own: true, ..Candidates::of(cratarr_core::source::cratarr::KIND.id.to_string(), ids, name) })
 }
 
+#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 async fn candidates(app: &dyn PlayingHost, want: Option<&str>, what: &Collection, owner: Option<&str>, acting: &cratarr_domain::serve::who::Acting) -> Result<Candidates, ToggleError> {
     let cat = app.library().catalogue();
     match what {
@@ -614,10 +617,6 @@ async fn on_player(app: &dyn PlayingHost, name: &str, tracks: Vec<QueueTrack>, i
         },
     };
     app.play_on().command(name, command, acting).await
-}
-
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> Result<T, ToggleError> {
-    Ok(cratarr_core::run::spawn_blocking(f).await.map_err(|e| anyhow::anyhow!("{e}"))??)
 }
 
 #[cfg(test)]

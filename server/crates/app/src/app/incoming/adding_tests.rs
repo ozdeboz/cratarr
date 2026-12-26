@@ -12,8 +12,8 @@ use cratarr_incoming::app::incoming::testing::{folder, lying, on_disk};
 use cratarr_incoming::app::incoming::*;
 use cratarr_domain::ids::FolderKey;
 use cratarr_base::app::incoming_base::KeepRefused;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_discography::discography_catalogue::{CatalogueTracklists, CataloguePlacing, CatalogueRecordRows};
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueScan, CatalogueTracks, CatalogueServedRows};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 use crate::app::app_catalogue::AppCatalogue;
 use crate::app::app_serve::AppServe;
@@ -61,6 +61,7 @@ pub(super) fn record_of_list(cat: &cratarr_store::catalogue::Catalogue, title: &
 }
 
 /// These files in `folder` under `root`, each (path, its tags, its length), read and identified.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn files(cat: &cratarr_store::catalogue::Catalogue, root: &Path, folder: i64, files: &[(String, Vec<(&str, &str)>, i64)]) {
     for (rel, ..) in files {
         std::fs::create_dir_all(root.join(rel).parent().unwrap()).unwrap();
@@ -93,6 +94,7 @@ fn record_at(cat: &cratarr_store::catalogue::Catalogue, folder: i64, rel: &str) 
 /// An arrival in IN placed for `record` (a Soulseek placing): its files as Soulseek left them, every one ARTIST "Glass Harbour", no
 /// ALBUMARTIST, DATE or TRACKNUMBER, ALBUM `album` (none: no ALBUM at all), named in another order than the list's, each its track's
 /// title and length.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 pub(super) fn placed_arrival(cat: &cratarr_store::catalogue::Catalogue, inc: &Path, record: i64, dir: &str, tracks: &[(&str, i64)], album: Option<&str>) {
     cat.file().write_blocking(|cat_tx| cat.place_copy(cat_tx, cratarr_domain::ids::FolderKey::of_row(1), dir, record)).unwrap();
     let names = ["c", "a", "e", "b", "d", "f"];
@@ -127,6 +129,7 @@ fn placed_in(cat: &cratarr_store::catalogue::Catalogue, folder: i64, dir: &str) 
 /// in the folder the record's names give: Add says so and offers Replace in; nothing moves. Red first: named from the raw tags
 /// (no year, no numbers, the site's ALBUM), and a folder there refused as anyone's.
 #[tokio::test]
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 async fn adding_through_the_gate_names_from_the_record() {
     let (music, inc) = (folder("cou15-gate-music"), folder("cou15-gate-inc"));
     let (svc, r) = low_tide_waiting(&music, &inc).await;
@@ -185,6 +188,7 @@ async fn adding_through_the_gate_names_from_the_record() {
 /// folder the gate put it in; no track moves; (d) `al-307` as it was. Red first: named from raw tags, and in MUSIC (no folder in front
 /// of the hash) every file alike gathered into one album.
 #[tokio::test]
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 async fn placed_copies_with_one_stamp_stay_their_own_records() {
     for (case, album) in [("c", Some("www.flacsite.net")), ("d", None)] {
         let (music, inc) = (folder(&format!("cou17{case}-music")), folder(&format!("cou17{case}-inc")));
@@ -241,6 +245,7 @@ const MUMIA: [(&str, i64); 4] = [("T1", 190_000), ("T2", 260_000), ("T3", 330_00
 /// Undo puts it all back. (b) "Replace and carry over": refused whole, "Quiet until 0.19", nothing moved. Red first: named from the
 /// arrival's raw tags (no numbers: refused); carrying over written into the new files.
 #[tokio::test]
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 async fn replace_by_an_untagged_arrival_keeps_every_id_and_writes_nothing() {
     let (music, inc) = (folder("cou7-music"), folder("cou7-inc"));
     let svc = on_disk(&music, &inc).await;

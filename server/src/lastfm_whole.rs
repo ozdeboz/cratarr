@@ -11,7 +11,7 @@ use cratarr_core::app::reach::stand_ins::{Asked, StandIns};
 use serde_json::{Value, json};
 
 use crate::whole_router::Whole;
-use cratarr_listening::app::listening_data::ListeningData;
+use cratarr_listening::app::listening_data::UserDataPlays;
 
 /// A server with alice and bob on it, its outside services the stand-ins answering nothing (404).
 async fn with_stand_ins(name: &str) -> (Whole, StandIns) {

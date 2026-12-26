@@ -69,7 +69,7 @@ impl BandWaves {
 
 use cratarr_base::app::analysis_pass_base::Mode;
 use crate::analyses_catalogue::AnalysesCatalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueTags;
 
 /// What the pass keeps between its rounds: the files that could not be analysed, or their beats heard, or their waveform in three
 /// bands worked out, as they were (not tried again until Cratarr starts again); the band waves taken a batch at a time; how many it
@@ -854,7 +854,7 @@ async fn ahead(cat: Arc<Catalogue>, folder: FolderKey, rel: String) {
 #[cfg(any(test, feature = "test-utils"))]
 pub mod testing {
     use super::*;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::CatalogueScan;
 
     /// A wave of the current form, its bins `bin`.
     pub fn a_wave(bin: u8) -> BandWave {
@@ -906,7 +906,7 @@ mod tests {
     use super::testing::{a_wave, escaped};
             use cratarr_base::{app::analysis_pass_base::hears_beats, app::analysis_pass_base::Mode};
     use crate::analyses_catalogue::AnalysesCatalogue;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::CatalogueScan;
 
     /// M1: the pass asks the catalogue for the files with no waveform in three bands a batch at a time, not once a file; one
     /// that failed this run is passed over, and the batch leaves room for it.

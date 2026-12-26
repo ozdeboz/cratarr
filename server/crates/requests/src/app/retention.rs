@@ -40,8 +40,8 @@ use cratarr_store::catalogue::Catalogue;
 pub mod testing {
     use super::*;
     use cratarr_domain::ids::served as ids;
-    use cratarr_discography::discography_catalogue::DiscographyCatalogue;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_discography::discography_catalogue::CatalogueReferences;
+    use cratarr_catalogue::catalogue_ext::CatalogueTracks;
 
     /// RT01's clock in the tests: now, and a month.
     pub const NOW: i64 = 1_800_000_000;

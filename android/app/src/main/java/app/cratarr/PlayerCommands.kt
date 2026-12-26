@@ -52,9 +52,11 @@ class PlayerCommands(
                 }
             }
         }
+        // An edit of an entry this queue does not hold: the two queues differ, so the report after it tells this one whole, once.
+        if (from == From.PLAY_ON && listOf("entry", "after").any { k -> m.optString(k, null)?.let { it.isNotEmpty() && placeOf(p, it) < 0 } == true }) link()?.tellQueueAgain()
         when (command) {
             "play" -> if (from == From.PAGE) playFromPage(m) else play(m)
-            // Edits name entries (decision 0033); by place only when the entry is not found here. The page's by place
+            // Edits name entries (decision 0033); by place only where they name none. The page's by place
             // only, as ever (its `entry` and `after` are for a player it drives), the tracks of the mode it plays.
             // `now` (the owner, 2026-11-02: one track plays now): the first added plays at once, the queue kept.
             "add" -> if (from == From.PAGE) {
@@ -75,7 +77,9 @@ class PlayerCommands(
                 val after = m.optString("after", null)?.let { if (it.isEmpty()) 0 else placeOf(p, it) }
                 // The place it ends up at, counted with it taken out.
                 val to = when {
-                    after == null || after < 0 -> m.optInt("to", -1)
+                    after == null -> m.optInt("to", -1)
+                    // An entry not held is after nothing here.
+                    after < 0 -> -1
                     after == 0 && m.optString("after").isEmpty() -> 0
                     after > was -> after
                     else -> after + 1
@@ -343,9 +347,9 @@ class PlayerCommands(
         service.pointAt(to, "the music moved there")
     }
 
-    /** The place of the entry a command names, else the place it gives. */
+    /** The place a command names ([placeNamed]). */
     private fun placed(m: JSONObject, entry: String, place: String): Int =
-        m.optString(entry, null)?.let { placeOf(player, it) }?.takeIf { it >= 0 } ?: m.optInt(place, -1)
+        placeNamed((0 until player.mediaItemCount).map { entryOf(player.getMediaItemAt(it)) }, m.optString(entry, null), m.optInt(place, -1))
 
 }
 

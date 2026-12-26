@@ -12,7 +12,7 @@
 //! Kept as server choices (`words:write:<kind>`, `words:off:<kind>`, `words:aliases:<kind>`); the store is built again
 //! at once when they change (`userdata::hand_words_stamp` counts them: a person's own, the owner 2026-12-07).
 
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::CatalogueFolders;
 use cratarr_core::run::Blocking;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

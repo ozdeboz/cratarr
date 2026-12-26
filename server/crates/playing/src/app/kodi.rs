@@ -181,6 +181,21 @@ fn stuck_on_own_link(file: &str, stream_from: &str, now: i64, holds: impl Fn(&st
     signed.is_none_or(|(expires, _, _)| expires <= now) || !holds(file)
 }
 
+/// What a command is on a Kodi, where nothing winds (decision 0074): Previous or Next held is the plain skip it would be, at
+/// the press, as on a player whose hold is off; letting go is then nothing.
+fn unwound(c: Command) -> Command {
+    match c {
+        Command::Wind { dir, phase } if phase != "stop" => {
+            if dir == "forward" {
+                Command::Next
+            } else {
+                Command::Previous
+            }
+        }
+        c => c,
+    }
+}
+
 /// A time as Kodi takes it.
 fn kodi_time(ms: u64) -> Value {
     json!({ "hours": ms / 3_600_000, "minutes": ms / 60_000 % 60, "seconds": ms / 1000 % 60, "milliseconds": ms % 1000 })
@@ -308,8 +323,18 @@ impl Driver {
             tracing::info!(target: "syncplay", player = self.name.as_str(), median_ms = d.median_ms, min_ms = d.min_ms, max_ms = d.max_ms, readings = d.readings, corrections = d.corrections, "drift");
         }
     }
-    fn place_of(&self, entry: Option<&str>, place: Option<usize>) -> Option<usize> {
-        entry.and_then(|e| self.queue.iter().position(|t| t.entry == e)).or(place).filter(|p| *p < self.queue.len())
+    fn place_of(&mut self, entry: Option<&str>, place: Option<usize>) -> Option<usize> {
+        match entry {
+            Some(e) => self.held_at(e),
+            None => place.filter(|p| *p < self.queue.len()),
+        }
+    }
+
+    /// The place of an entry; one not held is told: this queue and Cratarr's differ, so the next report carries it whole.
+    fn held_at(&mut self, entry: &str) -> Option<usize> {
+        let at = self.queue.iter().position(|t| t.entry == entry);
+        self.queue_changed |= at.is_none();
+        at
     }
 
     pub fn items(&self, tracks: &[QueueTrack]) -> Value {
@@ -425,8 +450,9 @@ impl Driver {
     }
 
     /// Cratarr's command, on Kodi.
+    #[expect(clippy::too_many_lines, clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
     pub async fn run(&mut self, c: Command) -> Result<()> {
-        match c {
+        match unwound(c) {
             Command::Play { tracks, index, position_ms, paused, .. } => {
                 self.rpc.call("Playlist.Clear", json!({ "playlistid": PLAYLIST })).await?;
                 self.queue = tracks.unwrap_or_default();
@@ -495,7 +521,7 @@ impl Driver {
                 let Some(from) = self.place_of(entry.as_deref(), from) else { return Ok(()) };
                 let to = match after.as_deref() {
                     Some("") => Some(0),
-                    Some(e) => self.queue.iter().position(|t| t.entry == e).map(|a| if a > from { a } else { a + 1 }),
+                    Some(e) => self.held_at(e).map(|a| if a > from { a } else { a + 1 }),
                     None => to,
                 };
                 let Some(to) = to.filter(|t| *t < self.queue.len() && *t != from) else { return Ok(()) };
@@ -622,7 +648,7 @@ impl Driver {
                 self.sleep = (at_ms.is_some() || end_of_track).then_some(Sleep { at_ms, end_of_track });
                 self.sleep_place = end_of_track.then_some(self.now.index);
             }
-            // Not Kodi's: Radio and Autoplay (the app's), measurements; handled at Cratarr: the rest.
+            // Not Kodi's: Radio and Autoplay (the app's), measurements, a hold let go; handled at Cratarr: the rest.
             _ => {}
         }
         Ok(())

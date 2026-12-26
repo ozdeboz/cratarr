@@ -113,7 +113,7 @@ pub mod testing {
     use super::Serve;
     use cratarr_store::catalogue::Catalogue;
     use super::*;
-    use cratarr_catalogue::catalogue_ext::CatalogueExt;
+    use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueTracks};
 
     /// What a test's server on the data folder `data_dir` is made of over `catalogue`: outside services of its own, the folder's journal (in
     /// memory without a folder), no album's gains read, nothing done for a new

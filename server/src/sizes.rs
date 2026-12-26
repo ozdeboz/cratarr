@@ -14,7 +14,7 @@ use anyhow::{Context, Result};
 use cratarr_core::memwatch;
 use tower::ServiceExt;
 use cratarr_app::app::app_catalogue::AppCatalogue;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueChanges, CatalogueFolders};
 
 /// The requests that read the whole library (`domain::pace::WHOLE_READS`, and the heavy ones beside them), with a body where posted.
 const REQUESTS: [(&str, &str, Option<&str>); 17] = [

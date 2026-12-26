@@ -231,6 +231,7 @@ fn fns(s: &[u8]) -> Vec<Func> {
 /// A store's type's blocks among its impls' code (`texts`, as [`blocking_methods`] reads them): each impl text stripped (`strip`),
 /// with the spans of its blocks, braces and all, each after `head` (`"\nimpl"`, or `"struct "` as a word), any generics, the
 /// type's name and its `{`.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn blocks(kind: &Kind, texts: &[String], head: &str) -> Vec<(Vec<u8>, Vec<(usize, usize)>)> {
     let word = head.starts_with(|c: char| c.is_ascii_alphabetic());
     texts
@@ -487,6 +488,7 @@ fn scan_source(text: &str, kinds: &[(&Kind, BTreeSet<String>)]) -> BTreeMap<(Str
 }
 
 /// Every call on a worker in the server's sources: (file, function, store) → count.
+#[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 fn sites() -> BTreeMap<(String, String, String), usize> {
     let root = server();
     let found: Vec<(&Kind, (Vec<String>, BTreeSet<String>, String))> = KINDS.iter().map(|k| (k, blocking_methods(k))).collect();

@@ -12,9 +12,9 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use tower::ServiceExt;
-use cratarr_catalogue::catalogue_ext::CatalogueExt;
+use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueCrateFacts};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueReferences, CatalogueRecordRows};
 
 /// Each route the source names: its path (each `{param}` a plain value) and its methods.
 fn named_routes() -> Vec<(String, Vec<Method>)> {

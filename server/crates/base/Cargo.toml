@@ -33,6 +33,8 @@ cratarr-outside.workspace = true
 cratarr-core.workspace = true
 cratarr-store.workspace = true
 cratarr-catalogue.workspace = true
+# The head of a WAV file, for the fixtures it writes.
+cratarr-media.workspace = true
 cratarr-index.workspace = true
 rusqlite.workspace = true
 

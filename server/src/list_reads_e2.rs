@@ -14,7 +14,7 @@ use cratarr_core::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns
 use cratarr_catalogue::catalogue::identity::Ref;
 use cratarr_index::serve::changes::RecordsChanged;
 use crate::whole_router::Whole;
-use cratarr_discography::discography_catalogue::DiscographyCatalogue;
+use cratarr_discography::discography_catalogue::{CatalogueArtists, CatalogueLabels};
 use cratarr_app::app::app_serve::AppServe;
 
 /// An artist list that knows no one of the name: its read ends with nothing found.

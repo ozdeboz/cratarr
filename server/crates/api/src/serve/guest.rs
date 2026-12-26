@@ -23,6 +23,7 @@ use serde_json::json;
 
 use cratarr_playing::{app::queue_requests::Asker, app::queue_requests::QueueRequestAnswer, app::queue_requests::State as Asked};
 use cratarr_base::{app::runtime_base::Guest, app::runtime_base::GuestHost};
+use cratarr_playing::app::play::own_track;
 use cratarr_playing::app::playon::PlayOn;
 use cratarr_base::app::playon_base::QueueTrack;
 
@@ -168,21 +169,6 @@ struct GuestAsked {
 
 fn track_view(accounts: &cratarr_accounts::serve::accounts::Accounts, t: &QueueTrack) -> GuestTrack {
     GuestTrack { track: for_a_guest(t), cover: signed(accounts, &format!("/api/cover/{}/{}", seg(&t.source), seg(&t.id))) }
-}
-
-/// A library song as a queue holds it.
-fn own_track(s: cratarr_index::serve::api::Song) -> QueueTrack {
-    let named = |s: String| Some(s).filter(|s| !s.is_empty());
-    QueueTrack {
-        source: cratarr_core::source::cratarr::KIND.id.to_string(),
-        id: s.id,
-        name: s.title,
-        artist: named(s.artist),
-        album: named(s.album),
-        album_id: named(s.album_id),
-        duration_secs: Some(s.duration as f64).filter(|d| *d > 0.0),
-        ..QueueTrack::default()
-    }
 }
 
 impl Guests {
@@ -350,7 +336,7 @@ async fn search(State(p): State<Portal>, Extension(Client(addr)): Extension<Clie
     let found = cratarr_core::run::spawn_blocking(move || library.search(&text, (0, 0), (FOUND_MOST, 0), (FOUND_MOST, 0), None)).await;
     let Ok(Ok((_, albums, songs))) = found else { return refused(StatusCode::INTERNAL_SERVER_ERROR, "The library cannot be searched now.") };
     let albums = albums.iter().map(|a| album_view(&p.accounts, a)).collect();
-    let tracks = songs.into_iter().map(|s| track_view(&p.accounts, &own_track(s))).collect();
+    let tracks = songs.into_iter().map(|s| track_view(&p.accounts, &own_track(None, None, s))).collect();
     Json(GuestFound { albums, tracks }).into_response()
 }
 
@@ -367,7 +353,7 @@ async fn album(State(p): State<Portal>, Extension(Client(addr)): Extension<Clien
     match cratarr_core::run::spawn_blocking(move || library.album(&id)).await {
         Ok(Ok(Some(a))) => {
             let album = album_view(&p.accounts, &a);
-            let tracks = a.song.clone().unwrap_or_default().into_iter().map(|s| track_view(&p.accounts, &own_track(s))).collect();
+            let tracks = a.song.clone().unwrap_or_default().into_iter().map(|s| track_view(&p.accounts, &own_track(None, None, s))).collect();
             Json(GuestAlbumTracks { album, tracks }).into_response()
         }
         Ok(Ok(None)) => refused(StatusCode::NOT_FOUND, "No such album."),
@@ -399,7 +385,7 @@ async fn ask(State(p): State<Portal>, Extension(Client(addr)): Extension<Client>
     let (library, id) = (p.library.clone(), b.track.id.clone());
     let track = match cratarr_core::run::spawn_blocking(move || library.songs_by_id(&[id])).await {
         Ok(Ok(mut songs)) => match songs.pop() {
-            Some(s) => own_track(s),
+            Some(s) => own_track(None, None, s),
             None => return refused(StatusCode::NOT_FOUND, "No such track."),
         },
         _ => return refused(StatusCode::INTERNAL_SERVER_ERROR, "The library cannot be read now."),

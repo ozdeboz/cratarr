@@ -42,7 +42,7 @@ test("the globe is a step while the search has words, and its back is the scope'
   const at = search.indexOf('export function chooseScope(');
   assert.ok(at > 0, 'searchScope gives chooseScope');
   const fn = search.slice(at, search.indexOf('\n}\n', at));
-  assert.ok(fn.includes('history.pushState(') && fn.includes('globe: true'), "a step, marked as the globe's");
+  assert.ok(fn.includes('pageStep(') && fn.includes('globe: true'), "a step of the page's own, marked as the globe's");
   assert.ok(fn.includes('history.back()'), "off on its own step: back, not a second step");
   const pop = search.slice(search.indexOf("addEventListener('popstate', () => {\n    const kept"));
   assert.ok(pop.includes("=== 'scope'"), "back's scope alone is taken");

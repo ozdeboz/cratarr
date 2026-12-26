@@ -72,3 +72,12 @@ The owner, asked why an album's panel has a filter: "Fine, keep it on playlists.
 are filtered (Favourites only, Not played yet, Hide missing, and 0061's conditions). An album is too short and alike to
 filter, a crate is a filter on the library already (its rules are where it narrows), and an artist's lists are theirs.
 Their pill keeps View; a filter remembered for them from before goes by nothing.
+
+## Amended (2026-12-10, recorded 2026-12-24): every panel list but a record's has its own filter, never remembered
+
+No longer: 2026-10-24's "In the panel only a playlist's tracks are filtered", and the filters remembered "in the panel
+one each for a playlist, a crate, an album and an artist". Every list in a panel has its own Filter: a crate's and a
+playlist's tracks, an artist's records and those they appear on, a label's records had and not had. A record's panel has
+none. A panel's filter is temporary: every open starts with none, and only the panel's history keeps it (Back brings it
+back); a page's stays remembered. The owner, 2026-12-07 ("A panel's filter always works on the panel, a page's on the
+page"), and 2026-12-10, by question ([plans](../plans.md), 0.19.2; shipped in 0.19.2).

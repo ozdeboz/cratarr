@@ -4,7 +4,7 @@
 mod catalogue {
     use crate::catalogue::testing::one_track_twice;
     use crate::serve::served_catalogue::ServedCatalogue;
-    use crate::catalogue_ext::CatalogueExt;
+    use crate::catalogue_ext::CatalogueLines;
 
     /// The row file comes from the lookup its server attached (cut 24: the library sits above the catalogue).
     #[test]

@@ -4,7 +4,9 @@
 //
 // First this image's runs of every load, the loads mixed, so what the machine does meanwhile falls on all alike. Then what the
 // verdict asks for: a release with too few runs on this machine as it is, then the releases an image lies above, in turn with it.
-// A void run is made again, REDO a load at most; a run of this image that was killed or broke ends the step.
+// A void run is made again, REDO a load at most; a run of this image that was killed or broke ends the step. Each run has a
+// ceiling (memory.mjs, `ceilingOf`), and one ended at it is not made again. An image's first run in which a job waits for memory
+// runs out, so how long is known once; its later ones of that load are ended a minute into the wait.
 //
 //   node scripts/gate/memory-step.mjs <repo> <commit> <work folder> <notes file> <summary file>
 //       the commit's image (cratarr:gate-<commit>) measured and judged; each record a line of the summary, the samples and the
@@ -16,7 +18,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileS
 import { homedir, hostname, release } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { FORMAT, brokenBy, counted, lineOf, recordsOf, verdictOf } from './memory.mjs';
+import { AT_CEILING, FORMAT, brokenBy, ceilingOf, counted, lineOf, recordsOf, verdictOf } from './memory.mjs';
 
 /** The void runs of a load made again, an image and a round. */
 const REDO = 2;
@@ -40,15 +42,17 @@ export function orderOf(loads, images) {
   });
 }
 
-/** The step's course: the verdict (`verdictOf`), its runs measured by `measure(image, load)` (its records, one a load it
- *  measured) and each handed to `keep` with whose, where and when. `past` holds the runs on record of the `references`;
+/** The step's course: the verdict (`verdictOf`), its runs measured by `measure(image, load, { ceiling, cut })` (its records, one a
+ *  load it measured; `ceiling` the seconds it may take, `cut` whether a job's wait for memory ends it) and each handed to `keep` with whose, where and when. `past` holds the runs on record of the `references`;
  *  `ours` and each of them is `{ name, tree, commit }`, `id` this session, `now()` the time as text. */
 export function session({ loads, figures, warnings, series, here, ours, references, past, measure, keep, id, now }) {
   const records = [...past];
   const of = (image, round) => records.filter((r) => r.tree === image.tree && r.session === id && r.round === round);
   const broken = () => records.some((r) => r.tree === ours.tree && r.session === id && brokenBy(r).length);
+  const alike = (r) => Object.entries({ ...series, ...here }).every(([k, v]) => r[k] === v);
   const take = (image, load, round) => {
-    for (const measured of measure(image, load)) {
+    const cut = records.some((r) => r.tree === image.tree && r.session === id && r.load === load && r.waits?.length > 0);
+    for (const measured of measure(image, load, { ceiling: ceilingOf(records.filter(alike), load), cut })) {
       const whose = { format: FORMAT, commit: image.commit, tree: image.tree, session: id, round, at: now() };
       const record = { ...whose, ...here, ...series, ...measured };
       records.push(record);
@@ -63,6 +67,7 @@ export function session({ loads, figures, warnings, series, here, ours, referenc
     }
     for (const image of images) {
       for (const load of wanted) {
+        if (of(image, round).some((r) => r.cut === AT_CEILING && ['start', load.name].includes(r.load))) continue;
         for (let again = 0; again < REDO && counted(of(image, round), load).short; again += 1) {
           take(image, load.name, round);
           if (broken()) return;
@@ -146,11 +151,11 @@ function stepOn(repo, commit, work, notes, summary) {
   }
   const data = readFileSync(whole, 'utf8');
   let n = 0;
-  const measure = (image, load) => {
+  const measure = (image, load, { ceiling, cut }) => {
     // The upgrade is this image's first start on what the last release left.
     const folder = folderOf(load === 'upgrade' ? last : image);
     const out = join(kept, `${String(++n).padStart(2, '0')}-${image.tree.slice(0, 9)}-${load}`);
-    const args = ['-I', TOOL, 'run', image.tag, folder, load, out];
+    const args = ['-I', TOOL, 'run', image.tag, folder, load, out, String(ceiling), ...(cut ? ['cut'] : [])];
     const run = spawnSync('python3', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
     const records = run.stdout.split('\n').filter(Boolean).map((line) => ({ version: image.version, ...JSON.parse(line) }));
     // The measuring itself broke off: a void run of the load, not a figure.
@@ -158,8 +163,9 @@ function stepOn(repo, commit, work, notes, summary) {
   };
   const keep = (record) => {
     appendFileSync(summary, `${lineOf(record)}\n`);
-    const { load, round, most, rest, burst, took } = record;
-    console.log(`${record.version} ${record.tree.slice(0, 9)} ${load}, round ${round}: ${JSON.stringify({ most, rest, burst, took })}`);
+    const { load, round, most, rest, burst, took, cut, waits } = record;
+    const said = { most, rest, burst, took, cut, waited: waits?.length || undefined };
+    console.log(`${record.version} ${record.tree.slice(0, 9)} ${load}, round ${round}: ${JSON.stringify(said)}`);
   };
   const { records: past, unread } = recordsOf(readFileSync(notes, 'utf8'));
   if (unread) console.log(`${unread} earlier records of another format, not read`);
