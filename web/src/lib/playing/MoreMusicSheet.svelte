@@ -6,16 +6,17 @@
   export const RADIO_NAMES: Record<RadioBy, string> = { track: 'Similar to the track', artist: 'Same artist', era: 'Same era' };
 
   /** What is on, part by part, each with its icon (the icon follows what is on, the owner said): the queue's pill. */
-  export function moreMusicParts(): { icon: 'radio' | 'infinity'; text: string }[] {
-    const parts: { icon: 'radio' | 'infinity'; text: string }[] = [];
+  export function moreMusicParts(): { icon: 'radio' | 'infinity' | 'repeat'; text: string }[] {
+    const parts: { icon: 'radio' | 'infinity' | 'repeat'; text: string }[] = [];
     if (local.radio) parts.push({ icon: 'radio', text: local.radioBy === 'track' ? 'Radio' : `Radio, ${RADIO_NAMES[local.radioBy].toLowerCase()}` });
+    if (local.repeat === 'all') parts.push({ icon: 'repeat', text: 'Repeat' });
     if (local.autoplay) parts.push({ icon: 'infinity', text: `${AUTOPLAY_NAMES[local.autoplay.mode]}${local.autoplay.albums ? ', albums' : ''}` });
     return parts;
   }
 
   /** What is on, in a line: the sheet's chip ("Radio · ∞ Similar", "Off"). */
   export function moreMusicLine() {
-    const parts = [local.radio ? (local.radioBy === 'track' ? 'Radio' : `Radio, ${RADIO_NAMES[local.radioBy].toLowerCase()}`) : null, local.autoplay ? `∞ ${AUTOPLAY_NAMES[local.autoplay.mode]}${local.autoplay.albums ? ', albums' : ''}` : null];
+    const parts = [local.radio ? (local.radioBy === 'track' ? 'Radio' : `Radio, ${RADIO_NAMES[local.radioBy].toLowerCase()}`) : null, local.repeat === 'all' ? 'Repeat' : null, local.autoplay ? `∞ ${AUTOPLAY_NAMES[local.autoplay.mode]}${local.autoplay.albums ? ', albums' : ''}` : null];
     return parts.filter(Boolean).join(' · ') || 'Off';
   }
 </script>
@@ -23,8 +24,8 @@
 <script lang="ts">
   // More music (decision 0036, amended; one sheet for both, decided 2026-10-16): what plays besides what was chosen.
   // Radio, between: tracks like each of the queue's own tracks (similar to it, its artist or its era), so many after
-  // it. Autoplay, at the end: what plays when the queue runs out, then its switches (whole albums while albums were
-  // playing), saying what it does while it is on (Restart playlists is gone, the owner 2026-10-24). Each a choice of one, as View's order (a round mark); the sheet stays
+  // it. Autoplay, at the end: what plays when the queue runs out, Repeat (the queue goes round, MORE-8) among them, then its
+  // switches (whole albums while albums were playing), saying what it does while it is on (Restart playlists is gone, the owner 2026-10-24). Each a choice of one, as View's order (a round mark); the sheet stays
   // open while it is set. What depends on a choice shows only while that is on, beside it (the owner, 2026-10-24): how
   // many after each track in Radio's card, Autoplay's switch in its card, Ignore favourites while either plays. From
   // the queue's floating pill and the player's radio button.
@@ -34,7 +35,7 @@
   import Switch from '../ui/Switch.svelte';
   import MenuSheet from '../ui/MenuSheet.svelte';
   import SimilarBy from './SimilarBy.svelte';
-  import { RADIO_BYS, RADIO_MAX, setAutoplay, setRadio, setSkipFavourites, sourcesChanged } from './localPlayer.svelte';
+  import { RADIO_BYS, RADIO_MAX, setAutoplay, setRadio, setRepeat, setSkipFavourites, sourcesChanged } from './localPlayer.svelte';
   import { playingLibraries } from './playingLibraries';
   import { libraryOn, mine, setMoreFrom, turnLibrary } from '../core/mySettings.svelte';
   import { serverMode } from '../core/serverMode.svelte';
@@ -51,10 +52,17 @@
   // How many after each track: a slider (the owner), 1 to the player's most; the number follows the finger, and is set
   // when it lifts (each setting asks the server anew).
   let dragging = $state<number | null>(null);
-  const AUTOPLAY: { value: AutoplayMode | 'stop'; label: string }[] = server
-    ? [{ value: 'stop', label: 'Stop' }, { value: 'similar', label: `${server.name}'s mix` }]
-    : [{ value: 'stop', label: 'Stop' }, ...(Object.entries(AUTOPLAY_NAMES) as [AutoplayMode, string][]).map(([value, label]) => ({ value, label }))];
-  const now = $derived<AutoplayMode | 'stop'>(local.autoplay?.mode ?? 'stop');
+  type AtTheEnd = AutoplayMode | 'stop' | 'repeat';
+  const ENDS: { value: AtTheEnd; label: string }[] = [{ value: 'stop', label: 'Stop' }, { value: 'repeat', label: 'Repeat' }];
+  const AUTOPLAY: { value: AtTheEnd; label: string }[] = server
+    ? [...ENDS, { value: 'similar', label: `${server.name}'s mix` }]
+    : [...ENDS, ...(Object.entries(AUTOPLAY_NAMES) as [AutoplayMode, string][]).map(([value, label]) => ({ value, label }))];
+  const now = $derived<AtTheEnd>(local.repeat === 'all' ? 'repeat' : (local.autoplay?.mode ?? 'stop'));
+  function atTheEnd(v: AtTheEnd) {
+    if (v === 'repeat') return setRepeat('all');
+    if (v === 'stop' && local.repeat === 'all') return setRepeat('off');
+    setAutoplay(v);
+  }
   const albums = $derived(local.autoplay?.albums ?? false);
 
   // From (the owner, 2026-10-25: the sources in the sheet too, "otherwise there will be no way to control that"): the
@@ -89,21 +97,21 @@
       </div>{/if}
     </Card>
     <Card title="Autoplay" note="when the queue ends" label="Autoplay">
-      <ChoiceList label="Autoplay" options={AUTOPLAY} value={now} onchange={(v) => setAutoplay(v)} />
+      <ChoiceList label="Autoplay" options={AUTOPLAY} value={now} onchange={atTheEnd} />
       {#if now === 'similar' && !server}<SimilarBy />{/if}
-      {#if now !== 'stop' && !server}
+      {#if local.autoplay && !server}
         <div class="switches">
           <Switch
             label="Queue albums"
             hint="While albums play, whole albums instead of single tracks."
             hintWhenOn
             checked={albums}
-            onchange={(on) => setAutoplay(now, { albums: on })}
+            onchange={(on) => local.autoplay && setAutoplay(local.autoplay.mode, { albums: on })}
           />
         </div>
       {/if}
     </Card>
-    {#if (local.radio || now !== 'stop') && !server}
+    {#if (local.radio || local.autoplay) && !server}
       <!-- For both (the owner): hearted tracks are left out of what Radio and Autoplay pick. -->
       <Switch
         card

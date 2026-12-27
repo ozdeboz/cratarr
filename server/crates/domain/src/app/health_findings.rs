@@ -268,6 +268,7 @@ pub fn label_of(key: &str) -> Option<(&'static str, &'static str)> {
         "incoming:upgrades" => ("Replacements", "better"),
         "incoming:duplicates" => ("Duplicates", "found"),
         "incoming:failed" => ("Conversions", "failed"),
+        "incoming:not-moved" => ("Records", "not moved"),
         "incoming:arrived" => ("Records", "arrived"),
         "incoming:conversions-set-aside" => ("Conversion queue", "set aside"),
         "incoming:conversions-frozen" => ("Conversion queue", "not kept"),
@@ -309,12 +310,12 @@ mod tests {
     use super::*;
 
     /// The keys with a row of their own.
-    const LABELLED: [&str; 43] = [
+    const LABELLED: [&str; 44] = [
         "library:cover", "library:year", "library:genre", "library:album-artist", "library:incomplete", "library:references",
         "library:missing", "library:held", "library:facts-failing", "changes:stuck", "files:broken", "files:cut-short",
         "files:damaged_tag", "files:no_tags", "files:no_length", "files:length-misread", "files:length-guessed",
         "files:sound-breaks", "incoming:upgrades", "incoming:duplicates", "incoming:failed", "incoming:arrived",
-        "incoming:conversions-set-aside", "incoming:conversions-frozen", "requests:fetcher-down", "playlists:missing",
+        "incoming:not-moved", "incoming:conversions-set-aside", "incoming:conversions-frozen", "requests:fetcher-down", "playlists:missing",
         "analysis:audiomuse", "sign-in:refused", "sign-in:throttled", "server:runaway", "server:slow", "server:settings-file",
         "server:short-of-space", "servers:lidarr", "servers:lidarr-refused", "requests:nothing-fetches", "library:ids-lost",
         "library:artist-ids", "library:artists-alike", "requests:waiting", "requests:short", "requests:soulseek-set-aside",

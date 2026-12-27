@@ -67,10 +67,10 @@ pub fn user_data_for_tests() -> std::sync::Arc<crate::userdata::UserData> {
     FROM.get_or_init(|| std::sync::Arc::new(crate::userdata::UserData::open(None).expect("a user data in memory"))).clone()
 }
 
-/// Tests: a connection taken as switched on or off, nothing written; what it was, for the test to put back (Y12). Under
-/// `TEST_STATE`.
+/// Tests: a connection taken as switched on or off, nothing written; what it was, for the test to put back (Y12). It asks for
+/// [`TEST_STATE`] held to write, so a test without the lock does not compile.
 #[cfg(any(test, feature = "test-utils"))]
-pub fn set_for_tests(name: &'static str, on: bool) -> bool {
+pub fn set_for_tests(_held: &Held, name: &'static str, on: bool) -> bool {
     let was = is_on(name);
     KNOWN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(name, on);
     was
@@ -82,6 +82,10 @@ pub fn set_for_tests(name: &'static str, on: bool) -> bool {
 /// of Soulseek's tests read `now()` alone, and waited for each other in turn).
 #[cfg(any(test, feature = "test-utils"))]
 pub static TEST_STATE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+
+/// Tests: [`TEST_STATE`] held to write.
+#[cfg(any(test, feature = "test-utils"))]
+pub type Held = tokio::sync::RwLockWriteGuard<'static, ()>;
 
 /// A connection switched on or off. Blocking.
 pub fn set_on(name: &'static str, on: bool) -> Result<()> {

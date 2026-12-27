@@ -5,6 +5,9 @@
 //! - **A limit answer** (a 429, MusicBrainz's 503, AcoustID's code 14): a run's first holds for what it said, else for `first`; each
 //!   in a row for `max(said, min(last × 2, most))`, so never above `most` unless it said more, never below what it said; the run
 //!   keeps that wait (O4). Being an answer, it ends a run of unreachable answers. Its jitter is the turn's (PC4), never the run's.
+//! - **A question declined for everyone's load** (MusicBrainz' 503 of its global or its search's zone) holds for what it said, never
+//!   doubled, however many in a row: the service is overloaded, whoever asks, and the next question has the same chance (MB-4). It
+//!   leaves our own limit's run where it was, and, being an answer, ends a run of unreachable answers.
 //! - **An unreachable answer** (a timeout, a refused connection, a 5xx that is no limit answer) is counted in a row: at the source's
 //!   threshold, `count` within `within` seconds of the run's first, it holds for `first`; each one after it in the run (a probe that
 //!   fails) doubles that to `most`. It leaves the limit answers' run alone, and is never counted as one.
@@ -12,7 +15,8 @@
 //!   escalation ladder): the next limit answer holds for the rung below the last, not for `first` again.
 //!
 //! And the background's pace (SCENARIOS-S3 O8, AIMD): each limit answer doubles its gap between questions, to a cap; each other
-//! answer narrows it a step, back to its floor (the source's rule). An unreachable answer leaves it: its probes are held already.
+//! answer narrows it a step, back to its floor (the source's rule). An unreachable answer leaves it: its probes are held already;
+//! so does one declined for everyone's load, which says nothing of how we ask (MB-4).
 //! A person's questions keep the source's own gap.
 
 use serde::{Deserialize, Serialize};
@@ -24,6 +28,9 @@ pub enum Heard {
     /// Its limit answer, and how long it said to wait (seconds), where it said.
     Limit { said: Option<u64> },
     Unreachable,
+    /// Its question declined for everyone's load, not for ours (MusicBrainz' 503 of its global or its search's zone): to be asked
+    /// again once these seconds have passed.
+    Shed { said: u64 },
     Answered,
 }
 
@@ -75,6 +82,11 @@ pub fn hear(run: &Run, heard: Heard, at: i64, waits: &Waits) -> (Run, Option<Hol
             let next = Run { limit: Some(wait), since: run.since.or(Some(at)), ..Run::default() };
             (next, Some(Hold { wait, unreachable: false }))
         }
+        Heard::Shed { said } => {
+            // Chance, not a word on the asker: the next question has the same chance, so no longer wait helps us. Our own run stays.
+            let next = Run { limit: run.limit, since: run.since.or(Some(at)), ..Run::default() };
+            (next, Some(Hold { wait: said, unreachable: false }))
+        }
         Heard::Unreachable => {
             let mut next = *run;
             if let Some(w) = run.out_wait {
@@ -106,13 +118,14 @@ pub struct Pace {
 }
 
 /// The background's gap (ms) after `heard` at gap `gap` (O8): a limit answer doubles it to the cap, any other answer narrows it a
-/// step to the floor, an unreachable answer leaves it (its probes are held already). Never under the floor. Pure.
+/// step to the floor, an unreachable answer leaves it (its probes are held already), and one declined for everyone's load too (MB-4).
+/// Never under the floor. Pure.
 pub fn pace(gap: u64, heard: Heard, pace: &Pace) -> u64 {
     let gap = gap.max(pace.floor);
     match heard {
         Heard::Limit { .. } => gap.saturating_mul(2).min(pace.cap.max(pace.floor)),
         Heard::Answered => gap.saturating_sub(pace.step).max(pace.floor),
-        Heard::Unreachable => gap,
+        Heard::Unreachable | Heard::Shed { .. } => gap,
     }
 }
 

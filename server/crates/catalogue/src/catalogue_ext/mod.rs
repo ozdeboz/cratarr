@@ -183,6 +183,10 @@ pub trait CatalogueScan {
     /// Keep and Delete leave behind them (gone and trashed rows) counts for nothing. Blocking.
     fn record_walk(&self, tx: &CatalogueTx, folder: FolderKey, found: &[walk::Found], unread: &[String]) -> Result<Option<u64>>;
 
+    /// Whether `folder` reads empty now, as `record_walk` would hold its walk for it: its share is not up. One that cannot be read counts
+    /// so. A walk let through (`let_walk_through`) leaves it none to miss. Blocking.
+    fn reads_empty(&self, folder: FolderKey) -> Result<bool>;
+
     /// The folder's cover files as the walk found them, written only where they differ from what was kept (a pass that
     /// finds them as they were changes nothing). Blocking.
     fn record_covers(&self, tx: &CatalogueTx, folder: FolderKey, found: &[walk::Found]) -> Result<()>;
@@ -317,9 +321,10 @@ pub trait CatalogueFiles {
     fn heard_ms(&self, folder: FolderKey, rel: &str) -> Option<i64>;
 
     /// Files whose sound, as the analysis decoded it whole, ends more than `slack_ms` before the length they give
-    /// (0.9.14, Health): worst first, with their folder, path, given length and heard length (ms).
+    /// (0.9.14, Health), or the one at `only` (its folder and path) where its does: worst first, with their folder, path, given length
+    /// and heard length (ms).
     #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
-    fn shorter_than_heard(&self, slack_ms: i64) -> Result<Vec<(i64, String, PathBuf, i64, i64)>>;
+    fn shorter_than_heard(&self, slack_ms: i64, only: Option<(i64, &str)>) -> Result<Vec<(i64, String, PathBuf, i64, i64)>>;
 
     fn duration_of(&self, folder: FolderKey, rel: &str) -> Option<u64>;
 
@@ -863,7 +868,10 @@ impl CatalogueScan for Catalogue {
             match walk::walk_with_covers(folder) {
                 Ok((found, covers, unread)) => {
                     self.work(1);
-                    match self.catalogue_file().write_blocking(|cat_tx| self.record_walk(cat_tx, id, &found, &unread)) {
+                    // What an unfinished move made or left (CPY-8) counts as unread: no arrival where it has no row, and a row as it was.
+                    let (waiting, found): (Vec<_>, Vec<_>) = found.into_iter().partition(|f| self.waits(id, &f.rel, f.size, f.mtime));
+                    let passed: Vec<String> = unread.iter().cloned().chain(waiting.into_iter().map(|f| f.rel)).collect();
+                    match self.catalogue_file().write_blocking(|cat_tx| self.record_walk(cat_tx, id, &found, &passed)) {
                         // Held (LS6): nothing of it recorded, its covers neither. A bind mount whose source is not up, an NFS share
                         // gone, reads as an empty folder; so does a library someone really emptied: its files stay listed.
                         Ok(Some(_)) if found.is_empty() => problems.push(format!("{} reads empty: is it mounted? Its files stay listed", folder.display())),
@@ -907,6 +915,13 @@ impl CatalogueScan for Catalogue {
             _ => {}
         }
         Ok(held)
+    }
+
+    fn reads_empty(&self, folder: FolderKey) -> Result<bool> {
+        let folders = self.folders();
+        let Some(root) = folders.get(folder) else { return Ok(false) };
+        let had = self.reader()?.prepare_cached(&format!("SELECT 1 FROM files WHERE folder = ?1 AND {PRESENT}"))?.exists([folder.number()])?;
+        Ok(walk::holds_any(root).map_or(true, |any| crate::folders::reads_empty(any, had)))
     }
 
     fn record_covers(&self, tx: &CatalogueTx, folder: FolderKey, found: &[walk::Found]) -> Result<()> {
@@ -1280,16 +1295,20 @@ impl CatalogueFiles for Catalogue {
             .filter(|ms| *ms > 0))
     }
 
-    fn shorter_than_heard(&self, slack_ms: i64) -> Result<Vec<(i64, String, PathBuf, i64, i64)>> {
+    fn shorter_than_heard(&self, slack_ms: i64, only: Option<(i64, &str)>) -> Result<Vec<(i64, String, PathBuf, i64, i64)>> {
         let folders = self.folders();
+        let (one, mut asked): (&str, Vec<&dyn rusqlite::ToSql>) = (if only.is_some() { " AND f.folder = ?2 AND f.rel = ?3" } else { "" }, vec![&slack_ms]);
+        if let Some((folder, rel)) = &only {
+            asked.extend([folder as &dyn rusqlite::ToSql, rel]);
+        }
         let db = self.reader()?;
-        let mut st = db.prepare(&format!(
+        let mut st = db.prepare_cached(&format!(
             "SELECT f.folder, f.rel, f.duration_ms, CAST(a.duration_secs * 1000 AS INTEGER) AS heard FROM analysis a
              JOIN files f ON f.folder = a.folder AND f.rel = a.rel AND f.size = a.size
-             WHERE {PRESENT_F} AND f.duration_ms > 0 AND a.duration_secs > 0 AND f.duration_ms - heard > ?1
+             WHERE {PRESENT_F} AND f.duration_ms > 0 AND a.duration_secs > 0 AND f.duration_ms - heard > ?1{one}
              ORDER BY f.duration_ms - heard DESC"
         ))?;
-        let rows = st.query_map([slack_ms], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)))?;
+        let rows = st.query_map(&asked[..], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)))?;
         let mut out = Vec::new();
         for row in rows {
             let (folder, rel, given, heard) = row?;

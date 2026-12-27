@@ -125,8 +125,7 @@ test("ENT.15, ENT.16, LK.D1 (f): Bandcamp's find sends only the release group", 
   assert.match(src('lib/generated/FindOnBandcampAnswer.ts'), /export type FindOnBandcampAnswer = \{ page: string \| null, \};/);
 });
 
-test('LK.D8: global search (Find more music folded into it, 0.19) reads first, send the search on a 404, and follow its task (on trunk since page run 4)', () => {
-  assert.match(src('lib/search/globalSearch.svelte.ts'), /searchBeyond\(q, BEYOND_PAGE, 0,/);
-  assert.match(src('lib/search/globalSearch.svelte.ts'), /searchBeyond\(q, BEYOND_PAGE, have\)/);
+// What the search asks, and when, is held where it is run: beyond-search.test.ts and beyond-sources.test.ts.
+test('LK.D8: the page has no fallback to the search from before 0.9.13', () => {
   assert.doesNotMatch(apiSource(), /\/api\/musicbrainz\/search/, 'the pre-0.9.13 fallback gone');
 });

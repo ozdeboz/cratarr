@@ -202,7 +202,7 @@ mod soulseek_tests {
         for request in [2, 3, 4] {
             assert_eq!(states(request), [State::Placed], "kept into Music and deleted there: never looked for again ({request})");
         }
-        let words = words_in(&k.items, &[(1, None)]);
+        let words = words_in(&k.items, &[(1, None)], cratarr_core::app::moment::now_secs());
         assert_eq!(words.get(&1), Some(&Word::Waiting { why: None }));
         let state = request_state(&rs[0], Holding::None, None, words.get(&1));
         assert!(matches!(state, RequestState::Wanted { soulseek: Some(Word::Waiting { .. }), .. }), "not fetching 100%: {state:?}");

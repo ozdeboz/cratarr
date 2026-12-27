@@ -1,6 +1,7 @@
-//! The check over a range: each commit's identities, message and added lines through the name rules, the commits after
-//! the baseline through the shape rules, and those after the bug register's start through its rules. Pure: the binary reads
-//! git and hands each commit here as [`Read`].
+//! The checks over a range, each a step of the gate: [`check`], a commit's identities, its attribution, and the names in its
+//! message and added lines, which only a machine holding the list can answer; and [`commits`], a commit's form, its tests and its
+//! release note, which read nothing private. The form and the attribution are read of the commits after the baseline, the bug
+//! register's rules of those after its own start. Pure: the binary reads git and hands each commit here as [`Read`].
 
 use std::collections::HashMap;
 
@@ -30,23 +31,57 @@ impl Read {
     }
 }
 
-/// What the check reads its rules from: the name list, the mailmap, and the emails a commit made by hand is authored by.
+/// What the check reads its rules from: the name list, the mailmap, the emails a commit made by hand is authored by, and those
+/// of authors taken in from outside, whose commits are asked for no attribution.
 pub struct Rules<'a> {
     pub list: &'a NameList,
     pub mailmap: &'a Mailmap,
     pub by_hand: &'a [String],
+    pub outside: &'a [String],
 }
 
-/// A range's findings, its commits oldest first; for each commit its author, its committer, its shape, its message's
-/// names, then its files'.
-pub fn check(range: &[Read], rules: &Rules<'_>) -> Vec<Finding> {
+/// The rules asked of the project's own commits alone: the release note, which whoever takes a proposal in writes.
+fn ours_alone(rule: &Rule) -> bool {
+    matches!(rule, Rule::NoNote | Rule::FixNoFragment)
+}
+
+/// The commit rules' findings, a range's commits oldest first: for each its message's form, then the range's rules'. `ours`: on
+/// a machine of the project's, where [`ours_alone`]'s rules are asked too. A commit whose parent isn't there is a snapshot (a
+/// release's one commit, in a public clone), no change with a test: its form alone is read. A finding the repository keeps on
+/// a commit is left out.
+pub fn commits(range: &[Read], ours: bool) -> Vec<Finding> {
     let reds = red_findings(range);
-    range.iter().enumerate().flat_map(|(i, read)| one(read, rules, reds.get(&i).map_or(&[][..], Vec::as_slice), true)).collect()
+    let mut found = Vec::new();
+    for (i, read) in range.iter().enumerate() {
+        if read.shaped {
+            found.extend(form(&read.commit.id, &read.commit.message));
+        }
+        if read.commit.parents.is_empty() {
+            continue;
+        }
+        let asked = reds.get(&i).into_iter().flatten().filter(|rule| ours || !ours_alone(rule));
+        found.extend(asked.map(|rule| Finding { commit: read.commit.id.clone(), place: Place::Message { line: 0 }, rule: rule.clone() }));
+    }
+    let kept: HashMap<&str, &Read> = range.iter().map(|r| (r.commit.id.as_str(), r)).collect();
+    found.retain(|f| !kept.get(f.commit.as_str()).is_some_and(|read| read.keeps(&f.rule)));
+    found
 }
 
-/// One commit's findings in order: its author, its committer (where it has one yet), its shape when shaped, the range's rules'
-/// (`reds`, kept to the commits each reads), its message's names, its added lines'.
-fn one(read: &Read, rules: &Rules<'_>, reds: &[Rule], committed: bool) -> Vec<Finding> {
+/// A message's form, its subject's findings on line 1, the blank line's on 2.
+fn form(commit: &str, message: &str) -> Vec<Finding> {
+    let line = |rule: &Rule| if *rule == Rule::NoBlankLine { 2 } else { 1 };
+    shape::message(message).into_iter().map(|rule| Finding { commit: commit.to_string(), place: Place::Message { line: line(&rule) }, rule }).collect()
+}
+
+/// A range's private findings, its commits oldest first; for each commit its author, its committer, its attribution, its
+/// message's names, then its files'.
+pub fn check(range: &[Read], rules: &Rules<'_>) -> Vec<Finding> {
+    range.iter().flat_map(|read| one(read, rules, true)).collect()
+}
+
+/// One commit's private findings in order: its author, its committer (where it has one yet), its attribution when shaped, its
+/// message's names, its added lines'.
+fn one(read: &Read, rules: &Rules<'_>, committed: bool) -> Vec<Finding> {
     let c = &read.commit;
     let mut found = Vec::new();
     let mut at = |place: Place, rule: Rule| found.push(Finding { commit: c.id.clone(), place, rule });
@@ -56,14 +91,11 @@ fn one(read: &Read, rules: &Rules<'_>, reds: &[Rule], committed: bool) -> Vec<Fi
     if committed && !rules.mailmap.allows(&c.committer.name, &c.committer.email) {
         at(Place::Committer, Rule::Identity);
     }
-    // A shape or range finding the repository keeps on this commit is left out; a name's or an identity's never is.
+    // An attribution finding the repository keeps on this commit is left out; a name's or an identity's never is.
     if read.shaped {
-        for (place, rule) in shape_of(read, rules).into_iter().filter(|(_, rule)| !read.keeps(rule)) {
-            at(place, rule);
+        for rule in attribution_of(read, rules).into_iter().filter(|rule| !read.keeps(rule)) {
+            at(Place::Message { line: 0 }, rule);
         }
-    }
-    for rule in reds.iter().filter(|rule| !read.keeps(rule)) {
-        at(Place::Message { line: 0 }, rule.clone());
     }
     for (line, rule) in shape::message_names(rules.list, &c.message) {
         at(Place::Message { line }, rule);
@@ -76,17 +108,14 @@ fn one(read: &Read, rules: &Rules<'_>, reds: &[Rule], committed: bool) -> Vec<Fi
     found
 }
 
-/// A shaped commit's own findings: its message's (the subject on line 1, the blank line on 2) and its attribution's (the
-/// message as a whole).
-fn shape_of(read: &Read, rules: &Rules<'_>) -> Vec<(Place, Rule)> {
-    let mut out: Vec<(Place, Rule)> = shape::message(&read.commit.message)
-        .into_iter()
-        .map(|rule| (Place::Message { line: if rule == Rule::NoBlankLine { 2 } else { 1 } }, rule))
-        .collect();
+/// A commit's attribution findings; none of an author taken in from outside, whose tools leave what lines they leave.
+fn attribution_of(read: &Read, rules: &Rules<'_>) -> Vec<Rule> {
+    let one_of = |emails: &[String]| emails.iter().any(|e| e.eq_ignore_ascii_case(&read.commit.author.email));
+    if one_of(rules.outside) {
+        return Vec::new();
+    }
     let trailers: Vec<(&str, &str)> = read.trailers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let by_hand = rules.by_hand.iter().any(|e| e.eq_ignore_ascii_case(&read.commit.author.email));
-    out.extend(shape::attribution(&trailers, by_hand).into_iter().map(|a| (Place::Message { line: 0 }, Rule::Attribution(a))));
-    out
+    shape::attribution(&trailers, one_of(rules.by_hand)).into_iter().map(Rule::Attribution).collect()
 }
 
 /// The trailers' values under one key, any case.
@@ -137,10 +166,15 @@ fn red_findings(range: &[Read]) -> HashMap<usize, Vec<Rule>> {
 pub const NEW: &str = "new";
 
 /// One message before its commit is made (the commit-msg hook, the writer's own feedback): its author's identity, its
-/// shape but Red-Test (that reads the change, the gate's), its names; shown by [`NEW`].
+/// attribution, its names; shown by [`NEW`].
 pub fn message_check(message: &str, trailers: &[(String, String)], author: &crate::commit::Person, rules: &Rules<'_>) -> Vec<Finding> {
     let commit = Commit { id: NEW.to_string(), author: author.clone(), message: message.to_string(), ..Commit::default() };
-    one(&Read { commit, trailers: trailers.to_vec(), patch: String::new(), shaped: true, noted: false, kept: Vec::new() }, rules, &[], false)
+    one(&Read { commit, trailers: trailers.to_vec(), patch: String::new(), shaped: true, noted: false, kept: Vec::new() }, rules, false)
+}
+
+/// One message's form before its commit is made (the commit-msg hook), shown by [`NEW`]: not Red-Test, which reads the change.
+pub fn message_form(message: &str) -> Vec<Finding> {
+    form(NEW, message)
 }
 
 /// The id a staged change is shown by (the pre-commit hook's).
@@ -166,27 +200,35 @@ pub fn file_check(text: &str, rules: &Rules<'_>) -> Vec<Finding> {
     rules.list.find(text).into_iter().map(|(line, rule)| Finding { commit: FILE.to_string(), place: Place::Message { line }, rule }).collect()
 }
 
-/// Where the binary finds the list and the mailmap (`git config`), and the emails of commits made by hand.
+/// Where the binary finds the list and the mailmap (`git config`), the emails of commits made by hand, and those of authors
+/// taken in from outside.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     pub list: String,
     pub mailmap: String,
     pub by_hand: Vec<String>,
+    pub outside: Vec<String>,
 }
 
-/// The config keys: the list's path, the mailmap's path, and each email a commit by hand is authored by (multi-valued).
+/// The config keys: the list's path, the mailmap's path, each email a commit by hand is authored by, and each author's taken in
+/// from outside (both multi-valued).
 pub const LIST_KEY: &str = "cratarr.privacyList";
 pub const MAILMAP_KEY: &str = "cratarr.privacyMailmap";
 pub const BY_HAND_KEY: &str = "cratarr.privacyByHand";
+pub const OUTSIDE_KEY: &str = "cratarr.privacyOutside";
 
-/// The settings from `get` (one key's values); none of the list or the mailmap fails closed, the check never passing
-/// unconfigured.
-pub fn settings(get: &dyn Fn(&str) -> Vec<String>) -> Result<Settings, String> {
+/// The settings from `get` (one key's values); none where neither the list nor the mailmap is named, the check then being another
+/// machine's to make. One without the other fails closed: a machine that holds the list never passes for one that doesn't.
+pub fn settings(get: &dyn Fn(&str) -> Vec<String>) -> Result<Option<Settings>, String> {
     // git config's last value wins, as git reads it.
     let one = |key: &str| get(key).into_iter().rfind(|v| !v.trim().is_empty());
-    let list = one(LIST_KEY).ok_or("no privacy list configured")?;
-    let mailmap = one(MAILMAP_KEY).ok_or("no privacy mailmap configured")?;
-    Ok(Settings { list, mailmap, by_hand: get(BY_HAND_KEY) })
+    let (list, mailmap) = (one(LIST_KEY), one(MAILMAP_KEY));
+    if list.is_none() && mailmap.is_none() {
+        return Ok(None);
+    }
+    let list = list.ok_or("no privacy list configured")?;
+    let mailmap = mailmap.ok_or("no privacy mailmap configured")?;
+    Ok(Some(Settings { list, mailmap, by_hand: get(BY_HAND_KEY), outside: get(OUTSIDE_KEY) }))
 }
 
 /// The findings the repository keeps (`scripts/privacy-known`), by commit: a line a landed commit's full id (as git prints

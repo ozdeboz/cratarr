@@ -27,7 +27,7 @@ from?: string,
  */
 undo: string | null, 
 /**
- * Once failed: why.
+ * Once failed: why. While it waits for something of its own (a good copy of a damaged track, a layout still learnt): for what.
  */
 why: string | null, 
 /**

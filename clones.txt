@@ -80,7 +80,6 @@ server/crates/app/src/app/file_runs.rs	server/crates/requests/src/app/track_fetc
 server/crates/app/src/app/import_files.rs	server/crates/app/src/app/import_files.rs	16
 server/crates/app/src/app/incoming_tests_top.rs	server/crates/file-changes/src/app/file_runs.rs	6
 server/crates/app/src/app/kept.rs	server/crates/playing/src/app/describe.rs	12
-server/crates/app/src/app/kodi.rs	server/crates/incoming/src/app/incoming.rs	7
 server/crates/app/src/app/library_ids_tests.rs	server/crates/app/src/app/library_ids_tests.rs	6
 server/crates/app/src/app/matching.rs	server/crates/app/src/app/matching.rs	67
 server/crates/app/src/app/matching.rs	server/crates/app/src/app/requests_s2_tests.rs	12
@@ -101,7 +100,7 @@ server/crates/catalogue/src/catalogue/identity.rs	server/crates/domain/src/facts
 server/crates/catalogue/src/catalogue/mod.rs	server/crates/catalogue/src/catalogue/mod.rs	33
 server/crates/catalogue/src/catalogue/mod.rs	server/crates/playing/src/app/playing_catalogue/tests.rs	7
 server/crates/catalogue/src/catalogue_data/mod.rs	server/crates/catalogue/src/catalogue_ext/mod.rs	12
-server/crates/catalogue/src/catalogue_data/mod.rs	server/crates/discography/src/discography_data/mod.rs	12
+server/crates/catalogue/src/catalogue_data/mod.rs	server/crates/discography/src/discography_data/mod.rs	6
 server/crates/catalogue/src/catalogue_data/mod.rs	server/crates/requests/src/app/requests_data.rs	6
 server/crates/catalogue/src/catalogue_ext/records.rs	server/crates/discography/src/discography_catalogue/labels.rs	7
 server/crates/catalogue/src/tags.rs	server/crates/catalogue/src/tags.rs	9
@@ -122,7 +121,6 @@ server/crates/discography/src/discography_data/mod.rs	server/crates/incoming/src
 server/crates/discography/src/serve/served_library.rs	server/crates/discography/src/serve/served_library.rs	20
 server/crates/discography/src/serve/served_library_tests.rs	server/crates/discography/src/serve/served_library_tests.rs	8
 server/crates/discover/src/app/discover.rs	server/crates/discover/src/app/discover.rs	50
-server/crates/discover/src/discover_data.rs	server/crates/discover/src/discover_data.rs	6
 server/crates/domain/src/can.rs	server/crates/domain/src/record.rs	19
 server/crates/domain/src/can.rs	server/crates/domain/tests/domain.rs	18
 server/crates/domain/src/credited.rs	server/crates/domain/src/credited.rs	7
@@ -131,7 +129,6 @@ server/crates/domain/src/facts.rs	server/crates/domain/src/which_release.rs	7
 server/crates/domain/src/failures.rs	server/crates/domain/src/failures.rs	7
 server/crates/domain/src/owners.rs	server/crates/domain/src/owners.rs	7
 server/crates/domain/src/record.rs	server/crates/domain/src/record.rs	6
-server/crates/domain/src/soulseek/tests.rs	server/crates/domain/src/wording/tests.rs	7
 server/crates/domain/src/steps.rs	server/crates/domain/src/steps.rs	6
 server/crates/domain/tests/album_groups.rs	server/crates/domain/tests/artist_ids.rs	10
 server/crates/domain/tests/album_groups.rs	server/crates/domain/tests/folder_ids.rs	9
@@ -148,9 +145,9 @@ server/crates/file-changes/src/moves.rs	server/crates/health/src/app/health.rs	6
 server/crates/file-changes/src/moves.rs	server/crates/incoming/src/app/incoming.rs	6
 server/crates/file-changes/src/moves.rs	server/crates/requests/src/app/track_fetch.rs	7
 server/crates/file-changes/src/trash.rs	server/crates/file-changes/src/trash.rs	32
-server/crates/incoming/src/app/incoming.rs	server/crates/incoming/src/app/incoming.rs	107
+server/crates/incoming/src/app/incoming.rs	server/crates/incoming/src/app/incoming.rs	86
 server/crates/incoming/src/app/incoming.rs	server/crates/incoming/src/app/incoming/queue.rs	23
-server/crates/incoming/src/app/incoming.rs	server/crates/incoming/src/app/incoming/replace.rs	103
+server/crates/incoming/src/app/incoming.rs	server/crates/incoming/src/app/incoming/replace.rs	57
 server/crates/incoming/src/app/incoming.rs	server/crates/requests/src/app/soulseek.rs	7
 server/crates/incoming/src/app/incoming/layout_tests.rs	server/crates/incoming/src/app/incoming/layout_tests.rs	6
 server/crates/incoming/src/app/incoming/queue.rs	server/crates/incoming/src/app/incoming/queue.rs	12
@@ -201,11 +198,10 @@ server/crates/records/src/app/originals.rs	server/crates/records/src/app/works.r
 server/crates/records/src/app/references.rs	server/crates/records/src/app/references.rs	12
 server/crates/records/src/app/references_door.rs	server/crates/records/src/app/references_door.rs	10
 server/crates/requests/src/app/requests.rs	server/crates/requests/src/app/requests.rs	6
-server/crates/requests/src/app/soulseek.rs	server/crates/requests/src/app/soulseek.rs	272
+server/crates/requests/src/app/soulseek.rs	server/crates/requests/src/app/soulseek.rs	255
 server/crates/requests/src/app/spotify/store.rs	server/crates/requests/src/app/spotify/store.rs	6
 server/crates/requests/src/app/track_fetch.rs	server/crates/requests/src/app/track_fetch.rs	61
 server/crates/requests/src/app/track_fetch.rs	server/crates/requests/src/fixtures/gate.rs	16
-server/crates/requests/src/app/track_intake.rs	server/crates/requests/src/app/track_intake.rs	12
 server/crates/runner/src/jobs.rs	server/crates/runner/src/jobs.rs	6
 server/crates/search/src/app/beyond.rs	server/crates/search/src/app/beyond.rs	6
 server/crates/search/src/app/search.rs	server/crates/search/src/app/search.rs	70
@@ -254,7 +250,7 @@ server/src/pool_s3c.rs	server/src/pool_s3d.rs	6
 server/src/pool_s3d.rs	server/src/pool_s3e.rs	16
 server/src/pool_s3e.rs	server/src/pool_s3f.rs	16
 server/src/sizes.rs	server/src/sizes.rs	6
-server/tests/e2e.rs	server/tests/e2e.rs	420
+server/tests/e2e.rs	server/tests/e2e.rs	418
 server/tests/sk6_harness/slskd_sharing.rs	server/tests/sk6_harness/slskd_sharing.rs	21
 web/e2e/announce.e2e.mjs	web/e2e/find-fold.e2e.mjs	7
 web/e2e/backdrop-step.e2e.mjs	web/e2e/cut.e2e.mjs	7

@@ -19,7 +19,7 @@ import { getWork } from './calls';
   import Asking from '../ui/Asking.svelte';
   import MenuSheet from '../ui/MenuSheet.svelte';
   import { playCollection } from '../playing/play.svelte';
-  import { clockText } from '../playing/remote.svelte';
+  import { clockText } from '../core/amounts';
   import Row from '../lists/Row.svelte';
   import { toast } from '../core/toast.svelte';
   import { inPartOrder, movementLabel } from './works';

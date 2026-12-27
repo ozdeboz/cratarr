@@ -447,12 +447,6 @@
     },
     {
       "row": "an answer steps the limit's run down a rung, not back to its start",
-      "waits": {
-        "count": 3,
-        "first": 5,
-        "most": 60,
-        "within": 120
-      },
       "steps": [
         {
           "at": 0,
@@ -507,16 +501,16 @@
             "wait": 20
           }
         }
-      ]
-    },
-    {
-      "row": "answers in a row step it down to its first, then end it",
+      ],
       "waits": {
         "count": 3,
         "first": 5,
         "most": 60,
         "within": 120
-      },
+      }
+    },
+    {
+      "row": "answers in a row step it down to its first, then end it",
       "steps": [
         {
           "at": 0,
@@ -564,7 +558,13 @@
             "wait": 5
           }
         }
-      ]
+      ],
+      "waits": {
+        "count": 3,
+        "first": 5,
+        "most": 60,
+        "within": 120
+      }
     },
     {
       "row": "a Retry-After of a second in a row doubles from it to its cap",
@@ -688,6 +688,184 @@
             "unreachable": false,
             "wait": 60
           }
+        }
+      ],
+      "waits": {
+        "count": 3,
+        "first": 5,
+        "most": 60,
+        "within": 120
+      }
+    },
+    {
+      "row": "a question declined for everyone's load waits what it said, never doubled",
+      "steps": [
+        {
+          "at": 0,
+          "heard": {
+            "shed": {
+              "said": 1
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 1
+          }
+        },
+        {
+          "at": 2,
+          "heard": {
+            "shed": {
+              "said": 1
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 1
+          }
+        },
+        {
+          "at": 4,
+          "heard": {
+            "shed": {
+              "said": 1
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 1
+          }
+        },
+        {
+          "at": 6,
+          "heard": {
+            "shed": {
+              "said": 1
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 1
+          }
+        },
+        {
+          "at": 8,
+          "heard": "answered",
+          "holds": null
+        },
+        {
+          "at": 9,
+          "heard": {
+            "shed": {
+              "said": 1
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 1
+          }
+        }
+      ],
+      "waits": {
+        "count": 3,
+        "first": 5,
+        "most": 60,
+        "within": 120
+      }
+    },
+    {
+      "row": "it leaves our own limit's run where it was",
+      "steps": [
+        {
+          "at": 0,
+          "heard": {
+            "limit": {
+              "said": null
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 5
+          }
+        },
+        {
+          "at": 6,
+          "heard": {
+            "limit": {
+              "said": null
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 10
+          }
+        },
+        {
+          "at": 17,
+          "heard": {
+            "shed": {
+              "said": 1
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 1
+          }
+        },
+        {
+          "at": 19,
+          "heard": {
+            "limit": {
+              "said": null
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 20
+          }
+        }
+      ],
+      "waits": {
+        "count": 3,
+        "first": 5,
+        "most": 60,
+        "within": 120
+      }
+    },
+    {
+      "row": "it is an answer: it ends the unreachable run",
+      "steps": [
+        {
+          "at": 0,
+          "heard": "unreachable",
+          "holds": null
+        },
+        {
+          "at": 1,
+          "heard": "unreachable",
+          "holds": null
+        },
+        {
+          "at": 2,
+          "heard": {
+            "shed": {
+              "said": 1
+            }
+          },
+          "holds": {
+            "unreachable": false,
+            "wait": 1
+          }
+        },
+        {
+          "at": 4,
+          "heard": "unreachable",
+          "holds": null
+        },
+        {
+          "at": 5,
+          "heard": "unreachable",
+          "holds": null
         }
       ],
       "waits": {

@@ -3,4 +3,4 @@
 /**
  * What Soulseek says of a request's record (W5): its item's state, as the request reads it.
  */
-export type SoulseekWord = { "state": "searching" } | { "state": "found" } | { "state": "fetching", percent: number, } | { "state": "waiting", why: string | null, } | { "state": "stuck", why: string | null, };
+export type SoulseekWord = { "state": "searching" } | { "state": "found" } | { "state": "fetching", percent: number, } | { "state": "checking" } | { "state": "waiting", why: string | null, } | { "state": "stuck", why: string | null, };

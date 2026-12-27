@@ -830,7 +830,7 @@ async fn home_artists(ctx: Ctx, Query(q): Query<TasteQuery>) -> Result<Json<Home
     let lib = served.library.clone();
     let rows = cratarr_core::run::spawn_blocking(move || -> anyhow::Result<_> {
         // Home shows no album without a cover (the owner, 2026-10-24).
-        let coverless = lib.coverless()?;
+        let coverless = lib.coverless(None)?;
         Ok(lib.artist_albums()?.into_iter().filter(|r| !coverless.contains(&r.3)).collect::<Vec<_>>())
     })
     .await

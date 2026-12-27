@@ -12,6 +12,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use cratarr_domain::ids::AccountId;
+
 use super::App;
 use crate::app::app_data::AppData;
 
@@ -59,6 +61,14 @@ pub fn loops(app: &Arc<App>) {
         // Discogs' round, 6-hourly.
         cratarr_records::app::discogs::start(reader);
     }
+    // The records MusicBrainz did not answer for in a look of Discover's, asked again (LOOK-1).
+    if let Some(served) = &app.served {
+        cratarr_discover::app::owed::start(served.userdata.clone(), app.outside());
+    }
+    // Discover's look for each account that opens it, every night (LOOK-5).
+    if let Some(looks) = night_looks(app) {
+        cratarr_discover::app::night::start(looks);
+    }
     // The library's words: MusicBrainz, Discogs and Last.fm asked in the background (lane C's GEN).
     if let Some(reader) = &app.record_reader {
         cratarr_records::app::harvest::start(reader);
@@ -87,6 +97,23 @@ pub fn loops(app: &Arc<App>) {
     warn_unbegun("carry-on", cratarr_incoming::app::incoming::schedule_carry_on());
 }
 
+/// What Discover's looks by night read and write (LOOK-5): none without Cratarr's own library, as no look runs there.
+pub fn night_looks(app: &App) -> Option<cratarr_discover::app::night::Looks> {
+    let (served, records) = (app.served.as_ref()?, app.records.as_ref()?);
+    let accounts = served.clone();
+    Some(cratarr_discover::app::night::Looks {
+        library: served.library.clone(),
+        catalogue: served.catalogue.clone(),
+        userdata: served.userdata.clone(),
+        data_dir: served.data_dir.clone(),
+        records: records.clone(),
+        artists: app.artists.clone(),
+        accounts: Arc::new(move || accounts.accounts.users.all().into_iter().filter(|u| u.active).map(|u| AccountId::from_raw(u.name)).collect()),
+        zone: |account| cratarr_crates::app::moment::tz_for(cratarr_crates::app::moment::told(cratarr_core::app::moment::now_secs()).as_ref(), account),
+        clock: cratarr_core::run::clock::Clock::real(),
+    })
+}
+
 /// A start `loops` makes that failed, in the log (`library`), the other loops begun as ever: one warning for them all, as each
 /// warn! scores the branches it expands to (0114).
 fn warn_unbegun(what: &str, begun: Result<(), String>) {
@@ -97,7 +124,7 @@ fn warn_unbegun(what: &str, begun: Result<(), String>) {
 
 /// What `loops` begins, each by the call that begins it, in its order, with the schedule's kind where it begins one (SCENARIOS-RN2
 /// RN2.1: `loops()` begins schedules only; the arrival's watch begins its jobs as the record pass finds arrivals): LK.S1's every-schedule test reads this list against the function's own text, so a call taken out of it is named.
-pub const BEGINS: [(&str, Option<&str>); 24] = [
+pub const BEGINS: [(&str, Option<&str>); 26] = [
     ("references::start_due_reads(", Some(cratarr_records::app::references::READ_KIND)),
     ("soulseek::start(app)", Some(cratarr_requests::app::soulseek::ROUND)),
     ("spotify::start(sp)", Some(cratarr_requests::app::spotify::LOOK_KIND)),
@@ -109,6 +136,8 @@ pub const BEGINS: [(&str, Option<&str>); 24] = [
     ("a.build_slowly(", Some(cratarr_records::app::artists::KIND)),
     ("originals::start(", Some(cratarr_records::app::originals::KIND)),
     ("discogs::start(", Some(cratarr_records::app::discogs_facts::PASS_KIND)),
+    ("owed::start(", Some(cratarr_discover::app::owed::KIND)),
+    ("night::start(", Some(cratarr_discover::app::night::KIND)),
     ("harvest::start(", Some(cratarr_records::app::harvest::KIND)),
     ("lastfm::schedule_pro_check(app.outside())", Some(cratarr_listening::app::lastfm::PRO_KIND)),
     ("classical::start_work_titles(", Some(cratarr_records::app::classical::WORK_TITLES_KIND)),

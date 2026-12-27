@@ -40,7 +40,7 @@ For maintainers. How a version is made; where and how a maintainer runs it is th
 4. The release on GitHub's `main` as one commit, the tag `vX.Y.Z` on that commit, and the image built from it. Only
    that commit and that tag are pushed, the tag by its name, never with `git push --tags`, and never a tag on `trunk` or
    a release branch: everything a tag reaches is published, the whole development history with it, and a pushed
-   history cannot be taken back. Before the push, GitHub's own steps (the command in `.github/workflows/ci.yml`) are run on a
+   history cannot be taken back. Before the push, GitHub's own steps (both `scripts/gate.sh` commands in `.github/workflows/ci.yml`) are run on a
    fresh clone of that one commit, with no history and none of the machine's settings: what GitHub will see.
 5. The release the next one's memory is held to: `last` in `scripts/gate/memory.json`, its version, its commit and the
    day. The `anchor` beside it stays the series' first release and moves only when the owner accepts a rise.

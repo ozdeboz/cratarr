@@ -674,6 +674,8 @@ pub async fn get_or_read_named(store: &ArtistInfo, library: &Arc<cratarr_index::
     let (catalogue2, n) = (catalogue.clone(), name.to_string());
     let (key, artist) = cratarr_core::run::spawn_blocking(move || key_of_name(&catalogue2, &n)).await.ok()?.ok()?;
     match artist {
+        // By night, as known: the artist builder reads those here.
+        Some(_) if by.why() == cratarr_outside::app::outside::Why::Background => store.info(&key),
         Some(a) => get_or_read_artist(store, library, catalogue, records, ArtistId::from_raw(a), job).await,
         None => store.get_or_read(&key, &PhotoOf { name: name.trim().to_string(), ..Default::default() }, by).await,
     }

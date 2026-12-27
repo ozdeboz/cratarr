@@ -106,6 +106,10 @@ CREATE TABLE discover_answer (
 CREATE TABLE discover_around (user TEXT PRIMARY KEY, state TEXT NOT NULL) WITHOUT ROWID;
 -- table discover_found
 CREATE TABLE discover_found (user TEXT PRIMARY KEY, at INTEGER NOT NULL, found TEXT NOT NULL) WITHOUT ROWID;
+-- table discover_picks
+CREATE TABLE discover_picks (
+  user TEXT NOT NULL, part TEXT NOT NULL, name TEXT NOT NULL, at INTEGER NOT NULL, picks TEXT NOT NULL,
+  PRIMARY KEY (user, part)) WITHOUT ROWID;
 -- table excluded_artist
 CREATE TABLE excluded_artist (
            user TEXT NOT NULL, key TEXT NOT NULL, name TEXT NOT NULL, at INTEGER NOT NULL, records TEXT,

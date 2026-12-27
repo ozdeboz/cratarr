@@ -332,7 +332,7 @@ impl Memory {
     pub async fn fits(&'static self, kind: &str, job: Option<&Handle>) -> Result<Fits, cratarr_core::memwatch::NeverFits> {
         let k = crate::kinds::of(kind);
         let Some(work) = k.work else { return Ok(Fits { mem: self, place: None }) };
-        let mut waiting = cratarr_core::memwatch::Waiting::begun(cratarr_domain::pace::need_mb(work, 3_600, 44_100).unwrap_or(0));
+        let mut waiting = cratarr_core::memwatch::Waiting::begun(cratarr_core::memwatch::Need { job: k.kind, mb: cratarr_domain::pace::need_mb(work, 3_600, 44_100).unwrap_or(0) });
         let mut said = false;
         loop {
             let freed = self.freed.notified();
@@ -438,7 +438,7 @@ mod tests {
             ("crates/app/src/app/retention.rs::reread", "ONE", "retention's pass one at a time"),
             ("crates/requests/src/app/room.rs::space", "ONE", "the disks' free space read one at a time (AL03)"),
             ("crates/discover/src/app/around_records.rs::CHANGING", "CHANGING", "around records' changes one at a time"),
-            ("crates/file-changes/src/moves.rs::shares", "PROBING", "one mount probed at a time"),
+            ("crates/file-changes/src/moves.rs::probed", "PROBING", "one mount probed at a time"),
             ("crates/core/src/run/builds.rs::default", "turn", "a filter's builds one at a time per account (FB1.2)"),
         ];
         let limit = |l: &str| {
@@ -612,5 +612,27 @@ mod tests {
             drop(d);
         }
         drop((i, decode, import));
+    }
+
+    /// A job may wait for room at each of its files, a look's time at each: no line each in the log, but as the job ends how many times
+    /// it waited, and how long in all.
+    #[tokio::test(start_paused = true)]
+    async fn a_job_says_at_its_end_how_often_it_waited_for_room() {
+        use cratarr_core::diagnostics::testing::logged_lines;
+        let r = fresh();
+        let mem: &'static Memory = Box::leak(Box::new(Memory::new()));
+        let job = r.begin_keyed("decode", "decode", None).unwrap();
+        for _ in 0..2 {
+            cratarr_core::memwatch::FULL.set(true);
+            let waiting = mem.fits("decode", Some(&job));
+            tokio::pin!(waiting);
+            assert!(tokio::time::timeout(Duration::from_secs(4), &mut waiting).await.is_err(), "no room");
+            cratarr_core::memwatch::FULL.set(false);
+            drop(tokio::time::timeout(Duration::from_secs(10), &mut waiting).await.expect("room at its next look").unwrap());
+        }
+        let ends = |job: Handle| logged_lines(|| job.finish(Ok::<_, anyhow::Error>(()))).into_iter().filter(|l| l.contains("for room")).collect::<Vec<_>>();
+        let said = ends(job);
+        assert!(said.len() == 1 && ["memory: waited for room", " job=decode", " times=2", " waited_s=10"].iter().all(|h| said[0].contains(h)), "at its end, once: {said:?}");
+        assert_eq!(ends(r.begin_keyed("decode", "decode", None).unwrap()), Vec::<String>::new(), "the next one waited for nothing");
     }
 }

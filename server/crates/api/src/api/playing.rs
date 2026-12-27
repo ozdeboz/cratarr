@@ -17,7 +17,7 @@ use crate::ctx::{ChangeAt, Ctx};
 use cratarr_index::serve::listener::Listener;
 use cratarr_index::change_log::{ChangeKind, Op, item_id};
 use cratarr_domain::percent::encoded;
-use super::common::{ApiError, ChannelWriter, Favorite, Follow, LastWins, bandcamp_failed, bandcamp_relay, copy_gains, may_keep, own_group, plain_id, replay_gain_of, served_song, with_log, without_of};
+use super::common::{ApiError, ChannelWriter, Favorite, Follow, LastWins, bandcamp_failed, bandcamp_relay, copy_gains, may_keep, own_group, plain_id, replay_gain_of, served_song, track_file, with_log, without_of};
 
 pub(crate) fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -624,10 +624,10 @@ async fn stream(ctx: Ctx, Path((source, id)): Path<(String, String)>, Query(q): 
         // place in the file it is at; else the player's own range.
         return bandcamp_relay(ctx.served.as_deref(), &id, headers.get(header::RANGE).and_then(|v| v.to_str().ok()), q.from_ms, &ctx.acting).await;
     }
-    let (cat, who) = (app.library.catalogue(), ctx.listener_from(q.from.as_deref()).await);
-    let found = cratarr_core::run::spawn_blocking(move || cratarr_playing::stream::locate(&cat, &who, &source, &id)).await.ok().flatten();
-    let Some((path, kind, duration_ms)) = found else {
-        return refused(StatusCode::NOT_FOUND, "That track is not in the library.");
+    let who = ctx.listener_from(q.from.as_deref()).await;
+    let (path, kind, duration_ms) = match track_file(&app, who, source, id).await {
+        Ok(found) => found,
+        Err(why) => return why,
     };
     if q.whole == Some(1) {
         return whole_stream(&app, path, kind, duration_ms, Lossless::of(q.as_.as_deref()).unwrap_or(Lossless::Original), &headers).await;

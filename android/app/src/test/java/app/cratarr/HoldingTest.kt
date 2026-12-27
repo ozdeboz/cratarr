@@ -48,6 +48,16 @@ class HoldingTest {
     }
 
     @Test
+    fun turned_away_by_a_proxy_it_asks_no_more_until_cratarr_answers() {
+        holding.begin()
+        holding.begin(asks = false)
+        assertTrue(Holding.now)
+        assertEquals("no knock in a while", 0, waiting.size)
+        holding.answered()
+        assertEquals(1, tries)
+    }
+
+    @Test
     fun one_wait_at_a_time() {
         holding.begin()
         holding.begin()
@@ -99,7 +109,7 @@ class HoldingTest {
         val failed = service.substringAfter("val action = when {").substringBefore("LinkLog.add(")
         assertTrue(failed, failed.contains("Patience.outOfReach(cause) -> \"hold\""))
         assertTrue("before anything that moves on", failed.indexOf("\"hold\"") < failed.indexOf("\"skip\""))
-        assertTrue(service.substringAfter("when (action) {").contains("\"hold\" -> holding.begin()"))
+        assertTrue(service.substringAfter("when (action) {").contains("\"hold\" -> holding.begin("))
     }
 
     @Test

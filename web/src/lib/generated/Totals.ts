@@ -9,7 +9,7 @@ export type Totals = {
  */
 mine: number, 
 /**
- * The account's requests still waiting for an answer.
+ * The account's requests that wait for an answer, an administrator's among them (WNT-4).
  */
 mine_waiting: number, 
 /**

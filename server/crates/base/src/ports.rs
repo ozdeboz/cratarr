@@ -47,6 +47,35 @@ pub trait Files: Send + Sync {
     /// Whether a copy from folder `from` into folder `to` shares its blocks: tried once, and kept. Read below the disk floor, where a
     /// Want's copy is made only if it takes no new space (AL03.1).
     fn shares(&self, from: &Path, to: &Path) -> bool;
+    /// The plan's new files all standing, the old ones left where they are (CPY-8): each old file as it was, none where it is gone.
+    /// Finishes one a stop cut short. A port that cannot moves them, so none is left to wait.
+    fn stand(&self, turn: &Turn, plan: &[crate::moves::Step]) -> Result<Vec<Option<crate::moves::Was>>> {
+        self.move_all(turn, plan)?;
+        Ok(vec![None; plan.len()])
+    }
+    /// An old file `stand` left goes, if it is still the one that was moved; `look`: its new one is held against it first.
+    fn let_go(&self, _turn: &Turn, _step: &crate::moves::Step, _was: &crate::moves::Was, _look: bool) -> Result<crate::moves::LetGo> {
+        Ok(crate::moves::LetGo::Kept)
+    }
+    /// Whether an old file `stand` left still waits: no other file has its name.
+    fn still_waits(&self, _step: &crate::moves::Step, _was: &crate::moves::Was) -> bool {
+        false
+    }
+    /// A plan `stand` could not finish, as another file is in its way, taken back whole: the name that file has, from its folder.
+    /// None where that is not what keeps it, or a port does not say; then nothing is touched.
+    fn back_off(&self, _turn: &Turn, _plan: &[crate::moves::Step]) -> Result<Option<String>> {
+        Ok(None)
+    }
+    /// How many bytes are missing on the disks the plan's files go to, where the plan does not fit (CPY-8): asked before a move is
+    /// begun. None where it fits, or a port does not say.
+    fn missing(&self, _plan: &[crate::moves::Step]) -> Option<u64> {
+        None
+    }
+    /// As `missing`, for a plan of copies (`copy_all`): one that stays on its disk takes room too, unless it shares its original's
+    /// blocks there.
+    fn missing_for_copies(&self, _plan: &[crate::moves::Step]) -> Option<u64> {
+        None
+    }
 }
 
 /// A write's outcome, its failure told to the one owner (SCENARIOS-WR WR14, WR9): where the disk refused it, the folders `blamed`

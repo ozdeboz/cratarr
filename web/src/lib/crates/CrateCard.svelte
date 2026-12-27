@@ -18,7 +18,7 @@
   import { longpress } from '../ui/longpress';
   import Icon from '../ui/Icon.svelte';
   import { plural } from '../listening/insights.svelte';
-  import { clockText } from '../playing/remote.svelte';
+  import { clockText } from '../core/amounts';
 
   // `why`: found by the search through its tracks (the server's deep search, decision 0072): which, and how many, in its
   // genres' place.

@@ -9,6 +9,7 @@ use std::sync::Mutex;
 use anyhow::{Context, Result, bail};
 
 use cratarr_core::app::library::epoch_now;
+use cratarr_core::source::Loaded;
 use cratarr_core::{
     source::Choice, source::Field, source::FieldKind, source::Fut, source::Kind, source::Library, source::Playing,
     source::PlaylistChange, source::PlaylistEvent, source::Source, source::Status, source::text, source::Track, source::Upcoming,
@@ -200,6 +201,25 @@ pub fn choose(playing: &[Started], sessions: &[Session], player: &Player, now: i
         }
     }
     newest_log.cloned()
+}
+
+/// What every player has loaded: each session's track, and each start the log has without a stop, for the players that report no
+/// session. An idle session counts as paused, as its record may show a track that stopped long ago.
+fn loaded_in(started: &[Started], sessions: &[Session], now: i64) -> Vec<Loaded> {
+    let audio = |i: &&PlayingItem| i.media_type.as_deref().is_none_or(|m| m.eq_ignore_ascii_case("Audio"));
+    let active = |s: &Session| s.last_activity_date.as_deref().and_then(cratarr_domain::timestamp::parse_iso_epoch).is_some_and(|t| now - t <= IDLE_SECS);
+    let mut out: Vec<Loaded> = Vec::new();
+    for s in sessions {
+        let Some(item) = s.now_playing_item.as_ref().filter(audio) else { continue };
+        let paused = !active(s) || s.play_state.as_ref().and_then(|p| p.is_paused).unwrap_or(false);
+        out.push(Loaded { track: item.id.clone(), paused });
+    }
+    for s in started {
+        if !out.iter().any(|l| l.track == s.item_id) {
+            out.push(Loaded { track: s.item_id.clone(), paused: false });
+        }
+    }
+    out
 }
 
 /// The sessions to send music to: every session of one device. The device is the chosen player (its most recently
@@ -699,6 +719,15 @@ impl Source for JellyfinSource {
                 })
                 .unwrap_or_default();
             Ok(Some(Playing { track: to_track(found), progress, started_at, player, favorite, upcoming }))
+        })
+    }
+
+    fn loaded<'a>(&'a self, _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, Vec<Loaded>> {
+        Box::pin(async move {
+            // Both or an error: what one of them alone does not show may play.
+            let (activity, sessions) = tokio::try_join!(self.jf.activity(100), self.jf.sessions())?;
+            let now = epoch_now();
+            Ok(loaded_in(&playing_from_activity(&activity, now, MAX_PLAYING_AGE_SECS), &sessions, now))
         })
     }
 
@@ -1272,6 +1301,18 @@ mod tests {
         assert_eq!(chosen(&playing, &[stale.clone()], "Finamp::Lenovo Tab").as_deref(), Some("logged"));
         // A session without dates (never active) counts as idle too.
         assert_eq!(chosen(&playing, &[session("Finamp", "Lenovo Tab", Some("old"))], "Finamp::Lenovo Tab").as_deref(), Some("logged"));
+    }
+
+    #[test]
+    fn every_session_and_logged_start_is_loaded() {
+        let started = ["a", "log"].map(|id| Started { item_id: id.into(), at: NOW - 60 });
+        let mut paused = fresh("Finamp", "Phone", Some("b"), 1, 0);
+        paused.play_state = Some(crate::jellyfin::PlayState { position_ticks: Some(0), is_paused: Some(true) });
+        let mut idle = fresh("Kodi", "Bedroom", Some("c"), 1, 0);
+        idle.last_activity_date = Some("2026-10-12T15:00:00Z".into());
+        let sessions = [fresh("Finamp", "Lenovo Tab", Some("a"), 1, 0), paused, idle, fresh("Finamp", "Quiet", None, 1, 0)];
+        let loaded: Vec<(String, bool)> = loaded_in(&started, &sessions, NOW).into_iter().map(|l| (l.track, l.paused)).collect();
+        assert_eq!(loaded, [("a", false), ("b", true), ("c", true), ("log", false)].map(|(t, p)| (t.to_string(), p)));
     }
 
     #[test]

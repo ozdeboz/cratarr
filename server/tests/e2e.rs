@@ -2261,7 +2261,7 @@ async fn the_card_hears_the_incoming_copy_end_to_end() {
 
     // Heard once, in the background, by its own files' names: begun by an administrator's open of the arrival, never by the card's
     // GET (LOOKUPS LK.B1).
-    ann.ok(reqwest::Method::POST, "/api/records/open", json!({ "record": id, "from": "incoming" })).await;
+    ann.ok(reqwest::Method::POST, "/api/records/open", json!({ "record": id })).await;
     s.until("the copy heard", Duration::from_secs(120), || async {
         let card = ann.get(&format!("/api/albums/cratarr/{id}/card?from={from}")).await;
         card["checks"].as_array().unwrap().iter().any(|c| c["key"] == "sound" && c["state"] != "waiting")
@@ -3437,6 +3437,17 @@ async fn a_request_for_a_stored_album_makes_a_copy_end_to_end() {
     std::fs::remove_dir_all(&root).ok();
 }
 
+/// The accounts root, an administrator, and ann and bob, users, on `s`, which root acts on; MusicBrainz is asked nothing.
+async fn root_ann_and_bob(s: &Server) {
+    s.ok(reqwest::Method::PUT, "/api/settings/musicbrainz", json!({ "enabled": false })).await;
+    for (name, admin) in [("root", true), ("ann", false), ("bob", false)] {
+        s.ok(reqwest::Method::POST, "/api/users", json!({ "name": name, "password": format!("{name} pw"), "admin": admin })).await;
+        if name == "root" {
+            s.act_as("root", "root pw").await;
+        }
+    }
+}
+
 /// T5.1 (the owner's "Yes, from anyone's"): Ann, a user, Wants "Other Room", which only Bob's own music holds, and an
 /// administrator approves it. Bob's copy is copied into Ann's own music byte for byte, under its own folder's name, on the record's
 /// tracks; her request reads done, its state alone as an account other than an administrator reads one (W6; OQ-I: "just
@@ -3456,13 +3467,7 @@ async fn a_want_of_a_record_only_in_bobs_music_copies_his_end_to_end() {
     let (lidarr, lidarr_asked) = recording(json!({ "version": "2.0.0" })).await;
     let (slskd, slskd_asked) = recording(json!({})).await;
     let s = Server::start_with(&data, &[("LIDARR_URL", lidarr.as_str()), ("LIDARR_API_KEY", "key")]).await;
-    s.ok(reqwest::Method::PUT, "/api/settings/musicbrainz", json!({ "enabled": false })).await;
-    for (name, admin) in [("root", true), ("ann", false), ("bob", false)] {
-        s.ok(reqwest::Method::POST, "/api/users", json!({ "name": name, "password": format!("{name} pw"), "admin": admin })).await;
-        if name == "root" {
-            s.act_as("root", "root pw").await;
-        }
-    }
+    root_ann_and_bob(&s).await;
     s.ok(reqwest::Method::PUT, "/api/settings/slskd", json!({ "url": slskd, "key": "k", "folder": completed, "enabled": true })).await;
     let (theirs, mine) = (own.join("bob"), own.join("ann"));
     let album = s.read_in("Other Room", &theirs).await;
@@ -3500,6 +3505,56 @@ async fn a_want_of_a_record_only_in_bobs_music_copies_his_end_to_end() {
     };
     assert!(asked(&lidarr_asked, &["/api/v1/album/lookup"]).is_empty(), "Lidarr asked: {:?}", lidarr_asked.lock().unwrap());
     assert!(asked(&slskd_asked, &["/api/v0/searches"]).is_empty(), "slskd asked: {:?}", slskd_asked.lock().unwrap());
+    s.stop();
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// WNT-4 and Approve (the owner, 2026-12-26). "Other Room" is whole only in Bob's own music, which he has switched off, and Ann has none:
+/// her Want waits for an administrator, and root's Requests list it among those waiting. Approve is the record's own Save to Music: the
+/// one the record offers root, tapped on the request and on the record at once and once more after, goes once: Music holds one copy,
+/// Bob's music is as it was, and her request is delivered with nothing left waiting.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "the end-to-end suite: the Dockerfile's e2e stage"]
+async fn a_waiting_request_approved_twice_makes_one_copy_end_to_end() {
+    let root = temp("want-approved");
+    let (music, own, data) = (root.join("library/music"), root.join("library/own"), root.join("data"));
+    std::fs::create_dir_all(&data).unwrap();
+    make_layout(&root.join("library"));
+    settings(&data, &[(&music, "main")], &own);
+    let file = data.join("settings.json");
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    saved["sources"][0]["values"]["own_music_off"] = json!(["ann", "bob"]);
+    std::fs::write(&file, serde_json::to_vec_pretty(&saved).unwrap()).unwrap();
+    let s = Server::start(&data).await;
+    root_ann_and_bob(&s).await;
+    let (theirs, admin, ann) = (own.join("bob"), s.sign_in("root", "root pw").await, s.sign_in("ann", "ann pw").await);
+    let album = s.read_in("Other Room", &theirs).await;
+    let id = album["id"].as_str().unwrap().to_string();
+    let (bobs, before) = (as_it_lies(&theirs), audio_under(&music).len());
+    let asked = ann.ok(reqwest::Method::POST, "/api/requests/want", json!({ "record": id, "artist": "Salt Meridian", "album": "Other Room" })).await;
+    let request = asked["request"]["id"].as_i64().unwrap();
+    let waiting = || async { admin.get("/api/requests").await["waiting"].as_array().unwrap().iter().map(|r| (r["id"].as_i64().unwrap(), r["state"]["state"].as_str().unwrap().to_string())).collect::<Vec<_>>() };
+    s.until("her request among root's waiting ones", Duration::from_secs(60), || async { waiting().await == [(request, "waiting_for_approval".to_string())] }).await;
+    // What the request's button opens: the record's own Save to Music.
+    let record = admin.get(&format!("/api/records/{id}?from=requests")).await;
+    let save = record["actions"].as_array().unwrap().iter().find(|a| a["name"] == "save_to" && a["fields"]["to"] == json!(id_of(&music))).cloned().unwrap_or_else(|| panic!("no Save to Music: {}", record["actions"]));
+    assert_eq!(save["fields"]["from"], json!(id_of(&theirs)), "from Bob's, off as it is: {save}");
+    let path = save["href"].as_str().unwrap().to_string();
+    let at = |p: &Path| id_of(p).replace('/', "%2F");
+    let preview = admin.get(&format!("{path}?from={}&to={}", at(&theirs), at(&music))).await;
+    let tap = || admin.send(reqwest::Method::POST, &path, copy_tap(&preview, &theirs, &music));
+    let ((one, said), (other, too)) = tokio::join!(tap(), tap());
+    assert!([(200, 409), (409, 200)].contains(&(one, other)), "one goes, the other is told: {said} {too}");
+    let (status, answer) = tap().await;
+    assert_eq!(status, 409, "and again after: {answer}");
+    let files = preview["files"].as_u64().unwrap() as usize;
+    assert_eq!(audio_under(&music).len(), before + files, "one copy in Music");
+    assert!(as_it_lies(&theirs) == bobs, "Bob's music as it was");
+    s.until("her request delivered at the round", Duration::from_secs(150), || async {
+        ann.get("/api/requests").await["mine"].as_array().unwrap().iter().any(|r| r["id"] == request && r["state"]["state"] == "delivered")
+    })
+    .await;
+    assert!(waiting().await.is_empty(), "nothing waits any more");
     s.stop();
     std::fs::remove_dir_all(&root).ok();
 }

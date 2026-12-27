@@ -63,6 +63,10 @@ pub fn as_catalogue<R>(f: impl FnOnce() -> R) -> R {
 /// The facts' watcher's wake (`set_facts_hook`), handed the catalogue whose kept version was read.
 type FactsWake = Box<dyn Fn(&Catalogue) + Send + Sync>;
 
+/// Whether a file on disk, by its folder, path, size and time (epoch seconds), is one an unfinished move made or left, not to be read
+/// as an arrival (`set_waiting_files`).
+pub type WaitingFiles = Arc<dyn Fn(cratarr_domain::ids::FolderKey, &str, u64, i64) -> bool + Send + Sync>;
+
 pub struct Catalogue {
     /// Its own number in this process, given as it opens and never given again (`id`).
     id: u64,
@@ -124,6 +128,8 @@ pub struct Catalogue {
     folder_rules: RwLock<FolderRules>,
     /// Each folder's library kind, as the library last set them (`set_folder_kinds`): what the walk's guard holds (R19a).
     kinds: RwLock<BTreeMap<i64, cratarr_domain::settings::LibraryKind>>,
+    /// Which files the walk passes over (`set_waiting_files`); none until it is set.
+    waiting_files: RwLock<Option<WaitingFiles>>,
     /// Rows written to what the crates' facts are read from (`count_facts_writes`).
     facts_written: Arc<AtomicU64>,
     /// How far above its start the last facts build's memory peaked, in MB (`Steps::grew_mb`): the room the next one waits for.
@@ -218,6 +224,17 @@ impl Catalogue {
     /// Its `kinds`, read by a handle's method (an accessor the move made).
     pub fn kinds(&self) -> &RwLock<BTreeMap<i64, cratarr_domain::settings::LibraryKind>> {
         &self.kinds
+    }
+
+    /// Who says which files wait (CPY-8), as the libraries' kinds are handed in: moving files is above the catalogue.
+    pub fn set_waiting_files(&self, waits: WaitingFiles) {
+        *self.waiting_files.write().unwrap_or_else(|p| p.into_inner()) = Some(waits);
+    }
+
+    /// Whether the walk passes over this file.
+    pub fn waits(&self, folder: cratarr_domain::ids::FolderKey, rel: &str, size: u64, mtime: i64) -> bool {
+        let waits = self.waiting_files.read().unwrap_or_else(|p| p.into_inner()).clone();
+        waits.is_some_and(|waits| waits(folder, rel, size, mtime))
     }
 
     /// Its `missing_hold`, read by a handle's method (an accessor the move made).

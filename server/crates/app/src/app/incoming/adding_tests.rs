@@ -238,17 +238,11 @@ async fn placed_copies_with_one_stamp_stay_their_own_records() {
 /// Mumia's list, T1-T4: 3:10, 4:20, 5:30, 6:40.
 const MUMIA: [(&str, i64); 4] = [("T1", 190_000), ("T2", 260_000), ("T3", 330_000), ("T4", 400_000)];
 
-/// COU.7 (T-COU-5, T-COU-16; COU.15 (c)): Mumia `al-3211`, MUSIC's copy (T1-T4, numbered) and WM.10's electronicfresh arrival in IN, one
-/// record, each arrival file holding the track it pairs with. (a) Replace: every old track paired with an arrival file by the track it
-/// holds, each new file taking over its track's id (so every play, heart, playlist line and queue entry on T1-T4 stays); the old files
-/// into MUSIC's trash; the new files' bytes as they arrived; the new folder named from the database; the new copy told as its record's;
-/// Undo puts it all back. (b) "Replace and carry over": refused whole, "Quiet until 0.19", nothing moved. Red first: named from the
-/// arrival's raw tags (no numbers: refused); carrying over written into the new files.
-#[tokio::test]
+/// Mumia `al-3211` in MUSIC (T1-T4, numbered) and its untagged arrival waiting in IN, one record, each arrival file holding its track;
+/// the served library Replace finds MUSIC's copy by, until `index_in_tests(None)`. The service, the record, its tracks, the arrival.
 #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
-async fn replace_by_an_untagged_arrival_keeps_every_id_and_writes_nothing() {
-    let (music, inc) = (folder("cou7-music"), folder("cou7-inc"));
-    let svc = on_disk(&music, &inc).await;
+async fn mumia_waiting(music: &Path, inc: &Path) -> (IncomingService, i64, Vec<i64>, Vec<(String, Vec<(&'static str, &'static str)>, i64)>) {
+    let svc = on_disk(music, inc).await;
     svc.lib.set_saved_template(Some(template()));
     let cat = svc.lib.catalogue();
     let mumia: Vec<(String, Vec<(&str, &str)>, i64)> = MUMIA
@@ -256,7 +250,7 @@ async fn replace_by_an_untagged_arrival_keeps_every_id_and_writes_nothing() {
         .zip(["1", "2", "3", "4"])
         .map(|((t, ms), n)| (format!("Polo & Pan/Mumia/0{n} {t}.mp3"), vec![("album", "Mumia"), ("albumartist", "Polo & Pan"), ("title", *t), ("tracknumber", n)], *ms))
         .collect();
-    files(&cat, &music, 0, &mumia);
+    files(&cat, music, 0, &mumia);
     pass(&cat);
     let r = record_at(&cat, 0, &mumia[0].0).expect("Mumia's record");
     let ids: Vec<i64> = mumia.iter().map(|(rel, ..)| cat.track_of(cratarr_domain::ids::FolderKey::of_row(0), rel).unwrap()).collect();
@@ -272,7 +266,7 @@ async fn replace_by_an_untagged_arrival_keeps_every_id_and_writes_nothing() {
             (format!("{MUMIA_DIR}/{name}"), tags, ms + 600)
         })
         .collect();
-    files(&cat, &inc, 1, &arrival);
+    files(&cat, inc, 1, &arrival);
     pass(&cat);
     for ((rel, ..), id) in arrival.iter().zip(&ids) {
         assert_eq!(cat.track_of(cratarr_domain::ids::FolderKey::of_row(1), rel), Some(*id), "{rel} holds its track (WM.10)");
@@ -282,6 +276,20 @@ async fn replace_by_an_untagged_arrival_keeps_every_id_and_writes_nothing() {
     serve.library.set_kinds(vec![(0, cratarr_domain::settings::LibraryKind::Main), (1, cratarr_domain::settings::LibraryKind::Incoming)]);
     serve.refresh(cratarr_core::run::job::Builder::Job(cratarr_core::run::job::Job::for_tests())).unwrap();
     cratarr_incoming::app::incoming::index_in_tests(Some(serve.library.clone()));
+    (svc, r, ids, arrival)
+}
+
+/// COU.7 (T-COU-5, T-COU-16; COU.15 (c)): Mumia `al-3211`, MUSIC's copy (T1-T4, numbered) and WM.10's electronicfresh arrival in IN, one
+/// record, each arrival file holding the track it pairs with. (a) Replace: every old track paired with an arrival file by the track it
+/// holds, each new file taking over its track's id (so every play, heart, playlist line and queue entry on T1-T4 stays); the old files
+/// into MUSIC's trash; the new files' bytes as they arrived; the new folder named from the database; the new copy told as its record's;
+/// Undo puts it all back. (b) "Replace and carry over": refused whole, "Quiet until 0.19", nothing moved. Red first: named from the
+/// arrival's raw tags (no numbers: refused); carrying over written into the new files.
+#[tokio::test]
+async fn replace_by_an_untagged_arrival_keeps_every_id_and_writes_nothing() {
+    let (music, inc) = (folder("cou7-music"), folder("cou7-inc"));
+    let (svc, r, ids, arrival) = mumia_waiting(&music, &inc).await;
+    let cat = svc.lib.catalogue();
     let before = (lying(&music), lying(&inc));
     // (b) carrying over: refused whole, before anything.
     let e = svc.replace("cratarr", &cratarr_domain::ids::served::record(r), Some("in"), Some("music"), None, false, true, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap_err();
@@ -307,6 +315,24 @@ async fn replace_by_an_untagged_arrival_keeps_every_id_and_writes_nothing() {
     let undo = done.undo.expect("its Undo");
     svc.undo(&undo, &cratarr_domain::serve::who::Acting::Cratarr).await.expect("(a) undone");
     assert_eq!((lying(&music).into_iter().filter(|(k, _)| !k.starts_with(cratarr_catalogue::catalogue_ext::folders::TRASH_DIR)).collect::<std::collections::BTreeMap<_, _>>(), lying(&inc)), (before.0.clone(), before.1.clone()), "(a) Undo puts it all back");
+    cratarr_incoming::app::incoming::index_in_tests(None);
+    for d in [music, inc] {
+        std::fs::remove_dir_all(d).ok();
+    }
+}
+
+/// CPY-8's table 3, a Replace by an arrival: refused before anything is touched, the old copy not taken to the trash.
+#[tokio::test]
+async fn a_replace_that_does_not_fit_moves_nothing() {
+    let (music, inc) = (folder("cpy8-replace-music"), folder("cpy8-replace-inc"));
+    let (svc, r, ..) = mumia_waiting(&music, &inc).await;
+    let full = cratarr_file_changes::ports::DiskWith { missing: Box::new(|_| Some(1_234_000_000)), ..Default::default() };
+    let svc = svc.with_files_for_tests(Arc::new(full));
+    let (before, at) = ((lying(&music), lying(&inc)), located(r, "Mumia", MUMIA_DIR, &inc));
+    let asked = MoveAsked { at: &at, into: 0, year: None, converted: Vec::new(), job: None, by: None };
+    let e = svc.replace_now(asked, &cratarr_domain::serve::who::Acting::Cratarr).await.map(|k| k.folder).unwrap_err().to_string();
+    assert!(e.contains("1.2 GB more room is needed") && e.contains(&*music.to_string_lossy()), "{e}");
+    assert_eq!((lying(&music), lying(&inc)), before, "nothing moved");
     cratarr_incoming::app::incoming::index_in_tests(None);
     for d in [music, inc] {
         std::fs::remove_dir_all(d).ok();

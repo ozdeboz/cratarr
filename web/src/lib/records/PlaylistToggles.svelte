@@ -7,7 +7,7 @@
   // One's own playlists only: another user's shared one is theirs to change (decision 0051).
   import type { Snippet } from 'svelte';
   import ListHead from '../lists/ListHead.svelte';
-  import { howMany, LIST_ORDERS, playlistBy } from '../lists/pageView.svelte';
+  import { howMany, LIST_ORDERS, orderPlaylists } from '../lists/pageView.svelte';
   import { LIST_WIDTHS, recordPrefs } from './recordPrefs';
   import SizeControl from '../lists/SizeControl.svelte';
 
@@ -25,10 +25,7 @@
   } = $props();
 
   let width = $state(0);
-  const sorted = $derived.by(() => {
-    const by = playlistBy<T>(recordPrefs.listOrder, recordPrefs.listDown, ticked);
-    return playlists.filter((p) => p.mine !== false).sort(by);
-  });
+  const sorted = $derived(orderPlaylists(playlists.filter((p) => p.mine !== false), recordPrefs.listOrder, recordPrefs.listDown, ticked));
 </script>
 
 <div class="head">

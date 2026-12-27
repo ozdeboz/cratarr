@@ -1,8 +1,7 @@
 <script lang="ts">
   // The queue's menu (decision 0058; the owner, 2026-10-23): the Queue sheet's ⋮ beside its search, and a long-press on
-  // the full player's Queue button. Shuffle and Repeat at its header's end (the owner, 2026-10-26: Repeat out of the
-  // player's row, 0.9.8; Repeat off, all, one, lit while on; once: a queue always has an order, Undo puts the order before back), and under the name what the queue is
-  // made of: how many of its tracks Radio put in and how many Autoplay serves; then in the table's order (lib/ui/menuTable)
+  // the full player's Queue button. Shuffle at its header's end (once: a queue always has an order, Undo puts the order before back;
+  // Repeat is More music's since MORE-8), and under the name what the queue is made of: how many of its tracks Radio put in and how many Autoplay serves; then in the table's order (lib/ui/menuTable)
   // Save as playlist; Download…; Queues… (the switcher); Clear the queue last (with its Undo).
   import MenuSheet from '../ui/MenuSheet.svelte';
   import { port } from './player/port.svelte';
@@ -14,7 +13,8 @@
   import type { EntryId } from '../ui/menuTable';
   import QueuePlaylistSheet from './QueuePlaylistSheet.svelte';
   import QueuesSheet from './QueuesSheet.svelte';
-  import { clearUpcoming, local, restoreUpcoming, setRepeat, shuffleUpcoming } from './localPlayer.svelte';
+  import { clearQueue } from './fillAsk.svelte';
+  import { restoreUpcoming, shuffleUpcoming } from './localPlayer.svelte';
   import { playing } from './remote.svelte';
   import { plural } from '../listening/insights.svelte';
   import { toast } from '../core/toast.svelte';
@@ -25,8 +25,10 @@
   const held = $derived(port().queue());
   const here = $derived(held !== null);
   const name = $derived(held?.from ?? 'Queue');
-  // What it holds from the playing track on: this page's own, or what the server's player said.
-  const listed = $derived(held ? held.tracks.slice(Math.max(0, held.index)) : np ? [np, ...np.upcoming] : []);
+  // What it holds from the playing track on: this page's own, or what the server's player said; repeat's round ahead is no part of it.
+  const listed = $derived(
+    (held ? held.tracks.slice(Math.max(0, held.index)) : np ? [np, ...np.upcoming] : []).filter((t) => !('lane' in t) || t.lane !== 'repeat'),
+  );
   // Bandcamp's previews are never downloaded (decision 0071): Download… leaves them out.
   const kept = $derived(
     listed
@@ -48,9 +50,8 @@
     if (before) toast.show({ text: 'Shuffled.', tone: 'done', act: { label: 'Undo', run: () => restoreUpcoming(before) } });
   }
   function clear() {
-    const removed = clearUpcoming();
     onclose();
-    if (removed.length) toast.show({ text: 'Queue cleared.', tone: 'done', act: { label: 'Undo', run: () => restoreUpcoming(removed) } });
+    clearQueue();
   }
 </script>
 
@@ -80,12 +81,6 @@
     end={step === 'menu' && here
       ? [
           { icon: 'shuffle', label: 'Shuffle', disabled: upcoming < 2, onclick: shuffle },
-          {
-            icon: local.repeat === 'one' ? 'repeatOne' : 'repeat',
-            label: local.repeat === 'one' ? 'Repeat one' : local.repeat === 'all' ? 'Repeat all' : 'Repeat',
-            on: local.repeat !== 'off',
-            onclick: () => setRepeat(local.repeat === 'off' ? 'all' : local.repeat === 'all' ? 'one' : 'off'),
-          },
         ]
       : null}
     onback={step === 'menu' ? null : () => (step = 'menu')}

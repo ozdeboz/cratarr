@@ -24,7 +24,7 @@ const fn k(kind: &'static str, named: &'static str, resumes: bool, work: Option<
 }
 
 /// Every kind.
-pub const KINDS: [Kind; 48] = [
+pub const KINDS: [Kind; 52] = [
     k("import:lastfm", "Reading scrobbles", false, None),
     k("import:listenbrainz", "Reading listens", false, None),
     k("import:file", "Reading the file", false, None),
@@ -48,6 +48,10 @@ pub const KINDS: [Kind; 48] = [
     k("references:lists", "Reading MusicBrainz lists", true, None),
     // RV12: a record's read at its open (its sources' lists and what they say besides).
     k("record:read", "Reading the record", false, None),
+    // A Discogs link opened (0.20.2): Discogs asked for the names, one job a reference.
+    k("record:open", "Opening the record", false, None),
+    // BC-14: the Bandcamp page of a record not had, looked for in its artists' accounts.
+    k("record:page", "Looking for its Bandcamp page", false, None),
     // NAMES.14 (b): an artist's name read at its open (MusicBrainz's record of its id).
     k("artist:name", "Reading the artist", false, None),
     // LK.D3, LK.D4, ENT.14 (3a-4): an artist's reads at its open, one job an artist: its name, its facts, its lists, what is due.
@@ -57,6 +61,10 @@ pub const KINDS: [Kind; 48] = [
     // LK.D5 (3a-4): Around's group made and the next looked up ahead, at Discover's open or Around's Refresh; a new artist's albums.
     k("around", "Looking around your artists", false, None),
     k("discover:albums", "Reading their albums", false, None),
+    // LOOK-1: the records MusicBrainz did not answer for in a look, asked again.
+    k("discover:owed", "Finding where to listen", true, None),
+    // LOOK-5: Discover's look for each account that opens it, every night.
+    k("discover:night", "Looking for music by night", true, None),
     // LK.D8 (3a-4): a typed search, one job a query, whoever asks.
     k("search", "Searching", false, None),
     k("decode", "Decoding", false, Some(Work::Check)),

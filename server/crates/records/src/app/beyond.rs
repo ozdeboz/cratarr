@@ -81,7 +81,7 @@ pub mod testing {
     }
 
     pub fn master(id: u64, title: &str, artist: &str) -> FoundMaster {
-        FoundMaster { id, title: title.into(), artist: artist.into(), year: Some(2020), cover: None, url: format!("https://www.discogs.com/master/{id}") }
+        FoundMaster { id, title: title.into(), artist: artist.into(), year: Some(2020), cover: None, url: format!("https://www.discogs.com/master/{id}"), track: None }
     }
 
     pub fn person(id: &str, name: &str) -> FoundArtist {

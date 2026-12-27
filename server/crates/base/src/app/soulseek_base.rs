@@ -13,9 +13,11 @@ pub enum Word {
     Searching,
     /// Folders found, waiting for the administrator's tick.
     Found,
-    /// Ticked and fetched (how far, 0 to 100), or its files checked and placed.
+    /// Ticked and fetched (how far, 0 to 100), or placed.
     Fetching { percent: f64 },
-    /// To be searched, again where a search found nothing: why, where it says.
+    /// Fetched, its files being checked.
+    Checking,
+    /// To be searched, again where a search found nothing; or its fetch held, by its source or for space: why, where it says.
     Waiting {
         #[serde(skip_serializing_if = "Option::is_none")]
         why: Option<String>,

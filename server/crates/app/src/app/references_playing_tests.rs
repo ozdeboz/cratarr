@@ -86,7 +86,7 @@ async fn until_asked(asked: &std::sync::Mutex<Vec<String>>, what: &str) {
 /// read has ended.
 #[tokio::test]
 async fn a_read_says_which_source_it_reads() {
-    let _state = TestState::set().await;
+    let state = TestState::set().await;
     let cat = Arc::new(Catalogue::open(None).unwrap());
     let asked = asks();
     let t = cratarr_core::app::moment::now_secs();
@@ -111,7 +111,7 @@ async fn a_read_says_which_source_it_reads() {
     gate.add_permits(8);
     page_read_settled(&cat, moves).await;
     // MusicBrainz switched off: Discogs from the start.
-    set_for_tests(MUSICBRAINZ, false);
+    set_for_tests(state.held(), MUSICBRAINZ, false);
     let gate = Arc::new(tokio::sync::Semaphore::new(0));
     let off = wanted(&cat, "The Curved Line", &[("musicbrainz", "release", "r63"), ("discogs", "release", "2000063")]);
     assert_eq!(opened(&cat, off, t, following(&gate, &asked)).await.more.reading, Some("discogs"), "MusicBrainz off: Discogs first");
@@ -174,7 +174,7 @@ async fn a_record_no_reference_lists_says_which_have_none() {
 /// off and on (its hold lifted), (a) is read at once. Never "unanswered" of a hold Cratarr keeps itself.
 #[tokio::test]
 async fn bandcamp_held_back_says_until_when() {
-    let _state = TestState::set().await;
+    let state = TestState::set().await;
     let cat = Arc::new(Catalogue::open(None).unwrap());
     let t = cratarr_core::app::moment::now_secs();
     let until = t + 3_600;
@@ -204,9 +204,9 @@ async fn bandcamp_held_back_says_until_when() {
     assert!(opened(&cat, alone, until + 1, read()).await.more.looking, "(a) after its hold: read at once");
     page_read_settled(&cat, alone).await;
     assert_eq!(opened(&cat, lifted, t, read()).await.more.no_list, Some(vec![held.clone()]));
-    set_for_tests(BANDCAMP, false);
+    set_for_tests(state.held(), BANDCAMP, false);
     cratarr_outside::bandcamp::switched(&cratarr_outside::app::outside::Outside::for_tests(), None, false);
-    set_for_tests(BANDCAMP, true);
+    set_for_tests(state.held(), BANDCAMP, true);
     cratarr_outside::bandcamp::switched(&cratarr_outside::app::outside::Outside::for_tests(), None, true);
     assert!(opened(&cat, lifted, t, read()).await.more.looking, "switched off and on: its hold lifted, read at once");
     page_read_settled(&cat, lifted).await;
@@ -217,9 +217,9 @@ async fn bandcamp_held_back_says_until_when() {
 /// Never "switched off" said while it is on, nor a quarter hour waited.
 #[tokio::test]
 async fn a_source_switched_on_since_is_read_at_once() {
-    let _state = TestState::set().await;
-    set_for_tests(MUSICBRAINZ, false);
-    set_for_tests(DISCOGS, false);
+    let state = TestState::set().await;
+    set_for_tests(state.held(), MUSICBRAINZ, false);
+    set_for_tests(state.held(), DISCOGS, false);
     let cat = Arc::new(Catalogue::open(None).unwrap());
     let off = wanted(&cat, "Answered", &[("musicbrainz", "release-group", "00000000-0000-4000-8000-000000000516"), ("discogs", "master", "4001")]);
     let away = wanted(&cat, "Break Synonyms", &[("musicbrainz", "release-group", "00000000-0000-4000-8000-000000000517"), ("discogs", "master", "4006")]);
@@ -227,12 +227,12 @@ async fn a_source_switched_on_since_is_read_at_once() {
     let read = || reader(&[("musicbrainz", &["Lamplight"])], asked.clone(), || Err(anyhow::anyhow!("Discogs answered 503 Service Unavailable")));
     let t = cratarr_core::app::moment::now_secs();
     assert_eq!(opened(&cat, off, t, read()).await.more.no_list, Some(vec![saying("musicbrainz", "off"), saying("discogs", "off")]));
-    set_for_tests(DISCOGS, true);
+    set_for_tests(state.held(), DISCOGS, true);
     assert!(opened(&cat, away, t, read()).await.more.looking);
     page_read_settled(&cat, away).await;
     assert_eq!(opened(&cat, away, t + 1, read()).await.more.no_list, Some(vec![saying("musicbrainz", "off"), saying("discogs", "unanswered")]));
     assert_eq!(*asked.lock().unwrap(), ["discogs:master"], "nothing asked of MusicBrainz while it was off");
-    set_for_tests(MUSICBRAINZ, true);
+    set_for_tests(state.held(), MUSICBRAINZ, true);
     for record in [off, away] {
         let v = opened(&cat, record, t + 60, read()).await;
         assert!(v.more.looking && v.more.no_list.is_none(), "{record}: read at once, nothing said off");
@@ -318,8 +318,8 @@ async fn a_list_read_during_a_merge_lands_on_the_record_it_is_now() {
 /// its list kept and shown; nothing says "paused".
 #[tokio::test]
 async fn a_page_read_goes_while_background_reading_is_paused() {
-    let _state = TestState::set().await;
-    set_for_tests(BACKGROUND, false);
+    let state = TestState::set().await;
+    set_for_tests(state.held(), BACKGROUND, false);
     let cat = Arc::new(Catalogue::open(None).unwrap());
     let record = wanted(&cat, "Answered", &[("musicbrainz", "release", "r111")]);
     let asked = asks();
@@ -338,8 +338,8 @@ async fn a_page_read_goes_while_background_reading_is_paused() {
 /// on later reads nothing new for it, its count kept. As before.
 #[tokio::test]
 async fn with_musicbrainz_off_a_pages_read_counts_bandcamp_and_keeps_it() {
-    let _state = TestState::set().await;
-    set_for_tests(MUSICBRAINZ, false);
+    let state = TestState::set().await;
+    set_for_tests(state.held(), MUSICBRAINZ, false);
     let cat = Arc::new(Catalogue::open(None).unwrap());
     let record = wanted(&cat, "Answered", &[("musicbrainz", "release", "r112"), ("bandcamp", "album", PAGE)]);
     let asked = asks();
@@ -351,7 +351,7 @@ async fn with_musicbrainz_off_a_pages_read_counts_bandcamp_and_keeps_it() {
     let v = opened(&cat, record, t + 1, read()).await;
     assert_eq!((titles(&v), v.more.looking), (shown.clone(), false), "Bandcamp's rows");
     assert_eq!(cat.record(record).unwrap().unwrap().counting, None, "VR10, changed by design: Bandcamp's list kept, nothing counted");
-    set_for_tests(MUSICBRAINZ, true);
+    set_for_tests(state.held(), MUSICBRAINZ, true);
     let v = opened(&cat, record, t + 2, read()).await;
     assert_eq!((titles(&v), v.more.looking), (shown, false), "nothing new read");
     assert_eq!(*asked.lock().unwrap(), ["bandcamp:album"]);
@@ -711,7 +711,7 @@ async fn two_opens_while_musicbrainz_is_busy_read_once() {
 /// F1.6); (c) had meanwhile (its files arrived while its read ran): nothing counted by the read, and no page read after.
 #[tokio::test]
 async fn a_busy_source_passed_over_meets_merges_switches_and_arrivals() {
-    let _state = TestState::set().await;
+    let state = TestState::set().await;
     let t = cratarr_core::app::moment::now_secs();
     // (a)
     let cat = Arc::new(Catalogue::open(None).unwrap());
@@ -733,11 +733,11 @@ async fn a_busy_source_passed_over_meets_merges_switches_and_arrivals() {
     let c = two_rooms(&cat);
     let asked = asks();
     let read = || reader(&[("musicbrainz", &["Lamplight", "Morning"])], asked.clone(), || Err(anyhow::anyhow!("Discogs answered 503 Service Unavailable")));
-    set_for_tests(MUSICBRAINZ, false);
+    set_for_tests(state.held(), MUSICBRAINZ, false);
     assert!(opened(&cat, c, t, read()).await.more.looking);
     page_read_settled(&cat, c).await;
     assert_eq!(opened(&cat, c, t + 1, read()).await.more.no_list, Some(vec![saying("musicbrainz", "off"), saying("discogs", "unanswered")]));
-    set_for_tests(MUSICBRAINZ, true);
+    set_for_tests(state.held(), MUSICBRAINZ, true);
     assert!(opened(&cat, c, t + 60, read()).await.more.looking, "(b) read at once");
     page_read_settled(&cat, c).await;
     assert_eq!(cat.record(c).unwrap().unwrap().counting, None, "(b) VR1, changed by design: read, not counted");

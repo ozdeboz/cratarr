@@ -1,7 +1,7 @@
 // The red run's plan (0.20, docs/plans.md: the gate's red run over every commit of a landing's range that names a test, not
 // its tip alone, each kind of test by its own runner). Each commit's Red-Test values become a kind and its runner's
-// arguments: the gate's own tests and the page's and the desktop app's in Node, Android's unit tests in Gradle by their
-// class, the server's in the Dockerfile's red stage as nextest's arguments. A value of no kind fails the plan, so a test
+// arguments: the gate's own tests and the page's and the desktop app's in Node, the page's browser tests in a real browser,
+// Android's unit tests in Gradle by their class, the server's in the Dockerfile's red stage as nextest's arguments. A value of no kind fails the plan, so a test
 // the gate cannot run is never taken as proven. The cargo values are built once a tree, judged each from the tree's report.
 //
 //   node scripts/gate/red.mjs list <repo> <base> <tip>
@@ -32,6 +32,7 @@ export function kindOf(test) {
   const inNode = [
     ['gate', /^scripts\/gate\/[^/]+\.test\.mjs$/],
     ['page', /^web\/tests\/.+\.test\.ts$/],
+    ['browser', /^web\/e2e\/[^/]+\.e2e\.mjs$/],
     ['desktop', /^desktop\/[^/]+\.test\.js$/],
     // A tool's unittest vectors, run as the gate's plan step runs them.
     ['python', /^tools\/[^/]+\/test_[^/]+\.py$/],

@@ -16,10 +16,9 @@
 
   const np = $derived(playing());
   const held = $derived(port().queue());
-  // The queue from the playing track on: this device's own, or what the server's player said.
-  const ids = $derived(
-    held ? held.tracks.slice(Math.max(0, held.index)).map((x) => x.id) : np ? [np.id, ...np.upcoming.map((u) => u.id)] : [],
-  );
+  // The queue from the playing track on: this device's own, or what the server's player said; without repeat's round ahead.
+  const own = $derived(held?.tracks.slice(Math.max(0, held.index)).filter((t) => t.lane !== 'repeat').map((t) => t.id));
+  const ids = $derived(own ?? (np ? [np.id, ...np.upcoming.filter((u) => u.lane !== 'repeat').map((u) => u.id)] : []));
   const repeated = $derived(new Set(ids).size < ids.length);
 
   let step = $state<'name' | 'repeats'>('name');
@@ -31,7 +30,6 @@
     if (!n || working) return;
     working = true;
     try {
-      const own = held ? held.tracks.slice(Math.max(0, held.index)).map((t) => t.id) : undefined;
       const made = await playlistFromQueue(n, np?.source, own, repeats);
       const left = made.left_out ? `, ${made.left_out} not in the library left out` : '';
       withUndo(`Made ${made.playlist}: ${made.added} ${made.added === 1 ? 'track' : 'tracks'}${left}.`, [made.undo], {

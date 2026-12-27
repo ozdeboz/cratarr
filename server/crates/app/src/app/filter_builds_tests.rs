@@ -53,16 +53,28 @@ fn stages(app: &App, n: usize) -> Vec<(&'static str, bool)> {
 /// built as a first start reads it (as the radio proof's).
 pub(super) async fn fixture_app(name: &str) -> Arc<App> {
     let root = cratarr_catalogue::tags::fixtures::dir(name);
-    let (music, data) = (root.join("music"), root.join("data"));
+    let music = root.join("music");
     crate::fixtures::make(&music).unwrap();
+    app_on(&root, &[(&music, "main")], None).await
+}
+
+/// The app on libraries made in `root`, each (its folder, its kind), and `own`, the folder of everyone's own music with the accounts it
+/// has a folder for, root the administrator: read and built as a first start reads them.
+pub(super) async fn app_on(root: &std::path::Path, libraries: &[(&std::path::Path, &str)], own: Option<(&std::path::Path, &[&str])>) -> Arc<App> {
+    let data = root.join("data");
     std::fs::create_dir_all(&data).unwrap();
-    cratarr_base::folders::add_test_root(&root);
-    let folder = music.to_string_lossy().into_owned();
-    let own = cratarr_core::source::cratarr::KIND.id;
+    cratarr_base::folders::add_test_root(root);
+    let folders: Vec<String> = libraries.iter().map(|(folder, _)| folder.to_string_lossy().into_owned()).collect();
+    let chosen: Vec<(&str, &str)> = folders.iter().map(String::as_str).zip(libraries.iter().map(|(_, kind)| *kind)).collect();
+    let mut values = serde_json::json!({ "folders": folders });
+    if let Some((own, _)) = own {
+        values["own_music"] = own.to_string_lossy().into();
+    }
+    let id = cratarr_core::source::cratarr::KIND.id;
     let settings = serde_json::json!({
         "version": cratarr_store::settings::VERSION,
-        "music_folder": folder,
-        "sources": [{ "id": own, "kind": own, "enabled": true, "libraries": crate::catalogue::library_ids::chosen_for_tests(&data, &[(folder.as_ref(), "main")]), "values": { "folders": [folder] } }],
+        "music_folder": folders[0],
+        "sources": [{ "id": id, "kind": id, "enabled": true, "libraries": crate::catalogue::library_ids::chosen_for_tests(&data, &chosen), "values": values }],
     });
     std::fs::write(data.join("settings.json"), serde_json::to_vec_pretty(&settings).unwrap()).unwrap();
     let dir = data.to_string_lossy().into_owned();
@@ -70,6 +82,11 @@ pub(super) async fn fixture_app(name: &str) -> Arc<App> {
     let cfg = cratarr_core::config::Config::from_lookup(env).unwrap();
     let saved = cratarr_store::settings::load(&data.join("settings.json")).unwrap().expect("its settings");
     let served = cratarr_served::serve::Serve::open(Some(&data), &env).unwrap();
+    if let Some((_, people)) = own {
+        for (name, admin) in std::iter::once(("root", true)).chain(people.iter().map(|name| (*name, false))) {
+            served.accounts.users.create(name, "pw", admin).unwrap();
+        }
+    }
     cratarr_store::app::switches::read_from(served.userdata.clone());
     let app = App::new(cfg, saved, cratarr_store::settings::Origin::File, Some(served.clone()), served.catalogue().clone(), cratarr_store::userdata::open_steps::testing::for_tests()).await.unwrap();
     // Its facts built at once where due, as the start's watcher builds them (none runs here).

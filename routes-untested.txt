@@ -14,5 +14,4 @@ POST /api/history/listenbrainz	1
 POST /api/history/listenbrainz/preview	1
 POST /api/server/restart	1
 POST /api/settings/lidarr	1
-POST /mcp	1
 PUT /api/scrobble/{target}	1

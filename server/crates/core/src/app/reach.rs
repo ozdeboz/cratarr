@@ -662,6 +662,17 @@ pub mod address {
     }
 }
 
+/// A request's error with its question's address cut to the host of a service known by it (`name_of`), so its trouble names the
+/// service (`trouble_of`); any other address left out whole. What the question held is gone: a key or a signature (Last.fm's
+/// `api_key`, `api_sig` and `sk` are in its query), an artist's name.
+pub fn host_alone(e: reqwest::Error) -> reqwest::Error {
+    let host = e.url().filter(|u| name_of(u).is_some()).and_then(|u| reqwest::Url::parse(&format!("https://{}/", u.host_str()?)).ok());
+    match host {
+        Some(host) => e.with_url(host),
+        None => e.without_url(),
+    }
+}
+
 /// A request sent, its answer noted for its connection (by its host).
 pub trait Sent {
     fn sent(self) -> impl std::future::Future<Output = reqwest::Result<reqwest::Response>> + Send;
@@ -680,9 +691,8 @@ impl Sent for reqwest::RequestBuilder {
             {
                 return Ok(answer);
             }
-            // Its address left out of any error (0.9.7): a query holds keys, signatures and session keys (Last.fm's
-            // `api_key`, `api_sig`, `sk`), and the error reaches the page, Health and Connections.
-            let r = client.execute(req).await.map_err(reqwest::Error::without_url);
+            // The error reaches the page, Health and Connections.
+            let r = client.execute(req).await.map_err(host_alone);
             if let Some(n) = name {
                 note(n, &r);
             }
@@ -945,6 +955,40 @@ mod tests {
             b = b.resolve(n, std::net::SocketAddr::from(([127, 0, 0, 1], port)));
         }
         b.build().unwrap()
+    }
+
+    /// A service out of reach is told by its name, as a page shows it; and neither that error nor an answer that breaks off holds the
+    /// question's address, where Last.fm's keys are.
+    #[tokio::test]
+    async fn a_service_out_of_reach_is_told_by_its_name_alone() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const KEY: &str = "0123456789abcdef0123456789abcdef";
+        let ask = |port: u16| {
+            let client = reqwest::Client::builder().no_proxy().resolve("ws.audioscrobbler.com", std::net::SocketAddr::from(([127, 0, 0, 1], port))).build().unwrap();
+            client.get(format!("http://ws.audioscrobbler.com:{port}/2.0/?method=artist.getSimilar&api_key={KEY}")).sent()
+        };
+        let chain = |e: reqwest::Error| {
+            let e = anyhow::Error::from(e);
+            format!("{e:?} {e:#}")
+        };
+        // An answer that breaks off after its first byte.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let half = async {
+            let (mut asker, _) = listener.accept().await.unwrap();
+            let _ = asker.read(&mut [0; 2048]).await;
+            asker.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\n{").await.unwrap();
+        };
+        let (answer, ()) = tokio::join!(ask(port), half);
+        let e = answer.unwrap().json::<serde_json::Value>().await.unwrap_err();
+        assert!(!chain(e).contains(KEY), "an answer that breaks off");
+        // No one there any more.
+        drop(listener);
+        let e = ask(port).await.unwrap_err();
+        assert!(e.is_connect(), "{e:?}");
+        let said = trouble_of(&e, &|_| (60, false)).and_then(|t| cratarr_domain::failures::said(&t));
+        assert!(!chain(e).contains(KEY), "no answer at all");
+        assert_eq!(said.as_deref(), Some("Last.fm could not be reached"));
     }
 
     /// O1: a Bandcamp page that redirects off Bandcamp (a custom domain, an address at home) is answered as it came, not followed;

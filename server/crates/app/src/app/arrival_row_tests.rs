@@ -182,7 +182,7 @@ async fn red_only_where_no_source_references_it() {
     use cratarr_store::{
         app::switches::BANDCAMP, app::switches::DISCOGS, app::switches::MUSICBRAINZ, app::switches::set_for_tests,
     };
-    let _state = cratarr_records::app::references::TestState::set().await;
+    let state = cratarr_records::app::references::TestState::set().await;
     let fx = crate::app::testing::new();
     // (a) Last.fm's words alone.
     let low = crate::app::testing::record(&fx, "Low Fields");
@@ -197,18 +197,18 @@ async fn red_only_where_no_source_references_it() {
     crate::app::testing::keep(&fx, salt_r, "bandcamp", "album", "P70", &salt_bandcamp());
     crate::app::testing::keep(&fx, salt_r, "discogs", "release", "D70", &salt(12));
     crate::app::testing::copy(&fx, salt_r, IN2, &salt_files(10));
-    let was: Vec<(&'static str, bool)> = [MUSICBRAINZ, DISCOGS, BANDCAMP].into_iter().map(|s| (s, set_for_tests(s, false))).collect();
+    let was: Vec<(&'static str, bool)> = [MUSICBRAINZ, DISCOGS, BANDCAMP].into_iter().map(|s| (s, set_for_tests(state.held(), s, false))).collect();
     let b = crate::app::testing::row(&fx, salt_r, IN2);
     assert_eq!((b.check.state, by(&b)), (CheckState::Green, vec!["musicbrainz", "bandcamp"]), "the kept lists judge: {b:?}");
     for (s, on) in was {
-        set_for_tests(s, on);
+        set_for_tests(state.held(), s, on);
     }
     // (c) Its references kept, no list read; MusicBrainz switched off, Discogs and Bandcamp not asked.
     let unread = salt_lines_twin(&fx);
     crate::app::testing::copy(&fx, unread, IN2, &salt_files(10));
-    let was = set_for_tests(MUSICBRAINZ, false);
+    let was = set_for_tests(state.held(), MUSICBRAINZ, false);
     let c = crate::app::testing::row(&fx, unread, IN2);
-    set_for_tests(MUSICBRAINZ, was);
+    set_for_tests(state.held(), MUSICBRAINZ, was);
     assert_eq!((c.release.state, c.release.waiting.clone()), (State::Waiting, vec!["discogs".to_string(), "bandcamp".to_string()]), "{c:?}");
     // (d) No reference at all, its searches answered with nothing.
     let none = crate::app::testing::record(&fx, "Untitled Shore");
@@ -531,7 +531,7 @@ async fn a_refused_arrival_search_is_asked_again_after_its_backoff() {
     use cratarr_records::{app::references_door::Asked, app::references_door::StandIn};
     let (_state, _stand_ins, fx, r) = arriving().await;
     let subject = ids::record(r);
-    let paused = || anyhow::Error::new(cratarr_outside::app::turn::Paused { source: "MusicBrainz", until: 0 });
+    let paused = || anyhow::Error::new(cratarr_outside::app::turn::Paused { source: "MusicBrainz", until: 0, unreachable: false });
     let door = Arc::new(StandIn::new().find_fails("Glass Harbour", "Untitled Shore", paused).masters("Glass Harbour", "Untitled Shore", Vec::new()));
     job(&fx, r, door.clone()).await;
     let key = cratarr_incoming::app::arrival_job::refusal_key("musicbrainz", &subject);
@@ -565,7 +565,7 @@ async fn a_refused_arrival_search_is_asked_again_after_its_backoff() {
 async fn a_refusal_row_goes_once_its_record_leaves_incoming() {
     use cratarr_records::app::references_door::StandIn;
     let (_state, _stand_ins, fx, r) = arriving().await;
-    let paused = || anyhow::Error::new(cratarr_outside::app::turn::Paused { source: "MusicBrainz", until: 0 });
+    let paused = || anyhow::Error::new(cratarr_outside::app::turn::Paused { source: "MusicBrainz", until: 0, unreachable: false });
     let door = Arc::new(StandIn::new().find_fails("Glass Harbour", "Untitled Shore", paused).masters("Glass Harbour", "Untitled Shore", Vec::new()));
     job(&fx, r, door).await;
     let ud = fx.served.userdata.clone();

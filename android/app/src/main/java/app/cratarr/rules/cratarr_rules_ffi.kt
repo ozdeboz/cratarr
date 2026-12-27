@@ -784,6 +784,12 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
+
+
+
+
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -799,7 +805,9 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 // when the library is loaded.
 internal interface IntegrityCheckingUniffiLib : Library {
     // Integrity check functions only
-    fun uniffi_cratarr_rules_ffi_checksum_func_autoplay_batch(
+    fun uniffi_cratarr_rules_ffi_checksum_func_asks_before_filling(
+): Short
+fun uniffi_cratarr_rules_ffi_checksum_func_autoplay_batch(
 ): Short
 fun uniffi_cratarr_rules_ffi_checksum_func_autoplay_due(
 ): Short
@@ -825,8 +833,6 @@ fun uniffi_cratarr_rules_ffi_checksum_func_level_switch_ms(
 ): Short
 fun uniffi_cratarr_rules_ffi_checksum_func_library_keys_step(
 ): Short
-fun uniffi_cratarr_rules_ffi_checksum_func_next_round(
-): Short
 fun uniffi_cratarr_rules_ffi_checksum_func_own_folder(
 ): Short
 fun uniffi_cratarr_rules_ffi_checksum_func_picks_from_kept(
@@ -841,7 +847,13 @@ fun uniffi_cratarr_rules_ffi_checksum_func_play_replace(
 ): Short
 fun uniffi_cratarr_rules_ffi_checksum_func_radio_place(
 ): Short
+fun uniffi_cratarr_rules_ffi_checksum_func_repeat_previous(
+): Short
+fun uniffi_cratarr_rules_ffi_checksum_func_repeat_round(
+): Short
 fun uniffi_cratarr_rules_ffi_checksum_func_scrobbles(
+): Short
+fun uniffi_cratarr_rules_ffi_checksum_func_shuffle_order(
 ): Short
 fun uniffi_cratarr_rules_ffi_checksum_func_sync_after(
 ): Short
@@ -924,6 +936,8 @@ fun uniffi_cratarr_rules_ffi_fn_free_rulesdevice(`ptr`: Pointer,uniffi_out_err: 
 ): Unit
 fun uniffi_cratarr_rules_ffi_fn_method_rulesdevice_ask(`ptr`: Pointer,`asked`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_cratarr_rules_ffi_fn_func_asks_before_filling(`toCome`: Int,`fills`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+): Byte
 fun uniffi_cratarr_rules_ffi_fn_func_autoplay_batch(uniffi_out_err: UniffiRustCallStatus, 
 ): Int
 fun uniffi_cratarr_rules_ffi_fn_func_autoplay_due(`count`: Int,`playing`: Int,uniffi_out_err: UniffiRustCallStatus, 
@@ -950,8 +964,6 @@ fun uniffi_cratarr_rules_ffi_fn_func_level_switch_ms(uniffi_out_err: UniffiRustC
 ): Int
 fun uniffi_cratarr_rules_ffi_fn_func_library_keys_step(uniffi_out_err: UniffiRustCallStatus, 
 ): Int
-fun uniffi_cratarr_rules_ffi_fn_func_next_round(`queue`: RustBuffer.ByValue,`playing`: Int,`shuffled`: Byte,`draw`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
 fun uniffi_cratarr_rules_ffi_fn_func_own_folder(`key`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_cratarr_rules_ffi_fn_func_picks_from_kept(`kept`: RustBuffer.ByValue,`queued`: RustBuffer.ByValue,`artists`: RustBuffer.ByValue,`any`: Byte,`count`: Int,`draw`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -966,8 +978,14 @@ fun uniffi_cratarr_rules_ffi_fn_func_play_replace(`lanes`: RustBuffer.ByValue,`c
 ): RustBuffer.ByValue
 fun uniffi_cratarr_rules_ffi_fn_func_radio_place(`lanes`: RustBuffer.ByValue,`playing`: Int,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_cratarr_rules_ffi_fn_func_repeat_previous(`lanes`: RustBuffer.ByValue,`playing`: Int,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_cratarr_rules_ffi_fn_func_repeat_round(`queue`: RustBuffer.ByValue,`playing`: Int,`on`: Byte,`changed`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_cratarr_rules_ffi_fn_func_scrobbles(`heardSecs`: RustBuffer.ByValue,`lengthSecs`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
+fun uniffi_cratarr_rules_ffi_fn_func_shuffle_order(`lanes`: RustBuffer.ByValue,`playing`: Int,`draw`: Long,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_cratarr_rules_ffi_fn_func_sync_after(`part`: RustBuffer.ByValue,`outcome`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_cratarr_rules_ffi_fn_func_sync_anew(`part`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1118,6 +1136,9 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
+    if (lib.uniffi_cratarr_rules_ffi_checksum_func_asks_before_filling() != 61563.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_cratarr_rules_ffi_checksum_func_autoplay_batch() != 52903.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1157,9 +1178,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cratarr_rules_ffi_checksum_func_library_keys_step() != 32453.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cratarr_rules_ffi_checksum_func_next_round() != 52897.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
     if (lib.uniffi_cratarr_rules_ffi_checksum_func_own_folder() != 50268.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1181,7 +1199,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cratarr_rules_ffi_checksum_func_radio_place() != 15524.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_cratarr_rules_ffi_checksum_func_repeat_previous() != 57072.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cratarr_rules_ffi_checksum_func_repeat_round() != 26296.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_cratarr_rules_ffi_checksum_func_scrobbles() != 13578.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cratarr_rules_ffi_checksum_func_shuffle_order() != 28097.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cratarr_rules_ffi_checksum_func_sync_after() != 38437.toShort()) {
@@ -2034,7 +2061,42 @@ public object FfiConverterTypeQueuePlay: FfiConverterRustBuffer<QueuePlay> {
 
 
 /**
- * A track of a queue, as repeat all reads it.
+ * The queue repeat makes: its tracks, and the place of the one that plays.
+ */
+data class QueueRound (
+    var `order`: List<RoundTrack>, 
+    var `at`: kotlin.UInt
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeQueueRound: FfiConverterRustBuffer<QueueRound> {
+    override fun read(buf: ByteBuffer): QueueRound {
+        return QueueRound(
+            FfiConverterSequenceTypeRoundTrack.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: QueueRound) = (
+            FfiConverterSequenceTypeRoundTrack.allocationSize(value.`order`) +
+            FfiConverterUInt.allocationSize(value.`at`)
+    )
+
+    override fun write(value: QueueRound, buf: ByteBuffer) {
+            FfiConverterSequenceTypeRoundTrack.write(value.`order`, buf)
+            FfiConverterUInt.write(value.`at`, buf)
+    }
+}
+
+
+
+/**
+ * A track of a queue, as Repeat reads it.
  */
 data class QueueTrack (
     var `key`: kotlin.String, 
@@ -2067,6 +2129,42 @@ public object FfiConverterTypeQueueTrack: FfiConverterRustBuffer<QueueTrack> {
             FfiConverterString.write(value.`key`, buf)
             FfiConverterOptionalUInt.write(value.`place`, buf)
             FfiConverterTypeQueueLane.write(value.`lane`, buf)
+    }
+}
+
+
+
+/**
+ * A track of the queue repeat makes: its place before (a second time: a copy, with an entry of its own), and whether it waits in the
+ * round ahead now.
+ */
+data class RoundTrack (
+    var `from`: kotlin.UInt, 
+    var `waits`: kotlin.Boolean
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRoundTrack: FfiConverterRustBuffer<RoundTrack> {
+    override fun read(buf: ByteBuffer): RoundTrack {
+        return RoundTrack(
+            FfiConverterUInt.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RoundTrack) = (
+            FfiConverterUInt.allocationSize(value.`from`) +
+            FfiConverterBoolean.allocationSize(value.`waits`)
+    )
+
+    override fun write(value: RoundTrack, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`from`, buf)
+            FfiConverterBoolean.write(value.`waits`, buf)
     }
 }
 
@@ -2166,7 +2264,8 @@ public object FfiConverterTypeSyncTaken: FfiConverterRustBuffer<SyncTaken> {
 
 
 /**
- * Which lane a queue's track lies in: Play next's and Add to queue's each their own (SCENARIOS-PB).
+ * Which lane a queue's track lies in: Play next's and Add to queue's each their own (SCENARIOS-PB), repeat's round ahead its own
+ * (MORE-8).
  */
 
 enum class QueueLane {
@@ -2175,7 +2274,8 @@ enum class QueueLane {
     NEXT,
     LAST,
     RADIO,
-    AUTOPLAY;
+    AUTOPLAY,
+    REPEAT;
     companion object
 }
 
@@ -2746,6 +2846,38 @@ public object FfiConverterOptionalTypeQueuePlay: FfiConverterRustBuffer<QueuePla
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeQueueRound: FfiConverterRustBuffer<QueueRound?> {
+    override fun read(buf: ByteBuffer): QueueRound? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeQueueRound.read(buf)
+    }
+
+    override fun allocationSize(value: QueueRound?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeQueueRound.allocationSize(value)
+        }
+    }
+
+    override fun write(value: QueueRound?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeQueueRound.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeSyncOutcome: FfiConverterRustBuffer<SyncOutcome?> {
     override fun read(buf: ByteBuffer): SyncOutcome? {
         if (buf.get().toInt() == 0) {
@@ -2768,6 +2900,38 @@ public object FfiConverterOptionalTypeSyncOutcome: FfiConverterRustBuffer<SyncOu
         } else {
             buf.put(1)
             FfiConverterTypeSyncOutcome.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalSequenceUInt: FfiConverterRustBuffer<List<kotlin.UInt>?> {
+    override fun read(buf: ByteBuffer): List<kotlin.UInt>? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterSequenceUInt.read(buf)
+    }
+
+    override fun allocationSize(value: List<kotlin.UInt>?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterSequenceUInt.allocationSize(value)
+        }
+    }
+
+    override fun write(value: List<kotlin.UInt>?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterSequenceUInt.write(value, buf)
         }
     }
 }
@@ -2918,6 +3082,34 @@ public object FfiConverterSequenceTypeQueueTrack: FfiConverterRustBuffer<List<Qu
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeRoundTrack: FfiConverterRustBuffer<List<RoundTrack>> {
+    override fun read(buf: ByteBuffer): List<RoundTrack> {
+        val len = buf.getInt()
+        return List<RoundTrack>(len) {
+            FfiConverterTypeRoundTrack.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<RoundTrack>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeRoundTrack.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<RoundTrack>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeRoundTrack.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeQueueLane: FfiConverterRustBuffer<List<QueueLane>> {
     override fun read(buf: ByteBuffer): List<QueueLane> {
         val len = buf.getInt()
@@ -2939,6 +3131,18 @@ public object FfiConverterSequenceTypeQueueLane: FfiConverterRustBuffer<List<Que
         }
     }
 }
+        /**
+         * Whether a person is asked before the queue fills itself again (`rules::repeat::asks_before_filling`, MORE-9).
+         */ fun `asksBeforeFilling`(`toCome`: kotlin.UInt, `fills`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_cratarr_rules_ffi_fn_func_asks_before_filling(
+        FfiConverterUInt.lower(`toCome`),FfiConverterBoolean.lower(`fills`),_status)
+}
+    )
+    }
+    
+
         /**
          * How many tracks Autoplay appends.
          */ fun `autoplayBatch`(): kotlin.UInt {
@@ -3102,18 +3306,6 @@ public object FfiConverterSequenceTypeQueueLane: FfiConverterRustBuffer<List<Que
     
 
         /**
-         * The next round of repeat all, as places in `queue`; none while the track at `playing` is not the last.
-         */ fun `nextRound`(`queue`: List<QueueTrack>, `playing`: kotlin.UInt, `shuffled`: kotlin.Boolean, `draw`: kotlin.ULong): List<kotlin.UInt> {
-            return FfiConverterSequenceUInt.lift(
-    uniffiRustCall() { _status ->
-    UniffiLib.INSTANCE.uniffi_cratarr_rules_ffi_fn_func_next_round(
-        FfiConverterSequenceTypeQueueTrack.lower(`queue`),FfiConverterUInt.lower(`playing`),FfiConverterBoolean.lower(`shuffled`),FfiConverterULong.lower(`draw`),_status)
-}
-    )
-    }
-    
-
-        /**
          * The catalogue folder a library key of Cratarr's own names (`cratarr/<n>`, CU17's id for life; LI10): none for another server's
          * key or a 0.17 path (`crates::own_folder`, vectors `tests/vectors/library_keys.json`). The device asks it of a queue track's copy.
          */ fun `ownFolder`(`key`: kotlin.String): kotlin.Long? {
@@ -3204,6 +3396,32 @@ public object FfiConverterSequenceTypeQueueLane: FfiConverterRustBuffer<List<Que
     
 
         /**
+         * Where Previous goes on the queue's first track under repeat (`rules::repeat::repeat_previous`); none for nowhere of its own.
+         */ fun `repeatPrevious`(`lanes`: List<QueueLane>, `playing`: kotlin.UInt): kotlin.UInt? {
+            return FfiConverterOptionalUInt.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_cratarr_rules_ffi_fn_func_repeat_previous(
+        FfiConverterSequenceTypeQueueLane.lower(`lanes`),FfiConverterUInt.lower(`playing`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * What repeat changes of the queue (`rules::repeat::repeat_round`, MORE-8): asked after a track began, after an edit (`changed`: one
+         * of the queue's own tracks moved, came or went) and when repeat goes on or off. None where nothing changes. A track that waited and
+         * waits no more is the queue's own now; every other keeps its lane.
+         */ fun `repeatRound`(`queue`: List<QueueTrack>, `playing`: kotlin.UInt, `on`: kotlin.Boolean, `changed`: kotlin.Boolean): QueueRound? {
+            return FfiConverterOptionalTypeQueueRound.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_cratarr_rules_ffi_fn_func_repeat_round(
+        FfiConverterSequenceTypeQueueTrack.lower(`queue`),FfiConverterUInt.lower(`playing`),FfiConverterBoolean.lower(`on`),FfiConverterBoolean.lower(`changed`),_status)
+}
+    )
+    }
+    
+
+        /**
          * Whether a play the device's player counted scrobbles (0.19.9 item 17, rules::scrobble): heard and length in seconds, None
          * where not known.
          */ fun `scrobbles`(`heardSecs`: kotlin.Double?, `lengthSecs`: kotlin.Double?): kotlin.Boolean {
@@ -3211,6 +3429,19 @@ public object FfiConverterSequenceTypeQueueLane: FfiConverterRustBuffer<List<Que
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_cratarr_rules_ffi_fn_func_scrobbles(
         FfiConverterOptionalDouble.lower(`heardSecs`),FfiConverterOptionalDouble.lower(`lengthSecs`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Shuffle, once (`rules::shuffle_order`): the tracks to come after the one at `playing`, as places in the queue; none with nothing to
+         * mix.
+         */ fun `shuffleOrder`(`lanes`: List<QueueLane>, `playing`: kotlin.UInt, `draw`: kotlin.ULong): List<kotlin.UInt>? {
+            return FfiConverterOptionalSequenceUInt.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_cratarr_rules_ffi_fn_func_shuffle_order(
+        FfiConverterSequenceTypeQueueLane.lower(`lanes`),FfiConverterUInt.lower(`playing`),FfiConverterULong.lower(`draw`),_status)
 }
     )
     }

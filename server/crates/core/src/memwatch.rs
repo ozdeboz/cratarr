@@ -25,6 +25,9 @@ const LOW_FOR: Duration = Duration::from_secs(20);
 const EVERY: Duration = Duration::from_millis(250);
 /// How often a wait for room looks again.
 const ROOM_EVERY: Duration = Duration::from_secs(5);
+/// A wait for room is a line of the log once it has lasted so long, and its end another. A shorter one is counted alone
+/// (`waited_in_all`): with little room a job may wait at each of thousands of files, and the log keeps only so much.
+const WRITTEN_AFTER: Duration = Duration::from_secs(5);
 /// Where the container's cgroup is read: v2's unified folder, else v1's memory controller.
 const CGROUPS: [&str; 2] = ["/sys/fs/cgroup", "/sys/fs/cgroup/memory"];
 
@@ -379,65 +382,142 @@ impl std::fmt::Display for NeverFits {
 
 impl std::error::Error for NeverFits {}
 
+/// What a job asks room for: the name it goes by in the log (its kind, or what Activity calls it: never a title or a file), and
+/// its need (MB).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Need {
+    pub job: &'static str,
+    pub mb: u64,
+}
+
 /// A job's wait for memory, by the one rule for every waiting job (issue #12, `pace::let_in`): begun at its first look and kept
 /// across its looks, so past `RESERVE_WAIT_MOST_MS` it may go without the reserve, one job at a time.
 pub struct Waiting {
-    need_mb: u64,
+    need: Need,
     began: Instant,
     warned: bool,
+    /// Since when there is no room for it, while there is none, and the most in use meanwhile (MB).
+    since: Option<(Instant, u64)>,
+    /// That wait is written down, and its end is not yet.
+    written: bool,
 }
 
 impl Waiting {
-    /// A wait for a work of `need_mb`, begun now.
-    pub fn begun(need_mb: u64) -> Self {
-        Waiting { need_mb, began: Instant::now(), warned: false }
+    /// A wait for `need`, begun now.
+    pub fn begun(need: Need) -> Self {
+        Waiting { need, began: Instant::now(), warned: false, since: None, written: false }
     }
 
     /// One look: its place where it goes now, none while it waits, `NeverFits` where it never fits (said once, at warn: the log holds
-    /// what a person is told).
+    /// what a person is told). Every waiting job looks here, so its wait is told here, whichever job it is.
     pub fn look(&mut self) -> Result<Option<Place>, NeverFits> {
         let waited = u64::try_from(self.began.elapsed().as_millis()).unwrap_or(u64::MAX);
         let m = memory();
         let past_free = !PAST_RESERVE.load(Ordering::Acquire);
-        let answer = if full() { Let::Wait } else { cratarr_domain::pace::let_in(&m, self.need_mb, RESERVE_MB, FILL_PCT, waited, cratarr_domain::pace::RESERVE_WAIT_MOST_MS, past_free) };
-        match answer {
-            Let::Fits => Ok(Some(Place(None))),
-            Let::PastReserve => Ok(take_past_reserve().map(|p| {
-                tracing::info!(target: "memory", mb = m.resident_mb.unwrap_or(0), charged_mb = m.charged_mb.unwrap_or(0), need_mb = self.need_mb, waited_s = waited / 1_000, "room without the reserve: the job goes");
-                Place(Some(p))
-            })),
-            Let::Wait => Ok(None),
+        let answer = if full() { Let::Wait } else { cratarr_domain::pace::let_in(&m, self.need.mb, RESERVE_MB, FILL_PCT, waited, cratarr_domain::pace::RESERVE_WAIT_MOST_MS, past_free) };
+        let place = match answer {
+            Let::Fits => Some(Place(None)),
+            Let::PastReserve => take_past_reserve().map(|p| Place(Some(p))),
+            Let::Wait => None,
             Let::Never => {
                 if !self.warned {
                     let fill_mb = m.limit_mb.map_or(0, |l| l.saturating_mul(FILL_PCT) / 100);
-                    tracing::warn!(target: "memory", need_mb = self.need_mb, fill_mb, "a work never fits in this container's memory: its need alone is above the fill");
+                    tracing::warn!(target: "memory", job = self.need.job, need_mb = self.need.mb, fill_mb, "a work never fits in this container's memory: its need alone is above the fill");
                     self.warned = true;
                 }
-                Err(NeverFits)
+                return Err(NeverFits);
             }
+        };
+        match &place {
+            None => self.stays(&m),
+            Some(Place(past)) => self.goes(&m, past.is_some()),
+        }
+        Ok(place)
+    }
+
+    /// No room for it at this look.
+    fn stays(&mut self, m: &Memory) {
+        let (since, most) = self.since.get_or_insert_with(|| (Instant::now(), 0));
+        *most = (*most).max(m.resident_mb.max(m.charged_mb).unwrap_or(0));
+        let waited = since.elapsed();
+        if !self.written && waited >= WRITTEN_AFTER {
+            self.written = true;
+            self.say(m, waited, "waiting for room");
         }
     }
 
-    /// Waits until it goes (its place) or is found never to fit; the wait is written down once.
+    /// It goes, `past` the reserve or with room again: how long it had none.
+    fn goes(&mut self, m: &Memory, past: bool) {
+        let written = std::mem::take(&mut self.written);
+        let waited = self.since.take().map(|(since, most)| {
+            let waited = since.elapsed();
+            WAITS.lock().unwrap_or_else(|e| e.into_inner()).entry(self.need.job).or_default().add(waited, written, self.need.mb, most);
+            waited
+        });
+        let waited = waited.unwrap_or_default();
+        if past {
+            self.say(m, waited, "room without the reserve: the job goes");
+        } else if written {
+            self.say(m, waited, "room again: the job goes");
+        }
+    }
+
+    /// A line of its wait: whose it is, its need, and the memory as it is now.
+    fn say(&self, m: &Memory, waited: Duration, said: &str) {
+        let (mb, charged_mb, limit_mb) = (m.resident_mb.unwrap_or(0), m.charged_mb.unwrap_or(0), m.limit_mb.unwrap_or(0));
+        tracing::info!(target: "memory", job = self.need.job, mb, charged_mb, limit_mb, need_mb = self.need.mb, waited_s = waited.as_secs(), "{said}");
+    }
+
+    /// Waits until it goes (its place) or is found never to fit.
     pub async fn wait(mut self) -> Result<Place, NeverFits> {
-        let mut said = false;
         loop {
             if let Some(place) = self.look()? {
                 return Ok(place);
-            }
-            if !said {
-                let m = memory();
-                tracing::info!(target: "memory", mb = m.resident_mb.unwrap_or(0), charged_mb = m.charged_mb.unwrap_or(0), limit_mb = m.limit_mb.unwrap_or(0), need_mb = self.need_mb, "waiting for room");
-                said = true;
             }
             tokio::time::sleep(ROOM_EVERY).await;
         }
     }
 }
 
-/// Waits until a work of `need_mb` goes, by the one rule (`Waiting`): its place, held until the work ends.
-pub async fn wait_for_room_of(need_mb: u64) -> Result<Place, NeverFits> {
-    Waiting::begun(need_mb).wait().await
+/// A job's waits for room that are over (`Waiting`), until it tells them.
+#[derive(Debug, Clone, Copy, Default)]
+struct Waits {
+    times: u64,
+    /// Those of them written down as they were.
+    written: u64,
+    all: Duration,
+    longest: Duration,
+    /// The most any of them needed, and the most in use meanwhile (MB).
+    need_mb: u64,
+    mb: u64,
+}
+
+impl Waits {
+    fn add(&mut self, waited: Duration, written: bool, need_mb: u64, mb: u64) {
+        self.times += 1;
+        self.written += u64::from(written);
+        self.all += waited;
+        self.longest = self.longest.max(waited);
+        self.need_mb = self.need_mb.max(need_mb);
+        self.mb = self.mb.max(mb);
+    }
+}
+
+/// The waits not told yet, by the job that waited.
+static WAITS: Mutex<std::collections::BTreeMap<&'static str, Waits>> = Mutex::new(std::collections::BTreeMap::new());
+
+/// As the job `job` ends (the runner's word; a work with no job of its own says it itself): how many times it waited for room since
+/// it last ended, and how long in all. Nothing where it never waited, or where its one wait is in the log as it was.
+pub fn waited_in_all(job: &str) {
+    let Some(w) = WAITS.lock().unwrap_or_else(|e| e.into_inner()).remove(job) else { return };
+    if (w.times, w.written) != (1, 1) {
+        tracing::info!(target: "memory", job, times = w.times, waited_s = w.all.as_secs(), longest_s = w.longest.as_secs(), need_mb = w.need_mb, mb = w.mb, "waited for room");
+    }
+}
+
+/// Waits until a job's work goes, by the one rule (`Waiting`): its place, held until the work ends.
+pub async fn wait_for_room_of(need: Need) -> Result<Place, NeverFits> {
+    Waiting::begun(need).wait().await
 }
 
 /// A test's word that there is no room, on this thread.
@@ -524,7 +604,7 @@ pub fn start() {
                 let (say, down) = jumped(low, now, said);
                 if say {
                     let (requests, job) = running();
-                    tracing::warn!(target: "memory", mb = now, from_mb = low, requests = %requests, job = %job, "memory jumped");
+                    tracing::warn!(target: "memory", mb = now, from_mb = low, requests = %requests, job = %job, held = %crate::run::held::holding(HOLDING), "memory jumped");
                     said = true;
                 } else if down {
                     said = false;
@@ -587,6 +667,19 @@ fn kept_line() -> String {
 /// How many of the oldest requests the minute's line names.
 const NAMED: usize = 5;
 
+/// How many of the works that hold most a jump and the minute's line name (`run::held`).
+const HOLDING: usize = 8;
+
+/// From how much on a job says at its end what it held (MB): most jobs hold a few, and the log keeps only so many lines.
+const SAID_FROM_MB: u64 = 25;
+
+/// A job ended: the most it held at once, where that is worth a line.
+pub fn held_at_most(job: &str, most_mb: u64) {
+    if most_mb >= SAID_FROM_MB {
+        tracing::info!(target: "memory", job, held_mb = most_mb, "a job's most memory");
+    }
+}
+
 /// The `n` oldest requests not yet answered, oldest first, as one line ("/api/index 2502s, /api/home/moment 1900s").
 fn oldest_named(n: usize) -> String {
     let mut requests: Vec<(String, Duration)> = REQUESTS
@@ -616,7 +709,7 @@ fn say_the_minute(now_mb: u64) {
         Some(false) => "off",
         None => "unknown",
     };
-    tracing::info!(target: "memory", mb = now_mb, charged_mb = m.charged_mb.unwrap_or(0), limit_mb = m.limit_mb.unwrap_or(0), anon_mb = s.anon_mb, listed_anon_mb = s.listed_anon_mb, huge_mb = s.huge_mb, file_mb = s.file_mb, thp, threads = threads(), requests, oldest_s = oldest, waiting = %waiting, jobs = %jobs, kept = %kept_line(), "memory");
+    tracing::info!(target: "memory", mb = now_mb, charged_mb = m.charged_mb.unwrap_or(0), limit_mb = m.limit_mb.unwrap_or(0), anon_mb = s.anon_mb, listed_anon_mb = s.listed_anon_mb, huge_mb = s.huge_mb, file_mb = s.file_mb, thp, threads = threads(), requests, oldest_s = oldest, waiting = %waiting, jobs = %jobs, kept = %kept_line(), held = %crate::run::held::holding(HOLDING), "memory");
 }
 
 #[cfg(test)]
@@ -629,6 +722,21 @@ mod tests {
         jobs_from(|| vec!["crate:facts 3.0s".into()]);
         let (_, job) = running();
         assert!(job.contains("crate:facts 3.0s"), "the job named: {job:?}");
+    }
+
+    /// What each request and job holds stands in the minute's line, so a slow climb names who holds it (red first: only what ran).
+    #[test]
+    fn the_minute_line_says_who_holds_what() {
+        let lines = crate::diagnostics::testing::logged_lines(|| say_the_minute(100));
+        assert!(lines.iter().any(|l| l.starts_with("memory: memory ") && l.contains(" held=")), "{lines:?}");
+    }
+
+    /// A job that held much says so as it ends, a small one nothing.
+    #[test]
+    fn a_jobs_end_says_its_most_where_it_is_worth_a_line() {
+        let said = |mb| crate::diagnostics::testing::logged_lines(|| held_at_most("a test's kind", mb));
+        assert_eq!(said(SAID_FROM_MB - 1), Vec::<String>::new());
+        assert_eq!(said(120), ["memory: a job's most memory job=a test's kind held_mb=120"]);
     }
 
     /// S4.0 by phase: a status field read in MB; a step said with what is known of it.
@@ -750,6 +858,35 @@ mod tests {
         drop(first);
         let next = take_past_reserve();
         assert!(next.is_some(), "its work ended: the next takes it");
+    }
+
+    /// A job's wait for room is in the log once it has lasted 5 s, by its job, and then its end with how long it took: on 2026-12-25
+    /// and 26 five measured runs held a wait that named nobody and never seemed to end. A shorter one is no line of its own.
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_for_room_that_lasts_says_whose_it_is_and_its_end() {
+        use crate::diagnostics::testing::logged_lines;
+        let job = "a test's long wait";
+        let mut waiting = Waiting::begun(Need { job, mb: 1 });
+        FULL.set(true);
+        let mut looks = Vec::new();
+        for _ in 0..4 {
+            looks.push(logged_lines(|| assert!(waiting.look().unwrap().is_none(), "no room")));
+            tokio::time::advance(ROOM_EVERY).await;
+        }
+        FULL.set(false);
+        let end = logged_lines(|| assert!(waiting.look().unwrap().is_some(), "room again"));
+        assert_eq!(looks.iter().map(Vec::len).collect::<Vec<_>>(), [0, 1, 0, 0], "once, as it has lasted 5 s: {looks:?}");
+        let says = |line: &str, holds: &[&str]| holds.iter().all(|h| line.contains(h));
+        assert!(says(&looks[1][0], &["memory: waiting for room", " job=a test's long wait", " need_mb=1", " waited_s=5"]), "{looks:?}");
+        assert!(end.len() == 1 && says(&end[0], &["memory: room again", " job=a test's long wait", " need_mb=1", " waited_s=20"]), "{end:?}");
+        // A wait that is over by the next look, and none at all.
+        let mut short = Waiting::begun(Need { job, mb: 1 });
+        FULL.set(true);
+        let mut said = logged_lines(|| assert!(short.look().unwrap().is_none()));
+        FULL.set(false);
+        tokio::time::advance(ROOM_EVERY).await;
+        said.extend(logged_lines(|| assert!(short.look().unwrap().is_some() && Waiting::begun(Need { job, mb: 1 }).look().unwrap().is_some())));
+        assert_eq!(said, Vec::<String>::new());
     }
 
     #[test]

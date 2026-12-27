@@ -293,7 +293,7 @@ fn read_of(v: &Value, source: &str) -> (bool, Option<String>) {
 /// read while its source is off; an open waiting on a source.
 #[tokio::test]
 async fn a_labels_ids_and_rows_are_kept_by_its_open_not_a_get() {
-    let _state = cratarr_records::app::references::TestState::set().await;
+    let state = cratarr_records::app::references::TestState::set().await;
     let w = Whole::open("rlb-4").await;
     let a = accounts(&w);
     discogs_key(&w);
@@ -383,7 +383,7 @@ async fn a_labels_ids_and_rows_are_kept_by_its_open_not_a_get() {
         db.execute("UPDATE label_reads SET at = at - 31 * 86400", []).unwrap();
     }
     cat.file().write_blocking(|cat_tx| cat.forget_label_rows(cat_tx, cratarr_core::app::moment::now_secs())).unwrap();
-    cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::MUSICBRAINZ, false);
+    cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::MUSICBRAINZ, false);
     stand_ins.clear();
     let (status, _) = ask(&w, by(&a.bob), Method::POST, "/api/labels/open", json!({ "label": id(warp) })).await;
     assert_eq!(status, StatusCode::OK);
@@ -393,7 +393,7 @@ async fn a_labels_ids_and_rows_are_kept_by_its_open_not_a_get() {
     assert_eq!(kept_rows(&w, warp, "musicbrainz"), 0, "(e) its rows kept before are gone");
     let v = label_entity(&w, by(&a.bob), &id(warp)).await;
     assert_eq!(read_of(&v, "musicbrainz").1.as_deref(), Some("off"), "(e) its part says off: {v}");
-    cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::MUSICBRAINZ, true);
+    cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::MUSICBRAINZ, true);
 }
 
 /// SCENARIOS-DC3 A17.1: a label's Discogs id comes from the house's own facts first. `la-304` Leaving Records holds no Discogs id; the

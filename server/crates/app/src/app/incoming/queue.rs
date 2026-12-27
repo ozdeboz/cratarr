@@ -63,6 +63,7 @@ mod tests {
             by: None,
             library: None,
             learning: false,
+            mending: None,
         };
         let run = svc.turn().await;
         let s = svc.clone();
@@ -76,6 +77,7 @@ mod tests {
             Outcome::Done(undo) => format!("done, its Undo {undo:?}"),
             Outcome::Failed(why) => format!("failed: {why}"),
             Outcome::Cancelled => "cancelled".into(),
+            Outcome::Mending(track) => format!("mending: {track}"),
         };
         assert!(matches!(outcome, Outcome::Done(Some(_))), "{said}");
         assert!(music.join("Glass Harbour/Low Tide (2016)").is_dir(), "kept");

@@ -1,7 +1,9 @@
 <script lang="ts">
   // A list of Requests in the panel (the owner, 2026-10-24: the page an index, as Downloads, Insights, Health and
   // Settings; the lists in panels): opened from the page's index, beside it on a roomy window (no ✕ there), over it on a
-  // phone. Its bar: where it is (Requests › Your requests). No request waits for anyone's yes (AL02; SD3: no approval word).
+  // phone. Its bar: where it is (Requests › Your requests). A Want waits for no one's yes (AL02), but for one: a record whole only in
+  // someone else's own music (WNT-4). Those who answer requests have what waits so in a list, each with whose it is, and an
+  // administrator approves it there or on its record's page: one act (the owner, 2026-12-26).
   // Your requests: each with where it stands, a waiting one taken back from its menu, or many at once in Select (the owner,
   // 2026-10-27: what one has, several have), over them one's room (AL01: a user's, none for an administrator or out of
   // reach). Monitor (the owner, 2026-10-26: not Lidarr's name, so another downloader fits): what it fetches now (how far),
@@ -37,12 +39,15 @@ import { albumCoverUrl } from '../listening/calls';
   import SelectSheet from '../ui/SelectSheet.svelte';
   import Group from '../ui/Group.svelte';
   import Item from '../ui/Item.svelte';
+  import { slot } from '../ui/slots';
   import { when } from '../ui/when';
   import { errorWords } from '../core/said';
 
+  const RecordMenu = slot('RecordSheet');
+
   let { list, beside = false }: { list: RequestsList; beside?: boolean } = $props();
 
-  const L = $derived(REQUESTS_LISTS.find((x) => x.id === list) ?? REQUESTS_LISTS[1]);
+  const L = $derived(REQUESTS_LISTS.find((x) => x.id === list) ?? REQUESTS_LISTS[0]);
   $effect(() => void loadRequests());
   $effect(() => {
     if (list !== 'lidarr') return;
@@ -177,6 +182,8 @@ import { albumCoverUrl } from '../listening/calls';
     await acceptArrived(s.id);
     if (opened?.id === s.id) readStory(s.id, storyGen);
   }
+  /** The record of a request being approved (WNT-4): its own sheet, straight at Save to Music, so there is one act, one copy and one Undo. */
+  let approving = $state<{ id: string; title: string; credit: string } | null>(null);
   /** Its record searched for now, whatever its wait. */
   function searchStory(s: RequestStory) {
     const id = s.soulseek?.id;
@@ -188,6 +195,7 @@ import { albumCoverUrl } from '../listening/calls';
   // The pill's search (the owner, 2026-10-25): a request whose album, artist or asker holds every word.
   const found = (r: AlbumRequest) => matchesSearch(r.album, r.artist, r.user);
   const mine = $derived((view?.mine ?? []).filter(found));
+  const waiting = $derived((view?.waiting ?? []).filter(found));
   /** Near the list's end (400 px before it shows, as lib/LabelBody's): its next page. */
   function nearEnd(el: Element) {
     const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && void readOlderMine(), { rootMargin: '400px' });
@@ -198,6 +206,7 @@ import { albumCoverUrl } from '../listening/calls';
   // The page's words leaving none of the list (decision 0095): said from the magnifier, not the list's "None waiting".
   searchNone(() => {
     if (list === 'mine') return !mine.length && { n: view?.totals.mine ?? 0, one: 'request' };
+    if (list === 'waiting') return !waiting.length && { n: view?.totals.waiting ?? 0, one: 'request' };
     const w = requests.watching;
     return !!w && !w.fetching.some(seen) && !w.looking.some(seen) && { n: w.fetching.length + w.looking.length, one: 'record' };
   }, 'panel');
@@ -263,7 +272,7 @@ import { albumCoverUrl } from '../listening/calls';
   here={L.name}
   siblings={{
     menuLabel: 'Requests shows',
-    options: listsShown(me.admin, view?.fetchers ?? []).map((l) => ({ id: l.id, label: l.name })),
+    options: listsShown(me.admin, view?.fetchers ?? [], list === 'waiting' ? 1 : view?.totals.waiting).map((l) => ({ id: l.id, label: l.name })),
     chosen: L.id,
     onchoose: (id) => viewSibling(REQUESTS + id),
   }}
@@ -323,6 +332,12 @@ import { albumCoverUrl } from '../listening/calls';
     </Group>
     <!-- The rest as it scrolls (0.19.8: the newest 200 come first), the next page asked before its end shows. -->
     {#if !requests.mineEnd && view.mine.length}{#key view.mine.length}<div class="more" {@attach nearEnd}></div>{/key}{/if}
+  {:else if list === 'waiting'}
+    {@const more = (view.totals.waiting ?? 0) - (view.waiting?.length ?? 0)}
+    <Group>
+      {#each waiting as r (r.id)}{@render row(r, true, false)}{:else}{#if !view.waiting?.length}<Item name="None waiting" />{/if}{/each}
+      {#if more > 0}<Item name="{more.toLocaleString()} more" line="Shown as these are answered" />{/if}
+    </Group>
   {:else if !requests.watching}
     {#if requests.watchError}<Notice text={requests.watchError} onretry={lookAtLidarr} away="Lidarr needs Cratarr." />{:else if view.fetchers.includes('lidarr')}<PageLoading />{:else}<p class="note">Lidarr is not connected: {#if me.admin}<a href={viewOn('settings', 'settings:connections/lidarr')}>connect it</a>{:else}an administrator can connect it{/if}.</p>{/if}
   {:else}
@@ -390,6 +405,8 @@ import { albumCoverUrl } from '../listening/calls';
             <MenuEntry icon="refresh" label="Ask Lidarr again" onclick={() => askLidarr(s)} />
           {:else if a === 'accept'}
             <MenuEntry icon="check" label="Accept" onclick={() => accept(s)} />
+          {:else if a === 'approve'}
+            <MenuEntry icon="check" label="Approve" onclick={() => ((opened = null), (approving = { id: s.opens ?? '', title: s.album, credit: s.artist }))} />
           {:else if a === 'handOverAgain'}
             <!-- No route acts on it since `/api/requests/decide` went (SD3): DC2 run 8's, with the Soulseek item's actions. -->
           {:else if a === 'view'}
@@ -450,6 +467,10 @@ import { albumCoverUrl } from '../listening/calls';
       <MenuEntry icon="trash" label="Out of the list" danger onclick={() => (void dropSoulseek(i.id), (slskOpen = null))} />
     </div>
   </MenuSheet>
+{/if}
+
+{#if approving}
+  <RecordMenu id={approving.id} from="requests" title={approving.title} credit={approving.credit} start="save" onundone={loadRequests} onclose={() => ((approving = null), void loadRequests())} />
 {/if}
 
 <style>

@@ -141,3 +141,31 @@ async fn an_answer_carries_the_rev_of_its_own_change() {
     let undo_rev = undone["rev"].as_i64().unwrap_or_else(|| panic!("{undone}"));
     assert!(undo_rev > rev && names(rev, undo_rev).await, "the Undo, at its own rev: {undone}");
 }
+
+/// Several undone at once, one of which can't be any more (the audit of 2026-12-24, item 9): the others are undone, and the answer
+/// names it with its reason, their Redo beside it. Alone, it is refused as ever. Red first: the first refusal ends the answer, what was
+/// undone before it unsaid and its Redo lost.
+#[tokio::test]
+async fn several_undone_at_once_say_which_could_not_be() {
+    let w = accounts("several-undone").await;
+    let alice = w.session("alice");
+    let mut tokens = Vec::new();
+    for name in ["Morning", "Noon", "Night"] {
+        let (status, made) = send(&w, &alice, Method::POST, "/api/playlists", json!({ "name": name })).await;
+        assert_eq!(status, StatusCode::CREATED, "{made}");
+        tokens.push(made["undo"].as_str().unwrap_or_else(|| panic!("its undo: {made}")).to_string());
+    }
+    assert_eq!(undo(&w, &alice, &[&tokens[1]]).await.0, StatusCode::OK, "Noon alone");
+    let (status, again) = undo(&w, &alice, &[&tokens[1]]).await;
+    assert!(status.is_client_error() && again["error"].is_string(), "undone already, alone: {status} {again}");
+
+    let all: Vec<&str> = tokens.iter().map(String::as_str).collect();
+    let (status, answer) = undo(&w, &alice, &all).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["redo"].as_array().map(Vec::len), Some(2), "Morning's and Night's: {answer}");
+    let refused = answer["refused"].as_array().cloned().unwrap_or_default();
+    assert_eq!(refused.iter().map(|r| r["token"].as_str().unwrap()).collect::<Vec<_>>(), [tokens[1].as_str()], "{answer}");
+    assert_eq!(refused[0]["error"], again["error"], "in the same words");
+    let (_, left) = send(&w, &alice, Method::GET, "/api/playlists", Value::Null).await;
+    assert!(!left.to_string().contains("Morning") && !left.to_string().contains("Night"), "both gone: {left}");
+}

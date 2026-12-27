@@ -2,6 +2,7 @@
 
 
 pub mod app;
+pub mod beside;
 pub mod covers_inside;
 pub mod moves;
 pub mod ports;

@@ -156,7 +156,8 @@ pub struct Folder {
     /// Each track's file, in the release's order.
     pub files: Vec<Offered>,
     /// What could not be checked, said beside its tick: a folder found by titles alone, by a list without lengths, where no list
-    /// with them found one (R33, `NO_LENGTHS`). Its files are gated by that list (`judged_by`).
+    /// with them found one (R33, `NO_LENGTHS`). Its files are gated by that list (`judged_by`). Or what of it doesn't fit: more files
+    /// than the list, a track a few seconds off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unchecked: Option<String>,
     /// The list's tracks its files are, by disc and position, in their order (SKR2.3): a folder for an item's missing tracks alone.
@@ -202,6 +203,10 @@ pub struct Refused {
     /// item's held folder, out of the 14-day sweep.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept: Option<String>,
+    /// Refused by a check that hears whether a length off is silence (0.20.2): one refused before by its length alone is heard again
+    /// once (`hear_again`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_sound: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -237,6 +242,14 @@ pub struct Item {
     /// answers are judged by it, by titles and count, only where `tracks` finds no folder.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub untimed: Vec<Track>,
+    /// Its list was found by the record's names, no reference giving one (DSC-4): what it found says so and waits for a
+    /// tick. Set in the one save that keeps the list with its folders (`found_named`), and let go of with it (`let_go_named`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_name: bool,
+    /// That list, with lengths and without, while it is searched by: never in the file, so no reader of it finds such a list without
+    /// its mark.
+    #[serde(skip)]
+    pub named: Option<(Vec<Track>, Vec<Track>)>,
     #[serde(default)]
     pub folders: Vec<Folder>,
     /// The folder approved (of `folders`).
@@ -248,6 +261,10 @@ pub struct Item {
     /// Rounds of searches that found nothing in a row.
     #[serde(default)]
     pub misses: u32,
+    /// How many users answered each search of its last round, in the searches' order: none at all is Soulseek's silence, not a word
+    /// on the record.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answered: Vec<usize>,
     /// When it is searched again (epoch s); 0 or unreadable: due. Held (`hold`), when it is taken up again.
     #[serde(default)]
     pub due: i64,
@@ -537,6 +554,25 @@ pub fn looked<T>(sk: &Soulseek, f: impl FnOnce(&Kept) -> T) -> T {
     sk.list.looked(f)
 }
 
+impl Item {
+    /// Folders found by a list of its record's names: the list kept with them and its mark, in one save (DSC-4), as the files are checked
+    /// by it. `it`: the item as it was searched.
+    fn found_named(&mut self, it: &Item) {
+        if it.by_name {
+            (self.tracks, self.untimed, self.by_name, self.named) = (it.tracks.clone(), it.untimed.clone(), true, None);
+        }
+    }
+
+    /// Waiting for its next search, it lets go of such a list and reads its list anew then: so a reference's takes its place.
+    pub fn let_go_named(&mut self) {
+        if (self.by_name || self.named.is_some()) && matches!(self.state, State::Waiting | State::Stuck) {
+            (self.by_name, self.named) = (false, None);
+            self.tracks.clear();
+            self.untimed.clear();
+        }
+    }
+}
+
 /// The record an item is placed for, as the list holds it now (R24, N5), not as it was when its fetch began: an item 0.16 kept is
 /// given its record by the first round of requests, which can come while its first fetch at the upgrade start runs. None once it is
 /// off the list (Y2: its record had otherwise, or its request gone): it is placed nowhere.
@@ -662,7 +698,16 @@ fn place_of(path: &str) -> (Option<u32>, Option<u32>) {
 /// is never within the slack: read as unknown, its file pairs by title alone and its folder is never certain (G2). Best first:
 /// lossless, the highest bitrate (G3), a free slot, a short queue, fewest extra files, the fastest.
 pub fn folders_of(answers: &[Answer], tracks: &[Track], failed: &[String]) -> Vec<Folder> {
-    use cratarr_assign::{Fit, Side, assign, fit, ms_of_secs};
+    folders_by(answers, tracks, failed, cratarr_assign::fit)
+}
+
+/// One way to find a list's folders among a search's answers, the failed users left out: [`folders_of`], [`fuller_folders`] or
+/// [`near_folders`].
+type Find = fn(&[Answer], &[Track], &[String]) -> Vec<Folder>;
+
+/// [`folders_of`], each pair's lengths judged by `length`.
+fn folders_by(answers: &[Answer], tracks: &[Track], failed: &[String], length: fn(Option<i64>, Option<i64>) -> cratarr_assign::Fit) -> Vec<Folder> {
+    use cratarr_assign::{Fit, Side, assign, ms_of_secs};
     let mut out = Vec::new();
     if tracks.is_empty() {
         return out;
@@ -689,7 +734,7 @@ pub fn folders_of(answers: &[Answer], tracks: &[Track], failed: &[String]) -> Ve
             let places: Vec<(Option<u32>, Option<u32>)> = files.iter().map(|f| place_of(&f.filename)).collect();
             let list: Vec<Side> = tracks.iter().map(|t| Side { disc: Some(t.disc), number: Some(t.position), key: &t.title, length_ms: t.length_ms }).collect();
             let sides: Vec<Side> = files.iter().zip(&places).zip(&ms).map(|((f, (disc, number)), ms)| Side { disc: *disc, number: *number, key: &f.filename, length_ms: *ms }).collect();
-            let pairs = assign(&list, &sides, |t, f| if titles[f].iter().any(|n| titled_as(n, &tracks[t].title)) { fit(tracks[t].length_ms, ms[f]) } else { Fit::No });
+            let pairs = assign(&list, &sides, |t, f| if titles[f].iter().any(|n| titled_as(n, &tracks[t].title)) { length(tracks[t].length_ms, ms[f]) } else { Fit::No });
             if pairs.len() < tracks.len() {
                 continue;
             }
@@ -729,8 +774,49 @@ pub fn folders_of(answers: &[Answer], tracks: &[Track], failed: &[String]) -> Ve
     out
 }
 
+/// The length rule of the folders offered last ([`near_folders`]): what doesn't fit, but is off by no more than its sound may answer for
+/// (`cratarr_rules::length`), pairs as by title alone, after every length that fits.
+fn near(track_ms: Option<i64>, file_ms: Option<i64>) -> cratarr_assign::Fit {
+    use cratarr_assign::{Fit, fit, possible};
+    match (fit(track_ms, file_ms), track_ms, file_ms) {
+        (Fit::No, Some(t), Some(f)) if possible(t) && possible(f) && t.abs_diff(f) <= cratarr_rules::length::FURTHEST_MS.unsigned_abs() => Fit::ByTitleAlone,
+        (known, ..) => known,
+    }
+}
+
+/// How far each file of a folder is off its track of `list` (ms, below 0 the shorter), of those whose listed length doesn't fit.
+fn off_their_length<'a>(list: &'a [Track], f: &Folder) -> Vec<(&'a Track, i64)> {
+    use cratarr_assign::{Fit, fit, ms_of_secs};
+    let of = |(t, o): (&'a Track, &Offered)| {
+        let ms = o.length.and_then(ms_of_secs);
+        (fit(t.length_ms, ms) == Fit::No).then(|| (t, ms.unwrap_or(0) - t.length_ms.unwrap_or(0)))
+    };
+    list.iter().zip(&f.files).filter_map(of).collect()
+}
+
+/// The folders whose every track pairs by title, one or more of them listed 2 to 10 s off (the owner, 2026-12-26: "Yes, last and with a
+/// tick"): each says how far beside its tick, is never certain, and is judged by its sound once fetched. Pure.
+fn near_folders(answers: &[Answer], tracks: &[Track], failed: &[String]) -> Vec<Folder> {
+    let secs = |ms: i64| format!("{:.0} s", ms.abs() as f64 / 1000.0);
+    let said = |f: &Folder| match off_their_length(tracks, f).as_slice() {
+        [] => None,
+        [(t, ms)] => Some(format!("Track {} is {} {}", t.position, secs(*ms), if *ms > 0 { "longer" } else { "shorter" })),
+        off => Some(format!("{} tracks are up to {} off", off.len(), secs(off.iter().map(|(_, ms)| ms.abs()).max().unwrap_or(0)))),
+    };
+    folders_by(answers, tracks, failed, near).into_iter().filter_map(|f| Some(Folder { unchecked: Some(said(&f)?), ..f })).collect()
+}
+
 /// What a folder found by titles alone says beside its tick (R33).
 const NO_LENGTHS: &str = "No track lengths to check";
+
+/// What a folder found by such a list says beside its tick (DSC-4; the owner, 2026-12-26).
+const LIST_BY_NAME: &str = "Tracklist found by name";
+
+/// The folders a search shows, the best first: each says what of it isn't sure, a list found by name after what else it says.
+fn to_show(found: Vec<Folder>, by_name: bool) -> Vec<Folder> {
+    let said = |f: Folder| Folder { unchecked: Some(f.unchecked.as_deref().map_or_else(|| LIST_BY_NAME.to_string(), |w| format!("{w}; {}", LIST_BY_NAME.replacen('T', "t", 1)))), ..f };
+    found.into_iter().take(SHOWN).map(|f| if by_name { said(f) } else { f }).collect()
+}
 
 /// The folders among a search's answers that hold every track of a list without lengths (R33, the owner's fallback where no list
 /// with them finds one): each track's file by its title alone, and no other audio file, so its count is the list's. Each says it
@@ -757,7 +843,7 @@ fn agreeing(folders: &[Folder]) -> Vec<usize> {
 /// The list a folder's files are gated by: the one it was found by (R33), without lengths for one found by titles alone; of a folder
 /// for the missing tracks alone, those tracks in its order (SKR2.3).
 fn judged_by(it: &Item, f: &Folder) -> Vec<Track> {
-    let list = if f.unchecked.as_deref() == Some(NO_LENGTHS) { &it.untimed } else { &it.tracks };
+    let list = if f.unchecked.as_deref().is_some_and(|w| w.starts_with(NO_LENGTHS)) { &it.untimed } else { &it.tracks };
     if f.tracks.is_empty() {
         return list.clone();
     }
@@ -772,24 +858,29 @@ fn missing(it: &Item) -> Vec<Track> {
 /// The folders among a search's answers for an item's missing tracks (SKR2.3), pure: each pairs every missing track (`folders_of`),
 /// only those files fetched, its `tracks` saying which; none of a user and folder that already gave a refused copy of one of them
 /// (SKR3.6). One that is a whole copy of the release (the same user and folder pair the whole list, no other audio) ranks and is
-/// certain as a whole folder is; a part of the release says so beside its tick, and waits for one.
-fn missing_folders(answers: &[Answer], it: &Item) -> Vec<Folder> {
+/// certain as a whole folder is; a part of the release says so beside its tick, and waits for one. `find` is [`folders_of`], or
+/// [`near_folders`] for those offered last.
+fn missing_folders(answers: &[Answer], it: &Item, find: Find) -> Vec<Folder> {
     let wanted = missing(it);
     let keys: Vec<(u32, u32)> = wanted.iter().map(|t| (t.disc, t.position)).collect();
-    let whole = folders_of(answers, &it.tracks, &it.failed);
+    let whole = find(answers, &it.tracks, &it.failed);
     let refused_here = |f: &Folder| it.refused.iter().any(|r| r.user == f.user && r.dir == f.dir && keys.contains(&(r.disc, r.position)));
-    let mut out: Vec<Folder> = folders_of(answers, &wanted, &it.failed)
+    let part = format!("Holds {} of the record's {} tracks", wanted.len(), it.tracks.len());
+    let mut out: Vec<(bool, Folder)> = find(answers, &wanted, &it.failed)
         .into_iter()
         .filter(|f| !refused_here(f))
         .map(|f| match whole.iter().find(|w| w.user == f.user && w.dir == f.dir) {
             // A whole copy: its other audio files are the record's held tracks, no extra.
-            Some(w) => Folder { extra: w.extra, unchecked: w.unchecked.clone(), tracks: keys.clone(), ..f },
-            None => Folder { unchecked: Some(format!("Holds {} of the record's {} tracks", wanted.len(), it.tracks.len())), tracks: keys.clone(), ..f },
+            Some(w) => (false, Folder { extra: w.extra, tracks: keys.clone(), ..f }),
+            None => {
+                let said = f.unchecked.as_deref().map_or_else(|| part.clone(), |off| format!("{part}; {}", off.replacen("Track", "track", 1)));
+                (true, Folder { unchecked: Some(said), tracks: keys.clone(), ..f })
+            }
         })
         .collect();
     // A whole copy before a part of the release, each as `folders_of` ranks.
-    out.sort_by_key(|f| f.unchecked.is_some());
-    out
+    out.sort_by_key(|(part, _)| *part);
+    out.into_iter().map(|(_, f)| f).collect()
 }
 
 /// `let_go_held` off the async workers.
@@ -824,8 +915,10 @@ fn on_failed(i: &mut Item, user: &str, why: String, now: i64) -> bool {
         false
     } else {
         (i.state, i.chosen) = (State::Approved, Some(0));
-        // Cratarr's own pick goes on by itself only where the next folder is certain too (SK3.7); else it waits for a pick, Found.
-        if i.auto && certain(i, now).is_none() {
+        // Cratarr's own pick goes on by itself only where the next folder is certain too (SK3.7); else it waits for a pick, Found. So
+        // does one a few seconds off after any tick: that is its own to give (the owner, 2026-12-26).
+        let off = i.folders.first().is_some_and(|f| !off_their_length(&judged_by(i, f), f).is_empty());
+        if off || (i.auto && certain(i, now).is_none()) {
             (i.state, i.chosen, i.auto) = (State::Found, None, false);
         }
         true
@@ -1015,18 +1108,21 @@ fn search_again(i: &mut Item) {
 
 /// What Soulseek says of these requests (W5), each given with its record: its item's word (`item_of`), by the request's id.
 pub fn item_words(sk: &Soulseek, requests: &[(i64, Option<i64>)]) -> std::collections::HashMap<i64, Word> {
-    looked(sk, |k| words_in(&k.items, requests))
+    looked(sk, |k| words_in(&k.items, requests, sk.now()))
 }
 
-/// [`item_words`]'s: pure (V1).
-pub fn words_in(items: &[Item], requests: &[(i64, Option<i64>)]) -> std::collections::HashMap<i64, Word> {
-    requests.iter().filter_map(|&(request, record)| Some((request, word_in(items, item_of(items, request, record)?)))).collect()
+/// [`item_words`]'s, at `now`: pure (V1).
+pub fn words_in(items: &[Item], requests: &[(i64, Option<i64>)], now: i64) -> std::collections::HashMap<i64, Word> {
+    requests.iter().filter_map(|&(request, record)| Some((request, word_in(items, item_of(items, request, record)?, now)))).collect()
 }
 
 /// An item's word as the list tells it (W5): a picked record whose user's turn another record of theirs holds (SK1.2: never two of
-/// one user at once) waits for it, saying so (`waiting_for`), worked out from the list and never kept in its why; else its own word
-/// (`word_of`). Pure.
-fn word_in(items: &[Item], i: &Item) -> Word {
+/// one user at once) waits for it, saying so (`waiting_for`), worked out from the list and never kept in its why; one held waits, in
+/// its hold's words (`held_why`); else its own word (`word_of`). Pure.
+fn word_in(items: &[Item], i: &Item, now: i64) -> Word {
+    if let Some(why) = held_why(i, now) {
+        return Word::Waiting { why: Some(why.to_string()) };
+    }
     if i.state == State::Approved
         && i.batch.is_none()
         && i.why.as_deref() != Some(SHORT_OF_SPACE)
@@ -1036,6 +1132,11 @@ fn word_in(items: &[Item], i: &Item) -> Word {
         return Word::Waiting { why: Some(waiting_for(user)) };
     }
     word_of(i)
+}
+
+/// What holds an item at `now` (`hold`, the disk floor): ticked, fetched or checked, and waiting for its time, with why. Pure.
+fn held_why(i: &Item, now: i64) -> Option<&str> {
+    i.why.as_deref().filter(|_| matches!(i.state, State::Approved | State::Fetching | State::Checking) && i.due > now)
 }
 
 /// What a picked record says while its user's other record downloads (SK1.2).
@@ -1059,7 +1160,8 @@ fn word_of(i: &Item) -> Word {
         // Held by the disk floor (AL03.2): no transfer begun, so not fetching.
         State::Approved if i.why.as_deref() == Some(SHORT_OF_SPACE) => Word::Waiting { why: i.why.clone() },
         State::Approved | State::Fetching => Word::Fetching { percent: i.percent },
-        State::Checking | State::Placed => Word::Fetching { percent: 100.0 },
+        State::Checking => Word::Checking,
+        State::Placed => Word::Fetching { percent: 100.0 },
         State::Waiting => Word::Waiting { why: i.why.clone() },
         State::Stuck => Word::Stuck { why: i.why.clone() },
     }
@@ -1152,10 +1254,9 @@ pub fn part_of(sk: &Soulseek, request: i64, record: Option<i64>, now: i64) -> Op
     looked(sk, |k| item_of(&k.items, request, record).map(|i| part(i, now, off)))
 }
 
-/// [`part_of`]'s: an item as a story tells it at `now`, `off` where slskd is switched off. Held: ticked, fetched or checked, and
-/// waiting for its time with why (`hold`, the disk floor). Pure.
+/// [`part_of`]'s: an item as a story tells it at `now`, `off` where slskd is switched off; held as its row says it (`held_why`). Pure.
 fn part(i: &Item, now: i64, off: bool) -> Part {
-    let held = (matches!(i.state, State::Approved | State::Fetching | State::Checking) && i.due > now).then(|| i.why.clone()).flatten().map(|why| Held { why, until: i.due });
+    let held = held_why(i, now).map(|why| Held { why: why.to_string(), until: i.due });
     let source = |f: &Folder| Source {
         user: f.user.clone(),
         folder: folder_name(&f.dir).to_string(),
@@ -1234,10 +1335,13 @@ pub fn found_item_for_tests(id: &str, record: i64) -> Item {
         state: State::Found,
         tracks: Vec::new(),
         untimed: Vec::new(),
+        by_name: false,
+        named: None,
         folders: Vec::new(),
         chosen: None,
         failed: Vec::new(),
         misses: 0,
+        answered: Vec::new(),
         due: 0,
         why: None,
         batch: None,
@@ -1680,7 +1784,8 @@ pub async fn take_in(sk: &Soulseek,
 
 /// The requests Soulseek's list is kept by (`take_requests`), each with its record as `records_held` reads it: every approved
 /// request (X2), not the newest thousand, but one waiting for its asker's room (AL02.2: no item of it till it goes; one waiting for
-/// space keeps the item it had, AL03.2, and is given none, `take_requests`); a delivered one
+/// space keeps the item it had, AL03.2, and is given none, `take_requests`) and one waiting for an administrator (WNT-4: its record is
+/// whole here); a delivered one
 /// is not approved, so never searched again ((c), AL02.8). Where each record holding no copy saw its last one go (U7, T8): only
 /// one gone from Incoming, deleted there or removed outside Cratarr, is looked for again. Blocking.
 pub fn requests_taken(
@@ -1688,7 +1793,7 @@ pub fn requests_taken(
     cat: &cratarr_store::catalogue::Catalogue,
     kinds: &[(i64, cratarr_domain::settings::LibraryKind)],
 ) -> Result<(Vec<cratarr_store::userdata::Request>, Vec<Option<super::requests::RecordOf>>)> {
-    let approved: Vec<cratarr_store::userdata::Request> = ud.requests(None, Some(cratarr_domain::app::requests::APPROVED), usize::MAX)?.into_iter().filter(|r| !super::requests::waits_for_room(r)).collect();
+    let approved: Vec<cratarr_store::userdata::Request> = ud.requests(None, Some(cratarr_domain::app::requests::APPROVED), usize::MAX)?.into_iter().filter(|r| !super::requests::waits_for_room(r) && !super::requests::waits_for_admin(r)).collect();
     let mut of = super::requests::records_held(cat, &approved, kinds)?;
     super::requests::mark_gone_from_incoming(cat, &mut of, kinds)?;
     Ok((approved, of))
@@ -1858,10 +1963,13 @@ pub fn take_requests(k: &mut Kept, approved: &[cratarr_store::userdata::Request]
             state: State::Waiting,
             tracks: Vec::new(),
             untimed: Vec::new(),
+            by_name: false,
+            named: None,
             folders: Vec::new(),
             chosen: None,
             failed: Vec::new(),
             misses: 0,
+            answered: Vec::new(),
             due: 0,
             why: None,
             batch: None,
@@ -2132,7 +2240,11 @@ fn settled_by_its_list(sk: &Soulseek, id: &str, it: &Item, listed: Listing) -> b
         Listing::Ready(lists) => {
             let source = |l: &Option<(String, Vec<Track>)>| l.as_ref().map_or_else(String::new, |(s, _)| s.clone());
             tracing::info!(target: "soulseek", record = %format!("{} - {}", it.record.artist, it.record.album), list = %source(&lists.timed), untimed = %source(&lists.untimed), "judged by its list");
-            with_item(sk, id, |i| (i.tracks, i.untimed) = (lists.timed.map(|(_, l)| l).unwrap_or_default(), lists.untimed.map(|(_, l)| l).unwrap_or_default()));
+            let (timed, untimed) = (lists.timed.map(|(_, l)| l).unwrap_or_default(), lists.untimed.map(|(_, l)| l).unwrap_or_default());
+            with_item(sk, id, |i| match lists.by_name {
+                true => i.named = Some((timed, untimed)),
+                false => (i.tracks, i.untimed) = (timed, untimed),
+            });
         }
         Listing::None(why) => {
             with_item(sk, id, |i| (i.state, i.why, i.due) = (State::Stuck, Some(why), sk.now() + wait_after(3)));
@@ -2165,25 +2277,36 @@ where
     A: Fn(String) -> F,
     F: std::future::Future<Output = Result<Vec<Answer>>>,
 {
-    let Some(it) = item(sk, id) else { return };
+    let Some(mut it) = item(sk, id) else { return };
+    // One found by its names (DSC-4) is searched by from memory.
+    if let Some((timed, untimed)) = it.named.take() {
+        (it.tracks, it.untimed, it.by_name) = (timed, untimed, true);
+    }
+    let it = it;
     let record = format!("{} - {}", it.record.artist, it.record.album);
     let mut why = None;
     let mut heard: Vec<Answer> = Vec::new();
+    // How many answered each search: said in the log, kept with the item at the round's end.
+    let mut answered: Vec<usize> = Vec::new();
     for (n, q) in ladder(&it.record).into_iter().enumerate() {
         if n > 0 {
             tokio::time::sleep(PACE).await;
         }
         match ask(q.clone()).await {
             Ok(a) => {
+                tracing::info!(target: "soulseek", record = %record, search = %q, users = a.len(), "a search answered");
+                answered.push(a.len());
                 // Folders of the list's own count first (X3): one holding more files is a fallback after every rung. An item holding
                 // some tracks' files, or refused copies, looks for its missing tracks alone (SKR2.3), never again in a folder that
                 // gave a refused copy of one (SKR3.6).
                 let partly = !it.held.is_empty() || !it.refused.is_empty();
-                let found: Vec<Folder> = if partly { missing_folders(&a, &it) } else { folders_of(&a, &it.tracks, &it.failed).into_iter().filter(|f| f.extra == 0).collect() };
+                let found: Vec<Folder> = if partly { missing_folders(&a, &it, folders_of) } else { folders_of(&a, &it.tracks, &it.failed).into_iter().filter(|f| f.extra == 0).collect() };
                 if !found.is_empty() {
                     tracing::info!(target: "soulseek", record = %record, search = %q, folders = found.len(), "found");
                     return with_item(sk, id, |i| {
-                        (i.folders, i.state, i.misses, i.why, i.found_at) = (found.into_iter().take(SHOWN).collect(), State::Found, 0, None, sk.now());
+                        i.found_named(&it);
+                        (i.folders, i.state, i.misses, i.why, i.found_at) = (to_show(found, it.by_name), State::Found, 0, None, sk.now());
+                        i.answered = answered;
                 wake_starts();
                     });
                 }
@@ -2201,13 +2324,17 @@ where
         }
     }
     // A fuller folder for the list (X3): every track of it there, and more; offered for the tick, saying what it takes of it. Not
-    // for missing tracks alone, whose folders hold more already (SKR2.3).
+    // for missing tracks alone, whose folders hold more already (SKR2.3). After those, one a few seconds off (`near_folders`), a folder
+    // that more rungs than one heard of offered once.
     let partly = !it.held.is_empty() || !it.refused.is_empty();
-    let fuller = if partly { Vec::new() } else { fuller_folders(&heard, &it.tracks, &it.failed) };
-    if !fuller.is_empty() {
-        tracing::info!(target: "soulseek", record = %record, folders = fuller.len(), "found in fuller folders alone");
+    let mut last = if partly { missing_folders(&heard, &it, near_folders) } else { [fuller_folders as Find, near_folders].iter().flat_map(|find| find(&heard, &it.tracks, &it.failed)).collect() };
+    let mut seen = std::collections::HashSet::new();
+    last.retain(|f| seen.insert((f.user.clone(), f.dir.clone())));
+    if !last.is_empty() {
+        tracing::info!(target: "soulseek", record = %record, folders = last.len(), "found in fuller folders or a few seconds off alone");
         return with_item(sk, id, |i| {
-            (i.folders, i.state, i.misses, i.why, i.found_at) = (fuller.into_iter().take(SHOWN).collect(), State::Found, 0, None, sk.now());
+            i.found_named(&it);
+            (i.folders, i.state, i.misses, i.why, i.found_at) = (to_show(last, it.by_name), State::Found, 0, None, sk.now());
                 wake_starts();
         });
     }
@@ -2215,15 +2342,20 @@ where
     if !found.is_empty() {
         tracing::info!(target: "soulseek", record = %record, folders = found.len(), "found by titles alone: no list with lengths found a folder");
         return with_item(sk, id, |i| {
-            (i.folders, i.state, i.misses, i.why, i.found_at) = (found.into_iter().take(SHOWN).collect(), State::Found, 0, None, sk.now());
+            i.found_named(&it);
+            (i.folders, i.state, i.misses, i.why, i.found_at) = (to_show(found, it.by_name), State::Found, 0, None, sk.now());
                 wake_starts();
         });
     }
     // Not found: a search's answer, not a dead end, as Soulseek's users change by the hour: searched
     // again later, by either list; its why says which could not find it.
-    let missed = if it.untimed.is_empty() { "No folder holds every track of its release" } else { "No folder holds every track, even by titles" };
+    let missed = if !answered.is_empty() && heard.is_empty() {
+        // No one on Soulseek answered any of them: nothing is said of the record.
+        "Nobody answered"
+    } else if it.untimed.is_empty() { "No folder holds every track of its release" } else { "No folder holds every track, even by titles" };
     with_item(sk, id, |i| {
         i.misses += 1;
+        i.answered = answered;
         (i.state, i.why, i.due) = (State::Waiting, why.or_else(|| Some(missed.into())), sk.now() + wait_after(i.misses));
     });
 }
@@ -2830,7 +2962,6 @@ pub const FILES_GONE: &str = "Its checked files were gone: fetched again";
 /// files gated one at a time, each on the one decode turn (the runner's `DECODE`), then placed. A file that fails sets its folder
 /// aside and fails its user, the next folder after. One whose item left the list meanwhile (SK1.6) is checked no further, and placed
 /// and set aside nowhere.
-#[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 async fn check_one<G, Fut>(sk: &Soulseek, id: &str, slskd: &Slskd, folder: &Path, places: &Places, gate: &G)
 where
     G: Fn(PathBuf, ReleaseTrack) -> Fut,
@@ -2883,14 +3014,7 @@ where
     // Each track with its record's release groups, read once for the check, and what the item keeps of its recording's fingerprints
     // (SKR1.4, SKR1.5).
     let groups = release_groups(sk, &it.record).await;
-    let release: Vec<ReleaseTrack> = judged_by(&it, &f)
-        .into_iter()
-        .map(|t: Track| {
-            let recording = t.recording.as_deref().unwrap_or_default();
-            let prints = cratarr_records::app::track_fetch_records::PrintsKnown::of(it.prints.get(recording).copied());
-            ReleaseTrack { groups: groups.clone(), prints, ..super::track_fetch::track_for(t.disc, t.position, &t.title, &it.record.artist, t.length_ms, recording) }
-        })
-        .collect();
+    let release: Vec<ReleaseTrack> = judged_by(&it, &f).iter().map(|t| gated_as(&it, t, &groups)).collect();
     let still = || kept(sk, |k| k.items.iter().any(|i| i.id == id && i.batch.as_deref() == Some(batch.as_str())));
     // The check a job of Cratarr's own (AC3): "Checking <artist> – <title> · 4 of 9 files", its files counted as each is heard.
     let job = cratarr_runner::runner().begin_keyed(CHECK, id, None).ok();
@@ -2974,7 +3098,7 @@ async fn hold_checked(sk: &Soulseek, id: &str, f: &Folder, dir: &Path, release: 
     let mut refused: Vec<Refused> = checked
         .refused
         .iter()
-        .map(|(t, file, why, _)| Refused { disc: release[*t].disc, position: release[*t].position, user: f.user.clone(), dir: f.dir.clone(), file: file.clone(), why: why.clone(), kept: None })
+        .map(|(t, file, why, _)| Refused { disc: release[*t].disc, position: release[*t].position, user: f.user.clone(), dir: f.dir.clone(), file: file.clone(), why: why.clone(), by_sound: true, kept: None })
         .collect();
     // Each refused track's best copy kept for the owner's word (SKR3.5), out of the folder set aside; one no better than the copy
     // kept already goes with the set-aside as before. A track holding a passing file now no longer waits: its kept copy goes (SKR3.6).
@@ -3057,11 +3181,16 @@ fn take_in_item(i: &mut Item, key: (u32, u32), by: &str, at: i64) -> Result<()> 
     let path = r.kept.take().unwrap_or_default();
     let held = HeldFile { disc: key.0, position: key.1, path, user: r.user.clone(), dir: r.dir.clone(), note: Some(r.why.clone()), taken: Some(Taken { by: by.to_string(), at }) };
     i.held.push(held);
+    placed_when_whole(i);
+    Ok(())
+}
+
+/// An item that waits, every track of it held now, goes to be placed (SKR3.4), at once: its next search's time is not its placing's.
+fn placed_when_whole(i: &mut Item) {
     if missing(i).is_empty() && matches!(i.state, State::Waiting | State::Found | State::Stuck) {
-        (i.state, i.batch, i.checked, i.chosen, i.why) = (State::Checking, None, None, None, None);
+        (i.state, i.due, i.batch, i.checked, i.chosen, i.why) = (State::Checking, 0, None, None, None, None);
         i.folders.clear();
     }
-    Ok(())
 }
 
 /// Track (disc, position)'s kept refused copy let go (SKR3.7): the track looked for again as a missing track, at once where its item
@@ -3412,14 +3541,74 @@ fn next_check(items: &[Item], within: Within, now: i64) -> Option<String> {
         .map(|(_, i)| i.id.clone())
 }
 
+/// A track of an item's list as its file is gated: with its record's release groups, and what the item keeps of its recording's
+/// fingerprints (SKR1.4, SKR1.5).
+fn gated_as(it: &Item, t: &Track, groups: &[String]) -> ReleaseTrack {
+    let recording = t.recording.as_deref().unwrap_or_default();
+    let prints = cratarr_records::app::track_fetch_records::PrintsKnown::of(it.prints.get(recording).copied());
+    ReleaseTrack { groups: groups.to_vec(), prints, ..super::track_fetch::track_for(t.disc, t.position, &t.title, &it.record.artist, t.length_ms, recording) }
+}
+
+/// Whether a copy was refused by its length alone, before a check heard whether what differs is silence (SKR3.8).
+fn length_alone(r: &Refused) -> bool {
+    !r.by_sound && r.kept.is_some() && !r.why.contains("; ") && r.why.starts_with("It is ") && r.why.ends_with(" than the recording")
+}
+
+/// The next copy of `within` to hear again (SKR3.8): its item's, where that waits with nothing under way. Pure.
+fn next_again(items: &[Item], within: Within) -> Option<(String, (u32, u32))> {
+    let waits = |i: &&Item| within(i) && matches!(i.state, State::Waiting | State::Found | State::Stuck);
+    items.iter().filter(waits).find_map(|i| i.refused.iter().find(|r| length_alone(r)).map(|r| (i.id.clone(), (r.disc, r.position))))
+}
+
+/// One copy refused by its length alone heard again (SKR3.8), by the gate a fetched file goes through: passing, its track's file,
+/// held (its record placed by the next look, once every track holds one); refused, kept with what this check says; AcoustID not to
+/// be asked now, left for a later look. Whether there was one to go on from.
+async fn hear_again<G, Fut>(sk: &Soulseek, within: Within<'_>, gate: &G) -> bool
+where
+    G: Fn(PathBuf, ReleaseTrack) -> Fut,
+    Fut: std::future::Future<Output = Result<f32>>,
+{
+    let Some((id, key)) = kept(sk, |k| next_again(&k.items, within)) else { return false };
+    let Some(it) = item(sk, &id) else { return false };
+    let at = |r: &&Refused| (r.disc, r.position) == key && length_alone(r);
+    let there = |r: &&Refused| at(r) && r.kept.as_deref().is_some_and(|p| Path::new(p).is_file());
+    let (Some(r), Some(t)) = (it.refused.iter().find(there), it.tracks.iter().find(|t| (t.disc, t.position) == key)) else {
+        // Its file gone, or a track its list no longer has: nothing to hear, or to hold it to.
+        with_item(sk, &id, |i| i.refused.iter_mut().filter(|r| (r.disc, r.position) == key).for_each(|r| r.by_sound = true));
+        return true;
+    };
+    let path = PathBuf::from(r.kept.clone().unwrap_or_default());
+    let track = gated_as(&it, t, &release_groups(sk, &it.record).await);
+    let heard = heard_at_pace(gate, &path, &track, None).await;
+    // No verdict on the file itself (AcoustID not to be asked now, no room for the decode): a later look's.
+    if heard.as_ref().is_err_and(|e| !e.is::<cratarr_outside::app::track_fetch_turn::Unfit>()) {
+        return false;
+    }
+    tracing::info!(target: "soulseek", record = %format!("{} - {}", it.record.artist, it.record.album), disc = key.0, track = key.1, passes = heard.is_ok(), "a copy refused by its length heard again");
+    with_item(sk, &id, |i| {
+        let Some(r) = i.refused.iter_mut().find(|r| (r.disc, r.position) == key && length_alone(r)) else { return };
+        r.by_sound = true;
+        if let Err(e) = &heard {
+            r.why = file_why(e);
+            return;
+        }
+        let path = r.kept.take().unwrap_or_default();
+        let held = HeldFile { disc: key.0, position: key.1, path, user: r.user.clone(), dir: r.dir.clone(), note: None, taken: None };
+        i.held.push(held);
+        placed_when_whole(i);
+    });
+    true
+}
+
 /// One look of the checks' worker (SK1.3): the next downloaded record of `within` checked, then placed; whether there was one. One
-/// at a time, whatever downloads meanwhile; the next check begins once this one's placing ended.
+/// at a time, whatever downloads meanwhile; the next check begins once this one's placing ended. With none, a copy refused before by
+/// its length alone is heard again (`hear_again`).
 pub(crate) async fn check_next<G, Fut>(sk: &Soulseek, within: Within<'_>, slskd: &Slskd, folder: &Path, places: &Places, gate: &G) -> bool
 where
     G: Fn(PathBuf, ReleaseTrack) -> Fut,
     Fut: std::future::Future<Output = Result<f32>>,
 {
-    let Some(id) = kept(sk, |k| next_check(&k.items, within, sk.now())) else { return false };
+    let Some(id) = kept(sk, |k| next_check(&k.items, within, sk.now())) else { return hear_again(sk, within, gate).await };
     check_one(sk, &id, slskd, folder, places, gate).await;
     true
 }
@@ -3509,7 +3698,7 @@ where
 {
     // The one pace of background reads of the music volume (SCENARIOS-AN1, Q-AN1-7): each file an item at it, its bytes counted
     // where it is heard; held while a request waits, and said on its job.
-    let need = cratarr_domain::pace::need_mb(cratarr_domain::pace::Work::Check, 3_600, 44_100);
+    let need = cratarr_domain::pace::need_mb(cratarr_domain::pace::Work::Check, 3_600, 44_100).map(|mb| cratarr_core::memwatch::Need { job: CHECK, mb });
     let tell = |h: Option<cratarr_core::run::pace::Held>| {
         if let Some((j, _)) = job {
             cratarr_runner::held_at_pace(j, h);
@@ -3982,10 +4171,13 @@ pub mod testing {
             state,
             tracks: tide_list(),
             untimed: Vec::new(),
+            by_name: false,
+            named: None,
             folders: Vec::new(),
             chosen: None,
             failed: Vec::new(),
             misses: 0,
+            answered: Vec::new(),
             due: 0,
             why: None,
             batch: None,
@@ -4040,29 +4232,7 @@ pub mod testing {
             state: State::Waiting,
             tracks: timed,
             untimed,
-            folders: Vec::new(),
-            chosen: None,
-            failed: Vec::new(),
-            misses: 0,
-            due: 0,
-            why: None,
-            batch: None,
-            percent: 0.0,
-            placed: None,
-            set_aside: Vec::new(),
-            checked: None,
-            local_failures: 0,
-            placing: None,
-            placed_at: 0,
-            place_failures: 0,
-            ended_at: 0,
-            forgotten: 0,
-            auto: false,
-            found_at: 0,
-            notes: BTreeMap::new(),
-            prints: BTreeMap::new(),
-            held: Vec::new(),
-            refused: Vec::new(),
+            ..found_item_for_tests(id, r.record)
         };
         kept(sk, |k| k.items.push(i));
         r
@@ -4088,10 +4258,13 @@ pub mod testing {
             state: State::Found,
             tracks: Vec::new(),
             untimed: Vec::new(),
+            by_name: false,
+            named: None,
             folders: vec![folder("peer-a"), folder("peer-b")],
             chosen: None,
             failed: Vec::new(),
             misses: 0,
+            answered: Vec::new(),
             due: 0,
             why: None,
             batch: None,
@@ -4253,10 +4426,13 @@ mod tests {
             state: State::Fetching,
             tracks: Vec::new(),
             untimed: Vec::new(),
+            by_name: false,
+            named: None,
             folders: vec![f("a"), f("b")],
             chosen: Some(0),
             failed: Vec::new(),
             misses: 0,
+            answered: Vec::new(),
             due: 0,
             why: None,
             batch: Some("b1".into()),
@@ -4315,10 +4491,13 @@ mod tests {
             state,
             tracks: vec![track(1, "One", 100), track(2, "Two", 200)],
             untimed: Vec::new(),
+            by_name: false,
+            named: None,
             folders: vec![f("a"), f("b")],
             chosen: Some(0),
             failed: Vec::new(),
             misses: 0,
+            answered: Vec::new(),
             due: 0,
             why: None,
             batch: batch.map(Into::into),
@@ -4777,6 +4956,32 @@ mod tests {
         assert!(gated.len() == 2 && gated.iter().all(|t| t.length_ms.is_none()), "by the list without lengths");
     }
 
+    /// DSC-4: what a list found by the record's names finds says so beside its tick, after what else is unsure of it, and is never
+    /// certain, so nothing of it is fetched without a tick; its files are gated by the list all the same.
+    #[tokio::test]
+    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
+    async fn a_folder_found_by_a_list_found_by_name_says_so_and_waits_for_a_tick() {
+        let sk = &Arc::new(Soulseek::without_server());
+        let _one = cratarr_store::app::switches::TEST_STATE.read().await; // reads now(), the turns' clock (`moment::PINNED`), which TN's tests move
+        for (id, timed, untimed, folder, says) in [
+            ("ss-named-timed", vec![track(1, "One", 100), track(2, "Two", 200)], Vec::new(), exact_folder("exact"), "Tracklist found by name"),
+            ("ss-named-titles", Vec::new(), vec![no_length(1, "One"), no_length(2, "Two")], titled_folder("near"), "No track lengths to check; tracklist found by name"),
+        ] {
+            waiting_with(sk, id, Vec::new(), Vec::new());
+            with_item(sk, id, |i| (i.state, i.named) = (State::Searching, Some((timed, untimed))));
+            let saved = |id: &str| -> serde_json::Value { let v = serde_json::to_value(item(sk, id).unwrap()).unwrap(); serde_json::json!([v["tracks"].as_array().map_or(0, Vec::len) + v["untimed"].as_array().map_or(0, Vec::len), v["by_name"]]) };
+            assert_eq!(saved(id), serde_json::json!([0, null]), "{id}: while it searches, no list in the file");
+            search_with(sk, id, answering(vec![vec![folder]], &std::sync::atomic::AtomicUsize::new(0))).await;
+            let i = item(sk, id).unwrap();
+            assert_eq!((i.state, i.folders[0].unchecked.as_deref(), certain(&i, i.found_at)), (State::Found, Some(says), None), "{id}");
+            assert_eq!(judged_by(&i, &i.folders[0]).len(), 2, "{id}: gated by its list");
+            assert_eq!(saved(id), serde_json::json!([2, true]), "{id}: kept with its folders, and with its mark");
+            with_item(sk, id, |i| i.state = State::Waiting);
+            let waits = item(sk, id).unwrap();
+            assert!(!waits.by_name && waits.tracks.is_empty() && waits.untimed.is_empty(), "{id}: read anew before the next search");
+        }
+    }
+
     /// R33: a folder the list with lengths finds, in any rung, is all that is offered: one found by titles alone in an earlier rung
     /// is not.
     #[tokio::test]
@@ -4810,6 +5015,28 @@ mod tests {
         search_with(sk, "ss-r33-timed", answering(vec![vec![titled_folder("near")]], &std::sync::atomic::AtomicUsize::new(0))).await;
         let i = item(sk, "ss-r33-timed").unwrap();
         assert_eq!((i.state, i.why.as_deref()), (State::Waiting, Some("No folder holds every track of its release")));
+    }
+
+    /// SK-NA: a round no one answered says so, apart from one whose answers hold no whole folder, and keeps how many answered each
+    /// search; both are searched again later. Red first: silence reads as "No folder holds every track of its release".
+    #[tokio::test]
+    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
+    async fn a_round_nobody_answers_says_so() {
+        let sk = &Arc::new(Soulseek::without_server());
+        let _one = cratarr_store::app::switches::TEST_STATE.read().await; // reads now(), the turns' clock (`moment::PINNED`), which TN's tests move
+        let list = || vec![track(1, "One", 100), track(2, "Two", 200)];
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        waiting_with(sk, "ss-na-silent", list(), Vec::new());
+        search_with(sk, "ss-na-silent", answering(Vec::new(), &asked)).await;
+        let i = item(sk, "ss-na-silent").unwrap();
+        assert_eq!((i.state, i.why.as_deref(), i.misses), (State::Waiting, Some("Nobody answered"), 1));
+        assert_eq!(i.answered, vec![0; asked.load(std::sync::atomic::Ordering::SeqCst)], "each search's");
+        // Answers without a whole folder: as ever, and what a round before kept is gone.
+        waiting_with(sk, "ss-na-some", list(), Vec::new());
+        search_with(sk, "ss-na-some", answering(vec![vec![titled_folder("near")]], &std::sync::atomic::AtomicUsize::new(0))).await;
+        let i = item(sk, "ss-na-some").unwrap();
+        assert_eq!(i.why.as_deref(), Some("No folder holds every track of its release"));
+        assert_eq!((i.answered.first(), i.answered.iter().sum::<usize>()), (Some(&1), 1));
     }
 
     /// R33: of the folders found by titles alone, those whose files agree in length with others, track by track, come first.
@@ -5031,10 +5258,13 @@ mod tests {
             state,
             tracks: vec![track(1, "Slack Water", 250), track(2, "Neap", 240), track(3, "Spring Tide", 260)],
             untimed: Vec::new(),
+            by_name: false,
+            named: None,
             folders: users.iter().map(folder).collect(),
             chosen: Some(0),
             failed: Vec::new(),
             misses: 0,
+            answered: Vec::new(),
             due: 0,
             why: None,
             batch: batch.map(Into::into),
@@ -5130,7 +5360,7 @@ mod tests {
                 return super::super::track_fetch::gate_track(sk, &file, &track, cratarr_outside::app::outside::By::for_tests()).await;
             }
             let s = self.sounds.get(&name).cloned().unwrap_or_default();
-            let print = cratarr_outside::acoustid::Print { fingerprint: String::new(), duration_secs: track.length_ms.unwrap_or_default() as f64 / 1000.0 + s.longer, damaged: s.damaged, flaws: s.flaws };
+            let print = cratarr_outside::acoustid::Print { fingerprint: String::new(), duration_secs: track.length_ms.unwrap_or_default() as f64 / 1000.0 + s.longer, damaged: s.damaged, flaws: s.flaws, levels: Vec::new() };
             let recording = if self.other.contains(&name) { "another recording".to_string() } else { track.recording.clone() };
             // Told another recording: a wrong file, its requested recording having fingerprints (SKR1.6), as its request keeps it.
             if self.other.contains(&name) {
@@ -5889,6 +6119,55 @@ mod tests {
         assert_eq!(item(sk, "ss-x3-exact").unwrap().folders.iter().map(|f| f.user.as_str()).collect::<Vec<_>>(), ["exact"], "the exact one, a rung later");
     }
 
+    /// The owner, 2026-12-26 ("Yes, last and with a tick"): a folder with a track listed 2 to 10 s off is offered after every folder that
+    /// fits, saying which and how far beside its tick; never certain, gated by its list with lengths, and never gone on to by another
+    /// folder's tick. Further off it is no folder; for a missing track alone it says so too.
+    #[tokio::test]
+    async fn a_folder_a_few_seconds_off_is_offered_last_and_waits_for_its_own_tick() {
+        let sk = &Arc::new(Soulseek::without_server());
+        let of = |user: &str, secs: &[(&str, i64)]| answer(user, true, secs.iter().map(|(name, s)| file(&format!(r"{user}\{name}.flac"), *s)).collect());
+        let (off, both) = (of("off", &[("01 One", 100), ("02 Two", 193)]), of("both", &[("01 One", 104), ("02 Two", 191)]));
+        let (far, part) = (of("far", &[("01 One", 100), ("02 Two", 211)]), of("part", &[("02 Two", 207)]));
+        let fuller = of("fuller", &[("01 One", 100), ("02 Two", 200), ("03 Three", 300)]);
+        let untimed = vec![no_length(1, "One"), no_length(2, "Two")];
+        let held = HeldFile { disc: 1, position: 1, path: "/held/01 One.flac".into(), user: "peer-a".into(), dir: "d".into(), note: None, taken: None };
+        let (two, takes) = (Some("Track 2 is 7 s shorter"), Some("Takes 2 of 3 files"));
+        let cases = [
+            ("alone", vec![vec![off.clone()]], false, vec![("off", two)]),
+            ("two tracks off", vec![vec![both]], false, vec![("both", Some("2 tracks are up to 9 s off"))]),
+            ("after a fuller one, each once", vec![vec![off.clone(), fuller.clone()], vec![off.clone(), fuller]], false, vec![("fuller", takes), ("off", two)]),
+            ("one that fits a rung later", vec![vec![off.clone()], vec![exact_folder("exact")]], false, vec![("exact", None)]),
+            ("further off", vec![vec![far]], false, vec![]),
+            ("the missing track alone", vec![vec![part, off]], true, vec![("off", two), ("part", Some("Holds 1 of the record's 2 tracks; track 2 is 7 s longer"))]),
+        ];
+        let mut got = Vec::new();
+        for (n, (what, rungs, partly, _)) in cases.iter().enumerate() {
+            let id = format!("ss-near-{n}");
+            // A list without lengths beside it would find them by titles alone: a length that is known, and off, is said first.
+            waiting_with(sk, &id, vec![track(1, "One", 100), track(2, "Two", 200)], if *what == "alone" { untimed.clone() } else { Vec::new() });
+            if *partly {
+                with_item(sk, &id, |i| i.held = vec![held.clone()]);
+            }
+            search_with(sk, &id, answering(rungs.clone(), &std::sync::atomic::AtomicUsize::new(0))).await;
+            let i = item(sk, &id).unwrap();
+            got.push((*what, i.folders.iter().map(|f| (f.user.clone(), f.unchecked.clone())).collect::<Vec<_>>()));
+        }
+        let want: Vec<_> = cases.iter().map(|(what, _, _, w)| (*what, w.iter().map(|(u, s)| (u.to_string(), s.map(str::to_string))).collect::<Vec<_>>())).collect();
+        assert_eq!(got, want);
+        for (n, (what, ..)) in cases.iter().enumerate() {
+            let i = item(sk, &format!("ss-near-{n}")).unwrap();
+            assert!(i.folders.iter().all(|f| judged_by(&i, f).iter().all(|t| t.length_ms.is_some())), "{what}: gated by its list with lengths");
+            assert_eq!(certain_folder(&i), *what == "one that fits a rung later", "{what}: never certain");
+        }
+        // The tick was the fuller folder's: its user gone, the one off waits for its own.
+        with_item(sk, "ss-near-2", |i| {
+            (i.state, i.chosen) = (State::Approved, Some(0));
+            on_failed(i, "fuller", "fuller is offline".into(), 0);
+        });
+        let i = item(sk, "ss-near-2").unwrap();
+        assert_eq!((i.state, i.chosen, i.folders.len()), (State::Found, None, 1));
+    }
+
     /// X2: an item whose request was taken back goes to another approved request of its record, keeping its tick and folders; with
     /// none, it goes with it, one being fetched too, handed back to be cancelled (Y2).
     #[test]
@@ -6201,7 +6480,7 @@ mod tests {
         // Deleted from Incoming: its request closed (W4), its record holds no copy, and someone asks for it again.
         take_requests(&mut k, &[asked(2, None)], &[gone(101)], &[]);
         assert_eq!(k.items.iter().map(|i| (i.record.request, i.record.record, i.state)).collect::<Vec<_>>(), [(2, 101, State::Waiting)], "searched again");
-        let words = words_in(&k.items, &[(2, None)]);
+        let words = words_in(&k.items, &[(2, None)], 0);
         assert_eq!(words.get(&2), Some(&Word::Waiting { why: None }));
         let state = request_state(&asked(2, None), Holding::None, None, words.get(&2));
         assert!(matches!(state, RequestState::Wanted { soulseek: Some(Word::Waiting { .. }), .. }), "not fetching 100%: {state:?}");
@@ -6354,10 +6633,13 @@ mod tests {
             state,
             tracks: vec![track(1, "La Femme d'argent", 431)],
             untimed: vec![no_length(1, "La Femme d'argent")],
+            by_name: false,
+            named: None,
             folders: Vec::new(),
             chosen: None,
             failed: Vec::new(),
             misses: 2,
+            answered: Vec::new(),
             due: 9,
             why: Some("No folder holds every track of its release".into()),
             batch: None,
@@ -6824,7 +7106,7 @@ mod tests {
         let four = item(sk, "ss-sk12-4").unwrap();
         assert_eq!((four.failed.clone(), four.folders[0].user.as_str()), (vec!["peer-c".to_string()], "peer-a"), "its next folder, as today");
         // Their line, as their requests read it (the review of part 1, M3): worked out from the list, never kept.
-        let line = |id: &str| word_in(&kept(sk, |k| k.items.clone()), &item(sk, id).unwrap());
+        let line = |id: &str| word_in(&kept(sk, |k| k.items.clone()), &item(sk, id).unwrap(), sk.now());
         for id in ["ss-sk12-2", "ss-sk12-4"] {
             assert_eq!(line(id), Word::Waiting { why: Some("Waiting for peer-a's other record".into()) }, "{id}");
         }
@@ -7573,7 +7855,7 @@ mod tests {
         let two = |dir: &str| vec![file(&format!(r"{dir}\01 One.flac"), 100), file(&format!(r"{dir}\02 Two.flac"), 200)];
         let it = Item {
             held: vec![HeldFile { disc: 1, position: 1, path: "/held/01 One.flac".into(), user: "peer-a".into(), dir: "d".into(), note: None, taken: None }],
-            refused: vec![Refused { disc: 1, position: 2, user: "peer-a".into(), dir: "d".into(), file: "02 Two.flac".into(), why: "AcoustID knows this file as another recording (x)".into(), kept: None }],
+            refused: vec![Refused { disc: 1, position: 2, user: "peer-a".into(), dir: "d".into(), file: "02 Two.flac".into(), why: "AcoustID knows this file as another recording (x)".into(), by_sound: true, kept: None }],
             found_at: 1_000,
             ..two_track_item(sk, "ss-skr23")
         };
@@ -7584,7 +7866,7 @@ mod tests {
             answer("peer-b", true, two("f")),
             answer("peer-c", true, vec![file(r"g\02 Two.flac", 200)]),
         ];
-        let found = missing_folders(&answers, &it);
+        let found = missing_folders(&answers, &it, folders_of);
         let seen: Vec<(&str, &str, Vec<&str>, Vec<(u32, u32)>)> =
             found.iter().map(|f| (f.user.as_str(), f.dir.as_str(), f.files.iter().map(|o| cratarr_fetchers::slskd::base_name(&o.filename)).collect(), f.tracks.clone())).collect();
         assert_eq!(seen.len(), 3, "peer-a's refused folder left out: {seen:?}");
@@ -7677,7 +7959,7 @@ mod tests {
     /// then the highest cutoff (a copy naming no cut ranking above every cut). Pure.
     #[test]
     fn the_best_refused_copy_is_lossless_then_fewest_faults_then_highest_cutoff() {
-        let copy = |file: &str, why: &str| Refused { disc: 1, position: 2, user: "u".into(), dir: "d".into(), file: file.into(), why: why.into(), kept: None };
+        let copy = |file: &str, why: &str| Refused { disc: 1, position: 2, user: "u".into(), dir: "d".into(), file: file.into(), why: why.into(), by_sound: true, kept: None };
         let mut copies = [
             copy("02 Two.flac", "Not lossless: it stops at 19.5 kHz"),
             copy("02 Two.flac", "Not lossless: it stops at 20 kHz; clipped at 0:12"),
@@ -7768,6 +8050,8 @@ mod tests {
         let one = track_word_in(sk, "ss-skr33", (1, 1), TrackWord::Take, "admin", Some(&data));
         assert_eq!(one.map_err(|e| e.to_string()).err().as_deref(), Some(NOTHING_TO_TAKE), "track 1 holds its file");
         let at = now();
+        // Its next search a day off, as after a search that found nothing: a record whole now is placed now all the same.
+        with_item(sk, "ss-skr33", |i| i.due = now() + 86_400);
         assert!(track_word_in(sk, "ss-skr33", (1, 2), TrackWord::Take, "admin", Some(&data)).is_ok(), "track 2 taken");
         let i = item(sk, "ss-skr33").unwrap();
         let two = i.held.iter().find(|h| h.position == 2).expect("track 2 held");
@@ -7786,6 +8070,47 @@ mod tests {
         names.sort();
         assert_eq!(names, ["01 One.flac", "02 Two.flac"], "placed once, whole");
         std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// SKR3.8: a copy that waits for a word, refused before 0.20.2 by its length alone, is heard again once, by the same gate, where the
+    /// checks have nothing else to do: passing, it is its track's file as any other, and the whole record is placed; refused again, it
+    /// waits on with what this check says, and isn't heard a third time. One refused for anything else is left alone. Red first: it
+    /// waits for a tap, though its difference is silence.
+    #[tokio::test]
+    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
+    async fn a_copy_refused_by_its_length_alone_is_heard_again_once() {
+        let sk = &Arc::new(Soulseek::without_server());
+        let _one = cratarr_store::app::switches::TEST_STATE.read().await; // reads now(), the turns' clock (`moment::PINNED`), which TN's tests move
+        const LENGTH: &str = "It is 4 s shorter than the recording";
+        for (n, id, was, passes) in [(3981, "ss-skr38-a", LENGTH, true), (3982, "ss-skr38-b", LENGTH, false), (3983, "ss-skr38-c", "Its highs stop at 16.0 kHz", true)] {
+            let d = data_folder(id);
+            let slskd = Scripted::new().hold_all(5.0).writes_to(&d, None);
+            fetched_and_checked(sk, id, n, &d, &slskd, walled_at(16.0)).await;
+            // As 0.20.1 left it: refused by that word, never by its sound, its track not searched for now.
+            with_item(sk, id, |i| {
+                (i.refused[0].why, i.refused[0].by_sound, i.due) = (was.into(), false, now() + 86_400);
+            });
+            let heard = std::sync::atomic::AtomicUsize::new(0);
+            let gate = |_: PathBuf, t: ReleaseTrack| {
+                heard.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                assert_eq!((t.disc, t.position), (1, 2), "{id}: the track it is of");
+                std::future::ready(if passes { Ok(1.0) } else { Err(anyhow::Error::new(cratarr_outside::app::track_fetch_turn::Unfit("It is 9 s shorter than the recording".into()))) })
+            };
+            let (mine, client) = (ours(id), slskd.client());
+            check_until_idle(sk, &mine, &client, &d, &places_in(&d), &gate).await;
+            check_until_idle(sk, &mine, &client, &d, &places_in(&d), &gate).await;
+            let i = item(sk, id).unwrap();
+            let times = heard.load(std::sync::atomic::Ordering::SeqCst);
+            match (was == LENGTH, passes) {
+                (true, true) => assert_eq!((i.state, times), (State::Placed, 1), "{id}: placed whole: {:?}", i.why),
+                (true, false) => {
+                    assert_eq!((i.state, times), (State::Waiting, 1), "{id}: once");
+                    assert_eq!((i.refused[0].why.as_str(), i.refused[0].kept.is_some()), ("It is 9 s shorter than the recording", true), "{id}: waits on, by this check's word");
+                }
+                _ => assert_eq!((i.state, times, i.refused[0].kept.is_some()), (State::Waiting, 0, true), "{id}: left alone"),
+            }
+            std::fs::remove_dir_all(&d).ok();
+        }
     }
 
     /// SKR3.7: a refused track let go: its kept copy goes, the track is a missing track looked for at once, and its refusal stays (the
@@ -8114,7 +8439,7 @@ mod tests {
         (waits.record.request, waits.why) = (3101, Some(super::super::requests::WAITS_FOR_ROOM.into()));
         let mut picked = found_twice("ss-sk310-b");
         (picked.record.request, picked.record.record, picked.state, picked.chosen, picked.auto) = (3102, 9_701, State::Approved, Some(0), true);
-        let words = words_in(&[waits, picked], &[(3101, None), (3102, None)]);
+        let words = words_in(&[waits, picked], &[(3101, None), (3102, None)], 0);
         assert_eq!(words.get(&3101), Some(&Word::Waiting { why: Some("Waits for room".into()) }));
         assert!(matches!(words.get(&3102), Some(Word::Fetching { .. })), "{words:?}");
     }

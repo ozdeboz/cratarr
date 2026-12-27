@@ -395,7 +395,7 @@ impl PlayOn {
             | Command::Remove { .. }
             | Command::Upcoming { .. }
             | Command::Shuffle { .. }
-            | Command::Clear
+            | Command::Clear { .. }
             | Command::Restore { .. }
             | Command::Jump { .. }
             | Command::Queue { .. }

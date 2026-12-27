@@ -144,6 +144,7 @@ import { getStatus } from './lib/lists/calls';
   import { loadMe, me } from './lib/core/me.svelte';
   import { loadMine } from './lib/core/mySettings.svelte';
   import AddedSheet from './lib/playing/AddedSheet.svelte';
+  import FillSheet from './lib/playing/FillSheet.svelte';
   import { desktop } from './lib/core/desktop';
   // The Downloads shelf (decision 0085, step 2): it follows the downloads from the start, so Downloads works offline.
   import './lib/downloads/shelfStore.svelte';
@@ -1474,6 +1475,7 @@ import { getStatus } from './lib/lists/calls';
   <Toasts />
   <ManyConfirm />
   <AddedSheet />
+  <FillSheet />
   <BackgroundAsk />
   <IndexAsk />
 <LabelTip />

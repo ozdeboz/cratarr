@@ -8,7 +8,7 @@
   import type { Dot } from './copiesRule';
   import { addedOn, quality, useOf, weak } from './albums.svelte';
   import { isFavorite } from '../core/hearts.svelte';
-  import { clockText } from '../playing/remote.svelte';
+  import { clockText } from '../core/amounts';
   import Icon from '../ui/Icon.svelte';
 
   let {

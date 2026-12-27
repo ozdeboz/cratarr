@@ -350,11 +350,11 @@ test('Repeat all set before a single track starts plays it round, and Next on it
   await runFor(45);
   assert.equal(heard(), 'a', 'round again');
   near(audio.heard()!.at, 5, 'from its start');
-  const was = local.index;
   next();
   await settle();
-  assert.equal(local.index, was + 1, 'the last track never stands without a next');
+  assert.deepEqual([local.index, local.queue.length], [0, 2], 'the round played made way, and the last track never stands without a next');
   assert.equal(heard(), 'a');
+  near(audio.heard()!.at, 0, 'on to its next round');
 });
 
 test('Repeat all goes round after what followed the playing track is cleared', async () => {
@@ -389,39 +389,6 @@ test('Previous on the first track under Repeat all goes to the last, and round f
   assert.equal(shown(), 'b');
   await runFor(45);
   assert.equal(heard(), 'a');
-});
-
-test('Repeat one plays the queue\'s only track again from its start', async () => {
-  await plays(track('a', 20));
-  setRepeat('one');
-  await runFor(25);
-  assert.equal(heard(), 'a', 'round again');
-  assert.equal(audio.paused, false);
-  assert.equal(local.paused, false);
-  near(audio.heard()!.at, 5, 'from its start');
-  assert.equal(local.index, 0);
-  assert.equal(local.queue.length, 1, 'nothing added');
-});
-
-test('Repeat one plays the queue\'s last track again, one too long to be held whole', async () => {
-  await plays(track('a', 60), track('b', 100));
-  jump(1);
-  await settle();
-  setRepeat('one');
-  await runFor(105);
-  assert.equal(shown(), 'b');
-  assert.equal(heard(), 'b');
-  near(audio.heard()!.at, 5, 'from its start');
-  assert.equal(audio.paused, false);
-});
-
-test('Repeat one turns the track round where another follows it, its start gone from the stream or not', async () => {
-  await plays(track('a', 45), track('b', 100));
-  setRepeat('one');
-  await runFor(50);
-  assert.equal(shown(), 'a');
-  assert.equal(heard(), 'a', 'the next one heard for no more than a moment');
-  assert.ok(audio.heard()!.at < 6, `back at its start, at ${audio.heard()!.at}`);
 });
 
 test("with no repeat the queue's last track ends the music", async () => {

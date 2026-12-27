@@ -94,12 +94,16 @@ pub async fn due_at(cat: &Arc<Catalogue>, server: &std::sync::Weak<dyn ServeView
 /// failure (an error or a panic) is kept, at `clock`'s time as it ends, so the next build waits its backoff (SCENARIOS-FB); a
 /// success ends the run of them.
 pub async fn built(cat: &Arc<Catalogue>, server: &std::sync::Weak<dyn ServeView>, job: &cratarr_core::run::job::Job, why: Why, build: &Build, clock: impl Fn() -> i64) -> anyhow::Result<()> {
+    if stand(cat, server, job, why).await {
+        cat.facts_succeeded();
+        return Ok(());
+    }
     // The whole job's time spaces the next build (issue #12): its waits below are counted with the build's own.
     let began = tokio::time::Instant::now();
     // Room for it first, as the last build needed (the owner 2026-11-29, "one big build at a time"; speed-7p died with it beside the
     // library build): asked before the turn, so a wait never holds up the requests behind it. By the one rule for every waiting job
     // (issue #12): past its most it goes without the reserve, one job at a time; its place held until the build ends.
-    let place = cratarr_core::memwatch::wait_for_room_of(cat.facts_need_mb()).await;
+    let place = cratarr_core::memwatch::wait_for_room_of(cratarr_core::memwatch::Need { job: KIND, mb: cat.facts_need_mb() }).await;
     // The whole-library turn (SCENARIOS-S4 S4.6): never beside the index, Home, insights or crates building.
     let _turn = cratarr_core::run::whole::turn(job).await;
     // What it is tried with, apart from the build: a panic in the build still leaves them kept beside its failure (FB3).
@@ -126,6 +130,18 @@ pub async fn built(cat: &Arc<Catalogue>, server: &std::sync::Weak<dyn ServeView>
         }
     }
     done.map(|_| ())
+}
+
+/// Whether the facts stand though they are due for `why`, so there is nothing to build and no room to ask for. In the whole-library
+/// turn as a build is, as Classical's index may be read again for it, and out of it before any wait for room. A look that fails is
+/// the build's to meet and to tell.
+async fn stand(cat: &Arc<Catalogue>, server: &std::sync::Weak<dyn ServeView>, job: &cratarr_core::run::job::Job, why: Why) -> bool {
+    if why != Why::Genres {
+        return false;
+    }
+    let _turn = cratarr_core::run::whole::turn(job).await;
+    let (c, s) = (cat.clone(), server.clone());
+    matches!(cratarr_core::run::spawn_blocking(move || c.facts_that_stand(&s, why)).await, Ok(Ok(Some(_))))
 }
 
 /// One round at `now`, as the schedule runs it (its due, then its job's work, as a job of its kind): the tests' clock-free way.

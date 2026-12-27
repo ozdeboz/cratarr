@@ -4,7 +4,8 @@
  * WebView's cookie, and the app's own requests (streams, downloads, Play On) carry it too; the app keeps no password.
  * A refusal (401: not signed in, or the session ended; a proxy's 403: not let in) holds the app's requests to the public
  * address back for a while, until the session changes (the page signed in again): asking again and again would get the
- * phone banned as a prober (it was, by CrowdSec, 2026-10-16). Cratarr's own 403, in its JSON, refuses that one request only.
+ * phone banned as a prober (it was, by CrowdSec, 2026-10-16). Only a 401 asks for a sign-in: past a proxy's 403 Cratarr did not
+ * answer, so nothing is known of the session. Cratarr's own 403, in its JSON, refuses that one request only.
  */
 package app.cratarr
 
@@ -19,17 +20,20 @@ import android.util.Log
 import android.webkit.CookieManager
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.NoRouteToHostException
 import java.net.URL
 import java.security.MessageDigest
 
-/** Whether an answer of [code] (its [contentType]) from an address of Cratarr's is a refusal that holds the app's requests back
- *  and asks for a sign-in. */
+/** Whether an answer of [code] (its [contentType]) from an address of Cratarr's is a refusal that holds the app's requests back. */
 internal fun refusalHolds(code: Int, contentType: String?): Boolean = when (code) {
     401 -> true
     // Cratarr answers its own 403 in its JSON (one request refused, never the session); a proxy's is not.
     403 -> contentType?.substringBefore(';')?.trim()?.equals("application/json", ignoreCase = true) != true
     else -> false
 }
+
+/** Whether an answer of [code] says the session is refused, so a sign-in is asked for. */
+internal fun refusesSession(code: Int): Boolean = code == 401
 
 object Net {
     private const val TAG = "CratarrNet"
@@ -48,6 +52,12 @@ object Net {
      *  Cratarr's smaller copies (`Downloads.locate`). */
     fun metered(context: Context): Boolean =
         (context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).isActiveNetworkMetered
+
+    /** Why a request was not made, for the log. */
+    const val MOBILE_OFF = "Mobile data is set to None"
+
+    /** Whether Cratarr is out of reach here: on mobile data, with Mobile data set to None ([MobileData]). */
+    fun mobileOff(context: Context): Boolean = MobileData.off(Prefs(context).mobileData, metered(context))
 
     private fun ours(prefs: Prefs, url: String) = Prefs.originOf(url)?.let { it in prefs.origins() } == true
 
@@ -99,10 +109,11 @@ object Net {
     }
 
     /** A connection to [url], with the session where there is one, unless not [session] (the home address before it proved
-     *  itself, [Reach]); none while it would be refused again ([refused]), unless [anyway] (Settings' test, which the owner
-     *  asks for). */
+     *  itself, [Reach]); none while it would be refused again ([refused]) or Cratarr is out of reach here ([mobileOff]), unless
+     *  [anyway] (Settings' test, which the owner asks for). */
     fun open(context: Context, url: String, anyway: Boolean = false, session: Boolean = true): HttpURLConnection {
         if (!anyway && refused(context, url)) throw IOException("waiting: Cratarr refused the session")
+        if (!anyway && ours(Prefs(context), url) && mobileOff(context)) throw NoRouteToHostException(MOBILE_OFF)
         val c = URL(url).openConnection() as HttpURLConnection
         if (session) {
             cookie(url)?.let { c.setRequestProperty("Cookie", it) }
@@ -119,21 +130,28 @@ object Net {
         val origin = Prefs.originOf(url)
         if (origin != null && ours(Prefs(context), url)) {
             if (refusalHolds(code, c.contentType)) {
-                if (refusals[origin]?.first != session(url)) {
-                    Log.w(TAG, "$origin refused the app ($code): waiting ${REFUSED_MS / 60_000} min")
-                    LinkLog.add(
-                        context, "warn", "signin", "refused",
-                        "address" to origin, "status" to code, "path" to c.url.path, "wait_min" to REFUSED_MS / 60_000, "session" to (cookie(url) != null),
-                    )
-                    askSignIn(context, origin)
-                }
-                refusals[origin] = session(url) to SystemClock.elapsedRealtime()
+                noteRefusal(context, origin, c.url, code)
             } else if (code in 200..399) {
                 if (refusals.remove(origin) != null) signedIn(context)
                 DeviceAnswers.release()
             }
         }
         return code
+    }
+
+    /** [origin], an address of Cratarr's, refused the app at [at]: its requests are held back from now ([REFUSED_MS]), the first
+     *  refusal of a session is told, and a sign-in asked for where it is the session that is refused. */
+    private fun noteRefusal(context: Context, origin: String, at: URL, code: Int) {
+        val url = at.toString()
+        if (refusals[origin]?.first != session(url)) {
+            Log.w(TAG, "$origin refused the app ($code): waiting ${REFUSED_MS / 60_000} min")
+            LinkLog.add(
+                context, "warn", "signin", "refused",
+                "address" to origin, "status" to code, "path" to at.path, "wait_min" to REFUSED_MS / 60_000, "session" to (cookie(url) != null),
+            )
+            if (refusesSession(code)) askSignIn(context, origin)
+        }
+        refusals[origin] = session(url) to SystemClock.elapsedRealtime()
     }
 
     private const val SIGN_IN_CHANNEL = "signin"

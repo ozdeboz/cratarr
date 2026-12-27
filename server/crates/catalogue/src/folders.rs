@@ -35,6 +35,11 @@ pub fn held_back(missing: u64, present: u64) -> bool {
     missing >= 10 && missing * 10 > present
 }
 
+/// Whether a folder reads empty (LS6): no file found where it had some. A mount that is down reads so, so nothing of it is taken as gone.
+pub fn reads_empty(finds_any: bool, had_any: bool) -> bool {
+    !finds_any && had_any
+}
+
 /// The folders moved to their new paths, as one set (`Catalogue::move_folders` says how): `Break` where none moves; else the
 /// folders in use as they are now.
 pub fn moved(tx: &Connection, moves: &[(FolderId, String)]) -> Result<std::ops::ControlFlow<(), BTreeMap<FolderId, PathBuf>>> {
@@ -103,7 +108,7 @@ pub fn walk_recorded(tx: &Connection, folder: FolderId, found: &[walk::Found], u
     let through = tx.prepare_cached("SELECT 1 FROM meta WHERE key = ?1")?.exists([&through_key])?;
     let kept: Option<cratarr_domain::issues::Hold> =
         tx.query_row("SELECT value FROM meta WHERE key = ?1", [&held_key], |r| r.get::<_, String>(0)).optional()?.and_then(|v| serde_json::from_str(&v).ok());
-    if !through && ((found.is_empty() && had > 0) || ((guarded || marked) && held_back(missing, had))) {
+    if !through && (reads_empty(!found.is_empty(), had > 0) || ((guarded || marked) && held_back(missing, had))) {
         let hold = cratarr_domain::issues::Hold { missing, since: kept.map_or_else(now, |h| h.since) };
         tx.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)", params![held_key, serde_json::to_string(&hold)?])?;
         return Ok((Some(missing), had, kept.is_some()));

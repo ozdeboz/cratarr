@@ -229,9 +229,30 @@ impl Albums<'_> {
     }
 
     /// Every server with used libraries (or only `want`): all their albums in one list, with their facts.
-    #[expect(clippy::too_many_lines, clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
     pub async fn albums(&self, want: Option<&str>, acting: &cratarr_domain::serve::who::Acting) -> AlbumsView {
-        let (collection, incoming) = tokio::join!(self.collection.list(want), self.incoming.list(want));
+        let mut view = self.listed(want, None, acting).await;
+        // Classical (0.10): Cratarr's own albums say whether they are, their composers and performers. Another server's
+        // are typed by the owner's rule (0.13: a type is always known).
+        for s in &mut view.sources {
+            cratarr_records::app::classical::tell(self.index.cloned(), self.userdata.cloned(), &s.id, &mut s.albums).await;
+            if s.id != cratarr_core::source::cratarr::KIND.id {
+                s.albums.iter_mut().for_each(crate::library_ext::type_by_rule);
+            }
+        }
+        view
+    }
+
+    /// `album` alone as `albums` lists it: each copy with how it stands against the others, never its composers or its type. Only its own
+    /// entries are read of the kept lists, so what asks about one record copies no whole library (0.20.2).
+    pub async fn album(&self, source: &str, album: &str, acting: &cratarr_domain::serve::who::Acting) -> AlbumsView {
+        self.listed(Some(source), Some(album), acting).await
+    }
+
+    /// The lists as one, of every record or of `album` alone.
+    #[expect(clippy::too_many_lines, clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
+    async fn listed(&self, want: Option<&str>, album: Option<&str>, acting: &cratarr_domain::serve::who::Acting) -> AlbumsView {
+        let waiting = album.map_or_else(|| self.incoming.list(want), |id| self.incoming.list_of(want, id));
+        let (collection, incoming) = tokio::join!(self.collection.list_of(want, album), waiting);
         let mut ids: Vec<String> = collection.sources.iter().map(|s| s.id.clone()).collect();
         for s in &incoming.sources {
             if !ids.contains(&s.id) {
@@ -385,15 +406,7 @@ impl Albums<'_> {
                 Ok(folded) => folded,
                 Err(e) => std::panic::resume_unwind(e.into_panic()),
             };
-            self.paired_stands(s).await;
-        }
-        // Classical (0.10): Cratarr's own albums say whether they are, their composers and performers. Another server's
-        // are typed by the owner's rule (0.13: a type is always known).
-        for s in &mut sources {
-            cratarr_records::app::classical::tell(self.index.cloned(), self.userdata.cloned(), &s.id, &mut s.albums).await;
-            if s.id != cratarr_core::source::cratarr::KIND.id {
-                s.albums.iter_mut().for_each(crate::library_ext::type_by_rule);
-            }
+            self.paired_stands(s, album.is_some()).await;
         }
         AlbumsView { sources, trash_days, music }
     }
@@ -696,8 +709,9 @@ impl Albums<'_> {
 
     /// RF2: each Incoming copy of a record kept nowhere else that another record's copy in a main library pairs with track for track
     /// stands against that copy (`Serve::stands_of`), as a copy of one record does (`fold`): the badge, Health's better copies and
-    /// records in two libraries, and Replace read it, that copy named by its library as listed.
-    async fn paired_stands(&self, s: &mut AlbumsSourceView) {
+    /// records in two libraries, and Replace read it, that copy named by its library as listed; where one record alone is listed
+    /// (`alone`), as the other record's own entry in the list names it, read for it: one not listed names none, as in the whole view.
+    async fn paired_stands(&self, s: &mut AlbumsSourceView, alone: bool) {
         let Some((index, catalogue)) = self.index.cloned().zip(self.catalogue.cloned()) else { return };
         let incoming: Vec<String> = s.library_info.iter().filter(|l| l.kind == LibraryKind::Incoming).map(|l| l.id.clone()).collect();
         let waiting: Vec<(String, (i64, String))> = s
@@ -710,7 +724,7 @@ impl Albums<'_> {
             return;
         }
         let mains = self.library.main_folders();
-        type Stood = Vec<(String, (i64, String), Option<(bool, Copy, Copy)>)>;
+        type Stood = Vec<(String, (i64, String), Option<(bool, Copy, Copy)>, Option<String>)>;
         let read = cratarr_core::run::spawn_blocking(move || -> anyhow::Result<Stood> {
             let mut asked: Vec<(String, Copy)> = Vec::new();
             for (id, (folder, dir)) in &waiting {
@@ -719,15 +733,32 @@ impl Albums<'_> {
                 }
             }
             let stands = cratarr_discography::stands::stands_of(&index, &catalogue, &asked, &mains)?;
-            Ok(asked.into_iter().zip(stands).map(|((id, c), stand)| (id, (c.folder.number(), c.dir.clone()), stand.map(|(better, kept)| (better, c, kept)))).collect())
+            // The record of the copy each stands against, where the list at hand holds one record alone.
+            let of = |stand: &Option<(bool, Copy)>| -> anyhow::Result<Option<String>> {
+                match stand.as_ref().filter(|_| alone) {
+                    Some((_, kept)) => index.album_in(kept.folder, &kept.dir),
+                    None => Ok(None),
+                }
+            };
+            let mut stood = Stood::with_capacity(asked.len());
+            for ((id, c), stand) in asked.into_iter().zip(stands) {
+                let other = of(&stand)?;
+                stood.push((id, (c.folder.number(), c.dir.clone()), stand.map(|(better, kept)| (better, c, kept)), other));
+            }
+            Ok(stood)
         });
         let stood = match read.await {
             Ok(Ok(stood)) => stood,
             Ok(Err(e)) => return tracing::warn!(target: "library", reason = %format!("{e:#}"), "how copies waiting stand not read"),
             Err(e) => return tracing::warn!(target: "library", reason = %e, "how copies waiting stand not read"),
         };
-        let libraries: HashMap<(i64, String), String> = s.albums.iter().flat_map(|a| a.copies.iter().map(|c| ((c.folder.number(), c.dir.clone()), c.library.clone()))).collect();
-        for (id, at, stand) in stood {
+        let named = |a: &cratarr_core::source::Album| a.copies.iter().map(|c| ((c.folder.number(), c.dir.clone()), c.library.clone())).collect::<Vec<_>>();
+        let mut libraries: HashMap<(i64, String), String> = s.albums.iter().flat_map(named).collect();
+        for other in stood.iter().filter_map(|(.., other)| other.as_deref()) {
+            let listed = self.collection.list_of(Some(&s.id), Some(other)).await;
+            libraries.extend(listed.sources.iter().flat_map(|x| &x.albums).flat_map(named));
+        }
+        for (id, at, stand, _) in stood {
             let Some((better, c, kept)) = stand else { continue };
             let Some(library) = libraries.get(&(kept.folder.number(), kept.dir.clone())).cloned() else { continue };
             if let Some(copy) = s.albums.iter_mut().filter(|a| a.id == id).flat_map(|a| a.copies.iter_mut()).find(|x| (x.folder.number(), x.dir.clone()) == at) {
@@ -787,7 +818,7 @@ impl Albums<'_> {
         .await;
         let (album, from) = match read {
             Ok(Ok(Ok(read))) => read,
-            Ok(Ok(Err(Chosen::Theirs))) => return WantCopy::Nothing,
+            Ok(Ok(Err(Chosen::Theirs | Chosen::Off))) => return WantCopy::Nothing,
             Ok(Ok(Err(_))) => return WantCopy::NoneWhole,
             Ok(Err(e)) => return WantCopy::Failed(format!("its copies could not be read: {e:#}")),
             Err(e) => return WantCopy::Failed(format!("its copies could not be read: {e}")),
@@ -1103,13 +1134,13 @@ mod tests {
         assert_eq!(listed.id, "record-7");
     }
 
-    /// T5.6: Bob's own music switched off (or parked, where it has no copy listed at all) is copied from by no one: the Want goes
-    /// to the fetchers; with Music's copy too, Music's.
+    /// T5.6: Bob's own music switched off is copied from by no one, yet the record is whole here: no fetcher's (WNT-2, WNT-4). Parked,
+    /// it has no copy listed at all: the Want goes to the fetchers. With Music's copy too, Music's.
     #[test]
     fn a_want_never_copies_from_music_switched_off() {
         let at = "Salt Meridian/Other Room (2018)";
         let bob = (copy(BOB, at, LibraryKind::Own, "FLAC", 1), Lacks::Whole);
-        assert_eq!(want_copy(std::slice::from_ref(&bob), Some(ANN), &[BOB]), Chosen::NoneWhole);
+        assert_eq!(want_copy(std::slice::from_ref(&bob), Some(ANN), &[BOB]), Chosen::Off, "whole here: no fetcher's");
         assert_eq!(want_copy(&[], Some(ANN), &[]), Chosen::NoneWhole, "parked: nothing listed");
         let music = (copy(MUSIC, at, LibraryKind::Main, "MP3", 2), Lacks::Unknown);
         assert_eq!(want_copy(&[bob, music], Some(ANN), &[BOB]), Chosen::From(MUSIC, at.into()), "Unknown copies as whole");

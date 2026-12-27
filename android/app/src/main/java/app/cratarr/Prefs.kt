@@ -158,11 +158,11 @@ class Prefs(context: Context) {
             p.edit().putString(DOWNLOAD_QUALITY, if (value == QUALITY_SMALLER) QUALITY_SMALLER else QUALITY_ORIGINAL).apply()
         }
 
-    /** Downloads over mobile data too, not only over Wi-Fi. */
-    var downloadOverMobile: Boolean
-        get() = p.getBoolean(DOWNLOAD_MOBILE, false)
+    /** What this device does on mobile data ([MobileData]). */
+    var mobileData: String
+        get() = MobileData.named(p.getString(MOBILE_DATA, null))
         set(value) {
-            p.edit().putBoolean(DOWNLOAD_MOBILE, value).apply()
+            p.edit().putString(MOBILE_DATA, MobileData.named(value)).apply()
         }
 
     /** Kept on this device (decision 0038): the storage budget in GB, 0 for no limit. */
@@ -179,14 +179,14 @@ class Prefs(context: Context) {
             p.edit().putBoolean(SYNC_ONLY_CHARGING, value).apply()
         }
 
-    /** Repeat: off, one or all (Repeat). */
+    /** Repeat: off or all, as [Repeat.named] reads it. */
     var repeat: String
         get() = p.getString(REPEAT, Repeat.OFF) ?: Repeat.OFF
         set(value) {
             p.edit().putString(REPEAT, value).apply()
         }
 
-    /** The queue plays shuffled: repeat all shuffles each new round. */
+    /** The queue plays shuffled: no album in its own order, so none levelled as one. */
     var shuffled: Boolean
         get() = p.getBoolean(SHUFFLED, false)
         set(value) {
@@ -661,7 +661,7 @@ class Prefs(context: Context) {
         const val TARGET_WHY = "target_why"
         const val TARGET_SELF = "self"
         const val DOWNLOAD_QUALITY = "download_quality"
-        const val DOWNLOAD_MOBILE = "download_mobile"
+        const val MOBILE_DATA = "mobile_data"
         const val SYNC_BUDGET_GB = "sync_budget_gb"
         const val SYNC_ONLY_CHARGING = "sync_only_charging"
         const val QUALITY_ORIGINAL = "original"

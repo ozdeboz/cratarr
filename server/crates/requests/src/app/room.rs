@@ -260,16 +260,7 @@ pub fn in_the_trash(library: &cratarr_index::serve::library::Library, catalogue:
     cat.trash_bytes(&folders)
 }
 
-/// A size as Health says it (AL03.3): in GB from one GB up ("150 GB", "199.9 GB"), else in MB or KB.
-pub fn size_text(bytes: u64) -> String {
-    let (n, unit) = match bytes {
-        b if b >= GB => (b as f64 / GB as f64, "GB"),
-        b if b >= 1_000_000 => (b as f64 / 1e6, "MB"),
-        b => (b as f64 / 1e3, "KB"),
-    };
-    let s = format!("{n:.1}");
-    format!("{} {unit}", s.strip_suffix(".0").unwrap_or(&s))
-}
+pub use cratarr_domain::sizes::size_text;
 
 #[cfg(test)]
 mod tests {

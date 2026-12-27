@@ -28,6 +28,7 @@ use cratarr_base::app::{PlayOnCommand as Command, Players, players};
 use cratarr_served::serve::Serve;
 use cratarr_store::{userdata::parts::annotations::Annotation, userdata::parts::annotations::Kind as Item};
 use cratarr_core::source::cratarr::IDS;
+use cratarr_core::source::Loaded;
 use cratarr_core::source::cratarr::KIND;
 use cratarr_playing::source::cratarr::artist_favorite_of;
 use cratarr_playing::source::cratarr::artist_works_of;
@@ -380,6 +381,23 @@ impl Source for CratarrSource {
                     })
                     .collect(),
             }))
+        })
+    }
+
+    fn loaded<'a>(&'a self, acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, Vec<Loaded>> {
+        Box::pin(async move {
+            let online = players().map(|on| on.online(acting)).unwrap_or_default();
+            let (ids, paused): (Vec<(String, String)>, Vec<bool>) = online
+                .iter()
+                .filter_map(|p| {
+                    let here = p.queue.as_ref()?.get(usize::try_from(p.index).ok()?)?;
+                    Some(((here.source.clone(), here.id.clone()), !(p.playing || p.starting || p.rewinding)))
+                })
+                .unzip();
+            let (s, asked) = (self.serve.clone(), ids.clone());
+            // Another server's item it plays is Cratarr's track where that is known, as `now_playing_on` names it.
+            let ours = blocking(move || cratarr_playing::app::describe::ours(&s.library, s.catalogue(), &asked, None)).await?;
+            Ok(ids.into_iter().zip(ours).zip(paused).map(|(((_, id), d), paused)| Loaded { track: d.and_then(|d| d.own).unwrap_or(id), paused }).collect())
         })
     }
 

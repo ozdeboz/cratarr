@@ -28,3 +28,12 @@ test('a job is known by its record, and by its copy where both name one', () => 
   assert.ok(!queuedHere([{ source: 'cratarr', album_id: 'al-2', from: 'music' }], job('al-2', 'incoming')), 'another copy of it');
   assert.ok(!queuedHere([{ source: 'other', album_id: 'al-2' }], job('al-2')), 'another server');
 });
+
+test('a queued record says what it is at: what it waits for where that is its own, else its conversion', async () => {
+  const told = (await import('../src/lib/requests/jobsTold.ts')) as { atWork?: (j: { state: string; why: string | null; done: number; total: number }) => string };
+  assert.ok(told.atWork, 'one place says it');
+  const job = { state: 'waiting', why: null, done: 0, total: 9 };
+  assert.equal(told.atWork(job), 'Waiting to convert');
+  assert.equal(told.atWork({ ...job, why: 'Track 2, "Low Tide", is damaged. A good copy is looked for.' }), 'Track 2, "Low Tide", is damaged. A good copy is looked for.');
+  assert.equal(told.atWork({ ...job, state: 'converting', done: 4 }), 'Converting 4 of 9');
+});

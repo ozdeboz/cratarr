@@ -67,8 +67,8 @@ fn musicbrainz_asks(s: &StandIns) -> usize {
 /// no `record:reads` job for them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_build_with_no_new_arrival_begins_nothing() {
-    let _state = cratarr_records::app::references::TestState::set().await;
-    let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, false);
+    let state = cratarr_records::app::references::TestState::set().await;
+    let was = cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::DISCOGS, false);
     let stand_ins = refusing().await;
     let served = served(81_000);
     let named = arrival(&served, "Unnamed Tapes", None);
@@ -83,15 +83,15 @@ async fn a_build_with_no_new_arrival_begins_nothing() {
     settled(&[named, held]).await;
     assert_eq!((arrival_job(named).map(|t| t.id), reads_job(held).map(|t| t.id)), first, "built again: no job begun for records already seen");
     assert_eq!(musicbrainz_asks(&stand_ins), asked, "nothing asked again");
-    cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, was);
+    cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::DISCOGS, was);
 }
 
 /// S2.2 (red first): a record newly held begins its jobs once; the next build (nothing new) nothing more. A record that leaves
 /// Incoming and comes back is an arrival again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_new_arrival_begins_its_jobs_once() {
-    let _state = cratarr_records::app::references::TestState::set().await;
-    let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, false);
+    let state = cratarr_records::app::references::TestState::set().await;
+    let was = cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::DISCOGS, false);
     let _stand_ins = refusing().await;
     let served = served(82_000);
     let first = arrival(&served, "Already Here", Some(&release_id(2)));
@@ -113,15 +113,15 @@ async fn a_new_arrival_begins_its_jobs_once() {
     assert_eq!(seen.newly(vec![1, 2, 3]), [3], "a record newly held");
     assert_eq!(seen.newly(vec![1, 3]), Vec::<i64>::new(), "one leaves: nothing begins");
     assert_eq!(seen.newly(vec![1, 2, 3]), [2], "it comes back: an arrival again");
-    cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, was);
+    cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::DISCOGS, was);
 }
 
 /// S2.3 (red first), the server: a record's reads refused by MusicBrainz keep their refusal, and the record's next event within the
 /// backoff begins nothing and asks nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_record_is_not_read_again_at_once() {
-    let _state = cratarr_records::app::references::TestState::set().await;
-    let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, false);
+    let state = cratarr_records::app::references::TestState::set().await;
+    let was = cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::DISCOGS, false);
     let stand_ins = refusing().await;
     let served = served(83_000);
     let r = release_id(4);
@@ -143,7 +143,7 @@ async fn a_refused_record_is_not_read_again_at_once() {
     }
     settled(&[record]).await;
     assert_eq!(musicbrainz_asks(&stand_ins), asked, "nothing asked again within the backoff");
-    cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, was);
+    cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::DISCOGS, was);
 }
 
 /// S2.5 (red first): the stall's own shape at the tests' scale. Twelve records in Incoming, MusicBrainz refusing every ask, the
@@ -153,8 +153,8 @@ async fn a_refused_record_is_not_read_again_at_once() {
 /// backoff's cap is S2.3's domain table's.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_refusing_source_and_ten_builds_cost_one_round() {
-    let _state = cratarr_records::app::references::TestState::set().await;
-    let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, false);
+    let state = cratarr_records::app::references::TestState::set().await;
+    let was = cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::DISCOGS, false);
     let _stand_ins = refusing().await;
     let served = served(85_000);
     let records: Vec<i64> = (1..=12).map(|n| arrival(&served, &format!("Stalled {n}"), Some(&release_id(100 + n)))).collect();
@@ -172,7 +172,7 @@ async fn a_refusing_source_and_ten_builds_cost_one_round() {
     let total: usize = jobs.values().map(BTreeSet::len).sum();
     assert_eq!(total, records.len(), "one record:reads job per record in all: {jobs:?}");
     assert!(records.iter().all(|r| arrival_job(*r).is_none()), "no arrival job: each record's files name its release");
-    cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, was);
+    cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::DISCOGS, was);
 }
 
 /// SCENARIOS-S4 S4.4 (red first): MusicBrainz held, seven records' reads begun: each job begun, at most `AT_ONCE` (4) reading, the
@@ -180,8 +180,8 @@ async fn a_refusing_source_and_ten_builds_cost_one_round() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn only_a_few_records_read_at_once() {
     use cratarr_domain::event_reads::AT_ONCE;
-    let _state = cratarr_records::app::references::TestState::set().await;
-    let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, false);
+    let state = cratarr_records::app::references::TestState::set().await;
+    let was = cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::DISCOGS, false);
     let stand_ins = refusing().await;
     stand_ins.hold("musicbrainz");
     let served = served(86_000);
@@ -212,5 +212,5 @@ async fn only_a_few_records_read_at_once() {
     stand_ins.let_go();
     settled(&records).await;
     assert!(musicbrainz_asks(&stand_ins) >= records.len(), "each record asked once let go");
-    cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, was);
+    cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::DISCOGS, was);
 }

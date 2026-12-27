@@ -9,7 +9,7 @@ export type Way = 'forwards' | 'backwards';
 export type Knob = 'R' | 'L';
 /** At a track's edge while held: stand there, or wind on through the queue (`startStop.edges`). */
 export type Edges = 'stop' | 'queue';
-/** Repeat: off, this track again, or round the queue. */
+/** Repeat: off, or round the queue. */
 import type { Repeat } from '../../generated/Repeat';
 export type { Repeat };
 
@@ -153,7 +153,6 @@ export function settingsBits(s: Settings): number {
     [s.holdFwd, 64],
     [s.startStop, 128],
     [s.skips, 256],
-    [s.repeat === 'one', 512],
     [s.repeat === 'all', 1024],
   ];
   return flags.reduce((n, [on, bit]) => (on ? n | bit : n), 0);

@@ -3,6 +3,7 @@ import type { Task } from "./Task";
 
 /**
  * What `POST /api/records/open` answers (SCENARIOS-S3 T1: a named answer, from which its TypeScript is generated): the record
- * opened, and the read it follows, where one is running.
+ * opened, and the read it follows, where one is running. No record yet for a Discogs link nothing here holds: its task asks Discogs,
+ * and its result names the record made (`{ record }`).
  */
-export type OpenRecordAnswer = { record: string, task: Task | null, };
+export type OpenRecordAnswer = { record: string | null, task: Task | null, };

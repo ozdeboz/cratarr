@@ -13,20 +13,20 @@ const aToZ = (a: Rec, b: Rec) => a.title.localeCompare(b.title);
 const zToA = (a: Rec, b: Rec) => b.title.localeCompare(a.title);
 const titles = (list: readonly Rec[]) => list.map((r) => r.title);
 
-test('no words: the order chosen', () => {
-  assert.deepEqual(titles(bestFirst(RECORDS, [], () => assert.fail('ranked with no words'), aToZ)), ['Blue', 'Blue Train', 'Bluesette', 'Kind of Blue', 'Train']);
+test('no words: as they came, in the order chosen', () => {
+  assert.deepEqual(titles(bestFirst([...RECORDS].sort(aToZ), [], () => assert.fail('ranked with no words'))), ['Blue', 'Blue Train', 'Bluesette', 'Kind of Blue', 'Train']);
 });
 
 test('words typed: best match first, the order chosen between equals, a bad rank last', () => {
   const rank = (r: Rec) => RANKS[r.title];
-  assert.deepEqual(titles(bestFirst(RECORDS, ['blue'], rank, aToZ)), ['Blue', 'Blue Train', 'Bluesette', 'Kind of Blue', 'Train']);
-  assert.deepEqual(titles(bestFirst(RECORDS, ['blue'], rank, zToA)), ['Blue', 'Blue Train', 'Kind of Blue', 'Bluesette', 'Train']);
+  assert.deepEqual(titles(bestFirst([...RECORDS].sort(aToZ), ['blue'], rank)), ['Blue', 'Blue Train', 'Bluesette', 'Kind of Blue', 'Train']);
+  assert.deepEqual(titles(bestFirst([...RECORDS].sort(zToA), ['blue'], rank)), ['Blue', 'Blue Train', 'Kind of Blue', 'Bluesette', 'Train']);
 });
 
 test('each record ranked once, the list as given left alone', () => {
   const asked: string[] = [];
   const given = [...RECORDS];
-  bestFirst(given, ['blue'], (r) => (asked.push(r.id), RANKS[r.title]), aToZ);
+  bestFirst(given, ['blue'], (r) => (asked.push(r.id), RANKS[r.title]));
   assert.deepEqual([...asked].sort(), RECORDS.map((r) => r.id).sort());
   assert.deepEqual(given, RECORDS);
 });

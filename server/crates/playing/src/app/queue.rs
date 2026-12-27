@@ -12,7 +12,7 @@ use cratarr_rules::{ByHand, Lane, QUEUE_MOST};
 
 use cratarr_core::app::error::ToggleError;
 use cratarr_base::{app::playon_base::Command, app::playon_base::QueueTrack};
-use super::{radio::Autoplay, radio::from_old, radio::LANE_AUTOPLAY, radio::LANE_RADIO, radio::RADIO_COUNT, radio::RADIO_MAX};
+use super::{radio::Autoplay, radio::from_old, radio::LANE_AUTOPLAY, radio::LANE_RADIO, radio::LANE_REPEAT, radio::RADIO_COUNT, radio::RADIO_MAX};
 use cratarr_domain::{app::radio_base::AutoplayMode, app::radio_base::Within};
 use cratarr_rules::radio::RadioBy;
 use cratarr_base::{app::queue_base::PlayedOn, app::queue_base::Repeat};
@@ -78,9 +78,9 @@ fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// The entries of the album or playlist that plays (not those added by hand, nor Radio's or Autoplay's).
+/// The entries of the album or playlist that plays, its round ahead too (not those added by hand, nor Radio's or Autoplay's).
 fn own_entries(tracks: &[QueueTrack]) -> impl Iterator<Item = &str> {
-    tracks.iter().filter(|t| t.lane.is_none() && !t.entry.is_empty()).map(|t| t.entry.as_str())
+    tracks.iter().filter(|t| t.lane.is_none_or(|l| l == LANE_REPEAT) && !t.entry.is_empty()).map(|t| t.entry.as_str())
 }
 
 /// An entry id no queue has had before: a version 4 UUID.
@@ -130,6 +130,24 @@ fn missing() -> ToggleError {
 
 fn out_of_range() -> ToggleError {
     ToggleError::Refused("There is no track at that place in the queue.".into())
+}
+
+/// The queue as repeat makes it with the track at `playing` playing (`cratarr_rules::repeat`, MORE-8), and that track's place in it.
+/// None where nothing changes.
+pub fn rounded(tracks: &[QueueTrack], playing: usize, on: bool, changed: bool) -> Option<(Vec<QueueTrack>, usize)> {
+    let queued = |t: &QueueTrack| cratarr_rules::radio::Queued { key: format!("{}/{}", t.source, t.id), place: t.n, lane: t.lane.map_or(Lane::Own, Lane::from) };
+    let made = cratarr_rules::repeat::repeat_round(&tracks.iter().map(queued).collect::<Vec<_>>(), playing, on, changed)?;
+    let mut named = std::collections::HashSet::new();
+    let track = |p: &cratarr_rules::Placed| {
+        let t = tracks[p.from].clone();
+        match (named.insert(p.from), p.lane) {
+            (false, _) => QueueTrack { entry: new_entry(), lane: Some(LANE_REPEAT), asked_by: None, ..t },
+            // The round begun: the queue's own.
+            (true, Lane::Own) => QueueTrack { lane: None, ..t },
+            _ => t,
+        }
+    };
+    Some((made.order.iter().map(track).collect(), made.at))
 }
 
 impl Queue {
@@ -183,6 +201,14 @@ impl Queue {
         self.radio_count.unwrap_or(RADIO_COUNT)
     }
 
+    /// Repeat off, its round ahead out: an edit where there was one.
+    fn repeat_off(&mut self, current: Option<usize>) {
+        self.repeat = Repeat::Off;
+        if self.drop_lane_ahead(current, LANE_REPEAT) {
+            self.version += 1;
+        }
+    }
+
     fn drop_lane_ahead(&mut self, current: Option<usize>, lane: cratarr_rules::QueueLane) -> bool {
         let keep = current.map_or(0, |c| c + 1).min(self.tracks.len());
         let before = self.tracks.len();
@@ -227,9 +253,7 @@ impl Queue {
             self.version += 1;
         }
         self.autoplay = Some(a.clone());
-        if self.repeat == Repeat::All {
-            self.repeat = Repeat::Off;
-        }
+        self.repeat_off(current);
         Command::Autoplay {
             mode: AutoplayMode::of(Some(a.mode)),
             albums: Some(a.albums),
@@ -281,10 +305,6 @@ impl Queue {
                     self.name = queue_name.clone().unwrap_or_default();
                     self.renamed = false;
                     self.played_on.clear();
-                }
-                // Something new turns repeat one off; repeat all stays (decision 0033, amended, rule 4).
-                if self.repeat == Repeat::One {
-                    self.repeat = Repeat::Off;
                 }
                 // Radio and Autoplay stay on (decision 0036, amended); Autoplay now after the new album or playlist, which
                 // is its seed. Their old tracks went with the rest of the old queue. A play of Autoplay's tracks only is
@@ -371,7 +391,7 @@ impl Queue {
                 Command::Upcoming { tracks: self.tracks[c + 1..].to_vec(), shuffled: Some(false) }
             }
             // Everything after the playing track, out (the playing track plays on); all of it when nothing plays.
-            Command::Clear => {
+            Command::Clear { .. } => {
                 self.tracks.truncate(cratarr_rules::upcoming_start(current, self.tracks.len()));
                 Command::Upcoming { tracks: Vec::new(), shuffled: None }
             }
@@ -386,14 +406,17 @@ impl Queue {
                 self.tracks.extend(back.iter().cloned());
                 Command::Upcoming { tracks: back, shuffled: Some(false) }
             }
-            Command::Remove { index, entry } => {
+            Command::Remove { index, entry, .. } => {
                 let i = self.place(entry.as_deref(), index)?;
                 let gone = self.tracks.remove(i);
-                Command::Remove { index: Some(i), entry: Some(gone.entry) }
+                Command::Remove { index: Some(i), entry: Some(gone.entry), then: Default::default() }
             }
-            // A setting, not a change of the tracks: the queue's version stays. Repeat all turns Autoplay off (decision
-            // 0036), and its tracks to come go: that is an edit. Radio lives with both.
+            // A setting, not a change of the tracks: the queue's version stays. Repeat turns Autoplay off (decision 0036), and its
+            // tracks to come go; off takes its own round ahead out: those are edits. Radio lives with both.
             Command::Repeat { mode } => {
+                if mode == Repeat::Off {
+                    self.repeat_off(current);
+                }
                 self.repeat = mode;
                 if mode == Repeat::All && self.autoplay.take().is_some() && self.drop_lane_ahead(current, LANE_AUTOPLAY) {
                     self.version += 1;
@@ -526,7 +549,7 @@ impl Queue {
 #[cfg(test)]
 mod tests {
     use super::*;
-            use cratarr_base::app::queue_base::Repeat;
+    use cratarr_base::app::queue_base::Repeat;
 
     fn track(id: &str) -> QueueTrack {
         QueueTrack { source: "cratarr".into(), id: id.into(), name: id.into(), ..QueueTrack::default() }
@@ -571,12 +594,12 @@ mod tests {
         assert_eq!(ids(&q), "b c a d");
         assert_eq!(told, Command::Move { from: Some(0), to: Some(3), entry: Some(d.clone()), after: Some(a.clone()) });
         // Removed by entry wherever it went.
-        let told = q.edit(Command::Remove { index: None, entry: Some(c.clone()) }).unwrap();
+        let told = q.edit(Command::Remove { index: None, entry: Some(c.clone()), then: Default::default() }).unwrap();
         assert_eq!(ids(&q), "b a d");
-        assert_eq!(told, Command::Remove { index: Some(1), entry: Some(c.clone()) });
-        assert!(q.edit(Command::Remove { index: None, entry: Some(c) }).is_err(), "gone already");
+        assert_eq!(told, Command::Remove { index: Some(1), entry: Some(c.clone()), then: Default::default() });
+        assert!(q.edit(Command::Remove { index: None, entry: Some(c), then: Default::default() }).is_err(), "gone already");
         assert!(q.edit(Command::Move { from: None, to: None, entry: Some(a.clone()), after: Some(a) }).is_err());
-        assert!(q.edit(Command::Remove { index: Some(9), entry: None }).is_err());
+        assert!(q.edit(Command::Remove { index: Some(9), entry: None, then: Default::default() }).is_err());
         assert_eq!(q.version, 5);
     }
 
@@ -695,7 +718,7 @@ mod tests {
         let mut q = played(&["a", "b", "c", "d"]);
         let before = q.tracks[2..].to_vec();
         let version = q.version;
-        let Command::Upcoming { tracks: told, .. } = q.edit_at(Command::Clear, Some(1)).unwrap() else { panic!() };
+        let Command::Upcoming { tracks: told, .. } = q.edit_at(Command::Clear { then: Default::default() }, Some(1)).unwrap() else { panic!() };
         assert!(told.is_empty());
         assert_eq!((ids(&q), q.version), ("a b".into(), version + 1), "the playing track plays on");
         // Autoplay brought one meanwhile; Undo puts back what was cleared in its place.
@@ -703,9 +726,9 @@ mod tests {
         q.edit_at(Command::Restore { tracks: before }, Some(1)).unwrap();
         assert_eq!(ids(&q), "a b c d");
         // Nothing plays: all of it.
-        q.edit_at(Command::Clear, None).unwrap();
+        q.edit_at(Command::Clear { then: Default::default() }, None).unwrap();
         assert_eq!(ids(&q), "");
-        assert_eq!(serde_json::from_str::<Command>(r#"{"command":"clear"}"#).unwrap(), Command::Clear);
+        assert_eq!(serde_json::from_str::<Command>(r#"{"command":"clear"}"#).unwrap(), Command::Clear { then: Default::default() });
     }
 
     fn in_lane(id: &str, lane: cratarr_rules::QueueLane) -> QueueTrack {
@@ -865,18 +888,61 @@ mod tests {
     }
 
     #[test]
-    fn repeat_is_the_queues_and_something_new_turns_repeat_one_off() {
+    fn repeat_is_the_queues_and_stays_with_something_new() {
         let mut q = played(&["a", "b"]);
         let v = q.version;
-        assert_eq!(q.edit(Command::Repeat { mode: Repeat::One }).unwrap(), Command::Repeat { mode: Repeat::One });
-        assert_eq!((q.repeat, q.version), (Repeat::One, v), "a setting: the tracks' version stays");
-        q.edit(Command::play(vec![track("c")], 0, 0)).unwrap();
-        assert_eq!(q.repeat, Repeat::Off, "a new play turns repeat one off");
-        q.edit(Command::Repeat { mode: Repeat::All }).unwrap();
+        assert_eq!(q.edit(Command::Repeat { mode: Repeat::All }).unwrap(), Command::Repeat { mode: Repeat::All });
+        assert_eq!((q.repeat, q.version), (Repeat::All, v), "a setting: the tracks' version stays");
         q.edit(Command::play(vec![track("d")], 0, 0)).unwrap();
-        assert_eq!(q.repeat, Repeat::All, "repeat all stays");
+        assert_eq!(q.repeat, Repeat::All, "it stays, as Autoplay's other choices do");
+        // Repeat one, from an app or a saved queue from before: off.
         let c: Command = serde_json::from_str(r#"{"command":"repeat","mode":"one"}"#).unwrap();
-        assert_eq!(c, Command::Repeat { mode: Repeat::One });
+        assert_eq!(c, Command::Repeat { mode: Repeat::Off });
+        assert_eq!(serde_json::from_str::<Queue>(r#"{"version":1,"tracks":[],"repeat":"one"}"#).unwrap().repeat, Repeat::Off);
+    }
+
+    /// The tracks as a player holds them: `a` its own, `a*` in the round ahead.
+    fn words(tracks: &[QueueTrack]) -> String {
+        tracks.iter().map(|t| if t.lane == Some(LANE_REPEAT) { format!("{}*", t.id) } else { t.id.clone() }).collect::<Vec<_>>().join(" ")
+    }
+
+    /// Repeat's round on a queue's tracks (MORE-8): the round ahead as new entries of the same tracks, their places kept; begun, the
+    /// queue's own, the round played gone. Red first: no round.
+    #[test]
+    fn a_round_ahead_is_new_entries_and_its_start_lets_the_old_one_go() {
+        let q = played(&["a", "b"]);
+        let (ahead, at) = rounded(&q.tracks, 1, true, false).expect("a round ahead");
+        assert_eq!((words(&ahead).as_str(), at), ("a b a* b*", 1));
+        assert_eq!(ahead[..2], q.tracks[..], "what was there stays as it is");
+        let entries: std::collections::HashSet<&str> = ahead.iter().map(|t| t.entry.as_str()).collect();
+        assert_eq!(entries.len(), 4, "every copy an entry of its own");
+        let (begun, at) = rounded(&ahead, 2, true, false).expect("the round begun");
+        assert_eq!((words(&begun).as_str(), at), ("a b a* b*", 0));
+        assert_eq!((&begun[0].entry, &begun[1].entry), (&ahead[2].entry, &ahead[3].entry), "the same entries play on");
+    }
+
+    /// Off takes the round ahead out, and so does Autoplay, which turns repeat off: an edit, the queue's version with it. Red first: the
+    /// round ahead stays in a queue that no longer repeats.
+    #[test]
+    fn repeat_off_and_autoplay_take_the_round_ahead_out() {
+        for off in [Command::Repeat { mode: Repeat::Off }, auto(AutoplayMode::Similar)] {
+            let mut q = played(&["a", "b"]);
+            q.edit(Command::Repeat { mode: Repeat::All }).unwrap();
+            q.edit_at(Command::Add { from: Default::default(), tracks: vec![in_lane("a", LANE_REPEAT)], at: None, after: None, how: None, now: false }, Some(1)).unwrap();
+            let v = q.version;
+            q.edit_at(off, Some(1)).unwrap();
+            assert_eq!((words(&q.tracks).as_str(), q.repeat, q.version), ("a b", Repeat::Off, v + 1));
+        }
+    }
+
+    /// A round that begins is the same queue, reported as it is: never another one, whatever entries went with the round played. Red
+    /// first: the queue left behind is kept beside it at every round.
+    #[test]
+    fn a_round_begun_is_no_other_queue() {
+        let mut q = played(&["a", "b"]);
+        q.edit_at(Command::Add { from: Default::default(), tracks: vec![in_lane("a", LANE_REPEAT), in_lane("b", LANE_REPEAT)], at: None, after: None, how: None, now: false }, Some(1)).unwrap();
+        let begun: Vec<QueueTrack> = q.tracks[2..].iter().map(|t| QueueTrack { lane: None, ..t.clone() }).collect();
+        assert_eq!((q.adopted(begun), words(&q.tracks).as_str()), (Some(false), "a b"));
     }
 
     #[test]

@@ -78,7 +78,7 @@ async fn bandcamps_tags_are_kept_from_every_read_of_the_records_own_page() {
     assert!(!cratarr_records::app::words::keep_bandcamp(&c.serve.catalogue, &c.serve.userdata, &a.url, &a.tags).unwrap());
     assert_eq!(bandcamp_rows(&c), [], "a candidate page keeps nothing");
     // Bandcamp switched off: the reads make no request and keep nothing new.
-    cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BANDCAMP, false);
+    cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::BANDCAMP, false);
     cratarr_records::app::references::of(&app, &quay).await.unwrap();
     assert!(read(Ref::new("bandcamp", "album", QUAY)).await.is_err(), "switched off");
     assert!(!cratarr_records::app::words::keep_bandcamp(&c.serve.catalogue, &c.serve.userdata, QUAY, &["electronic".to_string()]).unwrap());

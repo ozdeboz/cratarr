@@ -205,6 +205,7 @@ struct UndoRequest {
 /// answer with their redo tokens, in the order they were made: undone newest first in turn, the redo does the action
 /// again in its own order (an edit before the rename that followed it). Incoming's tokens (its event ids) answer with
 /// the albums' titles, and are the administrators' to undo, as their changes are (decision 0051), and each account's own (X5).
+/// Of several, one that can't be undone any more is named in `refused` with its words, the others undone.
 ///
 /// The one path's tokens (`j…`, GF) go to its one Undo (`Commands::undo`), each judged by the one rule of who may undo: one token
 /// refused answers its status in §0's one shape (`{error, why?}`); otherwise `{undone, refused, rev}`, with `redo` the undone ones'
@@ -235,30 +236,54 @@ async fn undo(ctx: Ctx, Json(req): Json<UndoRequest>) -> Result<Response, ApiErr
             return Err(ToggleError::Forbidden("That isn't yours to undo.".into()).into());
         }
     }
-    let (mut redo, mut restored) = (Vec::new(), Vec::new());
+    let (mut redo, mut restored, mut refused) = (Vec::new(), Vec::new(), Vec::new());
     for token in theirs.iter().rev() {
-        if token.starts_with('d') {
-            let (serve, account) = discoverer(&ctx)?;
-            let t = token.clone();
-            redo.push(
-                cratarr_core::run::spawn_blocking(move || cratarr_discover::app::discover::undo(&serve.catalogue, &serve.userdata, account.as_str(), &t))
-                    .await
-                    .map_err(|e| ToggleError::Refused(format!("{e:#}")))?
-                    .map_err(|e| ToggleError::Refused(format!("{e:#}")))?,
-            );
-        } else if token.starts_with('q') {
-            // Accept as delivered's (K7, P39): its asker's own or one who answers requests', said by its rule.
-            let (_, account) = discoverer(&ctx)?;
-            redo.push(cratarr_requests::app::requests::undo_accept(&app, ctx.own_stores()?, &account, token, &ctx.acting).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?);
-        } else if token.starts_with('c') {
-            redo.extend(app.undo_change(token, &ctx.acting).await?);
-        } else {
-            restored.push(app.incoming.undo(token, &ctx.acting).await?);
+        match undo_theirs(&ctx, token).await {
+            Ok(Undone::Redo(token)) => redo.extend(token),
+            Ok(Undone::Restored(title)) => restored.push(title),
+            // Alone, its refusal is the answer; of several, the others are undone all the same, and it is named among them.
+            Err(e) if req.tokens.len() == 1 => return Err(e),
+            Err(e) => {
+                let error = e.0.to_string();
+                let status = e.into_response().status().as_u16();
+                refused.push(cratarr_base::app::commands::RefusedOne { token: token.clone(), part: None, status, error, why: None });
+            }
         }
     }
-    let Some(a) = path else { return Ok(Json(UndoReply { redo, restored, undone: None, refused: None, rev: None }).into_response()) };
+    let Some(a) = path else {
+        let refused = (!refused.is_empty()).then_some(refused);
+        return Ok(Json(UndoReply { redo, restored, undone: None, refused, rev: None }).into_response());
+    };
     redo.extend(a.undone.iter().filter_map(|u| u.redo.clone()));
-    Ok(Json(UndoReply { redo, restored, undone: Some(a.undone), refused: Some(a.refused), rev: Some(a.rev) }).into_response())
+    refused.extend(a.refused);
+    Ok(Json(UndoReply { redo, restored, undone: Some(a.undone), refused: Some(refused), rev: Some(a.rev) }).into_response())
+}
+
+/// What one token not on the one path yet gives back: its Redo, where it has one, or the album's title (Incoming's).
+enum Undone {
+    Redo(Option<String>),
+    Restored(String),
+}
+
+/// One token not on the one path yet undone, by its kind: Discover's, Accept as delivered's, a playlist's or crate's, Incoming's.
+async fn undo_theirs(ctx: &Ctx, token: &str) -> Result<Undone, ApiError> {
+    let app = &ctx.app;
+    if token.starts_with('d') {
+        let (serve, account) = discoverer(ctx)?;
+        let t = token.to_string();
+        let redo = cratarr_core::run::spawn_blocking(move || cratarr_discover::app::discover::undo(&serve.catalogue, &serve.userdata, account.as_str(), &t)).await;
+        return Ok(Undone::Redo(Some(redo.map_err(|e| ToggleError::Refused(format!("{e:#}")))?.map_err(|e| ToggleError::Refused(format!("{e:#}")))?)));
+    }
+    if token.starts_with('q') {
+        // Accept as delivered's (K7, P39): its asker's own or one who answers requests', said by its rule.
+        let (_, account) = discoverer(ctx)?;
+        let redo = cratarr_requests::app::requests::undo_accept(app, ctx.own_stores()?, &account, token, &ctx.acting).await;
+        return Ok(Undone::Redo(Some(redo.map_err(|e| ToggleError::Refused(format!("{e:#}")))?)));
+    }
+    if token.starts_with('c') {
+        return Ok(Undone::Redo(app.undo_change(token, &ctx.acting).await?));
+    }
+    Ok(Undone::Restored(app.incoming.undo(token, &ctx.acting).await?))
 }
 
 /// What changed since a device last looked (decision 0087): `?since=<rev>&kinds=playlist,favourite,rating,excluded`; `index`

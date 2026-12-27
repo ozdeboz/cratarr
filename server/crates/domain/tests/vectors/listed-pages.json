@@ -1,0 +1,42 @@
+[
+  { "what": "the whole title, whatever its case and marks", "listed": ["Valtari", "TAKK..."], "records": [
+    {"title": "Takk", "kind": "Album", "page": 1},
+    {"title": "Valtari", "kind": null, "page": 0}
+  ] },
+  { "what": "no title alike", "listed": ["Night Walks (Remixes)", "Night"], "records": [
+    {"title": "Night Walks", "kind": "Album", "page": null}
+  ] },
+  { "what": "two pages of one title: neither", "listed": ["Kite", "Kite"], "records": [
+    {"title": "Kite", "kind": "Album", "page": null}
+  ] },
+  { "what": "two records of one title: neither", "listed": ["Kite"], "records": [
+    {"title": "Kite", "kind": "Album", "page": null},
+    {"title": "Kite", "kind": "Album", "page": null}
+  ] },
+  { "what": "an EP's page says so", "listed": ["Kite EP"], "records": [
+    {"title": "Kite", "kind": "EP", "page": 0}
+  ] },
+  { "what": "an EP's page is no album's, nor one's of no known type", "listed": ["Kite EP", "Pier EP"], "records": [
+    {"title": "Kite", "kind": "Album", "page": null},
+    {"title": "Pier", "kind": null, "page": null}
+  ] },
+  { "what": "the record says it, its page does not", "listed": ["Kite", "Pier"], "records": [
+    {"title": "Kite LP", "kind": "Album", "page": 0},
+    {"title": "Pier EP", "kind": "EP", "page": 1}
+  ] },
+  { "what": "the whole title goes first", "listed": ["Kite"], "records": [
+    {"title": "Kite", "kind": "Album", "page": 0},
+    {"title": "Kite EP", "kind": "EP", "page": null}
+  ] },
+  { "what": "each its own", "listed": ["Kite EP", "Kite"], "records": [
+    {"title": "Kite", "kind": "Album", "page": 1},
+    {"title": "Kite EP", "kind": "EP", "page": 0}
+  ] },
+  { "what": "a title of marks alone, or of a type alone, is no title", "listed": ["( )", "LP"], "records": [
+    {"title": "( )", "kind": "Album", "page": null},
+    {"title": "EP", "kind": "EP", "page": null}
+  ] },
+  { "what": "nothing listed", "listed": [], "records": [
+    {"title": "Kite", "kind": "Album", "page": null}
+  ] }
+]

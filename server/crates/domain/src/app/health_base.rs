@@ -29,6 +29,7 @@ pub fn name_of(key: &str) -> &'static str {
         "incoming:upgrades" => "Quality replacements",
         "incoming:duplicates" => "Duplicates",
         "incoming:failed" => "Failed conversions",
+        "incoming:not-moved" => "Records not moved",
         "incoming:arrived" => "Arrived",
         "incoming:conversions-set-aside" | "incoming:conversions-frozen" => "Conversion queue",
         "requests:fetcher-down" => "Fetchers out of reach",
@@ -61,12 +62,12 @@ mod tests {
     use super::*;
 
     /// The keys with a name of their own.
-    const NAMED: [&str; 45] = [
+    const NAMED: [&str; 46] = [
         "files:broken", "files:damaged_tag", "files:no_tags", "files:no_length", "files:length-misread", "files:length-guessed",
         "files:cut-short", "files:sound-breaks", "library:cover", "library:year", "library:genre", "library:album-artist",
         "library:artist-ids", "library:artists-alike", "library:incomplete", "library:references", "library:missing",
         "library:ids-lost", "library:held", "library:facts-failing", "changes:stuck", "library:rules", "incoming:upgrades",
-        "incoming:duplicates", "incoming:failed", "incoming:arrived", "incoming:conversions-set-aside",
+        "incoming:duplicates", "incoming:failed", "incoming:not-moved", "incoming:arrived", "incoming:conversions-set-aside",
         "incoming:conversions-frozen", "requests:fetcher-down", "playlists:missing", "analysis:audiomuse", "servers:lidarr",
         "servers:lidarr-refused", "servers:lidarr-root", "requests:nothing-fetches", "sign-in:refused", "sign-in:throttled",
         "server:runaway", "server:slow", "server:settings-file", "server:short-of-space", "requests:waiting", "requests:short",

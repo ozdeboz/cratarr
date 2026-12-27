@@ -1,7 +1,9 @@
 //! Beyond (decision 0076, C57): MusicBrainz's albums and artists and Discogs' masters for the words, as search shows them past
 //! what Cratarr knows. Its results are a cache, not records (Q33, OQ12 (a)): kept a few minutes per query in memory
-//! (`discover::musicbrainz_found`, `discogs::search_masters`), and nothing is made when it answers.
+//! (`discover::musicbrainz_found`, `discogs::found_masters`), and nothing is made when it answers.
 //!
+//! - **Best first by the words** (the owner, 2026-12-26): both sources' rows by how their artist and title hold them
+//!   (`search::standing`), a source's own order where two stand alike.
 //! - **No name merge.** A MusicBrainz row and a Discogs row are one only where a record holds both the release group and the
 //!   master; two albums or two artists of one name from the sources stay two.
 //! - **Here by reference, or as the house's.** An album row names the record that holds its release group or its master (`record`),
@@ -52,6 +54,10 @@ pub struct BeyondAlbum {
     pub release_group: Option<String>,
     pub discogs: Option<u64>,
     pub discogs_url: Option<String>,
+    /// The track of it the words were found in, where its artist and title don't hold them (DSC-3).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(any(test, feature = "test-utils"), ts(optional))]
+    pub track: Option<String>,
     /// Where it was found: `musicbrainz`, `discogs`, or both where a record ties them.
     #[cfg_attr(any(test, feature = "test-utils"), ts(type = "Array<\"musicbrainz\" | \"discogs\">"))]
     pub sources: Vec<&'static str>,
@@ -206,6 +212,10 @@ pub struct BeyondFound {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(any(test, feature = "test-utils"), ts(as = "Option<Vec<cratarr_records::app::references::Said>>", optional))]
     pub no_list: Vec<cratarr_records::app::references::Said>,
+    /// The sources still asked while its job runs, their rows to come; none once every one answered or failed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(any(test, feature = "test-utils"), ts(as = "Option<Vec<String>>", optional))]
+    pub asking: Vec<&'static str>,
 }
 
 pub fn answer(q: &str, mb: &[FoundAlbum], discogs: &[FoundMaster], artists: &[FoundArtist], known: Option<&Known>, marks: Option<&Marks>, said: Vec<cratarr_records::app::references::Said>) -> BeyondFound {
@@ -220,7 +230,15 @@ pub fn answer(q: &str, mb: &[FoundAlbum], discogs: &[FoundMaster], artists: &[Fo
             (a.have, a.artist, a.number) = (None, None, None);
         }
     }
-    BeyondFound { q: q.to_string(), albums, artists, known: known.is_none().then_some(false), no_list: said }
+    let words = cratarr_domain::search::words(q);
+    let mut albums = cratarr_domain::search::best_first(albums, &words, |a| (&a.artist, &a.title));
+    // One found by a track of it: below those whose artist and title hold every word, above every other.
+    albums.sort_by_key(|a| match cratarr_domain::search::standing(&a.artist, &a.title, &words) >= 1.0 {
+        true => 0,
+        false if a.track.is_some() => 1,
+        false => 2,
+    });
+    BeyondFound { q: q.to_string(), albums, artists, known: known.is_none().then_some(false), no_list: said, asking: Vec::new() }
 }
 
 pub fn albums(mb: &[FoundAlbum], discogs: &[FoundMaster], known: &Known, marks: Option<&Marks>) -> Vec<BeyondAlbum> {
@@ -246,6 +264,7 @@ pub fn albums(mb: &[FoundAlbum], discogs: &[FoundMaster], known: &Known, marks: 
             release_group: Some(a.release_group.clone()),
             discogs: None,
             discogs_url: None,
+            track: None,
             sources: vec!["musicbrainz"],
             record: record.map(ids::record),
             have: Some(known.row_had(record, &known.groups_named, i)),
@@ -269,6 +288,7 @@ pub fn albums(mb: &[FoundAlbum], discogs: &[FoundMaster], known: &Known, marks: 
         if let Some(at) = tied {
             // The album a MusicBrainz row is, or another master of a record listed already: one album once.
             let row = &mut rows[at];
+            row.track = row.track.take().or_else(|| d.track.clone());
             if row.discogs.is_none() {
                 row.discogs = Some(d.id);
                 row.discogs_url = Some(d.url.clone());
@@ -290,6 +310,7 @@ pub fn albums(mb: &[FoundAlbum], discogs: &[FoundMaster], known: &Known, marks: 
             release_group: None,
             discogs: Some(d.id),
             discogs_url: Some(d.url.clone()),
+            track: d.track.clone(),
             sources: vec!["discogs"],
             record: record.map(ids::record),
             have: Some(known.row_had(record, &known.masters_named, i)),
@@ -448,37 +469,67 @@ pub struct Searched {
     pub artists: Vec<FoundArtist>,
     pub masters: Vec<cratarr_records::app::discogs::FoundMaster>,
     pub said: Vec<cratarr_records::app::references::Said>,
+    /// The sources asked that have not answered yet.
+    pub asking: Vec<&'static str>,
+    /// Discogs was asked for a track of the words and didn't answer: the answer lacks what it may have.
+    pub tracks_missed: bool,
 }
 
 impl Searched {
-    /// A typed search's found (LK.D8, A1.3): what MusicBrainz and Discogs answered of `q`, its page (`limit` from `offset`), and
-    /// what each source asked (`asks`) said where it failed: never a failed source silent.
-    #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
-    pub fn of(
-        q: &str,
-        mb: Result<(Vec<FoundAlbum>, Vec<FoundArtist>)>,
-        discogs: Result<Vec<FoundMaster>>,
-        asks: &dyn Fn(&str) -> bool,
-        outside: &cratarr_outside::app::outside::Outside,
-        now: i64,
-        limit: usize,
-        offset: usize,
-    ) -> Searched {
-        let said = failed(outside, &mb, &discogs, now).into_iter().filter(|s| asks(s.source)).collect();
+    /// A typed search begun: the sources it asks (`asks`), none heard yet.
+    pub fn begun(q: &str, asks: &dyn Fn(&str) -> bool) -> Searched {
+        Searched { q: q.to_string(), asking: cratarr_domain::lookups::SEARCH_SOURCES.into_iter().filter(|s| asks(s)).collect(), ..Searched::default() }
+    }
+
+    /// `source` heard: no longer asked, and what it said where it failed, MusicBrainz's first (never a failed source silent).
+    fn heard(&mut self, source: &'static str, said: Vec<cratarr_records::app::references::Said>) {
+        self.asking.retain(|s| *s != source);
+        self.said.extend(said.into_iter().filter(|s| s.source == source));
+        self.said.sort_by_key(|s| s.source != "musicbrainz");
+    }
+
+    /// MusicBrainz's answer: its page (`limit` from `offset`), its artists on the first.
+    pub fn heard_musicbrainz(&mut self, mb: Result<(Vec<FoundAlbum>, Vec<FoundArtist>)>, outside: &cratarr_outside::app::outside::Outside, now: i64, limit: usize, offset: usize) {
+        self.heard("musicbrainz", failed(outside, &mb, &Ok::<(), anyhow::Error>(()), now));
         let (albums, artists) = mb.unwrap_or_default();
-        Searched {
-            at: now,
-            q: q.to_string(),
-            albums: albums.into_iter().skip(offset).take(limit).collect(),
-            artists: if offset == 0 { artists } else { Vec::new() },
-            masters: discogs.unwrap_or_default(),
-            said,
+        self.albums = albums.into_iter().skip(offset).take(limit).collect();
+        self.artists = if offset == 0 { artists } else { Vec::new() };
+    }
+
+    /// Discogs' answer: its page.
+    pub fn heard_discogs(&mut self, discogs: Result<Vec<FoundMaster>>, outside: &cratarr_outside::app::outside::Outside, now: i64) {
+        self.heard("discogs", failed(outside, &Ok::<(), anyhow::Error>(()), &discogs, now));
+        self.masters = discogs.unwrap_or_default();
+    }
+
+    /// Whether the words may be a track's: no row's artist and title hold them all, and Discogs answered.
+    pub fn may_be_a_track(&self) -> bool {
+        let words = cratarr_domain::search::words(&self.q);
+        let rows = self.albums.iter().map(|a| (a.artist.as_str(), a.title.as_str())).chain(self.masters.iter().map(|m| (m.artist.as_str(), m.title.as_str())));
+        !words.is_empty() && self.said.iter().all(|s| s.source != "discogs") && cratarr_domain::search::whole_among(rows, &words).0 == 0
+    }
+
+    /// Discogs' masters with such a track: one listed already has its track named, the others come after it. Not answered, the search
+    /// stands without them.
+    pub fn heard_tracks(&mut self, found: Result<Vec<FoundMaster>>) {
+        self.asking.clear();
+        self.tracks_missed = found.is_err();
+        for d in found.unwrap_or_default() {
+            match self.masters.iter_mut().find(|m| m.id == d.id) {
+                Some(listed) => listed.track = d.track,
+                None => self.masters.push(d),
+            }
         }
+    }
+
+    /// Whether its answer may be kept: every source asked has answered, or is switched off, which asking again changes nothing of.
+    pub fn whole(&self) -> bool {
+        self.asking.is_empty() && !self.tracks_missed && self.said.iter().all(|s| s.said == "off")
     }
 
     /// Its answer (`answer`): with what is here and the requests' marks, read as it is answered; what a failed source said, always.
     pub fn answer(&self, known: Option<&Known>, marks: Option<&Marks>) -> BeyondFound {
-        answer(&self.q, &self.albums, &self.masters, &self.artists, known, marks, self.said.clone())
+        BeyondFound { asking: self.asking.clone(), ..answer(&self.q, &self.albums, &self.masters, &self.artists, known, marks, self.said.clone()) }
     }
 }
 
@@ -631,7 +682,7 @@ mod tests {
     #[tokio::test]
     async fn beyond_names_a_source_that_failed() {
         use cratarr_store::{app::switches::MUSICBRAINZ, app::switches::set_for_tests};
-        let _state = cratarr_records::app::references::TestState::set().await;
+        let state = cratarr_records::app::references::TestState::set().await;
         let (by, fake) = busy_musicbrainz();
         let first = cratarr_discover::app::discover::musicbrainz_found("night walks", 20, by.clone()).await;
         let again = cratarr_discover::app::discover::musicbrainz_found("night walks", 20, by.clone()).await;
@@ -642,15 +693,19 @@ mod tests {
         let discogs: Result<Vec<FoundMaster>> = Ok(masters.clone());
         let here = known(&cat, &[], &masters, &[]).unwrap();
         // The search's job finds and answers through `Searched` alone (K6: its found a value).
-        let found = Searched::of("night walks", again, Ok(masters.clone()), &|_| true, by.outside(), 1, 20, 0);
+        let mut found = Searched::begun("night walks", &|_| true);
+        found.heard_discogs(Ok(masters.clone()), by.outside(), 1);
+        assert_eq!((found.asking.clone(), found.whole()), (vec!["musicbrainz"], false), "one heard, one still asked");
+        found.heard_musicbrainz(again, by.outside(), 1, 20, 0);
+        assert!(found.asking.is_empty() && !found.whole(), "a source failed: never kept");
         let out = serde_json::to_value(found.answer(Some(&here), None)).unwrap();
         assert_eq!(out["albums"].as_array().map(Vec::len), Some(2), "Discogs' rows");
         assert_eq!(out["no_list"], serde_json::json!([{ "source": "musicbrainz", "said": "unanswered" }]));
         assert!(out.get("known").is_none(), "what is here was read");
-        set_for_tests(MUSICBRAINZ, false);
+        set_for_tests(state.held(), MUSICBRAINZ, false);
         let off = cratarr_discover::app::discover::musicbrainz_found("night walks", 20, by.clone()).await;
         let said = failed(by.outside(), &off, &discogs, 1);
-        set_for_tests(MUSICBRAINZ, true);
+        set_for_tests(state.held(), MUSICBRAINZ, true);
         assert_eq!(serde_json::to_value(said).unwrap(), serde_json::json!([{ "source": "musicbrainz", "said": "off" }]));
         // Discogs without a key answers nothing (`search_masters`): no Beyond source, never named.
         let keyless: Result<Vec<FoundMaster>> = Ok(Vec::new());
@@ -929,8 +984,8 @@ mod tests {
         const FIRST: &str = "00000000-0000-4000-8000-000000000594";
         const SECOND: &str = "00000000-0000-4000-8000-000000000595";
         const UNSURE: &str = "00000000-0000-4000-8000-000000000596";
-        let _one = TEST_STATE.write().await;
-        let was = set_for_tests(MUSICBRAINZ, true);
+        let one = TEST_STATE.write().await;
+        let was = set_for_tests(&one, MUSICBRAINZ, true);
         let grouches = serde_json::json!({ "artists": [found(FIRST, "Grouch", 100), found(SECOND, "Grouch", 100)] });
         let lanterns = serde_json::json!({ "artists": [found(UNSURE, "Paper Lantern", 80)] });
         let (by, fake) = fake_musicbrainz(vec![("Grouch", 200, grouches.clone()), ("GROUCH", 200, grouches), ("Paper Lantern", 200, lanterns)]);
@@ -943,7 +998,7 @@ mod tests {
         let fresh = Arc::new(Catalogue::open(None).unwrap());
         let library = fresh.file().write_blocking(|cat_tx| fresh.artist_for(cat_tx, "Grouch")).unwrap();
         let first = open_listed(&by, &fresh, FIRST, "Grouch", now).await;
-        set_for_tests(MUSICBRAINZ, was);
+        set_for_tests(&one, MUSICBRAINZ, was);
         assert_ne!(second, grouch, "the second of the name: a new artist");
         assert!(holds(&cat, grouch).is_empty(), "the library's keeps no id");
         assert_ne!(unsure, lantern, "MusicBrainz not sure: a new artist");
@@ -967,8 +1022,8 @@ mod tests {
         use cratarr_store::{app::switches::MUSICBRAINZ, app::switches::set_for_tests, app::switches::TEST_STATE};
         const RAPPER: &str = "00000000-0000-4000-8000-000000000601";
         const BAND: &str = "00000000-0000-4000-8000-000000000602";
-        let _one = TEST_STATE.write().await;
-        let was = set_for_tests(MUSICBRAINZ, true);
+        let one = TEST_STATE.write().await;
+        let was = set_for_tests(&one, MUSICBRAINZ, true);
         let (by, fake) = fake_musicbrainz(vec![("Grouch", 200, serde_json::json!({ "artists": [found(BAND, "Grouch", 100), found(RAPPER, "Grouch", 98)] }))]);
         let cat = Arc::new(Catalogue::open(None).unwrap());
         let (grouch, had) = library_grouch(&cat);
@@ -977,7 +1032,7 @@ mod tests {
         keep_listed(&[person(RAPPER, "Grouch")], now);
         let name = may_open(RAPPER, "grouch", false, now).expect("listed");
         let opened = open_asking(cat.clone(), RAPPER, &name, by.clone()).await;
-        set_for_tests(MUSICBRAINZ, was);
+        set_for_tests(&one, MUSICBRAINZ, was);
         let opened = opened.unwrap().expect("opened");
         assert_eq!(fake.asked().len(), 1, "one question");
         assert_ne!(opened, grouch, "never the library's Grouch");
@@ -999,8 +1054,8 @@ mod tests {
         const BAND: &str = "00000000-0000-4000-8000-000000000604";
         const AIR: &str = "00000000-0000-4000-8000-000000000605";
         const ZERO: &str = "00000000-0000-4000-8000-000000000606";
-        let _one = TEST_STATE.write().await;
-        let was = set_for_tests(MUSICBRAINZ, true);
+        let one = TEST_STATE.write().await;
+        let was = set_for_tests(&one, MUSICBRAINZ, true);
         let (by, fake) = fake_musicbrainz(vec![
             ("Grouch", 200, serde_json::json!({ "artists": [found(RAPPER, "Grouch", 100), found(BAND, "The Grouch Band", 90)] })),
             ("Air", 200, serde_json::json!({ "artists": [found(AIR, "Air", 100)] })),
@@ -1015,7 +1070,7 @@ mod tests {
         keep_carded(&[(AIR.to_string(), "Air".to_string())], now);
         let carded = open_asking(cat.clone(), AIR, &may_open(AIR, "Air", false, now).expect("carded"), by.clone()).await;
         let given = open_asking(cat.clone(), ZERO, &may_open(ZERO, "Zero 7", true, now).expect("an administrator's"), by.clone()).await;
-        set_for_tests(MUSICBRAINZ, was);
+        set_for_tests(&one, MUSICBRAINZ, was);
         assert_eq!(opened.unwrap(), Some(grouch), "the name's first sure match: the library's Grouch");
         assert_eq!(holds(&cat, grouch), [(RAPPER.to_string(), "search".to_string())], "given the id, as the monthly read would give it");
         assert_eq!(credits(&cat, grouch), [had]);
@@ -1031,8 +1086,8 @@ mod tests {
     async fn musicbrainz_away_at_open_is_never_sure() {
         use cratarr_store::{app::switches::MUSICBRAINZ, app::switches::set_for_tests, app::switches::TEST_STATE};
         const RAPPER: &str = "00000000-0000-4000-8000-000000000607";
-        let _one = TEST_STATE.write().await;
-        let was = set_for_tests(MUSICBRAINZ, true);
+        let one = TEST_STATE.write().await;
+        let was = set_for_tests(&one, MUSICBRAINZ, true);
         let now = cratarr_core::app::moment::now_secs();
         keep_listed(&[person(RAPPER, "Grouch")], now);
         let name = may_open(RAPPER, "Grouch", false, now).expect("listed");
@@ -1044,11 +1099,11 @@ mod tests {
         let away_asked = fake.asked().len();
         // Switched off: nothing asked, though MusicBrainz would say he is the name's.
         let (by, fake) = fake_musicbrainz(vec![("Grouch", 200, serde_json::json!({ "artists": [found(RAPPER, "Grouch", 100)] }))]);
-        set_for_tests(MUSICBRAINZ, false);
+        set_for_tests(&one, MUSICBRAINZ, false);
         let off = Arc::new(Catalogue::open(None).unwrap());
         let (off_grouch, off_had) = library_grouch(&off);
         let off_opened = open_asking(off.clone(), RAPPER, &name, by.clone()).await;
-        set_for_tests(MUSICBRAINZ, was);
+        set_for_tests(&one, MUSICBRAINZ, was);
         let off_asked = fake.asked().len();
         assert_eq!((away_asked, off_asked), (1, 0), "away: asked once; switched off: no request at all");
         for (cat, grouch, had, opened) in [(&away, away_grouch, away_had, away_opened), (&off, off_grouch, off_had, off_opened)] {
@@ -1082,8 +1137,8 @@ mod tests {
     async fn musicbrainz_slow_at_open_opens_the_artist_of_the_name_and_makes_no_namesake() {
         use cratarr_store::{app::switches::MUSICBRAINZ, app::switches::set_for_tests, app::switches::TEST_STATE};
         const RAPPER: &str = "00000000-0000-4000-8000-000000000611";
-        let _one = TEST_STATE.write().await;
-        let was = set_for_tests(MUSICBRAINZ, true);
+        let one = TEST_STATE.write().await;
+        let was = set_for_tests(&one, MUSICBRAINZ, true);
         // Slow: its answer held past the limit (never let go while the open waits), the App's fake (G4).
         let answer = serde_json::json!({ "artists": [found(RAPPER, "Grouch", 100)] }).to_string();
         let fake = cratarr_outside::app::fake::Fake::new(Arc::new(move |_: &cratarr_core::app::reach::stand_ins::Asked| Some((200, answer.clone()))));
@@ -1097,7 +1152,7 @@ mod tests {
         let opened = open_asking(cat.clone(), RAPPER, &may_open(RAPPER, "Grouch", false, now).expect("listed"), by.clone()).await;
         let took = started.elapsed();
         fake.let_go();
-        set_for_tests(MUSICBRAINZ, was);
+        set_for_tests(&one, MUSICBRAINZ, was);
         let opened = opened.expect("the open does not fail").expect("opened");
         assert!(took < ASKED_FOR + Duration::from_secs(2), "waited no longer than the limit: {took:?}");
         assert_eq!(fake.count("musicbrainz"), 1, "asked once");
@@ -1119,8 +1174,8 @@ mod tests {
         const TWO: &str = "00000000-0000-4000-8000-000000000614";
         const OTHER: &str = "00000000-0000-4000-8000-000000000615";
         const TAKEN: &str = "00000000-0000-4000-8000-000000000616";
-        let _one = TEST_STATE.write().await;
-        let was = set_for_tests(MUSICBRAINZ, true);
+        let one = TEST_STATE.write().await;
+        let was = set_for_tests(&one, MUSICBRAINZ, true);
         let sure = |id: &str, name: &str| serde_json::json!({ "artists": [found(id, name, 100)] });
         let (by, fake) =
             fake_musicbrainz(vec![("Grouch", 200, sure(HELD, "Grouch")), ("Nobody Here", 200, sure(NEW, "Nobody Here")), ("Air", 200, sure(TWO, "Air")), ("Zero 7", 200, sure(OTHER, "Zero 7"))]);
@@ -1136,7 +1191,7 @@ mod tests {
         let new = open_listed(&by, &cat, NEW, "Nobody Here", now).await;
         let two = open_listed(&by, &cat, TWO, "Air", now).await;
         let other = open_listed(&by, &cat, OTHER, "Zero 7", now).await;
-        set_for_tests(MUSICBRAINZ, was);
+        set_for_tests(&one, MUSICBRAINZ, was);
         assert_eq!(fake.asked().len(), 0, "no question where its answer decides nothing");
         assert_eq!(held, grouch, "the artist who holds the id");
         assert_eq!(holds(&cat, new), [(NEW.to_string(), "search".to_string())], "no one of the name: a new artist holding it");

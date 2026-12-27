@@ -133,11 +133,12 @@ pub struct Source {
 }
 
 /// What a pasted link names: a MusicBrainz release or release group, a Discogs release or master (a language before it, a
-/// name after its number, or Discogs' older `/master/view/N`, which 0.16 kept as pasted), a Bandcamp album page. None for
-/// anything else.
+/// name after its number, or Discogs' older `/master/view/N`, which 0.16 kept as pasted), a Bandcamp album page; its scheme may be
+/// left out. None for anything else.
 pub fn ref_of_link(url: &str) -> Option<Ref> {
     let url = url.trim();
-    let u = reqwest::Url::parse(url).ok()?;
+    let whole = if url.contains("://") { url.to_string() } else { format!("https://{url}") };
+    let u = reqwest::Url::parse(&whole).ok()?;
     if !matches!(u.scheme(), "https" | "http") {
         return None;
     }
@@ -151,11 +152,11 @@ pub fn ref_of_link(url: &str) -> Option<Ref> {
     if host == "discogs.com" || host.ends_with(".discogs.com") {
         let kind = segments.iter().position(|s| *s == "release" || *s == "master")?;
         let at = if segments.get(kind + 1) == Some(&"view") { kind + 1 } else { kind };
-        let number: u64 = segments.get(at + 1)?.chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok()?;
+        let number: u64 = segments.get(at + 1)?.chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok().filter(|n| *n > 0)?;
         return Some(Ref::new("discogs", segments[kind], &number.to_string()));
     }
     if host.ends_with(".bandcamp.com") && u.path().starts_with("/album/") {
-        return cratarr_outside::bandcamp_ids::album_page(url).map(|page| Ref::new("bandcamp", "album", &page));
+        return cratarr_outside::bandcamp_ids::album_page(&whole).map(|page| Ref::new("bandcamp", "album", &page));
     }
     None
 }
@@ -211,6 +212,10 @@ async fn read_list(dc: &super::discogs::Discogs, r: &Ref, by: cratarr_outside::a
 
 // ---- A record's counting list (C51a)
 
+/// What is read by a record's names and year (`facts::by_names`), no reference of it (DSC-4): a list's reader is asked for it as for a
+/// reference of this kind.
+pub const BY_NAME: &str = "by-name";
+
 /// A source by the name the pages give it.
 pub fn source_name(source: &str) -> &'static str {
     match source {
@@ -228,6 +233,8 @@ pub fn source_name(source: &str) -> &'static str {
 pub struct Judging {
     pub timed: Option<(String, Vec<RefTrack>)>,
     pub untimed: Option<(String, Vec<RefTrack>)>,
+    /// The one there is was found by the record's names, no reference giving any (DSC-4): what it finds is never certain.
+    pub by_name: bool,
 }
 
 /// Whether every track of a list has its length: a list a folder can be judged by, by titles and lengths (R33).
@@ -504,6 +511,31 @@ where
             judging.untimed = Some((source.to_string(), list));
         }
     }
+    // No reference gives one: the list of the record's very names at Discogs, where it has no reference there (DSC-4). A page shows it
+    // beside a source that didn't answer; Soulseek's judging waits for that one first.
+    if judging.timed.is_none() && judging.untimed.is_none() && stop.is_none() && busy.is_none() && !row.had {
+        match by_name(cat, &row, &read).await {
+            Ok(None) => {}
+            Ok(Some(list)) => {
+                let found = Some(("discogs".to_string(), list));
+                judging.by_name = true;
+                (judging.timed, judging.untimed) = if found.as_ref().is_some_and(|(_, l)| timed(l)) { (found, None) } else { (None, found) };
+            }
+            Err(e) if e.is::<ToAsk>() => {
+                said.push(("discogs", Outcome::of(&e)));
+                stop = Some(e);
+            }
+            Err(e) => {
+                let outcome = Outcome::of(&e);
+                said.push(("discogs", outcome));
+                match outcome {
+                    Outcome::Off => off = off.or(Some(e)),
+                    _ if !page => busy = Some(e),
+                    _ => {}
+                }
+            }
+        }
+    }
     let judged = judging.timed.is_some() || judging.untimed.is_some();
     if !judged && stop.is_none() {
         stop = busy;
@@ -517,6 +549,32 @@ where
     let listed: Vec<&Ref> = refs.iter().map(|(r, _)| r).filter(|r| matches!(r.kind.as_str(), "release" | "release-group" | "master" | "album")).collect();
     let unconfirmed = !listed.is_empty() && listed.iter().all(|r| guessed(r));
     Ok(Judged { answer, said, stop, off, unconfirmed })
+}
+
+/// The list of a record's very names at Discogs (DSC-4), kept apart from its references' (`keep_list_by_name`): the one kept already,
+/// else Discogs asked through `read`; none where the record has a reference there that is no guess, or lacks one of its names or year.
+async fn by_name<R, F>(cat: &Arc<Catalogue>, row: &cratarr_discography::discography_catalogue::records::RecordRow, read: &R) -> Result<Option<Vec<RefTrack>>>
+where
+    R: Fn(Ref) -> F,
+    F: std::future::Future<Output = Result<Option<Read>>>,
+{
+    let Some(names) = cratarr_domain::facts::by_names(&row.artist, &row.title, row.year) else { return Ok(None) };
+    let (c, id, n) = (cat.clone(), row.id, names.clone());
+    let (kept, refs) = cratarr_core::run::spawn_blocking(move || anyhow::Ok((c.list_by_name(id, &n)?, c.references_of(&ids::record(id))?))).await??;
+    if refs.iter().any(|(r, how)| r.source == "discogs" && matches!(r.kind.as_str(), "release" | "master") && (how.how != "search" || how.confirmed)) {
+        return Ok(None);
+    }
+    if let Some((_, tracks)) = kept {
+        return Ok(Some(tracks));
+    }
+    let Some((list, Some(from), _)) = read(Ref::new("discogs", BY_NAME, &names)).await? else { return Ok(None) };
+    if list.is_empty() {
+        return Ok(None);
+    }
+    let (c, tracks) = (cat.clone(), list.clone());
+    let from = cratarr_domain::facts::Reference::new(&from.source, &from.kind, &from.value);
+    cratarr_core::run::spawn_blocking(move || c.file().write_blocking(|tx| c.keep_list_by_name(tx, id, &names, &from, &tracks, now_secs()))).await??;
+    Ok(Some(list))
 }
 
 /// What a source's answer says besides its list (F14.5, F15, F18.2): other references of the album it names (`also`: a Discogs
@@ -1294,6 +1352,13 @@ pub async fn read_reference(dc: super::discogs::Discogs, r: Ref, by: cratarr_out
             None => Ok(None),
         },
         ("discogs", "release") => Ok(super::discogs::release_raw(&dc, r.value.parse()?, by).await?.map(|v| (list_of_discogs(&v), None, discogs_credited(&v, &r.value, true)))),
+        // Its names and year, no id (DSC-4): the list alone, and the master it is of. What else that says is not the record's.
+        ("discogs", BY_NAME) => {
+            let mut names = r.value.split('\u{1f}');
+            let (Some(artist), Some(title), Some(Ok(year))) = (names.next(), names.next(), names.next().map(str::parse)) else { return Ok(None) };
+            let found = super::discogs::listed_by_names(&dc, artist, title, year, by).await?;
+            Ok(found.map(|(master, v)| (list_of_discogs(&v), Some(Ref::new("discogs", "master", &master.to_string())), ReadMore::default())))
+        }
         ("discogs", "master") => match super::discogs::master(&dc, r.value.parse()?, by.clone()).await?.and_then(|m| m.main_release) {
             Some(main) => Ok(super::discogs::release_raw(&dc, main, by).await?.map(|v| (list_of_discogs(&v), None, discogs_credited(&v, &main.to_string(), false)))),
             None => Ok(None),
@@ -1567,7 +1632,7 @@ pub struct Kept {
     pub title: String,
     pub artist: String,
     refs: Vec<(Ref, ReferenceRow)>,
-    lists: Vec<(String, Vec<RefTrack>)>,
+    lists: Vec<cratarr_domain::facts::List>,
     row: RecordRow,
     /// Matching's find (`album_matches`): the year it read and why it matched.
     matched: Option<cratarr_domain::release_match::Match>,
@@ -1592,7 +1657,7 @@ pub fn kept(library: &cratarr_index::serve::library::Library, catalogue: &Arc<Ca
         title,
         artist,
         refs: cat.references_of(album)?,
-        lists: cat.reference_tracks(record)?,
+        lists: cat.lists_kept(record)?,
         row,
         matched,
         discogs: super::discogs_facts::album_kept(userdata, album).ok().flatten(),
@@ -1602,15 +1667,26 @@ pub fn kept(library: &cratarr_index::serve::library::Library, catalogue: &Arc<Ca
     })
 }
 
+/// A source's list of a record as its sheet shows it and its read looks at it: none kept, or an empty one, is none. One pasted by hand
+/// (`main`) has its own or none (VR23 (b)): what another reference left there is another release's.
+fn list_shown<'k>(lists: &'k [cratarr_domain::facts::List], main: Option<&(Ref, ReferenceRow)>, source: &str) -> Option<&'k [RefTrack]> {
+    let pasted = main.filter(|(_, row)| row.how == "hand").map(|(r, _)| r);
+    lists
+        .iter()
+        .filter(|l| l.reference.source == source && !l.tracks.is_empty())
+        .find(|l| pasted.is_none_or(|r| l.reference.kind == r.kind && l.reference.value == r.value))
+        .map(|l| l.tracks.as_slice())
+}
+
 /// One source's row, from its reference and its list.
 fn source_of(source: ReferenceSource, k: &Kept, found: &str, missing: &str) -> Source {
     let main = main_ref(&k.refs, source.as_str());
-    let list = k.lists.iter().find(|(s, _)| s == source.as_str()).map(|(_, l)| l.as_slice()).filter(|l| !l.is_empty());
+    let list = list_shown(&k.lists, main, source.as_str());
     let (state, said) = match (list, main) {
         // A record not had (D18): no files to hold its list against.
         (Some(l), _) if !k.row.had => (Standing::Found, format!("{} tracks", l.len())),
         (Some(l), _) => held(l, &k.files),
-        (None, Some((_, row))) if row.how == "hand" => (Standing::Agrees, "Pasted by hand".to_string()),
+        (None, Some((_, row))) if row.how == "hand" => (Standing::Found, "Pasted by hand, not read yet".to_string()),
         (None, Some(_)) => (Standing::Found, found.to_string()),
         (None, None) => (Standing::Missing, missing.to_string()),
     };
@@ -1707,8 +1783,9 @@ pub async fn read_references(library: Arc<cratarr_index::serve::library::Library
     // Each source's list not kept yet, read by its main reference and kept under it (VR7 (b)); a guess's never (VR8).
     let mut read: Vec<(Ref, Vec<RefTrack>)> = Vec::new();
     for source in ["musicbrainz", "discogs"] {
-        let Some((r, row)) = main_ref(&k.refs, source) else { continue };
-        if row.how == "search" && !row.confirmed || k.lists.iter().any(|(s, l)| s == source && !l.is_empty()) {
+        let main = main_ref(&k.refs, source);
+        let Some((r, row)) = main else { continue };
+        if row.how == "search" && !row.confirmed || list_shown(&k.lists, main, source).is_some() {
             continue;
         }
         match read_list(&super::discogs::Discogs::with(userdata.clone()), r, by.clone()).await {
@@ -1730,7 +1807,7 @@ pub async fn read_references(library: Arc<cratarr_index::serve::library::Library
     let year: Option<u32> = page_read.as_ref().and_then(|a| a.released.as_deref()).and_then(|d| d.get(..4)?.parse().ok());
     if let (Some(a), Some(p)) = (&page_read, &page) {
         let list = list_of_bandcamp(a);
-        if !k.lists.iter().any(|(s, l)| s == "bandcamp" && *l == list) {
+        if !k.lists.iter().any(|l| l.reference.source == "bandcamp" && l.tracks == list) {
             read.push((p.clone(), list));
         }
     }
@@ -1801,7 +1878,13 @@ fn chose(cat: &Catalogue, record: i64, album: &str, c: &Choose, files: &[Listed]
     }
     if let Some(link) = c.link.as_deref().map(str::trim).filter(|l| !l.is_empty()) {
         let r = ref_of_link(link).context("Paste a release's page on MusicBrainz or Discogs, or an album's on Bandcamp")?;
-        cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, album, &r, "hand"))?;
+        cat.file().write_blocking(|cat_tx| {
+            // A record has one master at a source: the pasted one takes the place of one found, right or dead.
+            if r.kind == "master" {
+                cat.let_go_masters(cat_tx, record, &r)?;
+            }
+            cat.set_reference(cat_tx, album, &r, "hand")
+        })?;
         // The link is the pick, by its reference (VR23 (b)): its list is read and kept under it; another reference's list of its
         // source stays that reference's while the record holds it.
         cat.file().write_blocking(|cat_tx| cat.pick_list(cat_tx, record, Some(&cratarr_domain::facts::Reference::new(&r.source, &r.kind, &r.value))))?;
@@ -1910,14 +1993,14 @@ pub fn choose_in(library: &cratarr_index::serve::library::Library, catalogue: &A
 pub struct TestState {
     was: Vec<(&'static str, bool)>,
     held: i64,
-    _one: tokio::sync::RwLockWriteGuard<'static, ()>,
+    one: cratarr_store::app::switches::Held,
 }
 
 #[cfg(any(test, feature = "test-utils"))]
 impl Drop for TestState {
     fn drop(&mut self) {
         for &(name, on) in &self.was {
-            cratarr_store::app::switches::set_for_tests(name, on);
+            cratarr_store::app::switches::set_for_tests(&self.one, name, on);
         }
         cratarr_outside::bandcamp::testing::hold_for_tests(&cratarr_outside::app::outside::Outside::for_tests(), self.held);
     }
@@ -1950,8 +2033,13 @@ pub mod testing {
                 app::switches::set_for_tests, app::switches::TEST_STATE,
             };
             let one = TEST_STATE.write().await;
-            let was = [MUSICBRAINZ, DISCOGS, BANDCAMP, BACKGROUND].into_iter().map(|name| (name, set_for_tests(name, true))).collect();
-            TestState { was, held: cratarr_outside::bandcamp::testing::hold_for_tests(&cratarr_outside::app::outside::Outside::for_tests(), 0), _one: one }
+            let was = [MUSICBRAINZ, DISCOGS, BANDCAMP, BACKGROUND].into_iter().map(|name| (name, set_for_tests(&one, name, true))).collect();
+            TestState { was, held: cratarr_outside::bandcamp::testing::hold_for_tests(&cratarr_outside::app::outside::Outside::for_tests(), 0), one }
+        }
+
+        /// The one test lock, held as long as this is: what `switches::set_for_tests` asks for.
+        pub fn held(&self) -> &cratarr_store::app::switches::Held {
+            &self.one
         }
 
     }
@@ -2057,6 +2145,12 @@ mod tests {
     #[test]
     fn a_pasted_link_names_its_source_kind_and_value() {
         let r = |url: &str| ref_of_link(url).map(|r| (r.source, r.kind, r.value));
+        // The page's search reads a pasted link by the same cases (web/tests/isolated/pasted-link.test.ts).
+        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../../../rules/tests/vectors/pasted_links.json")).unwrap();
+        for c in &cases {
+            let names = c["names"].as_array().map(|n| (n[0].as_str().unwrap().to_string(), n[1].as_str().unwrap().to_string(), n[2].as_str().unwrap().to_string()));
+            assert_eq!(r(c["text"].as_str().unwrap()), names, "{}", c["text"]);
+        }
         let named = |s: &str, k: &str, v: &str| Some((s.to_string(), k.to_string(), v.to_string()));
         let mbid = "0b6f4bd4-2f0c-4b7e-9a51-6c1c0d8f7a11";
         assert_eq!(r(&format!("https://musicbrainz.org/release/{mbid}")), named("musicbrainz", "release", mbid));
@@ -2126,9 +2220,52 @@ mod tests {
         assert_eq!((row.counting.as_deref(), row.counted_by_hand), (Some("discogs"), true));
         let k = Kept { title: String::new(), artist: String::new(), refs, lists: Vec::new(), row, matched: None, discogs: None, heard: None, types: HashMap::new(), files: Vec::new() };
         let discogs = &sources(&k, None)[1];
-        assert_eq!((discogs.state, discogs.said.as_str(), discogs.guessed), (Standing::Agrees, "Pasted by hand", false));
+        assert_eq!((discogs.state, discogs.said.as_str(), discogs.guessed), (Standing::Found, "Pasted by hand, not read yet", false));
         assert_eq!(discogs.url.as_deref(), Some("https://www.discogs.com/release/2000002"));
         assert!(chose(&cat, record, &album, &Choose { link: Some("https://example.org/x".into()), ..Choose::default() }, &[]).is_err());
+    }
+
+    /// VR23 (b): a link pasted on a record shows its own list or none, never the one another reference of its source left there; so its
+    /// read is due, and it is shown once read. A list no reference is named for (0.17's) stands for a link found, not for one pasted.
+    /// Red first: the old list is the pasted link's, and is never read ("4 tracks; the record has 12").
+    #[test]
+    fn a_pasted_link_shows_its_own_list_alone() {
+        let r = |kind: &str, value: &str, how: &str| (Ref::new("discogs", kind, value), ReferenceRow { at: 1, how: how.into(), confirmed: false, read_at: None });
+        let kept = |kind: &str, value: &str, n: usize| cratarr_domain::facts::List {
+            reference: cratarr_domain::facts::Reference::new("discogs", kind, value),
+            tracks: list(&vec![("Slack Water", Some(200_000)); n]),
+            at: 1,
+            guessed: false,
+        };
+        let old = kept("release", "2000001", 4);
+        let n = |lists: &[cratarr_domain::facts::List], refs: &[(Ref, ReferenceRow)]| list_shown(lists, main_ref(refs, "discogs"), "discogs").map(<[_]>::len);
+        let (found, pasted) = (r("release", "2000001", "link"), r("release", "2000002", "hand"));
+        assert_eq!(n(std::slice::from_ref(&old), std::slice::from_ref(&found)), Some(4), "a link found: its list");
+        assert_eq!(n(std::slice::from_ref(&old), &[found.clone(), pasted.clone()]), None, "pasted: none of its own yet");
+        assert_eq!(n(&[old.clone(), kept("release", "2000002", 12)], &[found.clone(), pasted.clone()]), Some(12), "its own, once read");
+        let nameless = kept("", "", 5);
+        assert_eq!((n(std::slice::from_ref(&nameless), std::slice::from_ref(&found)), n(&[nameless], &[pasted])), (Some(5), None), "0.17's");
+        // A master found whose list was read from its release: the source's one list, as ever.
+        assert_eq!(n(&[old], &[r("master", "3001", "link")]), Some(4));
+    }
+
+    /// A master pasted by hand is the record's master at that source: one a search or a link found goes with its list, its release
+    /// stays, and one pasted before stays too (two pasted are the hand's to settle). Red first: the wrong or dead one stays beside it.
+    #[test]
+    fn a_pasted_master_takes_the_found_ones_place() {
+        let cat = Catalogue::open(None).unwrap();
+        let (record, album) = had(&cat, "Two Rooms", 2);
+        for (r, how) in [(Ref::new("discogs", "master", "3001"), "link"), (Ref::new("discogs", "release", "2000001"), "link"), (Ref::new("discogs", "master", "3009"), "hand")] {
+            assert!(cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &album, &r, how)).unwrap());
+        }
+        let tracks = list(&[("Slack Water", Some(200_000))]);
+        cat.file().write_blocking(|cat_tx| cat.keep_list(cat_tx, record, &cratarr_domain::facts::Reference::new("discogs", "master", "3001"), &tracks, 1)).unwrap();
+        chose(&cat, record, &album, &Choose { link: Some("https://www.discogs.com/master/3002".into()), ..Choose::default() }, &[]).unwrap();
+        let mut refs: Vec<(String, String, String)> = cat.references_of(&album).unwrap().into_iter().map(|(r, row)| (r.kind, r.value, row.how)).collect();
+        refs.sort();
+        let row = |k: &str, v: &str, h: &str| (k.to_string(), v.to_string(), h.to_string());
+        assert_eq!(refs, [row("master", "3002", "hand"), row("master", "3009", "hand"), row("release", "2000001", "link")]);
+        assert!(!cat.lists_kept(record).unwrap().iter().any(|l| l.reference.value == "3001"), "its list goes with it");
     }
 
     fn matched(release: &str, certain: bool) -> cratarr_domain::release_match::Match {
@@ -2379,10 +2516,10 @@ mod tests {
     #[tokio::test]
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn with_discogs_off_a_record_is_judged_by_its_next_list() {
-        let _one = cratarr_store::app::switches::TEST_STATE.write().await;
-        let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, false);
+        let one = cratarr_store::app::switches::TEST_STATE.write().await;
+        let was = cratarr_store::app::switches::set_for_tests(&one, cratarr_store::app::switches::DISCOGS, false);
         let read = read_reference(crate::app::discogs::Discogs::anonymous(), Ref::new("discogs", "release", "2000009"), cratarr_outside::app::outside::By::for_tests()).await;
-        cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, was);
+        cratarr_store::app::switches::set_for_tests(&one, cratarr_store::app::switches::DISCOGS, was);
         assert!(read.unwrap_err().is::<SwitchedOff>());
     }
 

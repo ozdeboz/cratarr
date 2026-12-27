@@ -27,6 +27,10 @@ impl RequestsHost for App {
         Box::pin(async move { cratarr_file_changes::app::file_runs::made_with(&self, kept, plan, also, &acting).await })
     }
 
+    fn good_copy(&self, job: u64, put: std::result::Result<(), String>) -> Asked<'_, ()> {
+        Box::pin(self.incoming.good_copy(job, put))
+    }
+
     fn request_marks<'a>(&'a self, library: &'a cratarr_index::serve::library::Library, catalogue: &'a Arc<cratarr_store::catalogue::Catalogue>, userdata: &'a Arc<cratarr_store::userdata::UserData>) -> Asked<'a, Result<Arc<cratarr_base::app::requests_base::Marks>>> {
         Box::pin(cratarr_requests::app::requests::marks(self, library, catalogue, userdata))
     }
@@ -66,13 +70,18 @@ impl App {
     /// for one record; working out the cards of every Incoming library's records, 800 in one, took minutes). The top answers it,
     /// reading Incoming's list (OWN-1 S1: not through Requests' host).
     pub async fn intake_waiting(&self) -> Vec<Waiting> {
-        waiting(self).await
+        waiting(self, None).await
+    }
+
+    /// `album` of Cratarr's own as `intake_waiting` lists it, where it waits: how every other stands is not worked out for it.
+    pub(super) async fn intake_waiting_of(&self, album: &str) -> Vec<Waiting> {
+        waiting(self, Some(album)).await
     }
 }
 
-/// The records waiting (`App::intake_waiting`): read from Incoming's list, so here, above it.
-async fn waiting(app: &super::App) -> Vec<Waiting> {
-    let view = app.incoming.list(None).await;
+/// The records waiting (`App::intake_waiting`), or `album` alone where it waits: read from Incoming's list, so here, above it.
+async fn waiting(app: &super::App, album: Option<&str>) -> Vec<Waiting> {
+    let view = app.incoming.list_of(None, album).await;
     let mut out = Vec::new();
     let mut places = Vec::new();
     for s in view.sources.iter().filter(|s| s.id == cratarr_core::source::cratarr::KIND.id) {

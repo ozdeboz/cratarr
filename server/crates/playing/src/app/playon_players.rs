@@ -16,6 +16,10 @@ impl Players for PlayOn {
         PlayOn::followed(self, acting)
     }
 
+    fn online(&self, acting: &cratarr_domain::serve::who::Acting) -> Vec<PlayerView> {
+        self.list(acting).iter().filter(|p| p.online).filter_map(|p| PlayOn::get(self, &p.name, acting)).collect()
+    }
+
     fn summary(&self, acting: &cratarr_domain::serve::who::Acting) -> String {
         PlayOn::summary(self, acting)
     }

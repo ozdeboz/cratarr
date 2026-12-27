@@ -111,6 +111,11 @@ CREATE INDEX IF NOT EXISTS scrobble_queue_due ON scrobble_queue (next, at);
 -- it answered: `no` (Not interested: never again, and an artist twice so is left out), `hidden` (Hide: gone from the
 -- list, nothing said of the artist; the owner, 2026-10-24) or `wanted` (asked of Lidarr, before 0.9's requests).
 CREATE TABLE IF NOT EXISTS discover_found (user TEXT PRIMARY KEY, at INTEGER NOT NULL, found TEXT NOT NULL) WITHOUT ROWID;
+-- Each part of ListenBrainz's picks for an account as it last answered (JSON, discover's app::picks), and its name there then:
+-- shown again where a look gets no answer (LOOK-2).
+CREATE TABLE IF NOT EXISTS discover_picks (
+  user TEXT NOT NULL, part TEXT NOT NULL, name TEXT NOT NULL, at INTEGER NOT NULL, picks TEXT NOT NULL,
+  PRIMARY KEY (user, part)) WITHOUT ROWID;
 -- Discover's Around artists you play (0.9.7): each account's seeds shown, the group showing and the next (JSON,
 -- app::around::State).
 CREATE TABLE IF NOT EXISTS discover_around (user TEXT PRIMARY KEY, state TEXT NOT NULL) WITHOUT ROWID;

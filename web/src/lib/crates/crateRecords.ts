@@ -3,6 +3,7 @@
 // added). A record says how much of the album the crate holds ("3 of 10 tracks"). Records or tracks is the crate's own
 // choice, remembered; the crates that are albums already (Home's New for you and Grave digging) start as records.
 // Pure: rows in, records out.
+import { arranged } from '../wasm/order';
 import type { RecordsAsked } from '../core/api';
 import type { OrderField } from '../lists/pageView.svelte';
 import { bestMatchLabel, ownOrderOf, ranksAlike } from '../lists/crateOrders';
@@ -106,22 +107,14 @@ function recordOf<R extends RecordRow>(key: string, items: readonly { r: R; i: n
   return rec;
 }
 
-const words = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
-const byNumber = (x: number | null, y: number | null) => (x === y ? 0 : x === null ? -1 : y === null ? 1 : x - y);
-
-/** Records in `key`'s order, turned round with `down`; equals keep the crate's order. */
+/** Records in `key`'s order (lib/wasm/order), turned round with `down`; equals keep the crate's order, as the server's do
+ *  (rules::crate_records). */
 export function orderRecords(recs: readonly CrateRecord[], key: RecordOrder, down: boolean): CrateRecord[] {
-  const list = [...recs];
-  if (key === 'own' || key === 'bestMatch') return down ? list.reverse() : list;
-  const way = down ? -1 : 1;
-  const cmp = (a: CrateRecord, b: CrateRecord) =>
-    key === 'artist' ? words(a.artist ?? '', b.artist ?? '') || words(a.title, b.title)
-    : key === 'title' ? words(a.title, b.title)
-    : key === 'year' ? byNumber(a.year, b.year)
-    : key === 'tracks' ? a.at.length - b.at.length
-    : key === 'length' ? a.secs - b.secs
-    : byNumber(a.added, b.added);
-  return list.sort((a, b) => way * cmp(a, b));
+  if (key === 'own' || key === 'bestMatch') return down ? [...recs].reverse() : [...recs];
+  if (key === 'artist') return arranged(recs, 'artist', down, (r) => ({ artist: r.artist, title: r.title }));
+  if (key === 'title') return arranged(recs, 'title', down, (r) => ({ title: r.title }));
+  const value = (r: CrateRecord) => (key === 'year' ? r.year : key === 'tracks' ? r.at.length : key === 'length' ? r.secs : r.added);
+  return arranged(recs, 'value', down, (r) => ({ value: value(r) }));
 }
 
 /** What a record holds of its album: "3 of 10 tracks" where the album's own count is known, else "3 tracks". */

@@ -187,17 +187,17 @@ mod tests {
             app::switches::BACKGROUND, app::switches::set_for_tests, app::switches::TEST_STATE,
         };
         use cratarr_core::app::switches::PAUSED;
-        let _one = TEST_STATE.write().await;
+        let one = TEST_STATE.write().await;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/ws/2/release", listener.local_addr().unwrap());
         cratarr_core::run::spawn(async move { axum::serve(listener, axum::Router::new().route("/ws/2/release", axum::routing::get(|| async { "{}" }))).await.unwrap() });
         let ask = |by: By| get(&url, by);
-        let was = set_for_tests(BACKGROUND, false);
+        let was = set_for_tests(&one, BACKGROUND, false);
         let pass = ask(By::background_for_tests()).await;
         let page = ask(By::for_tests()).await;
-        set_for_tests(BACKGROUND, true);
+        set_for_tests(&one, BACKGROUND, true);
         let again = ask(By::background_for_tests()).await;
-        set_for_tests(BACKGROUND, was);
+        set_for_tests(&one, BACKGROUND, was);
         assert!(pass.is_err_and(|e| e.to_string() == PAUSED), "a pass's question refused");
         assert!(page.is_ok_and(|r| r.status().is_success()), "a page's question still goes");
         assert!(again.is_ok(), "unpaused, the pass's goes again");
@@ -317,7 +317,8 @@ mod tests {
             seen.lock().unwrap().push((std::time::Instant::now(), path.clone()));
             std::future::ready(match path.as_str() {
                 "/ws/2/release/held" => fakes::musicbrainz_busy(Some(Some("60"))),
-                "/ws/2/release/short" => fakes::musicbrainz_busy(Some(Some("4"))),
+                // Ours: one for everyone's load is asked again instead (MB-4).
+                "/ws/2/release/short" => fakes::musicbrainz_ours(Some(Some("4"))),
                 _ => axum::response::IntoResponse::into_response(axum::Json(serde_json::json!({ "id": "r1", "title": "Tide Tables" }))),
             })
         };

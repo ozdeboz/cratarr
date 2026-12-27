@@ -14,7 +14,7 @@ use base64::Engine;
 use rusty_chromaprint::{Configuration, FingerprintCompressor, Fingerprinter};
 use serde::Deserialize;
 
-use cratarr_media::{analysis::flaws::Findings, analysis::flaws::Flaws, analysis::flaws::Sold};
+use cratarr_media::{analysis::flaws::Findings, analysis::flaws::Flaws, analysis::flaws::Sold, analysis::levels::Levels};
 use crate::app::turn::Turn;
 
 /// How much of the sound the fingerprint hears (fpcalc's own length).
@@ -32,6 +32,8 @@ pub struct Print {
     pub damaged: u32,
     /// What its sound was heard to have wrong with it, if anything.
     pub flaws: Findings,
+    /// How loud it is, a window at a time (dBFS): what its length is judged by where it is not the list's (`cratarr_rules::length`).
+    pub levels: Vec<f32>,
 }
 
 /// Decodes the whole file, hears all of it for flaws and fingerprints its start. Blocking.
@@ -43,8 +45,10 @@ pub fn print(path: &Path) -> Result<Print> {
     let mut interleaved: Vec<i16> = Vec::new();
     let mut failed = None;
     let mut flaws: Option<Flaws> = None;
+    let mut levels: Option<Levels> = None;
     let walked = cratarr_media::analysis::walk(path, |planes, rate, channels| {
         flaws.get_or_insert_with(|| Flaws::new(rate)).hear(planes);
+        levels.get_or_insert_with(|| Levels::new(rate)).hear(planes);
         if failed.is_some() || heard >= HEARD_SECS * u64::from(rate) {
             return;
         }
@@ -78,6 +82,7 @@ pub fn print(path: &Path) -> Result<Print> {
         duration_secs,
         damaged: walked.damaged,
         flaws: flaws.map(|f| f.finish(sold)).unwrap_or_default(),
+        levels: levels.map(Levels::finish).unwrap_or_default(),
     })
 }
 
@@ -389,7 +394,7 @@ mod tests {
     }
 
     fn a_print() -> Print {
-        Print { fingerprint: "AQAAT0mUaEkSRZEGAA".into(), duration_secs: 241.0, damaged: 0, flaws: Default::default() }
+        Print { fingerprint: "AQAAT0mUaEkSRZEGAA".into(), duration_secs: 241.0, damaged: 0, flaws: Default::default(), levels: Vec::new() }
     }
 
     /// TN.1: AcoustID over its limit (its code 14, whatever the HTTP status; the body a stand-in until a real one is seen) is a pause
@@ -432,8 +437,8 @@ mod tests {
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn acoustid_busy_makes_a_background_lookup_late_never_failed() {
         use cratarr_store::app::switches::{ACOUSTID, BACKGROUND, set_for_tests};
-        let _one = cratarr_store::app::switches::TEST_STATE.write().await;
-        let (on, reading) = (set_for_tests(ACOUSTID, true), set_for_tests(BACKGROUND, true));
+        let one = cratarr_store::app::switches::TEST_STATE.write().await;
+        let (on, reading) = (set_for_tests(&one, ACOUSTID, true), set_for_tests(&one, BACKGROUND, true));
         let print = a_print();
         let busy = r#"{"status":"error","error":{"code":14,"message":"rate limit exceeded"}}"#;
         let asked = std::sync::atomic::AtomicUsize::new(0);
@@ -447,8 +452,8 @@ mod tests {
         let background_asked = asked.swap(0, std::sync::atomic::Ordering::SeqCst);
         let person = lookup_in(&Turn::new(crate::app::turn::ACOUSTID), send, "key", &print, &crate::app::outside::By::for_tests()).await;
         let person_asked = asked.load(std::sync::atomic::Ordering::SeqCst);
-        set_for_tests(ACOUSTID, on);
-        set_for_tests(BACKGROUND, reading);
+        set_for_tests(&one, ACOUSTID, on);
+        set_for_tests(&one, BACKGROUND, reading);
         assert!(background.is_ok(), "the background's lookup answered after two refusals: {background:?}");
         assert_eq!(background_asked, 3, "asked again after each hold");
         assert!(person.is_err_and(|e| e.downcast_ref::<crate::app::turn::Paused>().is_some()), "a person's is told at once");

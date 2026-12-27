@@ -16,6 +16,10 @@ impl Incoming for IncomingService {
         Box::pin(IncomingService::list(self, want))
     }
 
+    fn list_of<'a>(&'a self, want: Option<&'a str>, album: &'a str) -> Asked<'a, IncomingView> {
+        Box::pin(IncomingService::list_of(self, want, Some(album)))
+    }
+
     fn kept_deletable(&self) -> Asked<'_, HashSet<(String, String)>> {
         Box::pin(IncomingService::kept_deletable(self))
     }

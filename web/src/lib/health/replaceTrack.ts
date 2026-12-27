@@ -3,7 +3,7 @@
 // track, its candidates, one fetched and checked (decoded whole, its length, AcoustID naming that recording), then added
 // to the album's folder, tagged from MusicBrainz, with Undo. Administrators only.
 import { route, withQuery, type Route } from '../core/route';
-import type { FileRun, Task } from '../core/api';
+import { quietly, request, type FileRun, type Task } from '../core/api';
 import { Said } from '../core/said';
 
 export type ReleaseTrack = {
@@ -27,20 +27,10 @@ export { copyLine };
 import type { TrackFetch as Fetch } from '../generated/TrackFetch';
 export type { Fetch };
 
-async function call<T>(path: Route, method = 'GET', body?: unknown): Promise<T> {
-  const r = await fetch(path, body === undefined ? { method } : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  if (!r.ok) {
-    let why = '';
-    try {
-      why = (await r.json()).error ?? '';
-    } catch {
-      /* no words */
-    }
-    throw Object.assign(new Error(why || (r.status === 404 ? 'This Cratarr cannot do that yet.' : `Cratarr said ${r.status}.`)), { status: r.status });
-  }
-  return r.status === 204 ? (undefined as T) : r.json();
-}
-const enc = encodeURIComponent;
+/** Asked as everything else of Cratarr is (lib/core/api): what is looked at again and again in the background, without the progress
+ *  bar. */
+const call = <T>(path: Route, method = 'GET', body?: unknown): Promise<T> =>
+  method === 'GET' ? quietly<T>(path) : request<T>(path, body === undefined ? { method } : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 /** An album's release as Cratarr keeps it (SCENARIOS-LOOKUPS LK.B2): read where kept; else opened (an administrator's
  *  `POST`), which answers it where kept or begins its job, followed by its id until it ends, and then read. */

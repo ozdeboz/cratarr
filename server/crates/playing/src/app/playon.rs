@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc};
 
 use cratarr_rules::{How, QUEUE_MOST};
-use cratarr_base::{app::queue_base::PlayedOn, app::queue_base::Repeat};
+use cratarr_base::{app::queue_base::PlayedOn, app::queue_base::Repeat, app::queue_base::Then};
 use super::queue::Queue;
 use super::{radio::Autoplay, radio::from_old};
 use cratarr_domain::{app::radio_base::AutoplayMode, app::radio_base::Within};
@@ -350,9 +350,9 @@ pub struct Entry {
     sent_again: Option<u64>,
     /// Its queue was given back on this connection, and it has not reported since with the version that came with it.
     giving_back: bool,
-    /// The entries of a queue handed over from it while it was offline (the handover's stop could not reach it): back
+    /// The tracks of a queue handed over from it while it was offline (the handover's stop could not reach it): back
     /// and still playing one of them, it is stopped then.
-    moved: Vec<String>,
+    moved: Vec<QueueTrack>,
     /// The leader of the group it plays in (itself when it leads), decision 0037.
     leader: Option<String>,
     /// When it joined its group, counted: the longest-joined leads when the leader leaves.
@@ -1809,7 +1809,7 @@ impl PlayOn {
         // it would have then; what was started on it since is its own.
         let stop_moved = e.connection.is_some() && !e.moved.is_empty() && {
             let moved = std::mem::take(&mut e.moved);
-            report.entry.as_deref().map_or(report.index >= 0, |x| moved.iter().any(|m| m == x))
+            report.entry.as_deref().map_or(report.index >= 0, |x| moved.iter().any(|m| m.entry == x))
         };
         let mut adopted = None;
         // Given its queue back, a player reports from before that queue reaches it (without a version, or with an
@@ -2004,7 +2004,8 @@ impl PlayOn {
     /// turned off; a queue moved or taken up again keeps its own.
     async fn arm(&self, name: &str, acting: &cratarr_domain::serve::who::Acting) {
         let leader = self.leader_of(name).unwrap_or_else(|| name.to_string());
-        if !self.entries().get(&leader).is_some_and(|e| e.queue.autoplay.is_none()) {
+        // Repeat is one of its choices (MORE-8): a queue that repeats has its answer.
+        if !self.entries().get(&leader).is_some_and(|e| e.queue.autoplay.is_none() && e.queue.repeat == Repeat::Off) {
             return;
         }
         let Some(user) = self.account_of(&leader) else { return };
@@ -2211,7 +2212,7 @@ impl PlayOn {
         let current = e.reached();
         let start = cratarr_rules::upcoming_start(current, queue.tracks.len());
         // What was to come, for the Undo of a shuffle or a clear.
-        let before = matches!(command, Command::Shuffle { on: true } | Command::Clear).then(|| queue.tracks[start..].to_vec());
+        let before = matches!(command, Command::Shuffle { on: true } | Command::Clear { .. }).then(|| queue.tracks[start..].to_vec());
         // A jump past the next track moves it first, told as the move it is (SCENARIOS-HP HP2): players apply moves by entry.
         // One to a played track is an add of it again, played now (SCENARIOS-PB PB.14).
         let command = match command {
@@ -2225,6 +2226,15 @@ impl PlayOn {
             }
             other => other,
         };
+        // Cleared, or its last track out, with nothing to fill it again (MORE-9): what would is turned off first.
+        if let Command::Clear { then: Then::Stop } | Command::Remove { then: Then::Stop, .. } = &command {
+            let repeat = (queue.repeat == Repeat::All).then_some(Command::Repeat { mode: Repeat::Off });
+            let autoplay = queue.autoplay.is_some().then_some(Command::Autoplay { mode: AutoplayMode::Stop, albums: None, restart: None, seed: None, within: None });
+            for off in repeat.into_iter().chain(autoplay) {
+                let told = queue.edit_at(off, current)?;
+                Self::tell(e, name, &told, queue.version)?;
+            }
+        }
         let told = queue.edit_at(command, current)?;
         Self::tell(e, name, &told, queue.version)?;
         let edited = queue != e.queue;
@@ -2610,13 +2620,18 @@ impl PlayOn {
         Ok(())
     }
 
+    /// The tracks `name` may still play of a queue handed away while it was out of reach, until its first report judges them.
+    pub(super) fn moved_unheard(&self, name: &str) -> Vec<QueueTrack> {
+        self.entries().get(name).map(|e| e.moved.clone()).unwrap_or_default()
+    }
+
     /// A player the music was handed away from without its knowing: its queue emptied here, as a stop does, so it is
     /// not given back when the player returns without one; the entries that moved kept, to stop it should it still
     /// play one of them.
     fn stopped_away(&self, name: &str) {
         let mut entries = self.entries();
         let Some(e) = entries.get_mut(name) else { return };
-        e.moved = e.queue.tracks.iter().map(|t| t.entry.clone()).filter(|x| !x.is_empty()).collect();
+        e.moved = e.queue.tracks.iter().filter(|t| !t.entry.is_empty()).cloned().collect();
         let standing = e.standing();
         e.keep(standing);
         if e.queue.edit_at(Command::Stop { moved_to: None, kept: false }, None).is_ok() {

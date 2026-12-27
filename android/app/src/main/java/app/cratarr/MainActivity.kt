@@ -702,8 +702,12 @@ class MainActivity : AppCompatActivity() {
                     prefs.setTape(s)
                     if (s.has("edges")) prefs.windEdges = s.optString("edges", "stop")
                 }
-                if (message.has("downloadOverMobile") || message.has("syncOnlyCharging")) {
-                    if (message.has("downloadOverMobile")) prefs.downloadOverMobile = message.optBoolean("downloadOverMobile")
+                if (message.has("mobileData") || message.has("syncOnlyCharging")) {
+                    if (message.has("mobileData")) {
+                        prefs.mobileData = message.optString("mobileData")
+                        // Whether Cratarr is out of reach on the network the device is on now.
+                        page?.postMessage(NetState.now(this).toString())
+                    }
                     if (message.has("syncOnlyCharging")) prefs.syncOnlyCharging = message.optBoolean("syncOnlyCharging")
                     Downloads.manager(this).requirements = Downloads.requirements(prefs)
                     Kept.schedule(this)
@@ -869,7 +873,7 @@ class MainActivity : AppCompatActivity() {
         .put("inUse", prefs.serverUrl ?: "")
         .put("batteryAllowed", getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName))
         .put("downloadQuality", prefs.downloadQuality)
-        .put("downloadOverMobile", prefs.downloadOverMobile)
+        .put("mobileData", prefs.mobileData)
         .put("syncBudgetGb", prefs.syncBudgetGb)
         .put("syncOnlyCharging", prefs.syncOnlyCharging)
         .put("levelling", prefs.levelling)

@@ -10,7 +10,7 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::whole_router::Whole;
-use cratarr_requests::app::requests_data::UserDataBandcampFound;
+use cratarr_discover::bandcamp_found::UserDataBandcampFound;
 use cratarr_incoming::app::incoming_data::IncomingData;
 use cratarr_catalogue::catalogue_ext::{CatalogueScan, CatalogueTracks};
 use cratarr_app::app::app_serve::AppServe;
@@ -149,10 +149,10 @@ async fn a_releases_tracks_are_read_by_a_job_not_its_get() {
     cratarr_requests::app::track_fetch::forget_kept_releases(&w.app.soulseek);
     let before_off = asked();
     let (status, off) = {
-        let _state = cratarr_store::app::switches::TEST_STATE.write().await;
-        let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::MUSICBRAINZ, false);
+        let state = cratarr_store::app::switches::TEST_STATE.write().await;
+        let was = cratarr_store::app::switches::set_for_tests(&state, cratarr_store::app::switches::MUSICBRAINZ, false);
         let answer = ask(&w, &root, Method::POST, &release(&signal), Value::Null).await;
-        cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::MUSICBRAINZ, was);
+        cratarr_store::app::switches::set_for_tests(&state, cratarr_store::app::switches::MUSICBRAINZ, was);
         answer
     };
     assert_eq!((status, off["error"].as_str()), (StatusCode::CONFLICT, Some("MusicBrainz is switched off")), "{off}");
@@ -255,10 +255,11 @@ fn plant_arrival(w: &Whole) -> String {
     crate::credits_dc3a::album(w, dir)
 }
 
-/// LK.B1 (row 26; OQ-LK-3 (a)): the intake card's hearing begins at an administrator's open of the arrival, never at its GET. (a) root
-/// GETs the card twice before any open: no hearing and no matching begun, AcoustID asked nothing, the checks not heard yet; (b) root's
-/// open from Incoming answers at once with the hearing's task (AcoustID held the while), one hearing that asks AcoustID and keeps what
-/// it heard, the change logged; (c) dave's open while it runs follows the same task; (d) alice's open begins none; (e) root's open
+/// AID-2, LK.B1: an arrival's hearing begins at an administrator's open of it, asked as every page asks it (the record alone, no
+/// place named), never at its card's GET. (a) root GETs the card twice before any open: no hearing and no matching begun, AcoustID
+/// asked nothing, the checks not heard yet, and root's open of it while it lies in a main library begins none; (b) once it waits in
+/// Incoming, root's open answers at once with the hearing's task (AcoustID held the while), one hearing that asks AcoustID and keeps
+/// what it heard, the change logged; (c) dave's open while it runs follows the same task; (d) alice's open begins none; (e) root's open
 /// once it is heard asks nothing. Never a hearing or a matching begun by a GET or by a user's open; never two hearings at once; never
 /// an open waiting on AcoustID. Red first: the card's GET began the hearing and the matching.
 #[tokio::test]
@@ -287,10 +288,13 @@ async fn the_arrivals_hearing_begins_at_an_administrators_open() {
         assert!(!hearing_running() && !matching_running(), "a GET begins no hearing and no matching");
     }
     assert_eq!(stand_ins.count("acoustid"), 0, "the GETs asked AcoustID nothing");
+    let open = json!({ "record": album });
+    let (_, kept) = ask(&w, &root, Method::POST, "/api/records/open", open.clone()).await;
+    assert_ne!(kept["task"]["kind"].as_str(), Some(cratarr_incoming::app::intake_card::KIND), "no copy waits in Incoming: {kept}");
     let rev = w.served.userdata.change_rev().unwrap();
-    // (b) root's open from Incoming: at once, AcoustID held the while.
+    // (b) Its folder an Incoming library's: root's open answers at once, AcoustID held the while.
+    w.served.library.set_kinds(vec![(0, cratarr_domain::settings::LibraryKind::Incoming)]);
     stand_ins.hold("acoustid");
-    let open = json!({ "record": album, "from": "incoming" });
     let (status, opened) = tokio::time::timeout(std::time::Duration::from_secs(10), ask(&w, &root, Method::POST, "/api/records/open", open.clone())).await.expect("never waiting on AcoustID");
     assert_eq!(status, StatusCode::OK, "{opened}");
     assert_eq!(opened["task"]["kind"].as_str(), Some(cratarr_incoming::app::intake_card::KIND), "the hearing's task beside the record: {opened}");
@@ -300,11 +304,10 @@ async fn the_arrivals_hearing_begins_at_an_administrators_open() {
     let (_, daves) = ask(&w, &dave, Method::POST, "/api/records/open", open.clone()).await;
     assert_eq!(daves["task"]["id"].as_u64(), Some(task), "dave follows the running hearing: {daves}");
     // (d) alice's opens begin none.
-    let (status, alices) = ask(&w, &alice, Method::POST, "/api/records/open", json!({ "record": album })).await;
+    let (status, alices) = ask(&w, &alice, Method::POST, "/api/records/open", open.clone()).await;
     assert_eq!(status, StatusCode::OK, "{alices}");
     assert_ne!(alices["task"]["kind"].as_str(), Some(cratarr_incoming::app::intake_card::KIND), "a user's open begins no hearing: {alices}");
-    let (_, alices_from) = ask(&w, &alice, Method::POST, "/api/records/open", open.clone()).await;
-    assert_ne!(alices_from["task"]["id"].as_u64(), Some(task), "a user's open from Incoming follows no hearing: {alices_from}");
+    assert_ne!(alices["task"]["id"].as_u64(), Some(task), "a user's open follows no hearing: {alices}");
     stand_ins.let_go();
     let ud = w.served.userdata.clone();
     until("the hearing kept", || ud.intake_heard(&album, None).ok().flatten().is_some()).await;
@@ -372,7 +375,7 @@ async fn g3_each_apps_spotify_is_its_own() {
 #[tokio::test]
 async fn spotifys_way_back_keeps_the_sign_in_alone() {
     use cratarr_core::app::reach::stand_ins::StandIns;
-    let _state = cratarr_records::app::references::TestState::set().await;
+    let locked = cratarr_records::app::references::TestState::set().await;
     let w = Whole::open("lk-e1").await;
     // Its own Spotify, this App's (G3 (d)): the Whole has no data folder, so its App opened none.
     let sp = cratarr_requests::app::spotify::Spotify::open(Some(&w.dir().to_string_lossy()), Some(&w.served.library), Some(&w.served.catalogue), Some(&w.served.userdata), Some(&w.served.outside)).expect("its Spotify opens");
@@ -419,12 +422,12 @@ async fn spotifys_way_back_keeps_the_sign_in_alone() {
     until("the look's read", || stand_ins.count("spotify") > read).await;
     until("the look's end", || crate::runner::runner().rows().iter().all(|r| r.kind != cratarr_requests::app::spotify::LOOK_KIND)).await;
     // Paused: no job, nothing asked.
-    let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BACKGROUND, false);
+    let was = cratarr_store::app::switches::set_for_tests(locked.held(), cratarr_store::app::switches::BACKGROUND, false);
     store.synced("alice", 0, None).unwrap();
     let before = stand_ins.asked().len();
     cratarr_requests::app::spotify::LOOK_NOW.notify_one();
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     let paused = (stand_ins.asked().len(), crate::runner::runner().rows().iter().any(|r| r.kind == cratarr_requests::app::spotify::LOOK_KIND));
-    cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BACKGROUND, was);
+    cratarr_store::app::switches::set_for_tests(locked.held(), cratarr_store::app::switches::BACKGROUND, was);
     assert_eq!(paused, (before, false), "a scheduled read while background reading is paused: never");
 }

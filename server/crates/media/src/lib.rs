@@ -7,6 +7,7 @@ pub mod covers;
 pub mod opus_copy_base;
 pub mod rewind;
 pub mod serve;
+pub mod span;
 pub mod stream;
 pub mod stream_forms_base;
 pub mod tags;

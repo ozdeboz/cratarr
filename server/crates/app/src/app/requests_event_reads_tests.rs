@@ -47,8 +47,8 @@ async fn a_records_pending_reads_are_its_own() {
     };
     use cratarr_core::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
     use cratarr_domain::waits::{PendingHow, PendingOf, PendingRead};
-    let _state = cratarr_records::app::references::TestState::set().await;
-    let was = set_for_tests(DISCOGS, false);
+    let state = cratarr_records::app::references::TestState::set().await;
+    let was = set_for_tests(state.held(), DISCOGS, false);
     // MusicBrainz's own not-found, as recorded (the stand-in had sent an empty 404).
     let stand_ins = StandIns::set(Arc::new(|q: &Asked| Some(if q.source == "musicbrainz" { cratarr_core::app::recorded::nothing(q) } else { (404, String::new()) }))).await;
     // Its Music library (folder 0) and Incoming (folder 1) known, so "Nightfall" is had once the library is built.
@@ -79,10 +79,10 @@ async fn a_records_pending_reads_are_its_own() {
     assert_eq!(runner.rows(), rows, "a read of them changes nothing that waits");
     assert!(runner.running(READS_KIND, &ids::record(nightfall)).is_none() && cratarr_runner::runner().running(READS_KIND, &ids::record(nightfall)).is_none(), "nothing begun");
     assert_eq!(stand_ins.count("musicbrainz"), 0, "nothing asked");
-    set_for_tests(BACKGROUND, false);
+    set_for_tests(state.held(), BACKGROUND, false);
     let off = |read| PendingRead { read, how: PendingHow::BackgroundOff, source: mb(), at: None };
     let paused_reads = pending_reads_on(runner, &crate::app::app_served::record_reader(&served), nightfall).await.unwrap();
-    set_for_tests(BACKGROUND, true);
+    set_for_tests(state.held(), BACKGROUND, true);
     assert_eq!(paused_reads, [off(PendingOf::Works), off(PendingOf::Types)], "background reading paused: no time");
     // Its own reads, begun by an open, on MusicBrainz' turn while it holds.
     // Its server's turn (the seam: each server's outside services hold their own).
@@ -107,5 +107,5 @@ async fn a_records_pending_reads_are_its_own() {
     assert_eq!(row.words(&|_| "14:05".to_string()), "Reading the record's sources · Paused for MusicBrainz until 14:05", "Activity says the same");
     settled(nightfall).await;
     turn.put_back(held);
-    set_for_tests(DISCOGS, was);
+    set_for_tests(state.held(), DISCOGS, was);
 }

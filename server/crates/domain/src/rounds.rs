@@ -31,6 +31,23 @@ pub fn carry_on_gives_up(started: f64, now: f64, wait: f64) -> bool {
     now - started > wait
 }
 
+/// How a player an old file waits for was found (CPY-8's table 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reader {
+    Plays,
+    Paused,
+    /// Its server does not answer: it may play.
+    Silent,
+}
+
+/// Whether an old file still waits for a player `quiet` seconds paused, or its server silent: while it plays always, else an hour.
+pub fn old_file_waits(reader: Reader, quiet: i64) -> bool {
+    match reader {
+        Reader::Plays => true,
+        Reader::Paused | Reader::Silent => quiet < 3_600,
+    }
+}
+
 /// What the requests' round looks at (X1): whether Lidarr is set, when it was last asked whether it can be reached (epoch s) and how
 /// often it is, and whether any request is pending, approved, or cancelled with its stop still owed to Lidarr.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,6 +120,22 @@ mod tests {
         ];
         for (r, now, due, why) in cases {
             assert_eq!(requests_due(&r, now), due, "{why}");
+        }
+    }
+
+    /// The owner's ruling (CPY-8): a playing track is waited for however long it is, a paused or silent player an hour.
+    #[test]
+    fn an_old_file_waits_an_hour_for_a_quiet_player() {
+        for (reader, quiet, waits) in [
+            (Reader::Plays, 0, true),
+            (Reader::Plays, 1_000_000, true),
+            (Reader::Paused, 0, true),
+            (Reader::Paused, 3_599, true),
+            (Reader::Paused, 3_600, false),
+            (Reader::Silent, 3_599, true),
+            (Reader::Silent, 3_600, false),
+        ] {
+            assert_eq!(old_file_waits(reader, quiet), waits, "{reader:?} for {quiet} s");
         }
     }
 

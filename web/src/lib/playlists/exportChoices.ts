@@ -1,5 +1,6 @@
 // Export's choices (decision 0058, lib/playlists/ExportStep): the format, the layout and what goes along, as the step offers
 // them; the request they make; and the line saying what the export will hold. No runes, so the tests take it as it is.
+import { sizeText } from '../core/amounts';
 import type { ExportFormat, ExportLayout, ExportPreview, ExportRequest, ExportWhat } from '../core/api';
 
 export type ExportOptions = {
@@ -87,8 +88,6 @@ export function exportRequest(what: ExportWhat, o: ExportOptions): ExportRequest
 export const exportReady = (r: ExportRequest) =>
   r.combine !== '' && (r.what.kind === 'playlists' ? r.what.names.length > 0 : r.what.kind === 'crate' || r.what.tracks.length > 0);
 
-export const size = (b: number) =>
-  b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >= 1e6 ? `${Math.round(b / 1e6)} MB` : `${Math.max(1, Math.round(b / 1e3))} kB`;
 
 /** The Download button's words, as offline listening's ("Download 312 tracks · about 9.4 GB"; the owner, 2026-11-02:
  *  the size on the button, not in a line above), only the playlist files counted where the tracks stay out. */
@@ -99,7 +98,7 @@ export function exportLabel(p: ExportPreview | null, r: ExportRequest): string {
   }
   if (!p) return 'Download';
   const n = `Download ${p.tracks.toLocaleString()} ${p.tracks === 1 ? 'track' : 'tracks'}`;
-  return p.bytes !== null ? `${n} · about ${size(p.bytes)}` : n;
+  return p.bytes !== null ? `${n} · about ${sizeText(p.bytes)}` : n;
 }
 
 /** Under it, what stays out: "3 missing are left out". */

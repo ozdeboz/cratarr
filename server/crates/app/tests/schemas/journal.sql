@@ -37,6 +37,10 @@ CREATE TABLE intake_steps (
 CREATE TABLE jobs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, key TEXT, account TEXT, preview INTEGER NOT NULL DEFAULT 0,
   state TEXT NOT NULL, started INTEGER NOT NULL, finished INTEGER, error TEXT, result TEXT);
+-- table old_files
+CREATE TABLE old_files (
+  folder INTEGER NOT NULL, path TEXT NOT NULL, new_folder INTEGER NOT NULL, new_path TEXT NOT NULL, size INTEGER NOT NULL,
+  modified INTEGER NOT NULL, copied INTEGER NOT NULL, event INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (folder, path)) WITHOUT ROWID;
 -- table source_pauses
 CREATE TABLE source_pauses (
   source TEXT PRIMARY KEY, until INTEGER NOT NULL, why TEXT, own INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;

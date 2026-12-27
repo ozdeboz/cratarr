@@ -3,4 +3,4 @@
 /**
  * What Lidarr says of a request it was handed (W5): looking for it, or fetching it and how far (0 to 1).
  */
-export type LidarrWord = { "state": "looking" } | { "state": "fetching", done: number, } | { "state": "stuck" };
+export type LidarrWord = { "state": "looking" } | { "state": "fetching", done: number, } | { "state": "stuck" } | { "state": "not_answering" };

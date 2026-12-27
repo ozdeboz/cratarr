@@ -10,7 +10,7 @@ import type { Section } from '../src/lib/generated/Section';
 import type { Version } from '../src/lib/generated/Version';
 import { apiSource } from './api-source.ts';
 
-const { askAt, deviceItems, headChips, openerOf, PLACES, playRow, sectionsOf, stateLine, typeLine, versionLines } = await import('../src/lib/records/sheet/record.ts');
+const { askAt, deviceItems, headChips, openerOf, PLACES, playRow, saveFirst, sectionsOf, stateLine, typeLine, versionLines } = await import('../src/lib/records/sheet/record.ts');
 const { namesRecord } = await import('../src/lib/core/recordCache.ts');
 const { when } = await import('../src/lib/ui/when.ts');
 type Entity = import('../src/lib/core/recordCache.ts').RecordEntity;
@@ -101,6 +101,23 @@ test('versions: copies and editions in one list, the line that plays marked and 
   assert.deepEqual(versionLines(entity({ entities: [v[1]] })).find((l) => l.play), undefined, 'no Play from sent: no tap');
   for (const l of lines) assert.doesNotMatch(l.text, /kb\/s/);
   assert.deepEqual(versionLines(entity()), [], 'a record of one version has no section');
+});
+
+// Approve on a request (WNT-4) opens the record's sheet at this one: the first main library, of the copy that would play first.
+test('the save a waiting request is approved by: into the first main library, of the copy that would play first', () => {
+  const save = (from: string | undefined, to: string) => act('save_to', 'library', { method: 'POST', href: '/api/albums/cratarr/al-20/move', fields: { from, to } });
+  const copies: Version[] = ['CARLS', 'BOBS'].map((id, i) => ({ kind: 'copy', id, record: 'al-20', library: id, quality: 'FLAC', plays: i === 0 }));
+  const libraries = [
+    { id: 'BOBS', kind: 'own' },
+    { id: 'MUSIC', kind: 'main' },
+    { id: 'ROOTS', kind: 'own' },
+    { id: 'MORE', kind: 'main' },
+  ];
+  const all = [save('BOBS', 'ROOTS'), save('BOBS', 'MORE'), save('BOBS', 'MUSIC'), save('CARLS', 'ROOTS'), save('CARLS', 'MORE'), save('CARLS', 'MUSIC'), act('delete', 'library')];
+  assert.deepEqual(saveFirst(entity({ entities: copies, actions: all }), libraries)?.fields, { from: 'CARLS', to: 'MUSIC' });
+  assert.deepEqual(saveFirst(entity({ actions: [save('BOBS', 'ROOTS'), save('BOBS', 'MUSIC')] }), libraries)?.fields, { from: 'BOBS', to: 'MUSIC' }, 'one copy: no versions to order it by');
+  assert.equal(saveFirst(entity({ actions: [save('BOBS', 'ROOTS')] }), libraries), null, "never into someone's own music");
+  assert.equal(saveFirst(entity(), libraries), null, 'in Music since: nothing offered');
 });
 
 // The owner's Prism (2026-12-06; trunk plans.md 8270ef0cc): a record not had whose two services' lists differ, each of 11 tracks, read
@@ -319,6 +336,7 @@ test('times are said by one when(), with the year when not this year', () => {
   assert.deepEqual(callers, [
     'Discover.svelte',
     'Health.svelte',
+    'lib/discover/noteWords.ts',
     'lib/playing/QueuesSheet.svelte',
     'lib/records/RecordReferences.svelte',
     'lib/records/recordPage.ts',
@@ -326,6 +344,7 @@ test('times are said by one when(), with the year when not this year', () => {
     'lib/records/sheet/record.ts',
     'lib/requests/RequestsPanel.svelte',
     'lib/requests/requestStory.ts',
+    'lib/search/globalSearch.svelte.ts',
     'lib/settings/AccountPart.svelte',
     'lib/settings/ConnectionsPart.svelte',
     'lib/settings/DiagnosticsPart.svelte',

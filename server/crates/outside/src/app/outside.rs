@@ -238,6 +238,8 @@ pub struct Outside {
     photos: Kept,
     /// Where its Bandcamp reads keep each album page's count (CN4): its server's catalogue, once it has one.
     pages: OnceLock<Arc<dyn cratarr_core::serve::pages::BandcampPages>>,
+    /// Bandcamp's accounts whose pages it read within a day (BC-3).
+    accounts: crate::bandcamp::Accounts,
     /// The clock its turns read (PRF-1); none, the store's time.
     clock: Option<cratarr_core::run::clock::Clock>,
     /// Tests: an App alone's own switches (`faked_alone`), the ones it holds off; none, the process's switches (`switches::is_on`).
@@ -286,6 +288,16 @@ impl Outside {
     /// The clock its turns read, where it was given one (PRF-1): an App of no server reads its time here.
     pub fn clock(&self) -> Option<cratarr_core::run::clock::Clock> {
         self.clock
+    }
+
+    /// Its time (epoch s): its clock's where it was given one, else the store's.
+    pub(crate) fn now_secs(&self) -> i64 {
+        self.clock.map_or_else(cratarr_core::app::moment::now_secs, |c| c.now_secs())
+    }
+
+    /// Bandcamp's accounts whose pages it read within a day (BC-3).
+    pub(crate) fn accounts(&self) -> &crate::bandcamp::Accounts {
+        &self.accounts
     }
 
     /// Tests: an App alone, answered by `fake`, with switches of its own: every one on but those in `off`, never the process's
@@ -350,6 +362,7 @@ impl Outside {
             covers: Kept::of(SERVICES.covers),
             photos: Kept::of(SERVICES.photos),
             pages: OnceLock::new(),
+            accounts: crate::bandcamp::Accounts::default(),
             clock,
             #[cfg(any(test, feature = "test-utils"))]
             own_switches: None,
@@ -615,6 +628,24 @@ pub const REFUSALS_MOST: u32 = 5;
 #[derive(Debug)]
 pub struct HeldByItsAnswer(pub Paused);
 
+/// How many times in a row a question its source declines for everyone's load is asked, in its turn each time: a page's for some
+/// fifteen seconds, any other's a minute or two (at one in five answered, as on 2026-12-26, one in ten thousand is given up).
+pub const DECLINED_MOST_PAGE: u32 = 12;
+pub const DECLINED_MOST: u32 = 40;
+
+/// A question's own answer: declined for everyone's load, not for ours (`turn::Answer::Shed`), so asked again by whoever asked
+/// ([`waited_out`]). Never told: the asker is told its `Paused`.
+#[derive(Debug)]
+pub struct Declined(pub Paused);
+
+impl std::fmt::Display for Declined {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for Declined {}
+
 impl std::fmt::Display for HeldByItsAnswer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.0.fmt(f)
@@ -629,11 +660,15 @@ impl std::error::Error for HeldByItsAnswer {}
 /// or a job's for someone (told at once), told as its `Paused` (the asker's read keeps its backoff); a hold past patience met at its
 /// turn is never its own answer (OQ-T1 (a): its loop takes other work).
 pub async fn waited_out(turn: Option<&Turn>, by: &By, refused: &mut u32, e: anyhow::Error) -> Result<()> {
-    let paused = match e.downcast::<HeldByItsAnswer>() {
-        Ok(HeldByItsAnswer(paused)) => paused,
-        Err(e) => return Err(e),
+    let (paused, most) = match e.downcast::<HeldByItsAnswer>() {
+        Ok(HeldByItsAnswer(paused)) => (paused, if by.why() == Why::Background { REFUSALS_MOST } else { 1 }),
+        Err(e) => match e.downcast::<Declined>() {
+            // MB-4: declined for everyone's load, whoever asked asks again: a second later it has the same chance.
+            Ok(Declined(paused)) => (paused, if by.is_page() { DECLINED_MOST_PAGE } else { DECLINED_MOST }),
+            Err(e) => return Err(e),
+        },
     };
-    if by.why() != Why::Background || *refused + 1 >= REFUSALS_MOST {
+    if *refused + 1 >= most {
         return Err(paused.into());
     }
     *refused += 1;
@@ -740,7 +775,8 @@ where
     };
     heard(&r);
     if let Some(turn) = turn {
-        turn.heard_answer(r.status(), r.headers()).map_err(HeldByItsAnswer)?;
+        let declined = turn.declines(r.status(), r.headers());
+        turn.heard_answer(r.status(), r.headers()).map_err(|p| if declined { anyhow::Error::from(Declined(p)) } else { HeldByItsAnswer(p).into() })?;
     }
     Ok(r)
 }
@@ -781,11 +817,11 @@ mod tests {
     async fn an_app_alone_holds_its_own_switches_never_the_processes() {
         use cratarr_store::app::switches::MUSICBRAINZ;
         let fake = super::super::fake::Fake::new(Arc::new(|_: &cratarr_core::app::reach::stand_ins::Asked| Some((200, "{}".to_string()))));
-        let _one = TEST_STATE.write().await;
-        let was = set_for_tests(MUSICBRAINZ, false);
+        let one = TEST_STATE.write().await;
+        let was = set_for_tests(&one, MUSICBRAINZ, false);
         let alone = super::super::musicbrainz::get(RELEASE, By::faked_alone(&fake)).await;
         let off = super::super::musicbrainz::get(RELEASE, By::for_tests().of(&Outside::faked_alone(fake.clone(), &[MUSICBRAINZ]))).await;
-        set_for_tests(MUSICBRAINZ, was);
+        set_for_tests(&one, MUSICBRAINZ, was);
         assert!(alone.is_ok_and(|r| r.status() == 200), "the process's switch off, its own on: asked");
         assert!(off.is_err_and(|e| e.downcast_ref::<super::super::references_turn::SwitchedOff>().is_some()), "its own switch off: refused");
         assert_eq!(fake.count("musicbrainz"), 1, "asked once, by the App whose own switch is on");
@@ -854,7 +890,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn every_source_is_asked_through_one_gate() {
-        let _one = TEST_STATE.write().await;
+        let one = TEST_STATE.write().await;
         let answer = |a: &Asked| Some((a.path.strip_prefix("/limit/").and_then(|s| s.parse::<u16>().ok()).unwrap_or(200), "{}".to_string()));
         let stand = StandIns::set(Arc::new(answer)).await;
         let shared = Outside::for_tests();
@@ -866,17 +902,17 @@ mod tests {
             };
             if let Some(switch) = source.service().switch {
                 stand.clear();
-                let was = set_for_tests(switch, false);
+                let was = set_for_tests(&one, switch, false);
                 let off = ask(source, By::for_tests(), at("/off")).await;
-                set_for_tests(switch, was);
+                set_for_tests(&one, switch, was);
                 assert!(off.is_err_and(|e| e.downcast_ref::<super::super::references_turn::SwitchedOff>().is_some()), "{source:?} switched off is refused");
                 assert_eq!(stand.count(source.name()), 0, "{source:?} switched off is asked nothing");
             }
             stand.clear();
-            let was = set_for_tests(BACKGROUND, false);
+            let was = set_for_tests(&one, BACKGROUND, false);
             let background = ask(source, By::background_for_tests(), at("/background")).await;
             let person = ask(source, By::for_tests(), at("/person")).await;
-            set_for_tests(BACKGROUND, was);
+            set_for_tests(&one, BACKGROUND, was);
             assert!(background.is_err_and(|e| e.to_string() == PAUSED), "{source:?}: the background's question refused while paused");
             assert!(person.is_ok_and(|r| r.status().is_success()), "{source:?}: a person's question still goes while paused");
             assert_eq!(stand.count(source.name()), 1, "{source:?}: only the person's question reached it");
@@ -938,13 +974,60 @@ mod tests {
         assert_eq!(stand.count(Source::MusicBrainz.name()), 1, "a page asks once");
     }
 
+    /// MB-4: MusicBrainz declines a question for everyone's load (its captured 503: `Retry-After: 1`, `X-RateLimit-Who: global`), as it
+    /// did 24 of 30 on 2026-12-26: whoever asked, a page, a job or the background, asks again each second, its turn never held longer,
+    /// until it is answered; a page's gives up after its twelfth, told the pause. The same answer naming us (another `Who`) holds and
+    /// is told as ever. Red first: a page and a job are told at once after one ask, and the background's holds double.
+    #[tokio::test]
+    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
+    async fn a_question_declined_for_everyones_load_is_asked_again() {
+        use super::super::turn::{MUSICBRAINZ, Turn, fakes};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let _one = TEST_STATE.read().await;
+        let (left, asked) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (declined, count) = (left.clone(), asked.clone());
+        // The first `left` asks declined, every later one answered; under /ours, declined for our own sake.
+        let answer = move |uri: axum::http::Uri| {
+            count.fetch_add(1, Ordering::SeqCst);
+            let busy = declined.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok();
+            std::future::ready(if !busy {
+                axum::response::IntoResponse::into_response(axum::Json(serde_json::json!({ "id": "r1" })))
+            } else {
+                (if uri.path().starts_with("/ours") { fakes::musicbrainz_ours } else { fakes::musicbrainz_busy })(Some(Some("1")))
+            })
+        };
+        let at = fakes::serve(axum::Router::new().fallback(answer)).await;
+        let http = reqwest::Client::new();
+        let ask = |by: By, path: &str, busy: usize| {
+            left.store(busy, Ordering::SeqCst);
+            asked.store(0, Ordering::SeqCst);
+            let req = http.get(format!("{at}{path}"));
+            async move {
+                let turn = Turn::new(MUSICBRAINZ);
+                let began = std::time::Instant::now();
+                let r = ask_in(Some(&turn), Source::MusicBrainz, by, req).await;
+                (r.map(|r| r.status().as_u16()).map_err(|e| e.downcast_ref::<super::super::turn::Paused>().is_some()), began.elapsed())
+            }
+        };
+        for (who, by) in [("a page", By::listed_page(&Outside::for_tests())), ("a job", By::for_tests()), ("the background", By::background_for_tests())] {
+            let (r, took) = ask(by, "/r1", 4).await;
+            assert_eq!((r, asked.load(Ordering::SeqCst)), (Ok(200), 5), "{who}: answered at the fifth ask");
+            let most = if who == "the background" { 22 } else { 9 };
+            assert!(took >= Duration::from_secs(4) && took < Duration::from_secs(most), "{who}: a second or so each, never doubled: {took:?}");
+        }
+        let (r, _) = ask(By::listed_page(&Outside::for_tests()), "/r1", usize::MAX).await;
+        assert_eq!((r, asked.load(Ordering::SeqCst)), (Err(true), DECLINED_MOST_PAGE as usize), "a page gives up after its twelfth, told the pause");
+        let (r, _) = ask(By::for_tests(), "/ours", usize::MAX).await;
+        assert_eq!((r, asked.load(Ordering::SeqCst)), (Err(true), 1), "ours is told at once, as ever");
+    }
+
     /// TN.13's Never ("a page's request held for minutes"), for every service: a page's question to a service that waits its holds
     /// out (Discogs: no patience, its jobs wait a spent minute) is told until when past PATIENCE, at once; a job's still waits it out.
     #[tokio::test(start_paused = true)]
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn a_page_is_never_held_for_minutes_by_any_service() {
-        let _one = TEST_STATE.write().await;
-        let was = set_for_tests(switches::DISCOGS, true);
+        let one = TEST_STATE.write().await;
+        let was = set_for_tests(&one, switches::DISCOGS, true);
         let turn = super::super::turn::Turn::new(super::super::turn::DISCOGS);
         turn.hold_for(Duration::from_secs(240));
         let before = tokio::time::Instant::now();
@@ -953,7 +1036,7 @@ mod tests {
         let before = tokio::time::Instant::now();
         let job = begin(Some(&turn), Source::Discogs, &By::for_tests()).await.map(drop);
         let waited = tokio::time::Instant::now() - before;
-        set_for_tests(switches::DISCOGS, was);
+        set_for_tests(&one, switches::DISCOGS, was);
         assert!(page.is_err_and(|e| e.downcast_ref::<super::super::turn::Paused>().is_some()), "the page is told until when");
         assert!(took < super::super::musicbrainz::PATIENCE, "never held past PATIENCE: {took:?}");
         assert!(job.is_ok(), "a job's question goes once the hold is out");
@@ -965,20 +1048,20 @@ mod tests {
     #[tokio::test(start_paused = true)]
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn a_pause_set_while_the_background_waits_refuses_it_at_its_turn() {
-        let _one = TEST_STATE.write().await;
+        let one = TEST_STATE.write().await;
         let stand = StandIns::set(Arc::new(|_: &Asked| Some((200, "{}".to_string())))).await;
         let turn = super::super::turn::Turn::new(super::super::turn::MUSICBRAINZ);
         let mb = Outside::for_tests().client(Source::MusicBrainz).get().unwrap().clone();
         let at = |path: &str| mb.get(format!("{}{path}", home(Source::MusicBrainz)));
         let page = ask_in(Some(&turn), Source::MusicBrainz, By::for_tests(), at("/page")).await;
         assert!(page.is_ok_and(|r| r.status().is_success()), "the page's question goes");
-        let was = set_for_tests(BACKGROUND, true);
+        let was = set_for_tests(&one, BACKGROUND, true);
         let (background, ()) = tokio::join!(ask_in(Some(&turn), Source::MusicBrainz, By::background_for_tests(), at("/background")), async {
             // Its turn is a pace after the page's: paused meanwhile.
             tokio::time::sleep(Duration::from_millis(100)).await;
-            set_for_tests(BACKGROUND, false);
+            set_for_tests(&one, BACKGROUND, false);
         });
-        set_for_tests(BACKGROUND, was);
+        set_for_tests(&one, BACKGROUND, was);
         assert!(background.is_err_and(|e| e.to_string() == PAUSED), "refused at its turn, paused while it waited");
         assert_eq!(stand.count(Source::MusicBrainz.name()), 1, "only the page's question reached it");
     }
@@ -1031,17 +1114,17 @@ mod tests {
     #[tokio::test]
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn an_accounts_own_questions_go_with_its_source_switched_off() {
-        let _one = TEST_STATE.write().await;
+        let one = TEST_STATE.write().await;
         let stand = StandIns::set(Arc::new(|_: &Asked| Some((200u16, "{}".to_string())))).await;
         for (server, account, home) in [
             (Source::ListenBrainz, Source::ListenBrainzAccount, "https://api.listenbrainz.org/1/x"),
             (Source::LastFm, Source::LastFmAccount, "https://ws.audioscrobbler.com/2.0/"),
         ] {
             stand.clear();
-            let was = set_for_tests(server.name(), false);
+            let was = set_for_tests(&one, server.name(), false);
             let theirs = ask(account, By::for_tests(), |c| c.get(home)).await;
             let ours = ask(server, By::for_tests(), |c| c.get(home)).await;
-            set_for_tests(server.name(), was);
+            set_for_tests(&one, server.name(), was);
             assert!(theirs.is_ok(), "{account:?}: an account's own goes");
             assert!(ours.is_err_and(|e| e.downcast_ref::<super::super::references_turn::SwitchedOff>().is_some()), "{server:?}: refused");
             assert_eq!(stand.count(server.name()), 1, "{server:?}: only the account's question reached it");

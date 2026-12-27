@@ -1,5 +1,5 @@
-// Where a track asked from at or past its end plays from (lib/playing/player/resumePlace): the next track, the same one again
-// under repeat one, round to the first under repeat all, the queue's last standing at its start; a place inside the
+// Where a track asked from at or past its end plays from (lib/playing/player/resumePlace): the next track, round to
+// the first under repeat, the queue's last standing at its start; a place inside the
 // track as asked.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,10 +17,8 @@ test('past the end (the 0.15 desktop app: 4:45 of a 4:24 track, then 4:24 itself
   assert.deepEqual(resumePlace(1, 263.5, 264, 3, 'off', true), { index: 2, from: 0, play: true });
 });
 
-test('the queue\'s last past its end stands at its start; repeat one plays it again; repeat all goes round', () => {
+test('the queue\'s last past its end stands at its start; repeat goes round', () => {
   assert.deepEqual(resumePlace(2, 300, 264, 3, 'off', true), { index: 2, from: 0, play: false });
-  assert.deepEqual(resumePlace(2, 300, 264, 3, 'one', true), { index: 2, from: 0, play: true });
-  assert.deepEqual(resumePlace(1, 300, 264, 3, 'one', true), { index: 1, from: 0, play: true });
   assert.deepEqual(resumePlace(2, 300, 264, 3, 'all', true), { index: 0, from: 0, play: true });
 });
 

@@ -1,0 +1,47 @@
+{
+  "about": [
+    "What a queue is after a command, for everyone who carries one out: Cratarr's own queue (server/crates/playing), the page's player, the app's and Kodi's driver (decisions 0033 and 0059). Each runs this file; a command on a queue with no case fails.",
+    "A track is a letter, its entry the same letter; `a'` is a new entry of the track a. `queue` and `playing` are as they stand before. `asked` is what Cratarr is asked and `told` what a player is then told, by entry and by number; `told` alone is what a player may still be told that this Cratarr would not send. `refused`: Cratarr says no, and no player is told.",
+    "`after` holds for all but those `today` names, each with what it does now: an entry there is a difference not mended yet, and goes when it is. `unread` names those whose code does not say it: their runner writes it down. `reports`: a player tells its whole queue with its next report."
+  ],
+  "no_queue": {
+    "why": "These change no queue here: they are the player's own state, a group's, or a list of queues.",
+    "commands": ["repeat", "radio", "autoplay", "skip_favourites", "sleep", "pause", "resume", "toggle", "next", "previous", "wind", "direction", "level", "seek", "volume", "duck", "unduck", "announce", "handover", "queue", "queue_rename", "queue_delete", "sample", "join", "leave", "group", "notice", "shuffle", "restore"]
+  },
+  "cases": [
+    { "name": "remove: one to come", "queue": "a b c d", "playing": "b", "asked": { "command": "remove", "entry": "c" }, "told": [{ "command": "remove", "index": 2, "entry": "c" }], "after": { "queue": "a b d", "playing": "b" } },
+    { "name": "remove: the playing one, the next follows", "queue": "a b c", "playing": "b", "asked": { "command": "remove", "entry": "b" }, "told": [{ "command": "remove", "index": 1, "entry": "b" }], "after": { "queue": "a c", "playing": "c" } },
+    { "name": "remove: the playing one, the last: the queue ends there", "queue": "a b", "playing": "b", "asked": { "command": "remove", "entry": "b" }, "told": [{ "command": "remove", "index": 1, "entry": "b" }], "after": { "queue": "a", "playing": "a", "paused": true }, "today": { "kodi": { "queue": "a", "playing": null } }, "unread": ["app"] },
+    { "name": "remove: the only one", "queue": "a", "playing": "a", "asked": { "command": "remove", "entry": "a" }, "told": [{ "command": "remove", "index": 0, "entry": "a" }], "after": { "queue": "", "playing": null } },
+    { "name": "remove: a played one, or one the player moved past meanwhile", "queue": "a b c", "playing": "c", "asked": { "command": "remove", "entry": "b" }, "told": [{ "command": "remove", "index": 1, "entry": "b" }], "after": { "queue": "a c", "playing": "c" }, "today": { "page": { "queue": "a b c", "playing": "c" } } },
+    { "name": "remove: by number alone, as Home Assistant asks", "queue": "a b c d", "playing": "b", "asked": { "command": "remove", "index": 2 }, "told": [{ "command": "remove", "index": 2, "entry": "c" }], "after": { "queue": "a b d", "playing": "b" } },
+    { "name": "remove: a number with no entry, from a Cratarr before entries", "queue": "a b c d", "playing": "b", "told": [{ "command": "remove", "index": 2 }], "after": { "queue": "a b d", "playing": "b" } },
+    { "name": "remove: an entry Cratarr does not hold", "queue": "a b c", "playing": "a", "asked": { "command": "remove", "entry": "x" }, "refused": true, "after": { "queue": "a b c", "playing": "a" } },
+    { "name": "remove: an entry the player does not hold", "queue": "a b c", "playing": "a", "told": [{ "command": "remove", "index": 1, "entry": "x" }], "after": { "queue": "a b c", "playing": "a", "reports": true } },
+
+    { "name": "move: after another", "queue": "a b c d e", "playing": "a", "asked": { "command": "move", "entry": "b", "after": "d" }, "told": [{ "command": "move", "from": 1, "to": 3, "entry": "b", "after": "d" }], "after": { "queue": "a c d b e", "playing": "a" } },
+    { "name": "move: to the top is next, the past stays", "queue": "a b c d", "playing": "b", "asked": { "command": "move", "entry": "d", "after": "" }, "told": [{ "command": "move", "from": 3, "to": 2, "entry": "d", "after": "b" }], "after": { "queue": "a b d c", "playing": "b" } },
+    { "name": "move: a played one never", "queue": "a b c d", "playing": "b", "asked": { "command": "move", "entry": "a", "after": "c" }, "refused": true, "after": { "queue": "a b c d", "playing": "b" } },
+    { "name": "move: one the player has played by now", "queue": "a b c d", "playing": "c", "told": [{ "command": "move", "from": 1, "to": 3, "entry": "b", "after": "d" }], "after": { "queue": "a b c d", "playing": "c" }, "today": { "app": { "queue": "a c d b", "playing": "c" }, "kodi": { "queue": "a c d b", "playing": "c" } } },
+    { "name": "move: after an entry the player does not hold", "queue": "a b c d", "playing": "a", "told": [{ "command": "move", "from": 3, "to": 1, "entry": "d", "after": "x" }], "after": { "queue": "a b c d", "playing": "a", "reports": true } },
+
+    { "name": "add: next", "queue": "a b c", "playing": "b", "asked": { "command": "add", "tracks": "x y", "how": "next" }, "told": [{ "command": "add", "tracks": "x y", "at": 2, "after": "b" }], "after": { "queue": "a b x y c", "playing": "b" } },
+    { "name": "add: at the end", "queue": "a b c", "playing": "b", "asked": { "command": "add", "tracks": "x", "how": "last" }, "told": [{ "command": "add", "tracks": "x", "at": 3, "after": "c" }], "after": { "queue": "a b c x", "playing": "b" } },
+    { "name": "add: never into the past", "queue": "a b c", "playing": "b", "asked": { "command": "add", "tracks": "x", "after": "a" }, "told": [{ "command": "add", "tracks": "x", "at": 2, "after": "b" }], "after": { "queue": "a b x c", "playing": "b" } },
+    { "name": "add: played now", "queue": "a b c", "playing": "b", "asked": { "command": "add", "tracks": "x", "how": "next", "now": true }, "told": [{ "command": "add", "tracks": "x", "at": 2, "after": "b", "now": true }], "after": { "queue": "a b x c", "playing": "x" } },
+    { "name": "add: after an entry the player does not hold, at its number", "queue": "a b c", "playing": "a", "told": [{ "command": "add", "tracks": "x", "at": 2, "after": "y" }], "after": { "queue": "a b x c", "playing": "a", "reports": true } },
+
+    { "name": "jump: to the next", "queue": "a b c d", "playing": "b", "asked": { "command": "jump", "entry": "c" }, "told": [{ "command": "jump", "index": 2, "entry": "c" }], "after": { "queue": "a b c d", "playing": "c" } },
+    { "name": "jump: past the next, which stays to come", "queue": "a b c d", "playing": "b", "asked": { "command": "jump", "entry": "d" }, "told": [{ "command": "move", "from": 3, "to": 2, "entry": "d", "after": "b" }, { "command": "jump", "index": 2, "entry": "d" }], "after": { "queue": "a b d c", "playing": "d" } },
+    { "name": "jump: to a played one plays it again", "queue": "a b c", "playing": "b", "asked": { "command": "jump", "entry": "a" }, "told": [{ "command": "add", "tracks": "a'", "at": 2, "after": "b", "now": true }], "after": { "queue": "a b a' c", "playing": "a'" } },
+    { "name": "jump: to an entry the player does not hold", "queue": "a b c", "playing": "a", "told": [{ "command": "jump", "index": 2, "entry": "x" }], "after": { "queue": "a b c", "playing": "a", "reports": true } },
+
+    { "name": "upcoming: other tracks to come", "queue": "a b c", "playing": "b", "asked": { "command": "upcoming", "tracks": "x y" }, "told": [{ "command": "upcoming", "tracks": "x y" }], "after": { "queue": "a b x y", "playing": "b" } },
+    { "name": "clear: what plays stays", "queue": "a b c", "playing": "b", "asked": { "command": "clear" }, "told": [{ "command": "upcoming", "tracks": "" }], "after": { "queue": "a b", "playing": "b" } },
+
+    { "name": "play: another queue", "queue": "a b", "playing": "b", "asked": { "command": "play", "tracks": "x y", "index": 0 }, "told": [{ "command": "play", "tracks": "x y", "index": 0 }], "after": { "queue": "x y", "playing": "x" } },
+    { "name": "play: nothing in it", "queue": "a b", "playing": "b", "told": [{ "command": "play", "tracks": "", "index": 0 }], "after": { "queue": "a b", "playing": "b" } },
+    { "name": "stop", "queue": "a b", "playing": "b", "asked": { "command": "stop" }, "told": [{ "command": "stop" }], "after": { "queue": "", "playing": null } },
+    { "name": "stop: its queue kept, back after its music moved on", "queue": "a b", "playing": "b", "told": [{ "command": "stop", "kept": true }], "after": { "queue": "a b", "playing": "b", "paused": true } }
+  ]
+}

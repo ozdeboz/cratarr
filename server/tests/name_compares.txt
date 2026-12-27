@@ -49,10 +49,9 @@ crates/records/src/app/discogs.rs::label_of | clean_name( | 1 | identity: Discog
 crates/records/src/app/discogs.rs::labels_of | clean_name( | 2 | identity: Discogs' "(n)" mark is identity's (A1.8, A14; MATCH.5; 3a-2); the mark kept on members (REL.1, DC3b)
 crates/records/src/app/discogs.rs::name_match | clean_name( | 2 | identity: Discogs' "(n)" mark is identity's (A1.8, A14; MATCH.5; 3a-2); the mark kept on members (REL.1, DC3b)
 crates/records/src/app/discogs.rs::plain_text | clean_name( | 1 | identity: Discogs' "(n)" mark is identity's (A1.8, A14; MATCH.5; 3a-2); the mark kept on members (REL.1, DC3b)
-crates/records/src/app/discogs.rs::search_masters | clean_name( | 1 | identity: Discogs' "(n)" mark is identity's (A1.8, A14; MATCH.5; 3a-2); the mark kept on members (REL.1, DC3b)
+crates/records/src/app/discogs.rs::masters_in | clean_name( | 1 | identity: Discogs' "(n)" mark is identity's (A1.8, A14; MATCH.5; 3a-2); the mark kept on members (REL.1, DC3b)
 crates/records/src/app/discogs.rs::labels_of | eq_ignore_ascii_case | 1 | not a name: MusicBrainz's "[no label]" and the catalogue numbers' "none" placeholders
 crates/records/src/app/discogs.rs::mb_labels_of | eq_ignore_ascii_case | 2 | not a name: MusicBrainz's "[no label]" and the catalogue numbers' "none" placeholders
-crates/records/src/app/discogs.rs::search_masters | names::key( | 1 | identity: A14, Discogs' artist by name through identity's Listed judge (MATCH.5; 3a-2)
 crates/records/src/app/discogs.rs::masters_of | loose( | 2 | identity: A14, Discogs' name match through identity's Listed judge (MATCH.5; 3a-2)
 crates/records/src/app/discogs.rs::name_match | loose( | 2 | identity: A14, Discogs' name match through identity's Listed judge (MATCH.5; 3a-2)
 crates/records/src/app/discogs.rs::artist_id_of | name_match( | 1 | identity: A14, Discogs' name match (MATCH.5; 3a-2)
@@ -63,7 +62,7 @@ crates/discover/src/app/discover.rs::missing_by_name | artist_of( | 1 | identity
 crates/discover/src/app/discover.rs::look | library_artist_of( | 1 | identity: CI.1, a credited artist judged by MusicBrainz id only (empty name)
 crates/discover/src/app/discover.rs::listless | listless( | 2 | fold: `listless`, Various Artists by `various()` or MusicBrainz's VA id (T-NAMES-9); the open's job's list read too (LK.D4, 3a-4)
 crates/discover/src/app/discover.rs::missing_in | listless( | 1 | fold: `listless`, Various Artists by `various()` or MusicBrainz's VA id (T-NAMES-9); the open's job's list read too (LK.D4, 3a-4)
-crates/discover/src/app/discover.rs::read_lists | listless( | 1 | fold: `listless`, Various Artists by `various()` or MusicBrainz's VA id (T-NAMES-9); the open's job's list read too (LK.D4, 3a-4)
+crates/discover/src/app/discover.rs::lists_due | listless( | 1 | fold: `listless`, Various Artists by `various()` or MusicBrainz's VA id (T-NAMES-9); the open's job's list read too (LK.D4, 3a-4)
 crates/discover/src/app/discover.rs::read_lists_now | listless( | 1 | fold: `listless`, Various Artists by `various()` or MusicBrainz's VA id (T-NAMES-9); the open's job's list read too (LK.D4, 3a-4)
 crates/discover/src/app/discover.rs::albums_key | loose( | 1 | identity: A13, A21, A22, Discover's known artists by id or MATCH.5's sure name (MATCH.6's named rows; 3a-2)
 crates/discover/src/app/discover.rs::artist_not_interested | loose( | 1 | identity: A13, A21, A22, Discover's known artists by id or MATCH.5's sure name (MATCH.6's named rows; 3a-2)
@@ -75,6 +74,7 @@ crates/discover/src/app/discover.rs::mb_release_group | loose( | 2 | identity: A
 crates/discover/src/app/discover.rs::one_list | loose( | 1 | identity: A13, A21, A22, Discover's known artists by id or MATCH.5's sure name (MATCH.6's named rows; 3a-2)
 crates/discover/src/app/discover.rs::own | loose( | 1 | identity: A13, A21, A22, Discover's known artists by id or MATCH.5's sure name (MATCH.6's named rows; 3a-2)
 crates/discover/src/app/discover.rs::read_one | of_one_name( | 1 | identity: A15, `read_one`'s namesake guard (MATCH.5; 3a-2)
+crates/discover/src/app/linked.rs::linked_of | library_artist_of( | 1 | identity: LOOK-4, a card's artist by MusicBrainz id only (empty name)
 crates/records/src/app/labels.rs::rows_of | artist_key( | 1 | identity: L7, a label page's loose row by identity's keys (DC3b); L5 is identity's `same_label` (MATCH.10, 3a-2)
 crates/records/src/app/labels.rs::about | bare_key( | 4 | fold: `bare_key`, labels' one key (L6)
 crates/records/src/app/labels.rs::fill | clean_name( | 1 | identity: Discogs' "(n)" mark on listed labels (SLB.2; DC3b)
@@ -172,6 +172,8 @@ crates/discography/src/serve/served_library.rs::credit | artist_key( | 1 | goes:
 crates/discography/src/serve/served_library.rs::credited_by_id | artist_key( | 2 | goes: A3, the served library's artists by the catalogue's ids, never born by a key (MATCH.3; 3a-3); two in a track's credited artist, its own file's album artists by the key (T-DC3-17, 3a-1); one a hand credit's main by the files' spelling it stands for (MATCH.11, MATCH.12; 3a-3); two the album-artist id given only to the artist named beside it in the files, by identity's one key (0.19.1, an album-artist id beside its name)
 crates/discography/src/serve/served_library.rs::write_albums | artist_key( | 1 | goes: A3, the served library's artists by the catalogue's ids, never born by a key (MATCH.3; 3a-3); two in a track's credited artist, its own file's album artists by the key (T-DC3-17, 3a-1); one a hand credit's main by the files' spelling it stands for (MATCH.11, MATCH.12; 3a-3); two the album-artist id given only to the artist named beside it in the files, by identity's one key (0.19.1, an album-artist id beside its name)
 crates/discography/src/serve/served_library.rs::write_albums | various( | 1 | fold: `various()`, the one test of Various Artists (T-NAMES-9: rule 8 over the record's credit, 3a-1)
+crates/discography/src/discography_catalogue/named_by_records.rs::named_in | artist_key( | 1 | identity: a credit's own name to the one artist who bears it, by identity's one key; two bearers are nobody's (ART-5)
+crates/discography/src/discography_catalogue/named_by_records.rs::named_in | various( | 1 | fold: `various()`, the one test of Various Artists (T-NAMES-9): a credit of it links nobody (ART-5)
 crates/index/src/serve/read.rs::secondaries_heard | artist_key( | 1 | goes: a count of a record's artists by their ids (NAMES.25)
 crates/index/src/serve/read.rs::artist_of | artist_of( | 1 | not a name: the served artist row read by id
 crates/index/src/serve/read.rs::secondaries_heard | various( | 1 | fold: `various()`, the one test of Various Artists (T-NAMES-9: the heard rule's, 3a-1)

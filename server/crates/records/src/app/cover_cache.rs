@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use cratarr_outside::app::outside::Why;
 
 /// The data folder's folder for them.
 const FOLDER: &str = "cover-cache";
@@ -408,15 +409,18 @@ pub async fn image(url: &str, most: usize, by: cratarr_outside::app::outside::By
 
 /// A look's covers fetched ahead, one at a time, in the background: one job of Cratarr's own (`AHEAD`; asked again while it runs,
 /// the one running goes on, the next look's does the rest); the covers not asked for in a long while taken away first.
-pub fn warm(userdata: std::sync::Arc<cratarr_store::userdata::UserData>, data_dir: Option<std::path::PathBuf>, outside: std::sync::Arc<cratarr_outside::app::outside::Outside>, covers: Vec<String>) {
+pub fn warm(userdata: std::sync::Arc<cratarr_store::userdata::UserData>, data_dir: Option<std::path::PathBuf>, outside: std::sync::Arc<cratarr_outside::app::outside::Outside>, why: Why, covers: Vec<String>) {
     let wanted: Vec<Of> = covers.iter().filter_map(|c| Of::of_address(c)).collect();
     if wanted.is_empty() {
         return;
     }
     let Ok(job) = cratarr_runner::runner().begin_keyed(AHEAD, AHEAD, None) else { return };
     cratarr_core::run::job::background(move |own| async move {
-        // Its questions are its job's (OS2), asked as they were before the gate: for someone, so the pause never stops one midway.
-        let by = cratarr_outside::app::outside::By::job(&outside, &own);
+        // Its questions are its job's (OS2): for someone, so the pause never stops one midway, but after a look by night (LOOK-5).
+        let by = match why {
+            Why::ForSomeone => cratarr_outside::app::outside::By::job(&outside, &own),
+            Why::Background => cratarr_outside::app::outside::By::background(&outside, &own),
+        };
         if let Some(dir) = data_dir.clone().map(|d| d.join(FOLDER)) {
             let _ = cratarr_core::run::spawn_blocking(move || forget_old(&dir)).await;
         }

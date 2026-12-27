@@ -4,6 +4,72 @@ Every release of Cratarr, newest first: what is new, what changed and what was f
 From 0.20 on, each change writes its line as a fragment (`docs/changes/<id>.md`) and the release's cut assembles them
 here (`scripts/gate/notes.mjs`); the releases before it were folded in from their What's New pages.
 
+## 0.20.2 - 2026-12-27
+
+### New
+
+- **A record with a damaged track waits while a good copy of that track is looked for on Soulseek**, then everything is added at once. Its row says which track; Cancel conversion takes it back.
+- **A Discogs link pasted in the search opens its record**, a release's or a master's, unofficial ones too. If it isn't here yet, Cratarr asks Discogs for its names first.
+- **Soulseek also offers a folder with a track listed up to ten seconds shorter or longer.** It comes last, says how far off it is, and is fetched only when you tick it.
+- **A queue that would fill itself again asks first.** When you clear it, or take out its last track, with Repeat or Autoplay on: stop after this track, or keep going.
+- **The search finds a record at Discogs by a track on it.** Where no album holds your words, records with a track of that name come first, and each says which track.
+- **A request without a tracklist can be searched by the one Discogs has under its names.** What that finds says "Tracklist found by name" and is only fetched once you tick it.
+- **A record that isn't here shows its tracks from Discogs even without a link to it**, when Discogs has exactly one record of that artist, title and year. The page says that they were found by name.
+- **Requests lists what waits for an administrator, with Approve on each.** Whoever answers requests sees whose it is. Approve saves the record into a main library, as Save to does on the record's own page, with the same Undo.
+- **The MCP server's `search` also shows what the page shows beyond your library**, when asked to (`beyond`): the records MusicBrainz and Discogs have, in the page's order, and which source failed.
+
+### Changed
+
+- **A track from Soulseek a few seconds shorter or longer than listed is no longer refused when the difference is silence.** Up to ten seconds, its sound decides; one that breaks off is still refused.
+- **A move cut off by a restart begins again by itself.** Adding or moving a record that stopped while its files were still being copied was forgotten, and had to be asked for again. If a folder of it is not there yet at the start, or is still empty because its share is not up, it waits for it. If it can no longer be done, the record stays where it was and Health says why.
+- **A record that does not fit is not moved.** Adding, moving, saving or replacing a record on a disk without room for it is refused before anything is touched, and says how much more room is needed. Music that plays from it plays on.
+- **A record you don't have plays from its artist's own Bandcamp page more often.** Where no source names its page, Cratarr looks in the account the artist is linked to when you open the record or want it, and uses the page if its tracks are the record's.
+- **A request for a record that only someone else has in their own music can wait for an administrator.** It does where no copy can go into your own music. It says so, and nothing is fetched or copied until an administrator saves the record into a main library.
+- **A downloaded file with nothing in it is called empty.** It used to show the decoder's own words.
+- **Discover looks for music by itself, every night.** It is up to date when you open it, and it reads the albums of far more of your artists in a night than a look did. It stops after two weeks without a visit, and "Pause background reading" holds it.
+- **More of Discover's albums can be heard.** An album MusicBrainz links no Bandcamp page of now plays from its artist's own Bandcamp account, where the artist is linked to one and it lists an album of that title.
+- **Every list is ordered the same way.** A leading "The" is left aside, 2 comes before 10, and what is not known, such as a year or a tempo, comes last whichever way you turn the list. A crate and a playlist could put the same artists in a different order.
+- **A request says when nobody on Soulseek answered.** It used to read the same as answers without the whole record.
+- **Repeat is one of Autoplay's choices.** You find it in More music, beside Stop and Similar, and the button there shows it. The next round waits marked at the end of the queue, and the round played makes way, so a queue of six stays six. A shuffle mixes the round that waits. Repeat one is gone: to hear a track again, play it next. On a Kodi too.
+- **Tracks that wait only because their length differs are checked once more.** Where the difference is silence, the track is taken by itself, and you needn't tap it.
+
+### Fixed
+
+- **A browser keeps its queue** when Cratarr stops it because its music moved elsewhere while it was out of reach. It was left with nothing to go on with.
+- **Adding a record with a damaged track says which track it is**, and that nothing was moved, instead of "unexpected end of file".
+- **A FLAC with something behind its sound plays to its end.** A tag there, or what an older, longer file left, cost up to the last tenth of a second when Cratarr converted the file or streamed it to a browser, and a record that plays through got a gap.
+- **A FLAC with sound missing counts as damaged**: one cut short passed as whole when it was heard, and one with a stretch gone bad was converted with a gap.
+- **A Kodi stops once it is back** when its music was moved to another player while it could not be reached. It played on beside that player.
+- **A Kodi keeps its queue** when Cratarr stops it because its music moved elsewhere, and when it is sent something with no tracks in it. Both emptied it.
+- **A label you find with the search opens its page.** One that Cratarr had no page of yet opened as a playlist that could not be read.
+- **A track's length and a file's size read the same everywhere.** One track showed 2:59, 2:60 or 2:00, and one file 8 MB or 8.4 MB, by where you looked.
+- **A link you paste on a record shows its own tracklist.** Another release's list could stand under it, and a pasted Discogs master came beside a wrong one. It now takes its place.
+- **A play in the app counts by what you heard.** A track counts as played after half its length or four minutes, whichever comes first, as on the page. The app waited for nine tenths of it, and a jump there counted.
+- **A browser sent something with no tracks in it says it did not start,** and why. It said nothing.
+- **A record waiting in Incoming is heard again** when you open it, wherever you open it: each track is played through for damage and looked up by its sound, so a damaged file shows before you add the record. Its card stayed on "Being heard".
+- **A record's problems show at once,** even while the library is being built again. Each time, Cratarr read the whole library to find them.
+- **A request no longer stays open when its record moves into someone else's own music.** You get your copy as usual.
+- **A request says what holds it up.** It says that its files are being checked, that Lidarr can't fetch it or isn't answering, that Soulseek didn't answer, or that Soulseek is off. Until now it kept its last word, such as "Being fetched · 100%".
+- **The search says when MusicBrainz or Discogs didn't answer**, with Try again, and no longer skips records as you scroll on. While one is busy, the other's records already show.
+- **A service that can't be reached is named.** A page said "A connection did not answer in time" where MusicBrainz, Last.fm or another service didn't, without saying which.
+- **A shuffle in the app leaves the tracks you added in front.** With the device's own music or another server, a shuffle from the lock screen or a car mixed them with the rest. It goes by the page's rule now.
+- **A record is placed as soon as you take its last track.** It could wait for its next Soulseek search, up to a week later.
+- **Adding or moving a record leaves it playing**, on every player and to any disk: it stopped for up to a few minutes. The new files come first, and each old one goes once nobody plays from it. Where files are converted on the way in, the player still stops and carries on by itself.
+- **The search finds a record at Discogs or MusicBrainz by its artist and title**, however far down their own list it stands: what holds all your words comes first.
+- **More artists show their members, relations and pictures.** Cratarr now sees who an artist is by the records you have, also while MusicBrainz is busy.
+- **Discover keeps ListenBrainz's picks when ListenBrainz doesn't answer:** its recommendations, Weekly Exploration and new releases each stay as they last were, with their date, instead of leaving Fresh and Alike empty until the next day.
+- **Discover keeps what it learnt of a record when MusicBrainz doesn't answer:** its tracks, its length and where to hear it. They went with every look made while MusicBrainz was busy, so *Leave out what can't play* could empty Fresh. What is missing is asked for again every quarter of an hour.
+- **Discover's look no longer waits on MusicBrainz album by album while it doesn't answer.** It stops asking after three in a row and shows what it has; the missing tracks and links follow by themselves, and Discover says so.
+- **Each of Discover's pages has its own room.** All four shared one list of 500 records, and Gaps took most of it, so Fresh missed new records by your own artists. Fresh now shows every one of the last 90 days, and Gaps a few records an artist, so more artists have their turn.
+- **Mobile data does what it says.** In the app, under Sync: All downloads over mobile data too, and None leaves Cratarr alone there, so only what is on the device plays. The choice was shown and changed nothing.
+- **Reads from MusicBrainz keep their pace while it is busy for everyone.** They had slowed down fourfold, as if you had asked too much.
+- **MusicBrainz answers again when it's busy.** On busy days it turns most questions away, and Cratarr then left it alone for up to a minute. It now asks again after a second, as MusicBrainz says, so searches, tracklists, members and links come in.
+- **A search is never given the answer to another spelling.** "rem" got what "r.e.m." had found at Discogs, and was not asked itself.
+- **Replacing a track asks you to sign in again when your session has ended.** It said "Cratarr said 401."
+- **The last track of a Kodi's queue stops when you take it out or exclude it.** It used to play on to its end.
+- **Turned away by a proxy, the app no longer asks you to sign in.** Where the way in from outside refuses the device, Cratarr did not answer, so the app says it's out of reach, as the page does. It still holds its requests back.
+- **Undoing several things at once says how many were undone** when one can't be any more, and why, with Redo for the others. It said that it failed, or that all of it was undone.
+
 ## 0.20.1 - 2026-12-26
 
 ### New

@@ -10,7 +10,7 @@
 import { coverUrl } from '../listening/calls';
   import Icon from '../ui/Icon.svelte';
   import { longpress } from '../ui/longpress';
-  import { clockText } from '../playing/remote.svelte';
+  import { clockText } from '../core/amounts';
   import Row from '../lists/Row.svelte';
   import SnippetMark from '../playing/SnippetMark.svelte';
   import SnippetStrip from '../playing/SnippetStrip.svelte';

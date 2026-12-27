@@ -10,7 +10,7 @@ const HERE = { machine: 'one', kernel: '7.0', docker: '29.1' };
 /** One run's record, whole and healthy but for `over`. */
 const run = (tree, most, over = {}) => ({
   format: FORMAT, commit: 'c'.repeat(40), tree, image: 'sha256:1', version: '0.20.0', ...HERE, limit: 768, loads: 1, data: 'd1', load: 'quiet', session: 's9', round: 1, at: '2026-12-25T10:00:00Z',
-  most, rest: 250, gap: 0.05, rested: true, triggered: true, ended: true, asked: 0, refused: [], killed: false, restarts: 0, exit: 0, errors: [], warned: {}, ...over,
+  most, rest: 250, gap: 0.05, rested: true, triggered: true, ended: true, asked: 0, refused: [], killed: false, restarts: 0, exit: 0, errors: [], warned: {}, waits: [], ...over,
 });
 const runs = (tree, figures, over) => figures.map((most) => run(tree, most, over));
 const OURS = 'a';
@@ -238,7 +238,7 @@ test('a job that waited for memory where the last release had none waiting is a 
   assert.deepEqual(said.findings, ['quiet: crate:facts waited for room in 3 of 5 runs, up to 900 s, for 134 MB with up to 432 MB in use; in none of 0.19.10']);
   // No job named in the log, and no wait seen to its end.
   const unnamed = judge([...EARLIER, ...runs(OURS, [359, 351, 379, 362, 370], { waits: [wait({ job: null, seconds: null })] })]);
-  assert.deepEqual(unnamed.findings, ['quiet: a job waited for room in 5 of 5 runs, not to its end, for 134 MB with up to 430 MB in use; in none of 0.19.10']);
+  assert.deepEqual(unnamed.findings, ['quiet: a job waited for room in 5 of 5 runs, its end not seen, for 134 MB with up to 430 MB in use; in none of 0.19.10']);
 });
 
 test('a wait the last release had too is told, and no finding; against the first of the series it still is one', () => {
@@ -255,6 +255,24 @@ test('a wait in a load no other release ran is a finding that says so', () => {
   const alone = { name: 'upgrade', runs: 1, trigger: true, alone: true };
   const said = judge([...EARLIER, ...runs(OURS, [359, 351, 379, 362, 370]), run(OURS, 360, { load: 'upgrade', waits: [wait()] })], { loads: [...LOADS, alone] });
   assert.match(said.findings.join(), /^upgrade: crate:facts waited .*; no other release's runs to hold it to$/);
+});
+
+test('a release whose records have no word of waits is said to be not known, never to have waited in none', () => {
+  // 0.20.0's records, by its own tool, held none; its logs of 2026-12-25 held three waits, and the step said "in none of 0.20.0".
+  const wordless = (tree, over) => runs(tree, [359, 351, 379, 362, 370], { ...BEFORE, waits: undefined, ...over });
+  const ours = runs(OURS, [359, 351, 379, 362, 370], { waits: [wait()] });
+  const lone = judge([...wordless('b'), ...ours]);
+  assert.equal(lone.state, 'finding');
+  assert.match(lone.findings.join(), /^quiet: crate:facts waited .*; not known of 0\.19\.10$/);
+  const older = [...wordless('b'), ...runs('e', [359, 351, 379, 362, 370], BEFORE), ...ours];
+  assert.match(judge(older, { references: [LAST, FIRST] }).findings.join(), /; in none of 0\.19\.9; not known of 0\.19\.10$/);
+  const had = [...wordless('b'), ...runs('e', [359, 351, 379, 362, 370], { ...BEFORE, waits: [wait()] }), ...ours];
+  const said = judge(had, { references: [LAST, FIRST] });
+  assert.deepEqual(said.findings, []);
+  assert.match(said.notes.join(), /; as with 0\.19\.9; not known of 0\.19\.10$/);
+  // Measured again by a tool that says so, those runs are the word on it.
+  const again = runs('b', [359, 351, 379, 362, 370], { round: 2 });
+  assert.match(judge([...wordless('b'), ...again, ...ours]).findings.join(), /; in none of 0\.19\.10$/);
 });
 
 test('a run ended at the wait counts with what it reached, though never at rest', () => {

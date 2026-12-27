@@ -21,8 +21,9 @@
 #
 # The steps: the version numbers; the server's dependencies (cargo-deny against server/deny.toml: advisories, licences, duplicate
 #   versions, sources; the Dockerfile's deny stage, which compiles nothing); the page's unit tests, its check and its complexity report; the desktop app's tests and check;
-#   Android's unit tests; the pure core's tests (the Dockerfile's pure stage); the privacy check over the range since the
-#   shape baseline, names, identities, shape and secrets (the privacy stage, server/crates/privacy/README.md);
+#   Android's unit tests; the pure core's tests (the Dockerfile's pure stage); what the commits since the
+#   shape baseline bring, read three ways: secrets, their form and tests (commits), and names and identities (privacy), which a
+#   machine without the project's list says is "not here", no green and no failure (server/crates/privacy/README.md);
 #   the complexity of each codebase by its tool's own rules (decision 0117: Clippy's, which type-checks the server's every
 #   target, detekt's, both the Dockerfile's complexity-report stage, and ESLint's); the server's warnings, knip on the
 #   page and duplicated code over the codebases, lists that only shrink (scripts/gate/lists.mjs against warnings.txt, knip.txt
@@ -36,7 +37,7 @@
 #   one-line edits timed (scripts/gate/edits.sh, the Dockerfile's edits stage: a line each, kept in the note), every route's
 #   coverage from the requests the server tests and the browser suite sent (routes: routes-untested.txt), and the
 #   red run over every commit of the range (the check tier's): each test a commit's `Red-Test:` trailers name (a test file
-#   of the server, the page, the desktop app, Android or the gate, or a cargo filter; scripts/gate/red.mjs) must fail on
+#   of the server, the page, its browser tests too, the desktop app, Android or the gate, or a cargo filter; scripts/gate/red.mjs) must fail on
 #   the commit before it, a test having run and failed (not a build, a load or a name that matches nothing), and pass on
 #   the commit.
 #
@@ -203,21 +204,51 @@ desktop() { cd desktop && js npm ci && js npm test && js npm run check; }
 # The Gradle daemons it started stopped after (twice on 2026-12-12 they held 1.5 GB into the browser step, short of memory).
 android() { cd android && { ./gradlew --console=plain testDebugUnitTest; s=$?; ./gradlew --stop >/dev/null; return $s; }; }
 pure() { build pure; }
-# The privacy stage: the range since scripts/privacy-baseline (or GATE_PRIVACY_BASE) to the commit, the history as the repo
-# context, the list, the mailmap and the by-hand emails as secrets from git config. A machine with none of them fails the
-# step: no check made. The emails' file lives outside the checkout (the build's context) and goes after the build.
+# The commits the history's steps read: since scripts/privacy-baseline (or GATE_PRIVACY_BASE); where that commit is not held, in a
+# public clone, since GATE_BASE or the commit's first parent; where it has none, a release's one commit, that commit.
+brought() {
+  if [ -n "${GATE_PRIVACY_BASE:-}" ]; then echo "$GATE_PRIVACY_BASE..$sha" && return; fi
+  for base in "$(grep -v '^#' scripts/privacy-baseline | grep -m1 .)" "${GATE_BASE:-}" "$sha^"; do
+    if [ -n "$base" ] && git -C "$REPO" rev-parse --verify --quiet "$base^{commit}" >/dev/null; then echo "$base..$sha" && return; fi
+  done
+  echo "$sha"
+}
+# read_history <stage> [args...]: a stage that reads those commits, the history as its repo context.
+read_history() {
+  stage=$1
+  shift
+  range=$(brought)
+  echo "the commits read: $range"
+  build "$stage" --build-context "repo=$(native "$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir)")" --build-arg "HISTORY_RANGE=$range" --build-arg "HISTORY_NONCE=$(date +%s)" "$@"
+}
+secrets() { read_history secrets; }
+commits() { if names_here; then read_history commits --build-arg COMMITS_OURS=--ours; else read_history commits; fi; }
+# Whether the project's list of names is this machine's to read: one of its two files named. One named and not read is the check's to
+# refuse, never passed over.
+names_here() { git -C "$REPO" config --get cratarr.privacyList >/dev/null || git -C "$REPO" config --get cratarr.privacyMailmap >/dev/null; }
+# The privacy stage: the list, the mailmap, the emails of commits by hand and of authors taken in as secrets, from git config. The
+# emails' files live outside the checkout (the build's context) and go after the build.
 privacy() {
-  base=${GATE_PRIVACY_BASE:-$(grep -v '^#' scripts/privacy-baseline | grep -m1 .)}
-  set -- --build-context "repo=$(native "$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir)")"     --build-arg "PRIVACY_RANGE=$base..$sha" --build-arg "PRIVACY_NONCE=$(date +%s)"
+  set --
   list=$(git -C "$REPO" config --get cratarr.privacyList || true)
   mailmap=$(git -C "$REPO" config --get cratarr.privacyMailmap || true)
   if [ -n "$list" ]; then set -- "$@" --secret "id=privacy-list,src=$list"; fi
   if [ -n "$mailmap" ]; then set -- "$@" --secret "id=privacy-mailmap,src=$mailmap"; fi
   git -C "$REPO" config --get-all cratarr.privacyByHand >"$WORK/by-hand" || true
-  build privacy "$@" --secret "id=privacy-by-hand,src=$WORK/by-hand"
+  git -C "$REPO" config --get-all cratarr.privacyOutside >"$WORK/outside" || true
+  read_history privacy "$@" --secret "id=privacy-by-hand,src=$WORK/by-hand" --secret "id=privacy-outside,src=$WORK/outside"
   s=$?
-  rm -f "$WORK/by-hand"
+  rm -f "$WORK/by-hand" "$WORK/outside"
   return "$s"
+}
+# not_here <step> <why>: a step another machine answers. Its line is no result (tiers.mjs reads `<step> <status> <seconds>s`), so no
+# proof rests on it; asked for by its name alone, it is a question left without an answer.
+away=
+not_here() {
+  echo "$1 not here: $2" | tee -a "$OUT/summary"
+  away="$away $1"
+  if [ "$mode" != steps ]; then return; fi
+  failed=1
 }
 # The tools' own answers (decision 0117): the server's and Android's from the image (first: their export fills the folder), the
 # page's after.
@@ -464,6 +495,17 @@ red_run() {
     # A gate test may run the page's tools (the clone check's runs jscpd), so the page's install comes first, as in the plan step.
     gate) (cd web && js corepack pnpm install --frozen-lockfile) && js node --test "$2" ;;
     page) cd web && js corepack pnpm install --frozen-lockfile && js node --experimental-strip-types --import ./tests/ts-resolve.mjs --test "${2#web/}" ;;
+    # A browser test, where its first line says: on the stand-in's server, or, the real server's alone, on the tip's image. A red
+    # there is the page's: what the server mends passes before it too, and is named as no red.
+    browser)
+      (cd web && js corepack pnpm install --frozen-lockfile && js node ../scripts/gate/browser.mjs pinned .) || return 1
+      if head -n 1 "$2" | grep -q '^// e2e: real server'; then
+        docker image inspect "cratarr:gate-$sha" >/dev/null 2>&1 || image || return 1
+        (unset CHROMIUM && E2E_FILES="${2#web/}" sh scripts/browser-e2e.sh "cratarr:gate-$sha")
+      else
+        (cd web && unset CHROMIUM && js node e2e/standin-run.mjs "${2#web/}")
+      fi
+      ;;
     desktop) cd desktop && js npm ci && js node --test "${2#desktop/}" ;;
     python) py -I "$2" ;;
     android) cd android && ./gradlew --console=plain testDebugUnitTest --tests "$3" ;;
@@ -571,9 +613,12 @@ red_all() {
 
 # run <step>: one step by its name.
 run() {
+  if [ "$1" = privacy ] && ! names_here; then not_here privacy "this machine holds no list of names" && return; fi
   case "$1" in
     versions) step versions versions ;;
     deny) step deny deny ;;
+    secrets) step secrets secrets ;;
+    commits) step commits commits ;;
     privacy) step privacy privacy ;;
     plan) step plan plan ;;
     complexity) step complexity complexity ;;
@@ -685,8 +730,8 @@ fi
 # The answer: for a tier, whether it is proven for the tree now; after steps alone, what the check tier still wants.
 git -C "$REPO" notes --ref=gate show "$tree" >"$OUT/note"
 proof=${tier:-check}
-if left=$(cd "$TREE" && js node scripts/gate/tiers.mjs unproven "$proof" "$OUT/note" "$OUT/paths"); then
-  echo "$proof: proven for tree $tree"
+if left=$(cd "$TREE" && js node scripts/gate/tiers.mjs unproven "$proof" "$OUT/note" "$OUT/paths" $away); then
+  if [ -z "$away" ]; then echo "$proof: proven for tree $tree"; else echo "$proof: green for tree $tree; not asked here:$away"; fi
 else
   echo "$proof: not proven for tree $tree; not green:" $left
   if [ "$mode" != steps ]; then failed=1; fi

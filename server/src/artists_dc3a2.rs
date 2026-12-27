@@ -284,6 +284,7 @@ pub(crate) fn musicbrainz(names: Arc<Mutex<Vec<(String, Option<String>)>>>) -> i
 #[tokio::test]
 #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
 async fn a_services_name_is_kept_and_followed() {
+    let state = cratarr_records::app::references::TestState::set().await;
     let w = Whole::open_own("dc3a2-names-14").await;
     let me = w.session("me");
     let by = ("cookie", me.as_str());
@@ -348,12 +349,12 @@ async fn a_services_name_is_kept_and_followed() {
     let _ = crate::app::core::artists::read_name(w.served.clone(), w.app.records.as_ref().unwrap().notices().clone(), ArtistId::from_raw(group), crate::run::job::Job::for_tests(), cratarr_outside::app::outside::By::for_tests()).await;
     assert_eq!(named(&w, group).0, "The Jimi Hendrix Experience (UK)", "silence is not none");
     // (d)
-    let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::MUSICBRAINZ, false);
+    let was = cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::MUSICBRAINZ, false);
     let asked = stand_ins.count("musicbrainz");
     ask(&w, by, Method::POST, "/api/artists/open", open(group)).await;
     let _ = crate::app::core::artists::read_name(w.served.clone(), w.app.records.as_ref().unwrap().notices().clone(), ArtistId::from_raw(group), crate::run::job::Job::for_tests(), cratarr_outside::app::outside::By::for_tests()).await;
     assert_eq!((named(&w, group).0.as_str(), stand_ins.count("musicbrainz")), ("The Jimi Hendrix Experience (UK)", asked), "(d) the kept answer stays, nothing asked");
-    cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::MUSICBRAINZ, was);
+    cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::MUSICBRAINZ, was);
     // (e)
     names.lock().unwrap()[0].1 = None;
     crate::app::core::artists::read_name(w.served.clone(), w.app.records.as_ref().unwrap().notices().clone(), ArtistId::from_raw(group), crate::run::job::Job::for_tests(), cratarr_outside::app::outside::By::for_tests()).await.unwrap();

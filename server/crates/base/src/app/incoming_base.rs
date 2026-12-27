@@ -334,7 +334,7 @@ pub struct JobView {
     pub place: (i64, String),
     /// Once done: pass to undo.
     pub undo: Option<String>,
-    /// Once failed: why.
+    /// Once failed: why. While it waits for something of its own (a good copy of a damaged track, a layout still learnt): for what.
     pub why: Option<String>,
     /// Who queued it (G8): the account; none for one the server queued. A user is sent their own alone (`incoming::shown_jobs`).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -389,6 +389,8 @@ pub type Asked<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + 
 pub trait Incoming: Send + Sync {
     /// Every server with Incoming libraries (or only `want`), their albums newest first. Read-only.
     fn list<'a>(&'a self, want: Option<&'a str>) -> Asked<'a, IncomingView>;
+    /// That list with the entries of `album` alone.
+    fn list_of<'a>(&'a self, want: Option<&'a str>, album: &'a str) -> Asked<'a, IncomingView>;
     /// The kept libraries whose albums can be deleted, by server and library id.
     fn kept_deletable(&self) -> Asked<'_, std::collections::HashSet<(String, String)>>;
     /// The conversion queue as the page sees it.

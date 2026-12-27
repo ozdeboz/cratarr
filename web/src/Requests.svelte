@@ -1,8 +1,8 @@
 <script lang="ts">
   // Requests (decision 0070; laid out as Downloads, Insights, Health and Settings, the owner 2026-10-24): an index of
   // its lists, each its icon, its name, how many in a line, and ›. A tap opens the list in the panel (lib/requests/RequestsPanel):
-  // beside the index on a roomy window, where one is always open (App), its row tinted; over it on a phone. No Queue
-  // (SD3: no request waits for anyone's yes).
+  // beside the index on a roomy window, where one is always open (App), its row tinted; over it on a phone. What waits
+  // for an answer has a row of its own while something does, for those who answer requests (WNT-4).
   import { panelBeside } from './lib/ui/glass.svelte';
   import Icon from './lib/ui/Icon.svelte';
   import Notice from './lib/ui/Notice.svelte';
@@ -20,7 +20,7 @@
     return () => clearInterval(t);
   });
 
-  const lists = $derived(listsShown(me.admin, requests.view?.fetchers ?? []));
+  const lists = $derived(listsShown(me.admin, requests.view?.fetchers ?? [], requests.view?.totals.waiting));
   // Soulseek's line (decision 0099): how many found to tick, and fetching.
   $effect(() => {
     if (me.admin) void loadSoulseek();
@@ -32,6 +32,7 @@
     if (!v) return null;
     if (id === 'soulseek') return soulseek.view ? soulseekLine(soulseek.view) : null;
     if (id === 'mine') return mineLine(v.totals);
+    if (id === 'waiting') return count(v.totals.waiting ?? 0, 'request', 'requests');
     const w = requests.watching;
     if (!v.fetchers.includes('lidarr')) return 'Not connected';
     if (!w) return null;

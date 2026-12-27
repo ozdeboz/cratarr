@@ -48,7 +48,7 @@ pub fn of_finding(library: &cratarr_index::serve::library::Library, catalogue: &
         }
         return Ok(out);
     }
-    for (folder, rel, path, _, heard) in catalogue.shorter_than_heard(SHORT_SLACK_MS)? {
+    for (folder, rel, path, _, heard) in catalogue.shorter_than_heard(SHORT_SLACK_MS, None)? {
         if short_cause(&path, heard) != key {
             continue;
         }

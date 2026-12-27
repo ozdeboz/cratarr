@@ -2,6 +2,7 @@
 // stands, which can be ticked, how the list groups, and what Fetch sends. The server searches the requests approved in
 // Cratarr by their record's list, finds folders that hold every track, and fetches only what is ticked.
 
+import { sizeText } from '../core/amounts';
 import type { SoulseekState } from '../generated/SoulseekState';
 export type { SoulseekState };
 import type { SoulseekCopy } from '../generated/SoulseekCopy';
@@ -209,7 +210,7 @@ export const underWay = (v: Pick<SoulseekView, 'items'> | null, now = Math.floor
 export const copyLine = (c: SoulseekCopy) =>
   [
     c.lossless ? [c.format, c.bitDepth && c.sampleRate ? `${c.bitDepth}/${Math.round(c.sampleRate / 100) / 10}` : null].filter(Boolean).join(' ') : `${c.format} ${c.bitrate ?? ''} kbps`,
-    `${(c.size / 1048576).toFixed(c.size < 10485760 ? 1 : 0)} MB`,
+    sizeText(c.size),
     c.freeSlot ? 'free slot' : c.queue !== null ? `${c.queue} waiting` : null,
     c.user,
   ]

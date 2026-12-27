@@ -518,7 +518,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-accounts"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "argon2",
@@ -540,7 +540,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-analyses"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -571,7 +571,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-api"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -621,7 +621,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-app"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -683,7 +683,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-base"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "cratarr-accounts",
@@ -711,7 +711,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-catalogue"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "cratarr-core",
@@ -733,7 +733,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-core"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "async_singleflight",
@@ -756,7 +756,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-crates"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "cratarr-accounts",
@@ -784,7 +784,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-discography"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "cratarr-assign",
@@ -811,7 +811,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-discover"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "cratarr-catalogue",
@@ -838,7 +838,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-domain"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "cratarr-assign",
  "cratarr-rules",
@@ -852,7 +852,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-fetchers"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -873,7 +873,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-file-changes"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "cratarr-base",
@@ -895,7 +895,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-health"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "cratarr-analyses",
@@ -926,7 +926,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-incoming"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -961,7 +961,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-index"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "bytes",
@@ -983,7 +983,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-libraries"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "cratarr-accounts",
@@ -1006,7 +1006,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-listening"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "cratarr-base",
@@ -1033,7 +1033,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-media"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1057,7 +1057,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-outside"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -1083,7 +1083,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-playing"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "alac-encoder",
  "anyhow",
@@ -1129,7 +1129,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-playlists"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -1157,7 +1157,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-privacy"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "regex",
  "serde_json",
@@ -1165,7 +1165,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-record-writes"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "cratarr-base",
@@ -1189,7 +1189,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-records"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -1220,7 +1220,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-requests"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -1274,7 +1274,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-runner"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "cratarr-core",
@@ -1291,7 +1291,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-search"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "cratarr-base",
@@ -1320,7 +1320,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-served"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -1341,7 +1341,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-server"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -1397,7 +1397,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-sources"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "cratarr-core",
@@ -1414,7 +1414,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-store"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "cratarr-core",
@@ -1432,7 +1432,7 @@ dependencies = [
 
 [[package]]
 name = "cratarr-test-utils"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "ts-rs",
 ]

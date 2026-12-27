@@ -12,7 +12,7 @@ fn a_found_record_held_for_room_or_space_reads_waiting_in_those_words() {
     for words in [crate::app::requests::WAITS_FOR_ROOM, crate::app::requests::WAITS_FOR_SPACE] {
         let i = Item { why: Some(words.into()), ..found_twice("ss-turns-room") };
         assert_eq!(word_of(&i), Word::Waiting { why: Some(words.to_string()) });
-        assert_eq!(word_in(std::slice::from_ref(&i), &i), Word::Waiting { why: Some(words.to_string()) }, "as its request reads it");
+        assert_eq!(word_in(std::slice::from_ref(&i), &i, 0), Word::Waiting { why: Some(words.to_string()) }, "as its request reads it");
     }
     assert_eq!(word_of(&found_twice("ss-turns-room")), Word::Found);
     assert_eq!(word_of(&Item { why: Some("peer-a is offline".into()), ..found_twice("ss-turns-room") }), Word::Found, "any other why");

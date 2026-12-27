@@ -21,6 +21,9 @@ use serde::{Deserialize, Serialize};
 const KEEP: Duration = Duration::from_secs(5 * 60);
 /// The most album pages kept at once.
 const KEEP_MOST: usize = 64;
+/// How long an account's albums stand as its page listed them (BC-3), and the most accounts kept at once.
+const ACCOUNT_SECS: i64 = 86_400;
+const ACCOUNTS_MOST: usize = 200;
 /// The most of a page of Bandcamp's read (O1).
 const PAGE_MOST: usize = 8 << 20;
 /// Bandcamp's turn, its App's (O4, TN; `Outside::turn`): at most one page of Bandcamp's read a second, server-wide (Discover's
@@ -232,8 +235,12 @@ impl Bandcamp {
         // Switched off, or left alone after its bot check (O4): nothing asked.
         let outside = by.outside().clone();
         refused(&outside)?;
-        // Its turn taken at the outside sources' gate (OS1), as a person's (no read of Bandcamp's is the background's: BC-1); its
-        // answer heard here, a limit answer told in the log and returned, as its page's refusal is read from it.
+        // BC-1: for something a person does, never for work of Cratarr's own.
+        if by.why() == crate::app::outside::Why::Background {
+            anyhow::bail!("Bandcamp is read for someone alone");
+        }
+        // Its turn taken at the outside sources' gate (OS1), as a person's; its answer heard here, a limit answer told in the log and
+        // returned, as its page's refusal is read from it.
         let taken = crate::app::outside::begin(Some(turn(&outside)), crate::app::outside::Source::Bandcamp, &by).await;
         // Looked at again in its turn (Y8): a read that waited in line, or out a back-off, while the check came is not sent after it.
         refused(&outside)?;
@@ -387,12 +394,47 @@ impl Bandcamp {
 
     /// An account's albums from its own page, read through its link (SCENARIOS-DC3 ENT.15, LBA: an artist's or a label's Bandcamp page
     /// is reached only by a link Cratarr holds, never a search box asked by a name): the account's home page read in Bandcamp's turn,
-    /// its albums as it lists them (`parse_account`): each once, in its order, with its cover; one on another host too.
+    /// its albums as it lists them (`parse_account`): each once, in its order, with its cover; one on another host too. Its page is
+    /// read at most once a day (BC-3), in between as it was.
     pub async fn account_albums(&self, account_page: &str, by: crate::app::outside::By) -> Result<Vec<AccountAlbum>> {
         let home = page(account_page).context("Not a page on Bandcamp")?;
-        Ok(parse_account(&self.text(&home, by).await?, &home))
+        let outside = by.outside().clone();
+        refused(&outside)?;
+        if let Some(albums) = outside.accounts().of(&home, outside.now_secs()) {
+            return Ok(albums);
+        }
+        let albums = parse_account(&self.text(&home, by).await?, &home);
+        outside.accounts().keep(home, outside.now_secs(), albums.clone());
+        Ok(albums)
     }
 
+    /// An account's albums as its page listed them within the day (`account_albums`), nothing asked; none where it was not read.
+    pub fn listed_today(account_page: &str, by: &crate::app::outside::By) -> Option<Vec<AccountAlbum>> {
+        by.outside().accounts().of(&page(account_page)?, by.outside().now_secs())
+    }
+
+}
+
+/// The accounts whose pages were read within a day (BC-3), each with when and its albums as listed: one App's (`Outside`).
+#[derive(Default)]
+pub(crate) struct Accounts(Mutex<HashMap<String, (i64, Vec<AccountAlbum>)>>);
+
+impl Accounts {
+    fn of(&self, home: &str, now: i64) -> Option<Vec<AccountAlbum>> {
+        let kept = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        kept.get(home).filter(|(at, _)| now - at < ACCOUNT_SECS).map(|(_, albums)| albums.clone())
+    }
+
+    fn keep(&self, home: String, now: i64, albums: Vec<AccountAlbum>) {
+        let mut kept = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        kept.retain(|_, (at, _)| now - *at < ACCOUNT_SECS);
+        if kept.len() >= ACCOUNTS_MOST
+            && let Some(oldest) = kept.iter().min_by_key(|(_, (at, _))| *at).map(|(home, _)| home.clone())
+        {
+            kept.remove(&oldest);
+        }
+        kept.insert(home, (now, albums));
+    }
 }
 
 /// What an artist's list may ask of Bandcamp (F14, LBA; K6): an account's albums, by the page a link Cratarr holds names, and
@@ -663,7 +705,7 @@ fn back_off(headers: &reqwest::header::HeaderMap, now: i64) -> Duration {
 pub fn refusal(status: reqwest::StatusCode, headers: &reqwest::header::HeaderMap, now: i64) -> anyhow::Error {
     if status == reqwest::StatusCode::TOO_MANY_REQUESTS || status == reqwest::StatusCode::SERVICE_UNAVAILABLE {
         let until = now + back_off(headers, now).as_secs() as i64;
-        return crate::app::turn::Paused { source: crate::app::turn::BANDCAMP.name, until }.into();
+        return crate::app::turn::Paused { source: crate::app::turn::BANDCAMP.name, until, unreachable: false }.into();
     }
     crate::app::turn::Refused::new(crate::app::turn::BANDCAMP.name, status, format!("Bandcamp answered {status}")).into()
 }
@@ -975,26 +1017,65 @@ mod tests {
     #[tokio::test]
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn bandcamp_switched_off_is_asked_nothing() {
-        let _one = cratarr_store::app::switches::TEST_STATE.write().await;
-        let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BANDCAMP, false);
+        let one = cratarr_store::app::switches::TEST_STATE.write().await;
+        let was = cratarr_store::app::switches::set_for_tests(&one, cratarr_store::app::switches::BANDCAMP, false);
         let bc = Bandcamp::new().unwrap();
         let said = bc.account_albums("https://glassharbour.bandcamp.com", crate::app::outside::By::for_tests()).await.unwrap_err().to_string();
-        cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BANDCAMP, was);
+        cratarr_store::app::switches::set_for_tests(&one, cratarr_store::app::switches::BANDCAMP, was);
         assert_eq!(said, "Bandcamp is switched off");
+    }
+
+    /// BC-3: an account's page is read at most once a day, whoever asks for its albums; one that could not be read is asked for again.
+    #[tokio::test(start_paused = true)]
+    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
+    async fn an_accounts_page_is_read_once_a_day() {
+        let _state = cratarr_store::app::switches::TEST_STATE.read().await;
+        let up = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let answers = up.clone();
+        let grid = r#"<ol id="music-grid"><li><a href="/album/low-tide"><p class="title">Low Tide</p></a></li></ol>"#;
+        let fake = crate::app::fake::Fake::new(std::sync::Arc::new(move |_| Some(if answers.load(std::sync::atomic::Ordering::SeqCst) { (200, grid.to_string()) } else { (500, String::new()) })));
+        let by = crate::app::outside::By::faked_on(&fake, cratarr_core::run::clock::Clock::at(1_800_000_000));
+        let bc = Bandcamp::new().unwrap();
+        let listed = async || bc.account_albums("https://glassharbour.bandcamp.com", by.clone()).await.map(|all| all.into_iter().map(|a| a.title).collect::<Vec<_>>());
+        assert!(listed().await.is_err(), "not read");
+        up.store(true, std::sync::atomic::Ordering::SeqCst);
+        for _ in 0..3 {
+            assert_eq!(listed().await.unwrap(), ["Low Tide"]);
+        }
+        assert_eq!(fake.count("bandcamp"), 2, "the one not read, and one that was");
+        tokio::time::advance(Duration::from_secs(86_400)).await;
+        assert_eq!(listed().await.unwrap(), ["Low Tide"]);
+        assert_eq!(fake.count("bandcamp"), 3, "read again a day later");
+    }
+
+    /// BC-1: work of Cratarr's own asks Bandcamp nothing, whatever it reads; what a person's read listed today it still sees.
+    #[tokio::test]
+    #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
+    async fn work_of_nobodys_asks_bandcamp_nothing() {
+        use crate::app::outside::{By, Outside};
+        let _state = cratarr_store::app::switches::TEST_STATE.read().await;
+        let grid = r#"<ol id="music-grid"><li><a href="/album/low-tide"><p class="title">Low Tide</p></a></li></ol>"#;
+        let fake = crate::app::fake::Fake::new(std::sync::Arc::new(move |_| Some((200, grid.to_string()))));
+        let (outside, job) = (Outside::faked(fake.clone()), cratarr_core::run::job::Job::for_tests());
+        let bc = Bandcamp::new().unwrap();
+        let listed = async |by: By| bc.account_albums("https://glassharbour.bandcamp.com", by).await.map(|all| all.len()).map_err(|e| format!("{e:#}"));
+        assert_eq!((listed(By::background(&outside, &job)).await, fake.count("bandcamp")), (Err("Bandcamp is read for someone alone".to_string()), 0));
+        assert_eq!((listed(By::job(&outside, &job)).await, fake.count("bandcamp")), (Ok(1), 1), "somebody's");
+        assert_eq!((listed(By::background(&outside, &job)).await, fake.count("bandcamp")), (Ok(1), 1), "as kept");
     }
 
     /// Y12: Bandcamp switched off, its streams stop too, as the switch says: an album kept in memory plays nothing.
     #[tokio::test]
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn with_bandcamp_off_its_streams_stop() {
-        let _one = cratarr_store::app::switches::TEST_STATE.write().await;
+        let one = cratarr_store::app::switches::TEST_STATE.write().await;
         let (page, stream) = ("https://glassharbour.bandcamp.com/album/low-tide", "https://t4.bcbits.com/stream/low-tide/1");
         let bc = Bandcamp::new().unwrap();
         let track = Track { n: 1, title: "Ebb".into(), artist: None, duration_secs: None, stream: Some(stream.into()), page: None };
         bc.keep(Album { url: page.into(), title: "Low Tide".into(), artist: "Glass Harbour".into(), cover: None, tracks: vec![track], released: None, label: None, account: None, about: None, credits: None, tags: Vec::new() });
-        let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BANDCAMP, false);
+        let was = cratarr_store::app::switches::set_for_tests(&one, cratarr_store::app::switches::BANDCAMP, false);
         let played = bc.stream(page, 1, None, crate::app::outside::By::for_tests()).await.map(|_| ());
-        cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BANDCAMP, was);
+        cratarr_store::app::switches::set_for_tests(&one, cratarr_store::app::switches::BANDCAMP, was);
         assert_eq!(played.unwrap_err().to_string(), "Bandcamp is switched off");
     }
 

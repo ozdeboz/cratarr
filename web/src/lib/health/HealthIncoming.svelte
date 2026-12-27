@@ -6,6 +6,8 @@
   import { offers } from '../core/capabilities.svelte';
   import RecordMenu from '../records/sheet/Record.svelte';
   import { library, readLibrary } from '../library/albums.svelte';
+  import { openRecordById } from '../records/calls';
+  import { opensOnce } from '../records/recordPage';
   import Icon from '../ui/Icon.svelte';
   import { loadHealth } from './healthReport.svelte';
 
@@ -16,6 +18,11 @@
 
   $effect(() => {
     if (!library.view) readLibrary(false).catch(() => {});
+  });
+  // The card shown is its record's open (AID-2): the server hears its copy, and the card reads what it heard as it comes.
+  const opens = opensOnce();
+  $effect(() => {
+    if (opens(source, album)) openRecordById(album).catch(() => {});
   });
   const s = $derived(library.view?.sources.find((x) => x.id === source) ?? null);
   const a = $derived(s?.albums.find((x) => x.id === album) ?? null);

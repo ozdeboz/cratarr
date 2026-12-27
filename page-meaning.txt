@@ -193,7 +193,6 @@ web/src/lib/playlists/calls.ts#artistPicks	1
 web/src/lib/playlists/calls.ts#crateToPlaylist	1
 web/src/lib/playlists/calls.ts#exportPreview	1
 web/src/lib/playlists/calls.ts#getRepairs	1
-web/src/lib/playlists/calls.ts#openRecordById	1
 web/src/lib/playlists/calls.ts#prepareExport	1
 web/src/lib/playlists/calls.ts#similarCrates	1
 web/src/lib/playlists/calls.ts#tasteFits	1

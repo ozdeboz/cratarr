@@ -115,7 +115,7 @@ object DeviceIndex {
     }
 
     private fun networkNow(app: Context): SyncNetwork = when {
-        !NetState.connected(app) -> SyncNetwork.OFF
+        !NetState.connected(app) || Net.mobileOff(app) -> SyncNetwork.OFF
         Net.metered(app) -> SyncNetwork.METERED
         else -> SyncNetwork.FREE
     }

@@ -15,63 +15,31 @@
 //! Blocking and single-threaded: the pass runs several at once.
 
 pub mod flaws;
+pub mod levels;
 pub mod reads;
 
-use std::io::{Read, Seek, SeekFrom};
+use std::io::Read;
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
+use symphonia::core::codecs::audio::well_known::CODEC_ID_FLAC;
 use symphonia::core::codecs::audio::{AudioCodecId, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
-use symphonia::core::io::{MediaSource, MediaSourceStream};
+use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::Timestamp;
-
-/// The file from `start` on, as if that were its beginning: an MP3 whose ID3v2 tag (a large cover, say) keeps the probe
-/// from finding its audio (decision 0035's spike: 13 % of the library's MP3s).
-struct After {
-    file: reads::File,
-    start: u64,
-    len: u64,
-}
-
-impl Read for After {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        self.file.read(buf)
-    }
-}
-
-impl Seek for After {
-    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
-        let to = match pos {
-            SeekFrom::Start(n) => SeekFrom::Start(self.start + n),
-            other => other,
-        };
-        Ok(self.file.seek(to)?.saturating_sub(self.start))
-    }
-}
-
-impl MediaSource for After {
-    fn is_seekable(&self) -> bool {
-        true
-    }
-    fn byte_len(&self) -> Option<u64> {
-        Some(self.len)
-    }
-}
 
 /// Where the audio starts after an ID3v2 tag (its header's syncsafe size, and a footer when flagged); 0 without one.
 pub fn after_id3(path: &Path) -> u64 {
     let mut h = [0u8; 10];
     // Through the counted reader, as the decode after it: a background read's every page is let go (AN1.1).
     let Ok(mut f) = reads::File::open_for_parts(path) else { return 0 };
-    if f.read_exact(&mut h).is_err() || &h[..3] != b"ID3" {
+    if f.read_exact(&mut h).is_err() {
         return 0;
     }
-    let size = h[6..10].iter().fold(0u64, |a, &b| (a << 7) | u64::from(b & 0x7f));
-    10 + size + if h[5] & 0x10 != 0 { 10 } else { 0 }
+    crate::span::id3_len(h)
 }
 
 pub struct Opened {
@@ -84,14 +52,15 @@ pub struct Opened {
     pub channels: usize,
     /// The track's time base (numerator, denominator), which packets' times are in.
     pub time_base: Option<(u32, u32)>,
+    /// How many samples a channel the file says it holds, where it says.
+    says: Option<u64>,
 }
 
 fn open_from(path: &Path, start: u64) -> Result<Opened> {
     // Every decode reads through here: a background one's bytes are counted, and its pages let go as it closes (AN1.1, AN1.3).
-    let mut file = reads::File::open(path).with_context(|| format!("opening {}", path.display()))?;
-    let len = file.metadata()?.len().saturating_sub(start);
-    file.seek(SeekFrom::Start(start))?;
-    let mss = MediaSourceStream::new(Box::new(After { file, start, len }), Default::default());
+    // From after its tag: a large ID3v2 tag (a cover, say) keeps the probe from finding an MP3's audio (decision 0035).
+    let file = reads::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let mss = MediaSourceStream::new(Box::new(crate::span::Span::new(file, start)?), Default::default());
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(ext);
@@ -100,6 +69,7 @@ fn open_from(path: &Path, start: u64) -> Result<Opened> {
     let track = reader.default_track(TrackType::Audio).context("no audio track")?;
     let params = track.codec_params.as_ref().and_then(|p| p.audio()).cloned().context("no audio parameters")?;
     let id = track.id;
+    let says = track.num_frames;
     let time_base = track.time_base.map(|tb| (tb.numer.get(), tb.denom.get()));
     let decoder = symphonia::default::get_codecs().make_audio_decoder(&params, &AudioDecoderOptions::default())?;
     let rate = params.sample_rate.context("the sample rate is unknown")?;
@@ -107,7 +77,7 @@ fn open_from(path: &Path, start: u64) -> Result<Opened> {
     if channels == 0 || rate < 8_000 {
         bail!("{channels} channels at {rate} Hz");
     }
-    Ok(Opened { reader, decoder, track: id, codec: params.codec, rate, channels, time_base })
+    Ok(Opened { reader, decoder, track: id, codec: params.codec, rate, channels, time_base, says })
 }
 
 /// Opens the file at its sound: after an ID3v2 tag where it has one, else from its start, and from its start where
@@ -137,12 +107,19 @@ pub struct Walked {
     pub bytes: u64,
 }
 
+/// How many samples a channel a file lacks of what it says it holds (`says`), `had` decoded: a FLAC's own count is exact.
+pub(crate) fn missing(flac: bool, says: Option<u64>, had: u64) -> u64 {
+    if flac { says.unwrap_or(0).saturating_sub(had) } else { 0 }
+}
+
 /// Decodes every packet of the file, handing each one's sound (planar, -1..1) to `each`; a damaged frame is counted
-/// and skipped, as the analysis skips it.
+/// and skipped, as the analysis skips it. A FLAC that holds less sound than it says (cut short, or a stretch the decoder steps over
+/// without a word) counts the frames that are missing too; another kind's own count is not exact enough to say so.
 pub fn walk(path: &Path, mut each: impl FnMut(&[Vec<f32>], u32, usize)) -> Result<Walked> {
     let mut o = open(path)?;
     let mut w = Walked { rate: o.rate, channels: o.channels, frames: 0, damaged: 0, codec: o.codec, bytes: 0 };
     let mut scratch: Vec<Vec<f32>> = Vec::new();
+    let mut longest = 1;
     loop {
         let packet = match o.reader.next_packet() {
             Ok(Some(p)) => p,
@@ -175,7 +152,10 @@ pub fn walk(path: &Path, mut each: impl FnMut(&[Vec<f32>], u32, usize)) -> Resul
         }
         each(&scratch, w.rate, w.channels);
         w.frames += n as u64;
+        longest = longest.max(n as u64);
     }
+    let missing = missing(w.codec == CODEC_ID_FLAC, o.says, w.frames).div_ceil(longest);
+    w.damaged = w.damaged.max(u32::try_from(missing).unwrap_or(u32::MAX));
     if w.frames == 0 {
         bail!("no sound in {}", path.display());
     }

@@ -86,10 +86,8 @@ web/src/lib/playing/bandTune.svelte.ts	exports	resetTune	1
 web/src/lib/playing/bandTune.svelte.ts	exports	tuneIsDefault	1
 web/src/lib/playing/bandcampFound.svelte.ts	exports	playArtistOnBandcamp	1
 web/src/lib/playing/described.svelte.ts	exports	describing	1
-web/src/lib/playing/didNotStart.ts	exports	didNotStart	1
 web/src/lib/playing/didNotStart.ts	exports	starting	1
 web/src/lib/playing/didNotStart.ts	exports	whyOf	1
-web/src/lib/playing/didNotStart.ts	types	Reason	1
 web/src/lib/playing/drivenCourse.ts	exports	MEASURE_MIN_MS	1
 web/src/lib/playing/following.svelte.ts	exports	loadMine	1
 web/src/lib/playing/following.svelte.ts	exports	viewOf	1
@@ -139,7 +137,6 @@ web/src/lib/playing/waveView.ts	exports	leadOf	1
 web/src/lib/playing/waveView.ts	exports	spring	1
 web/src/lib/playing/waveView.ts	exports	wallCap	1
 web/src/lib/playlists/exportChoices.ts	exports	LAYOUTS	1
-web/src/lib/playlists/exportChoices.ts	exports	size	1
 web/src/lib/records/favourites.svelte.ts	exports	artistFavoritesKnown	1
 web/src/lib/records/favourites.svelte.ts	exports	isFavoriteArtist	1
 web/src/lib/records/favourites.svelte.ts	exports	loadArtistFavorites	1

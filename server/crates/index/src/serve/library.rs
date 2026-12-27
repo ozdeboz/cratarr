@@ -1239,11 +1239,11 @@ impl Library {
         Ok(names)
     }
 
-    /// The albums without a cover: Home leaves them out (the owner, 2026-10-24).
-    pub fn coverless(&self) -> Result<std::collections::HashSet<String>> {
+    /// The albums without a cover (Home leaves them out: the owner, 2026-10-24), or `only` where it has none.
+    pub fn coverless(&self, only: Option<&str>) -> Result<std::collections::HashSet<String>> {
         let db = self.reader()?;
-        let mut st = db.prepare("SELECT id FROM albums WHERE cover IS NULL")?;
-        let ids = st.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<_>>()?;
+        let mut st = db.prepare(if only.is_some() { "SELECT id FROM albums WHERE cover IS NULL AND id = ?1" } else { "SELECT id FROM albums WHERE cover IS NULL" })?;
+        let ids = st.query_map(rusqlite::params_from_iter(only), |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<_>>()?;
         Ok(ids)
     }
 

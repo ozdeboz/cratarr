@@ -18,6 +18,8 @@ const A: Heard = Heard::Answered;
 const L: Heard = Heard::Limit { said: None };
 /// A limit answer saying `Retry-After: 1`.
 const S1: Heard = Heard::Limit { said: Some(1) };
+/// A question declined for everyone's load, to be asked again in a second (MusicBrainz' global zone).
+const E1: Heard = Heard::Shed { said: 1 };
 
 fn held(wait: u64, unreachable: bool) -> Option<Hold> {
     Some(Hold { wait, unreachable })
@@ -72,6 +74,10 @@ fn cases() -> Vec<Case> {
         case("answers in a row step it down to its first, then end it", MUSICBRAINZ, &[(0, L, held(5, false)), (6, L, held(10, false)), (17, A, None), (18, A, None), (19, L, held(5, false))]),
         // O4: MusicBrainz saying a second each time: held what it said, then doubling from it to its cap, never below what it said.
         case("a Retry-After of a second in a row doubles from it to its cap", MUSICBRAINZ, &[(0, S1, held(1, false)), (2, S1, held(2, false)), (5, S1, held(4, false)), (10, S1, held(8, false)), (19, S1, held(16, false)), (36, S1, held(32, false)), (69, S1, held(60, false)), (130, S1, held(60, false)), (191, S1, held(60, false)), (252, S1, held(60, false))]),
+        // MB-4: declined for everyone's load, not for ours: what it said and no more, however many in a row.
+        case("a question declined for everyone's load waits what it said, never doubled", MUSICBRAINZ, &[(0, E1, held(1, false)), (2, E1, held(1, false)), (4, E1, held(1, false)), (6, E1, held(1, false)), (8, A, None), (9, E1, held(1, false))]),
+        case("it leaves our own limit's run where it was", MUSICBRAINZ, &[(0, L, held(5, false)), (6, L, held(10, false)), (17, E1, held(1, false)), (19, L, held(20, false))]),
+        case("it is an answer: it ends the unreachable run", MUSICBRAINZ, &[(0, U, None), (1, U, None), (2, E1, held(1, false)), (4, U, None), (5, U, None)]),
         // O4: a Retry-After above the cap holds what it said; the next in a row doubles from it, capped.
         case("a Retry-After above the cap holds what it said", MUSICBRAINZ, &[(0, Heard::Limit { said: Some(120) }, held(120, false)), (121, L, held(60, false))]),
         // O4: a first of nothing holds nothing until a limit says how long; the run doubles from what it said.
@@ -108,6 +114,9 @@ fn the_trouble_is_since_the_runs_first_answer() {
     assert_eq!(hear(&run, A, T0 + 40, &MUSICBRAINZ).0, Run::default(), "an answer ends it");
     let limited = hear(&Run::default(), L, T0 + 7, &MUSICBRAINZ).0;
     assert_eq!(limited.since, Some(T0 + 7), "a limit hold's since is its answer's");
+    let declined = hear(&Run::default(), E1, T0 + 9, &MUSICBRAINZ).0;
+    let again = hear(&declined, E1, T0 + 11, &MUSICBRAINZ).0;
+    assert_eq!((declined.since, again.since), (Some(T0 + 9), Some(T0 + 9)), "a declined question's is the first one's");
 }
 
 /// MusicBrainz's background pace (O8, from production's refusals, 12-01 to 12-07: spells of 5 to 14 a minute, every one
@@ -133,6 +142,7 @@ fn the_background_pace_follows_the_refusals() {
     assert_eq!(pace(1300, A, &p), 1100, "never under the floor");
     assert_eq!(pace(1100, A, &p), 1100, "at the floor an answer leaves it");
     assert_eq!(pace(2200, U, &p), 2200, "an unreachable answer leaves it");
+    assert_eq!(pace(2200, E1, &p), 2200, "one declined for everyone's load says nothing of our pace (MB-4)");
     assert_eq!(paced(1100, &[S1; 6], &p), [2200, 4400, 4400, 4400, 4400, 4400], "a burst of refusals stops at the cap");
     assert!(10 * p.step >= p.cap - p.floor, "C and S chosen so ten answers bring the cap back");
     assert_eq!(Pace::of(1100), p, "a source's pace from its floor: MusicBrainz's");

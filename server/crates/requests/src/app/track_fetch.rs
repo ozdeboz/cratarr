@@ -3,7 +3,8 @@
 //! 1. the album's release from MusicBrainz, each of its tracks with the file that holds it, or none (`release`);
 //! 2. one slskd search for one of them, from MusicBrainz's artist, title and length (`search`); the admin picks a file;
 //! 3. the file fetched into its own folder under slskd's, moved out to Cratarr's staging at once, and gated (`fetch`):
-//!    decoded whole without a damaged frame, within [`cratarr_assign::LENGTH_SLACK_MS`] of the recording, its sound
+//!    decoded whole without a damaged frame, within [`cratarr_assign::LENGTH_SLACK_MS`] of the recording or, further off,
+//!    of its length by its sound (`cratarr_rules::length`), its sound
 //!    without flaws (`analysis::flaws`, 0.10: lossless or of its bitrate by where its highs stop, no clicks, no pop at
 //!    the end, not clipped), and named that recording by AcoustID at [`cratarr_outside::acoustid::SURE`] or more;
 //! 4. "Add to album" (`add`): tagged from MusicBrainz and the album's own tags, named as its neighbours are, the cover
@@ -119,7 +120,7 @@ fn place(view: &mut ReleaseView, files: &[cratarr_base::app::renumber_base::Trac
 /// match's.
 fn release_id_of(library: &Arc<cratarr_index::serve::library::Library>, userdata: &Arc<cratarr_store::userdata::UserData>, album: &str) -> Result<Option<String>> {
     // Its row where it still fits the album (A3.4).
-    let found = cratarr_discography::facts::still_short(library, userdata)?.into_iter().find(|(a, _)| a == album).map(|(_, i)| i);
+    let found = cratarr_discography::facts::still_short(library, userdata, Some(album))?.into_iter().find(|(a, _)| a == album).map(|(_, i)| i);
     if let Some(id) = found.and_then(|i| i.release_id) {
         return Ok(Some(id));
     }
@@ -425,6 +426,12 @@ pub async fn search_reading(sk: &Arc<crate::app::soulseek::Soulseek>, album: &st
     let track = track_of(release_read(sk, album).await?, recording, false)?;
     let (slskd, _) = slskd(sk).await?;
     Ok(searching(sk, Wanted { album: album.to_string(), track, replace: None }, slskd, acting))
+}
+
+/// A search for `wanted`, its track known already (a better copy of a file by what it says it is: the bulk queue's for a damaged track).
+pub async fn search_for(sk: &Arc<crate::app::soulseek::Soulseek>, wanted: Wanted, acting: &cratarr_domain::serve::who::Acting) -> Result<String> {
+    let (slskd, _) = slskd(sk).await?;
+    Ok(searching(sk, wanted, slskd, acting))
 }
 
 /// Tests: a search for the album's `track` started through this slskd, as [`search`] starts one (its release and slskd as the test
@@ -971,15 +978,19 @@ where
     Ok(score)
 }
 
+/// What the log calls a fetched track's hearing while it waits for room: no runner's job, so it has a name of its own.
+const HEARING: &str = "track:hearing";
+
 /// The intake's read of its file (SCENARIOS-AN1 Q-AN1-7: every background read of the music volume shares one pace, Soulseek's checks
 /// and the intake's too): an item at `gate`'s pace, with room for the check's own peak, its bytes counted at the reader.
 async fn paced_print(gate: &'static cratarr_core::run::pace::Gate, file: &Path) -> Result<cratarr_outside::acoustid::Print> {
-    let need = cratarr_domain::pace::need_mb(cratarr_domain::pace::Work::Check, 3_600, 44_100);
+    let need = cratarr_domain::pace::need_mb(cratarr_domain::pace::Work::Check, 3_600, 44_100).map(|mb| cratarr_core::memwatch::Need { job: HEARING, mb });
     let Ok(mut item) = gate.turn(need, &|_| {}).await else {
         let why = "Its check never fits in this container's memory";
         tracing::warn!(target: "library", file = %file.display(), "{why}");
         bail!(why);
     };
+    cratarr_core::memwatch::waited_in_all(HEARING);
     // The gate's turn gave it room for the check's figure: no second wait (one place past the reserve, issue #12).
     item.counting(heard(file)).await
 }
@@ -992,7 +1003,7 @@ async fn printed(file: &Path) -> Result<cratarr_outside::acoustid::Print> {
     // Room by the check's own figure (SCENARIOS-AN1 AN1.2), for an hour of sound: a check's file is not in the catalogue yet. By the
     // one rule for every waiting job (issue #12); its place held until it is heard.
     let need = cratarr_domain::pace::need_mb(cratarr_domain::pace::Work::Check, 3_600, 44_100).unwrap_or(0);
-    let Ok(_place) = cratarr_core::memwatch::wait_for_room_of(need).await else {
+    let Ok(_place) = cratarr_core::memwatch::wait_for_room_of(cratarr_core::memwatch::Need { job: HEARING, mb: need }).await else {
         let why = "Its check never fits in this container's memory";
         tracing::warn!(target: "library", file = %file.display(), "{why}");
         bail!(why);
@@ -1000,11 +1011,29 @@ async fn printed(file: &Path) -> Result<cratarr_outside::acoustid::Print> {
     heard(file).await
 }
 
+/// A fetched file's why where it holds nothing.
+const EMPTY: &str = "It is empty: nothing but zeros";
+
+/// Whether a file that would not decode holds nothing: no bytes, or zeros alone (a download its sender's disk had only the room of).
+/// Read to its first other byte. Blocking.
+fn only_zeros(file: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut f) = std::fs::File::open(file) else { return false };
+    let mut part = vec![0_u8; 64 * 1024];
+    loop {
+        match f.read(&mut part) {
+            Ok(0) => return true,
+            Ok(n) if part[..n].iter().all(|b| *b == 0) => {}
+            _ => return false,
+        }
+    }
+}
+
 /// The file decoded whole and heard, with its room already had (`printed`, or a paced item's turn).
 async fn heard(file: &Path) -> Result<cratarr_outside::acoustid::Print> {
     let f = file.to_path_buf();
     // Its bytes counted at the reader, for the background item it is part of, where it is one (a Soulseek check: SCENARIOS-AN1).
-    let (print, bytes) = cratarr_core::run::spawn_blocking(move || cratarr_media::analysis::reads::counted(|| cratarr_outside::acoustid::print(&f))).await?;
+    let (print, bytes) = cratarr_core::run::spawn_blocking(move || cratarr_media::analysis::reads::counted(|| cratarr_outside::acoustid::print(&f).map_err(|e| if only_zeros(&f) { anyhow::anyhow!(EMPTY) } else { e }))).await?;
     cratarr_core::run::pace::read(bytes);
     print.map_err(|e| Unfit(format!("{e:#}")).into())
 }
@@ -1078,7 +1107,7 @@ pub fn refused_for(print: &cratarr_outside::acoustid::Print, length_ms: Option<i
 }
 
 /// Why Soulseek's check refuses a file before AcoustID is asked (SK5, the owner 2026-11-19): a fault alone. A damaged frame, a
-/// length not the recording's, highs that stop at a lossy encoder's wall. Clipping, clicks and a pop at the very end are notes:
+/// length neither the recording's nor judged so by its sound, highs that stop at a lossy encoder's wall. Clipping, clicks and a pop at the very end are notes:
 /// its arrival is reviewed in Incoming, whose card shows them.
 fn refused_for_soulseek(print: &cratarr_outside::acoustid::Print, length_ms: Option<i64>) -> Result<()> {
     if print.damaged > 0 {
@@ -1088,7 +1117,9 @@ fn refused_for_soulseek(print: &cratarr_outside::acoustid::Print, length_ms: Opt
         // In whole seconds, as slskd lists a length, by the one rule the search and the pairing judged it by (SKR4.1): never a
         // file found and paired, then refused here for a fraction of a second slskd's listing did not show.
         let heard = cratarr_assign::ms_of_secs(print.duration_secs.floor() as i64);
-        if cratarr_assign::fit(Some(want), heard) == cratarr_assign::Fit::No {
+        // Further off, its sound says whether the difference is silence (the owner, 2026-12-26).
+        let by_its_sound = || heard.is_some_and(|ms| cratarr_rules::length::by_its_sound(want, ms, cratarr_assign::LENGTH_SLACK_MS, &print.levels));
+        if cratarr_assign::fit(Some(want), heard) == cratarr_assign::Fit::No && !by_its_sound() {
             let off = heard.unwrap_or(0) - want;
             return Err(Unfit(format!("It is {:.0} s {} than the recording", off.abs() as f64 / 1000.0, if off > 0 { "longer" } else { "shorter" })).into());
         }
@@ -1638,6 +1669,22 @@ fn rel_of(root: &Path, p: &Path) -> Result<String> {
 mod tests {
     use super::*;
 
+    /// A fetched file with nothing in it, no bytes or zeros alone, is said as empty; one that holds something no decoder reads keeps
+    /// the decoder's words. Red first: the decoder's words for both.
+    #[tokio::test]
+    async fn a_file_of_only_zeros_is_said_as_empty() {
+        let d = std::env::temp_dir().join(format!("cratarr-zeros-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        for (name, bytes, empty) in [("zeros.mp3", vec![0_u8; 200_000], true), ("nothing.flac", Vec::new(), true), ("words.mp3", b"not sound at all".repeat(9_000), false)] {
+            let file = d.join(name);
+            std::fs::write(&file, bytes).unwrap();
+            let e = super::heard(&file).await.map(|_| ()).expect_err(name);
+            assert!(e.is::<Unfit>(), "{name}: the file's own fault");
+            assert_eq!(e.to_string() == "It is empty: nothing but zeros", empty, "{name}: {e}");
+        }
+        std::fs::remove_dir_all(&d).ok();
+    }
+
     /// SKR1.4: a release read for a fetch knows its release group, the twin rule's second route. MusicBrainz's lookup gives a
     /// release's group only when asked with `inc=release-groups` (its API's "inc= arguments", /ws/2/release: collections, labels,
     /// recordings, release-groups; a release looked up with `recordings+artist-credits` alone carries no `release-group`). The
@@ -1800,7 +1847,7 @@ mod tests {
 
     #[test]
     fn a_file_off_the_recordings_length_or_damaged_is_refused_before_acoustid() {
-        let p = |secs: f64, damaged: u32| cratarr_outside::acoustid::Print { fingerprint: String::new(), duration_secs: secs, damaged, flaws: Default::default() };
+        let p = |secs: f64, damaged: u32| cratarr_outside::acoustid::Print { fingerprint: String::new(), duration_secs: secs, damaged, flaws: Default::default(), levels: Vec::new() };
         assert!(refused_for(&p(240.0, 0), Some(241_500)).is_ok());
         assert_eq!(refused_for(&p(236.0, 0), Some(240_000)).unwrap_err().to_string(), "It is 4 s shorter than the recording");
         assert_eq!(refused_for(&p(240.0, 3), Some(240_000)).unwrap_err().to_string(), "3 frames would not decode");
@@ -1811,7 +1858,7 @@ mod tests {
     /// and the check passes it, both by 181 s: never found and paired, then refused by the check.
     #[test]
     fn skr42_the_census_file_passes_the_check_as_it_passed_the_search() {
-        let p = |secs: f64| cratarr_outside::acoustid::Print { fingerprint: String::new(), duration_secs: secs, damaged: 0, flaws: Default::default() };
+        let p = |secs: f64| cratarr_outside::acoustid::Print { fingerprint: String::new(), duration_secs: secs, damaged: 0, flaws: Default::default(), levels: Vec::new() };
         assert_eq!(cratarr_assign::fit(Some(179_800), cratarr_assign::ms_of_secs(181)), cratarr_assign::Fit::Within(1_200), "the pairing");
         assert!(refused_for_soulseek(&p(181.9), Some(179_800)).is_ok(), "the check, as the pairing");
         assert!(refused_for(&p(181.9), Some(179_800)).is_ok(), "single-track fetch's gate, the same rule");
@@ -1820,7 +1867,7 @@ mod tests {
     /// SKR4.3: a length truly off is still refused, in whole seconds, whatever slskd listed.
     #[test]
     fn skr43_a_truly_wrong_length_is_still_refused() {
-        let p = |secs: f64| cratarr_outside::acoustid::Print { fingerprint: String::new(), duration_secs: secs, damaged: 0, flaws: Default::default() };
+        let p = |secs: f64| cratarr_outside::acoustid::Print { fingerprint: String::new(), duration_secs: secs, damaged: 0, flaws: Default::default(), levels: Vec::new() };
         assert_eq!(refused_for_soulseek(&p(190.0), Some(180_000)).unwrap_err().to_string(), "It is 10 s longer than the recording");
         assert_eq!(refused_for_soulseek(&p(190.9), Some(180_000)).unwrap_err().to_string(), "It is 10 s longer than the recording");
         assert_eq!(refused_for_soulseek(&p(177.0), Some(180_000)).unwrap_err().to_string(), "It is 3 s shorter than the recording");
@@ -2061,17 +2108,17 @@ mod tests {
             app::switches::BACKGROUND, app::switches::set_for_tests, app::switches::TEST_STATE,
         };
         use cratarr_core::app::switches::PAUSED;
-        let _one = TEST_STATE.write().await;
+        let one = TEST_STATE.write().await;
         let d = dir("trackfile-paused");
         let from = d.join("cratarr/Old drive/06 Bloom.flac");
         old_flac(&from, "trackfile-paused");
         let track = track_of(delight(), "r7", false).unwrap();
-        let was = set_for_tests(BACKGROUND, false);
+        let was = set_for_tests(&one, BACKGROUND, false);
         let paused = take_held(&from, &d.join("staging/f1/06 Bloom.flac"), &track, |p| unless_paused(never_asked, p), door_prints).await;
-        set_for_tests(BACKGROUND, true);
+        set_for_tests(&one, BACKGROUND, true);
         let says = acoustid_says(0.97, "r7");
         let unpaused = take_held(&from, &d.join("staging/f2/06 Bloom.flac"), &track, |p| unless_paused(says, p), door_prints).await;
-        set_for_tests(BACKGROUND, was);
+        set_for_tests(&one, BACKGROUND, was);
         let err = paused.unwrap_err();
         assert!(err.is::<NotAsked>(), "{err:#}");
         assert_eq!(format!("{err:#}"), PAUSED);
@@ -2088,18 +2135,18 @@ mod tests {
             app::switches::BACKGROUND, app::switches::set_for_tests, app::switches::TEST_STATE,
         };
         use cratarr_core::app::switches::PAUSED;
-        let _one = TEST_STATE.write().await;
+        let one = TEST_STATE.write().await;
         let d = dir("trackfile-intake-paused");
         let from = d.join("cratarr/Old drive/06 Bloom.flac");
         old_flac(&from, "trackfile-intake-paused");
         let track = track_of(delight(), "r7", false).unwrap();
-        let was = set_for_tests(BACKGROUND, false);
+        let was = set_for_tests(&one, BACKGROUND, false);
         let paused = tokio::spawn({
             let (from, to, track) = (from.clone(), d.join("staging/f1/06 Bloom.flac"), track.clone());
             async move { take_held(&from, &to, &track, never_asked, door_prints).await }
         })
         .await;
-        set_for_tests(BACKGROUND, was);
+        set_for_tests(&one, BACKGROUND, was);
         let err = paused.expect("AcoustID was asked while paused").unwrap_err();
         assert!(err.is::<NotAsked>(), "{err:#}");
         assert_eq!(format!("{err:#}"), PAUSED);
@@ -2302,13 +2349,42 @@ mod tests {
         assert!(before == after, "nothing written into the files");
     }
 
+    /// The owner, 2026-12-26 ("If the 10s is silence we know what to do best"): a copy up to ten seconds shorter or longer than its
+    /// track is judged by its sound. Shorter, it passes where it falls into silence by itself, never where it breaks off, zeros
+    /// behind the break or not; longer, where what it has more is silence. Every gate's one rule.
+    #[test]
+    fn a_length_that_differs_by_silence_is_the_recordings() {
+        let tone = |t: f64| (0.3 * (TAU * 440.0 * t).sin()) as f32;
+        // Its sound to 3 s, then a fade of 60 dB over 2 s, then nothing.
+        let fades = |t: f64| if t < 5.0 { tone(t) * 10f32.powf(-1.5 * (t - 3.0).max(0.0) as f32) } else { 0.0 };
+        let stops = |t: f64| if t < 5.0 { tone(t) } else { 0.0 };
+        let copies = [
+            ("fades", wav("gate-length-fades", 6.0, fades), 13, Ok(())),
+            ("fades, too far off", wav("gate-length-far", 6.0, fades), 17, Err("It is 11 s shorter than the recording")),
+            ("breaks off", wav("gate-length-breaks", 6.0, tone), 13, Err("It is 7 s shorter than the recording")),
+            ("breaks off, zeros behind", wav("gate-length-zeros", 6.0, stops), 13, Err("It is 7 s shorter than the recording")),
+            ("silence behind", wav("gate-length-behind", 12.0, stops), 5, Ok(())),
+            ("more sound", wav("gate-length-more", 12.0, tone), 5, Err("It is 7 s longer than the recording")),
+        ];
+        let mut got = Vec::new();
+        for (what, file, secs, _) in &copies {
+            let print = cratarr_outside::acoustid::print(file);
+            std::fs::remove_file(file).ok();
+            let said = |refused: Result<()>| refused.map_err(|e| e.to_string());
+            let (soulseek, single) = (refused_for_soulseek(print.as_ref().unwrap(), Some(secs * 1000)), refused_for(print.as_ref().unwrap(), Some(secs * 1000)));
+            got.push((*what, said(soulseek), said(single)));
+        }
+        let want: Vec<_> = copies.iter().map(|(what, _, _, w)| (*what, w.map_err(str::to_string), w.map_err(str::to_string))).collect();
+        assert_eq!(got, want);
+    }
+
     /// SK5.5 (OQ-SK5): single-track fetch's gate, which the bulk queue fetches through too (`fetch` → `gate`), keeps refusing a
     /// file for its notes: both add into an album in Music with no review, the bulk queue by itself. Soulseek's rule passes it.
     #[tokio::test]
     async fn the_other_gates_keep_refusing_notes() {
         let sk = &Arc::new(crate::app::soulseek::Soulseek::without_server());
         use cratarr_media::analysis::flaws::Findings;
-        let print_of = |flaws: Findings| cratarr_outside::acoustid::Print { fingerprint: String::new(), duration_secs: 240.0, damaged: 0, flaws };
+        let print_of = |flaws: Findings| cratarr_outside::acoustid::Print { fingerprint: String::new(), duration_secs: 240.0, damaged: 0, flaws, levels: Vec::new() };
         let notes = [
             (print_of(Findings { clips: 5, first_clip: Some(106.0), ..Default::default() }), "Clipped at 1:46"),
             (print_of(Findings { clicks: vec![130.0], ..Default::default() }), "A click at 2:10"),

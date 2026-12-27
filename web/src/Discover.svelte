@@ -34,6 +34,7 @@ import { getDiscover } from './lib/listening/calls';
   import { NearBlocks } from './lib/lists/nearBlocks.svelte';
   import { inModeOrder, isSpotifyView, modeOf, type ReasonMode } from './lib/discover/discoverModes';
   import { discoverPrefs } from './lib/discover/discoverPrefs';
+  import { noteWords } from './lib/discover/noteWords';
   import SpotifyLibrary from './lib/discover/SpotifyLibrary.svelte';
   import { inSpotify, loadSpotify, spotify } from './lib/discover/spotify.svelte';
   import SectionHead from './lib/ui/SectionHead.svelte';
@@ -363,7 +364,7 @@ import { getDiscover } from './lib/listening/calls';
       <!-- The first look: the page's loader where it always is, how far it is under it (ui-conventions, Progress). -->
       <PageLoading>{@render how()}</PageLoading>
     {:else}
-      {#each view.found?.notes ?? [] as note (note)}<p class="note">{note}</p>{/each}
+      {#each view.found ? noteWords(view.found) : [] as note (note)}<p class="note">{note}</p>{/each}
     {/if}
     {#if !albums.length}
       <!-- Nothing found yet: the shared loading sign, not words of its own (the owner, 2026-10-26). -->

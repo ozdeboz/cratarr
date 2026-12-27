@@ -15,7 +15,7 @@ registerHooks({
 });
 const { effects } = await import('../harness/pageGlobals.ts');
 const { fromRest, player, settle, track } = await import('../harness/fakeStream.ts');
-const { local, playQueue } = player;
+const { keptHere, local, playQueue } = player;
 /** A report follows a change within this long (playOnTarget's reportSoon waits 250 ms). */
 const SOON_MS = 350;
 
@@ -97,4 +97,17 @@ test('a report that is never answered is given up, and the next one goes', async
   assert.equal(server.reports[1].playing, true, 'with what plays by then');
   assert.ok(limits[0].ms <= 15_000, `long before Cratarr takes the player for gone (75 s): ${limits[0].ms} ms`);
   assert.ok(logLines.some((l) => l.what === 'reports failing'), "written in the device's log");
+});
+
+test('a kept stop is answered with the queue whole, paused where it was', async () => {
+  told({ command: 'stop', kept: true, version: 9 });
+  await soon();
+  assert.deepEqual(server.reports.map((r) => [r.version, r.index, r.playing, r.queue?.map((t) => t.entry)]), [[9, 0, false, ['e-a', 'e-b']]]);
+});
+
+test('a kept stop that names where the music went leaves the queue in the list, as the screen goes there', async () => {
+  told({ command: 'stop', kept: true, moved_to: 'Kitchen', version: 9 });
+  await soon();
+  assert.deepEqual(keptHere.list[0]?.tracks.map((t) => t.entry), ['e-a', 'e-b']);
+  assert.deepEqual([server.reports.at(-1)?.index, server.reports.at(-1)?.queue], [-1, []], 'none of it plays here');
 });

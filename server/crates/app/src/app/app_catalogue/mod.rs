@@ -149,6 +149,10 @@ pub trait AppCatalogue {
     /// What the facts are read from as it stands now, as stamps: the job keeps them beside a build that fails (SCENARIOS-FB FB3).
     fn facts_stamps(&self, server: &std::sync::Weak<dyn cratarr_index::serve::view::ServeView>) -> Result<cratarr_domain::facts_due::Stamps>;
 
+    /// The facts kept, where they stand though they are due for `why` (`facts_as_they_stand`): the job asks this before it asks for a
+    /// build's room. None where they are to be built. Blocking.
+    fn facts_that_stand(&self, server: &std::sync::Weak<dyn cratarr_index::serve::view::ServeView>, why: cratarr_domain::facts_due::Why) -> Result<Option<Arc<Vec<cratarr_rules::crates::Facts>>>>;
+
     /// The facts built (the job's, SCENARIOS-S3.1), `why` they were due said in the log with their size; the version before served
     /// to readers until this one is swapped in. One build at a time (`facts_building`): 0.9.7's double read cannot come back, as at
     /// most the kept version and this one are held. Blocking. A request has no `Job` to hand it:
@@ -591,6 +595,11 @@ impl AppCatalogue for Catalogue {
         self.facts_inputs(server)
     }
 
+    fn facts_that_stand(&self, server: &std::sync::Weak<dyn cratarr_index::serve::view::ServeView>, why: cratarr_domain::facts_due::Why) -> Result<Option<Arc<Vec<cratarr_rules::crates::Facts>>>> {
+        let _one = self.facts_building().lock().unwrap_or_else(|p| p.into_inner());
+        facts_as_they_stand(self, server, why)
+    }
+
     fn build_crate_facts(&self, server: &std::sync::Weak<dyn cratarr_index::serve::view::ServeView>, _job: &cratarr_core::run::job::Job, why: cratarr_domain::facts_due::Why) -> Result<Arc<Vec<cratarr_rules::crates::Facts>>> {
         self.build_facts(server, why)
     }
@@ -598,9 +607,7 @@ impl AppCatalogue for Catalogue {
     #[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
     fn build_facts(&self, server: &std::sync::Weak<dyn cratarr_index::serve::view::ServeView>, why: cratarr_domain::facts_due::Why) -> Result<Arc<Vec<cratarr_rules::crates::Facts>>> {
         let _one = self.facts_building().lock().unwrap_or_else(|p| p.into_inner());
-        if why == cratarr_domain::facts_due::Why::Genres
-            && let Some(facts) = facts_as_they_stand(self, server)?
-        {
+        if let Some(facts) = facts_as_they_stand(self, server, why)? {
             return Ok(facts);
         }
         let began = std::time::Instant::now();
@@ -830,7 +837,10 @@ pub mod testing {
 
 /// The facts kept, where the library's genres are all that moved since and no file's Classical with them (`Why::Genres`): what a
 /// build would make again, noted as read with those genres. None where they are to be built.
-fn facts_as_they_stand(cat: &Catalogue, server: &std::sync::Weak<dyn cratarr_index::serve::view::ServeView>) -> Result<Option<Arc<Vec<cratarr_rules::crates::Facts>>>> {
+fn facts_as_they_stand(cat: &Catalogue, server: &std::sync::Weak<dyn cratarr_index::serve::view::ServeView>, why: cratarr_domain::facts_due::Why) -> Result<Option<Arc<Vec<cratarr_rules::crates::Facts>>>> {
+    if why != cratarr_domain::facts_due::Why::Genres {
+        return Ok(None);
+    }
     let genres = cat.facts_inputs(server)?.genres;
     let Some(facts) = cat.facts().lock().unwrap_or_else(|p| p.into_inner()).as_ref().map(|k| k.facts.clone()) else { return Ok(None) };
     if !server_there(server)?.classical_stands(&facts)? {

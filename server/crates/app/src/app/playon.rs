@@ -434,7 +434,7 @@ mod tests {
             p.get("Laptop", &acting).unwrap()
         };
         assert_eq!(says(1, &play["version"]).title.as_deref(), Some("tr-2"));
-        p.command("Laptop", Command::Remove { index: None, entry: Some(entry(1)) }, &acting).await.unwrap();
+        p.command("Laptop", Command::Remove { index: None, entry: Some(entry(1)), then: Default::default() }, &acting).await.unwrap();
         let removed = told(&mut laptop).into_iter().find(|m| m["command"] == "remove").expect("told the removal");
 
         // Under way when the queue changed: the next track is on its way, and nothing is sent.
@@ -474,7 +474,7 @@ mod tests {
             p.command("Laptop", Command::play((0..=before).map(t).collect(), 0, 0), &acting).await.unwrap();
             let play = told(&mut laptop).into_iter().find(|m| m["command"] == "play").expect("told to play");
             let entry = play["tracks"][before]["entry"].as_str().unwrap().to_string();
-            p.command("Laptop", Command::Remove { index: None, entry: Some(entry.clone()) }, &acting).await.unwrap();
+            p.command("Laptop", Command::Remove { index: None, entry: Some(entry.clone()), then: Default::default() }, &acting).await.unwrap();
             let removed = told(&mut laptop).into_iter().find(|m| m["command"] == "remove").expect("told the removal");
             let r = Report { index: before as i64, entry: Some(entry), version: removed["version"].as_u64(), playing: true, ..Report::default() };
             p.report("Laptop", r, &acting).unwrap();
@@ -844,14 +844,40 @@ mod tests {
         assert_eq!(order(&p), before);
 
         // Clear: the playing track plays on; Undo puts the rest back.
-        let undo = p.answer("tablet", Command::Clear, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap().unwrap();
+        let undo = p.answer("tablet", Command::Clear { then: Default::default() }, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap().unwrap();
         assert_eq!(order(&p), before[..1]);
         p.answer("tablet", undo, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
         assert_eq!(order(&p), before);
         // Nothing to clear: nothing to undo. (A queue of one, after a stop: a Play while one plays goes into it.)
         p.command("tablet", Command::Stop { moved_to: None, kept: false }, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
         p.command("tablet", Command::play(vec![t(1)], 0, 0), &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
-        assert_eq!(p.answer("tablet", Command::Clear, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap(), None);
+        assert_eq!(p.answer("tablet", Command::Clear { then: Default::default() }, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap(), None);
+    }
+
+    /// MORE-9: a clear or a removal that says `stop` turns off what would fill the queue again, the player told so before the edit;
+    /// said nothing, as from before, repeat stays on. Red first: it stays on whatever is said.
+    #[tokio::test]
+    async fn a_clear_that_says_stop_turns_repeat_and_autoplay_off() {
+        use cratarr_base::app::queue_base::{Repeat, Then};
+        let cratarr = &cratarr_domain::serve::who::Acting::Cratarr;
+        let auto = Command::Autoplay { mode: cratarr_domain::app::radio_base::AutoplayMode::Similar, albums: None, restart: None, seed: None, within: None };
+        for (fills, off) in [(Command::Repeat { mode: Repeat::All }, "repeat"), (auto, "autoplay")] {
+            let p = play_on().await;
+            let mut tablet = p.connect("tablet", cratarr).unwrap();
+            p.command("tablet", Command::play(["a", "b"].map(|id| QueueTrack { source: "cratarr".into(), id: id.into(), name: id.into(), ..QueueTrack::default() }).to_vec(), 0, 0), cratarr).await.unwrap();
+            p.command("tablet", fills, cratarr).await.unwrap();
+            let on = |p: &PlayOn| {
+                let v = p.get("tablet", cratarr).unwrap();
+                v.repeat == Repeat::All || v.autoplay.is_some()
+            };
+            p.command("tablet", Command::Clear { then: Then::Go }, cratarr).await.unwrap();
+            assert!(on(&p), "{off}: goes on");
+            told(&mut tablet);
+            p.command("tablet", Command::Clear { then: Then::Stop }, cratarr).await.unwrap();
+            assert!(!on(&p), "{off}: stopped");
+            let words: Vec<String> = told(&mut tablet).iter().filter_map(|c| c["command"].as_str().map(str::to_string)).collect();
+            assert_eq!(words, [off, "upcoming"], "told in turn");
+        }
     }
 
     #[tokio::test]
@@ -1280,7 +1306,7 @@ mod tests {
             Command::Next,
             Command::Previous,
             Command::Add { from: PlayFrom::default(), tracks: vec![track("tr-9")], at: None, after: None, how: Some("next".into()), now: false },
-            Command::Remove { index: Some(0), entry: None },
+            Command::Remove { index: Some(0), entry: None, then: Default::default() },
             Command::Upcoming { tracks: Vec::new(), shuffled: None },
         ] {
             let refused = p.answer("Bob phone", c, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap_err();

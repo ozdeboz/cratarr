@@ -351,17 +351,19 @@ From: [decision 0036](../../decisions/0036-radio.md), amended;
 
 ### MORE-8 Repeat is one of Autoplay's choices, its next round a lane ahead
 
-Planned: 0.20.2. Until then, repeat is set in the queue's menu: off, one (the playing track starts again when it ends) or all
-(after the last track, the record's or playlist's own tracks are added again as a new round, shuffled anew where it played
-shuffled; tracks added by hand do not come again). Each round stays in the queue, which grows by a round each time, and More
-music's chip says Off meanwhile.
-
 Repeat one goes, everywhere: to hear the playing track again, Play next on it. Repeat is one of Autoplay's choices in the More
 music sheet, beside Stop and the others, and its chip shows it. Its next round waits marked in a lane of its own, one round ahead,
 and the round played makes way, so the queue keeps its length (a second exception, after QUE-10's, to a past that only grows). Off
 takes out the round ahead. The round ahead copies the queue as it stands, in the order the queue holds it, a shuffle's order
 included, and is made again when that order changes; to hear another order, shuffle again. Radio's tracks go on under it. On a
-Kodi, Cratarr plays the round as on every player, adding it to Kodi's playlist a round ahead, Kodi's own repeat off.
+Kodi, Cratarr plays the round as on every player, adding it to Kodi's playlist a round ahead, Kodi's own repeat off; repeat all set
+on Kodi itself (its remote, a Home Assistant automation) is taken as Cratarr's, as a car's or a controller's repeat is in the app.
+
+The round ahead is made when fewer than three tracks are to come, as early as Autoplay asks, so one goes into the other without a
+gap. It holds each of the queue's own tracks once; those added by hand play once. A shuffle mixes it too, by itself. A track taken
+out of it is not in the next round. A tap in a list on a track that waits in it plays the round from there, those passed at its end;
+in the queue sheet it moves up as any track to come (QUE-10). Previous on the queue's first track goes to its last. Something new
+played keeps Repeat on, as it does Autoplay's other choices.
 
 - **Given:** a playlist of six tracks, with Repeat chosen.
 - **When:** its sixth track plays.
@@ -373,8 +375,6 @@ From: [decision 0033](../../decisions/0033-cratarr-holds-the-queues.md), amended
 Autoplay's, in a lane).
 
 ### MORE-9 Before the queue fills itself again, a sheet asks
-
-Planned: 0.20.2.
 
 When the last track still to come is taken out, or the queue is cleared, and repeat or Autoplay would fill it again, a sheet asks
 first: "Stop after this track" turns off what would fill it; "Keep going" lets it fill the queue. Clear always asks: there is no
@@ -627,8 +627,7 @@ on a skip) and 2026-10-27 (the tape's settings on one page, Start and stop first
   [decision 0055](../../decisions/0055-android-auto.md) (Android Auto): a design, built when a car with Android Auto comes.
 - [Decision 0037](../../decisions/0037-sync-play.md) (sync play) and its amendments: SYNC-1 to SYNC-4. Its correction of drift
   (the amendment of 2026-10-23: measured first, then Snapcast's kind) is not written here yet.
-- 0033's amendment of 2026-12-21 (repeat as one of Autoplay's choices), decided for 0.20.2 in the runway's point-release list:
-  MORE-8 and MORE-9.
+- 0033's amendment of 2026-12-21 (repeat as one of Autoplay's choices), built in 0.20.2: MORE-8 and MORE-9.
 - The owner's Play on Kodi (2026-10-16), with [decision 0043](../../decisions/0043-sign-in-everywhere.md)'s amendment of
   2026-12-03 (signed links kept good) and 0051: PON-7, PON-8.
 - [Decision 0074](../../decisions/0074-winding.md) (winding), with the owner's changes to its settings, 2026-10-27 to 2026-10-31,

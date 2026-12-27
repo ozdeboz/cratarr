@@ -197,8 +197,13 @@ fn keep(dir: &Path, record: i64, stamp: &str, picture: &[u8], was: Option<&PathB
 
 /// The folder brought up to the library's covers, a cover at a time, each logged as it is made or goes. How many were made.
 pub async fn make(serve: &Arc<Serve>) -> Result<usize> {
-    make_at(serve, &cratarr_core::run::pace::BACKGROUND).await
+    let made = make_at(serve, &cratarr_core::run::pace::BACKGROUND).await;
+    cratarr_core::memwatch::waited_in_all(MAKING_SMALL);
+    made
 }
+
+/// What Activity and the log call it.
+const MAKING_SMALL: &str = "Making small covers";
 
 /// [`make`], each cover an item at `gate`'s pace (the process's, or a test's own): it starts at the rule's time, with room for the
 /// resize's own peak, and its picture's bytes are counted; the pace's pause after it is the breath between covers. Seen in Activity
@@ -217,7 +222,7 @@ async fn make_at(serve: &Arc<Serve>, gate: &'static cratarr_core::run::pace::Gat
     todo.sort_unstable();
     let mut made = 0;
     for (record, stamp) in todo {
-        let Ok(mut item) = gate.turn_seen("library", "Making small covers", need).await else {
+        let Ok(mut item) = gate.turn_seen("library", MAKING_SMALL, need).await else {
             tracing::warn!(target: "library", "small covers not made: a cover's resize never fits in this container's memory");
             return Ok(made);
         };

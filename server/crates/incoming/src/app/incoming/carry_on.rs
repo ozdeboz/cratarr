@@ -8,6 +8,9 @@
 //! So the player stops right before the move (a stopped player reports nothing), the server hears of the new folders
 //! at once and of the old ones only once the same track plays again, on its new item, from where it stopped, with the
 //! rest of the album after it.
+//!
+//! Adding or moving a record stops nobody (`old_files`, CPY-8), unless its files are converted on the way in: what plays is another
+//! file then. This is for those, and for Replace.
 
 use cratarr_domain::ids::FolderKey;
 use cratarr_core::run::Blocking;

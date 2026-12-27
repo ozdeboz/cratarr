@@ -15,6 +15,15 @@ class DeviceAnswersTest {
     private fun page(name: String) = File("../../web/src/lib/core/$name").readText().replace("\r\n", "\n")
 
     @Test
+    fun a_shuffle_is_the_rules() {
+        val shuffle = source("PlayerService.kt").substringAfter("private fun shuffleUpcoming(", "").substringBefore("\n    }\n")
+        assertTrue("which tracks move is the rule's: those added by hand stay in front", shuffle.contains("shuffleOrder(lanes,"))
+        assertTrue("put on the player as every order of the rules'", shuffle.contains("arrange(p, "))
+        assertFalse("no shuffle of its own", shuffle.contains(".shuffled()"))
+        assertTrue("repeat's round ahead, mixed by itself, is not made again for it", shuffle.contains("Repeat.taken()"))
+    }
+
+    @Test
     fun when_autoplay_asks_and_how_many_are_the_rules() {
         val radio = source("Radio.kt")
         assertTrue(radio.contains("autoplayDue(count.toUInt(), c.toUInt())"))
@@ -27,14 +36,6 @@ class DeviceAnswersTest {
         val radio = source("Radio.kt")
         assertTrue(radio.contains("radioPlace("))
         assertFalse("no walk of its own over the lanes", radio.contains("== \"next\") at++"))
-    }
-
-    @Test
-    fun the_next_round_of_repeat_all_is_the_rules() {
-        val repeat = source("Repeat.kt")
-        assertTrue(repeat.contains("nextRound(queue,"))
-        assertFalse("no shuffle of its own", repeat.contains(".shuffle()"))
-        assertFalse("no places of its own", repeat.contains("sortedMapOf"))
     }
 
     @Test

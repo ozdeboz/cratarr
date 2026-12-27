@@ -38,7 +38,7 @@ async fn a_record_is_searched_now() {
 async fn a_refused_tracks_copy_is_let_go() {
     let w = with_a_list("sk-word").await;
     soulseek::list_for_tests(&w.app.soulseek, "ss-1", 1);
-    let refused = Refused { disc: 1, position: 1, user: "ann".into(), dir: "d".into(), file: "01 Slack Water.flac".into(), why: "Too short".into(), kept: Some("held/ss-1/01 Slack Water.flac".into()) };
+    let refused = Refused { disc: 1, position: 1, user: "ann".into(), dir: "d".into(), file: "01 Slack Water.flac".into(), why: "Too short".into(), by_sound: true, kept: Some("held/ss-1/01 Slack Water.flac".into()) };
     soulseek::change_for_tests(&w.app.soulseek, "ss-1", |i| (i.state, i.refused) = (State::Waiting, vec![refused]));
     let word = json!({ "disc": 1, "position": 1, "word": "letgo" });
     let (status, refused) = w.json(&w.session("bob"), Method::POST, "/api/soulseek/ss-1/track", word.clone()).await;

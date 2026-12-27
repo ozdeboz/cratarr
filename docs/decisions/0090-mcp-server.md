@@ -42,3 +42,11 @@ answer where the account answers requests; optionally one state.
 
 The `health` tool answers only a key whose account is an administrator. Built so by rule in 0.19.3; confirmed by the owner,
 2026-12-25.
+
+## Amended (2026-12-26): the search reads beyond the library
+
+The owner, asked whether what the search shows from Discogs and MusicBrainz should be readable there: "Yes". With `beyond`,
+`search` also gives those records in the order the page shows them, each with its sources and how many of the words its artist
+and title hold, and the sources that failed. It is the page's own search: its kept answer, or its one job, which the tool waits
+for. So it asks MusicBrainz and Discogs, as the page does; the key they are asked with is never told. A reading key is enough
+here, and still may not begin a search anywhere else.

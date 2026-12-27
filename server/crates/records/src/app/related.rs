@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use cratarr_domain::identity::{Held, Listed, same_listed};
 
 use super::references::Outcome;
+use cratarr_outside::app::outside::Why;
 use cratarr_discography::discography_catalogue::CatalogueArtists;
 use crate::app::records_data::RecordsData;
 use cratarr_discography::discography_data::UserDataPersons;
@@ -73,6 +74,9 @@ pub struct Related {
 pub struct Found {
     pub at: i64,
     pub artists: Vec<Related>,
+    /// Read with nobody there, so Bandcamp was not asked for the new ones' albums (BC-1): read again for someone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unasked: bool,
 }
 
 /// An artist an artist page asks about (C55): who they are, and their MusicBrainz id.
@@ -220,7 +224,7 @@ fn unheard_of(mbid: &str) -> Option<(i64, Vec<(&'static str, Outcome)>)> {
 /// `discover::LIST_RETRY_SECS` whatever is kept, not before.
 pub fn kept(userdata: &cratarr_store::userdata::UserData, outside: &cratarr_outside::app::outside::Outside, mbid: &str, now: i64) -> Result<(Option<Found>, bool)> {
     let found = userdata.related_artists(mbid)?.and_then(|(_, json)| serde_json::from_str::<Found>(&json).ok());
-    let old = found.as_ref().is_none_or(|f| now - f.at > FRESH_SECS);
+    let old = found.as_ref().is_none_or(|f| f.unasked || now - f.at > FRESH_SECS);
     let due = match unheard_of(mbid) {
         Some((_, said)) if !super::references::still_said(outside, &said, now) => true,
         Some((at, said)) if said.iter().any(|(_, o)| *o != Outcome::Off) => now - at > super::discover::LIST_RETRY_SECS,
@@ -234,8 +238,10 @@ pub fn kept(userdata: &cratarr_store::userdata::UserData, outside: &cratarr_outs
 /// look of the same artist runs, what is kept (possibly nothing).
 pub async fn kept_or_look(catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, name: &str, mbid: &str, by: cratarr_outside::app::outside::By) -> Result<Found> {
     // Bandcamp's hold read where the look would ask it: its job's outside services.
-    let (userdata2, o, key) = (userdata.clone(), by.outside().clone(), mbid.to_string());
-    let (found, due) = cratarr_core::run::spawn_blocking(move || kept(&userdata2, &o, &key, cratarr_core::app::moment::now_secs())).await??;
+    let (userdata2, o, key, now) = (userdata.clone(), by.outside().clone(), mbid.to_string(), cratarr_core::app::moment::now_secs());
+    let (found, due) = cratarr_core::run::spawn_blocking(move || kept(&userdata2, &o, &key, now)).await??;
+    // Read with nobody there, it is due for someone alone: another read of nobody's would ask Bandcamp no more than the first.
+    let due = due && !(by.why() == Why::Background && found.as_ref().is_some_and(|f| f.unasked && now - f.at <= FRESH_SECS));
     if !due || !begins(mbid) {
         // A1.2.3: marked as the library is now.
         let mut found = found.unwrap_or_default();
@@ -302,7 +308,8 @@ pub async fn read_for(catalogue: &Arc<cratarr_store::catalogue::Catalogue>, user
 /// One MusicBrainz id's look as `artist_reads::due` sees it (`Subject::related`): when it was last kept, and when a look last could
 /// not hear a source that answers now (its retry); a source said switched off then and on now is read at once (F1.6). Blocking.
 pub fn look_state(userdata: &cratarr_store::userdata::UserData, outside: &cratarr_outside::app::outside::Outside, mbid: &str, now: i64) -> Result<cratarr_domain::artist_reads::List> {
-    let mut read = userdata.related_artists(mbid)?.map(|(at, _)| at);
+    // One read with nobody there is read again at once, for whoever opens the artist (`Found::unasked`).
+    let mut read = userdata.related_artists(mbid)?.filter(|(_, json)| !serde_json::from_str::<Found>(json).is_ok_and(|f| f.unasked)).map(|(at, _)| at);
     let mut failed = None;
     if let Some((at, said)) = unheard_of(mbid) {
         if !super::references::still_said(outside, &said, now) {
@@ -575,9 +582,11 @@ async fn look(catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &A
         .collect();
     // The library's (A1.2): by their MusicBrainz id first, by name only where it can be no other.
     artists = marked(catalogue, artists).await?;
-    // The new ones on Bandcamp, the most related first.
+    // The new ones on Bandcamp, the most related first; with nobody there, left to someone's read (BC-1).
+    let nobody = by.why() == Why::Background;
+    let unasked = nobody && musicbrainz && artists.iter().any(|r| r.id.is_none());
     artists.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.name.cmp(&b.name)));
-    for (looked, r) in artists.iter_mut().filter(|r| musicbrainz && r.id.is_none()).take(BANDCAMP_LOOKS).enumerate() {
+    for (looked, r) in artists.iter_mut().filter(|r| musicbrainz && !nobody && r.id.is_none()).take(BANDCAMP_LOOKS).enumerate() {
         if looked == 0 && cratarr_store::app::switches::is_on(cratarr_store::app::switches::BANDCAMP) {
             asks(mbid, "bandcamp");
         }
@@ -593,7 +602,7 @@ async fn look(catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &A
         plays(b).cmp(&plays(a)).then_with(|| b.score.total_cmp(&a.score)).then_with(|| a.name.cmp(&b.name))
     });
     artists.truncate(MOST);
-    Ok((Found { at: cratarr_core::app::moment::now_secs(), artists }, said, heard_mb))
+    Ok((Found { at: cratarr_core::app::moment::now_secs(), artists, unasked }, said, heard_mb))
 }
 
 #[cfg(test)]
@@ -615,6 +624,7 @@ mod tests {
                 album: Some("Fernweh".into()),
                 score: 0.75,
             }],
+            unasked: false,
         };
         let json = serde_json::to_string(&found).unwrap();
         let back: Found = serde_json::from_str(&json).unwrap();

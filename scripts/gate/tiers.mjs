@@ -6,8 +6,9 @@
 // merge to trunk needs), release (landing with the release candidate, the upgrade rehearsal and the image's memory).
 //
 //   node scripts/gate/tiers.mjs required <tier> [paths file]     the steps, one a line, in the gate's order
-//   node scripts/gate/tiers.mjs unproven <tier> <note file> [paths file]
-//                                                               the required steps not green, one a line; exit 1 if any
+//   node scripts/gate/tiers.mjs unproven <tier> <note file> [paths file] [<step>...]
+//                                                               the required steps not green, one a line, but those named
+//                                                               last where the tier goes on without them; exit 1 if any
 //   node scripts/gate/tiers.mjs carried <tier> <base note file> [paths file]
 //                                                               the steps a fix carries from its base's tree, one a line
 //   node scripts/gate/tiers.mjs scheduled                       the weekly set, one a line
@@ -80,10 +81,17 @@ export function unproven(steps, latest) {
   return steps.filter((step) => latest.get(step) !== 0);
 }
 
-/** The always-run steps that read prose: privacy reads every added line and message, plan reads the docs. The owner's rule
- * carries a note to a tree whose diff no step reads; a prose diff is read by these two, so by that rule itself they run
- * on it again, and every other step of a landing carries (docs/plans.md, nothing lands untested). */
-export const READS_PROSE = ['privacy', 'plan'];
+/** Of the steps still wanted, `left`, those a tier's answer here waits for. `away`: the steps this machine cannot answer (privacy,
+ * where no list of names is held). A check goes on without them; a landing and a release wait for every one, so neither is ever
+ * proven by a machine that could not ask. */
+export function waitsFor(tier, left, away) {
+  return tier === 'check' ? left.filter((step) => !away.includes(step)) : left;
+}
+
+/** The always-run steps that read prose: secrets and privacy read every added line and message, commits every message, plan the
+ * docs. The owner's rule carries a note to a tree whose diff no step reads; a prose diff is read by these, so by that rule
+ * itself they run on it again, and every other step of a landing carries (docs/plans.md, nothing lands untested). */
+export const READS_PROSE = ['secrets', 'commits', 'privacy', 'plan'];
 
 /** Whether `changes` is prose no step but READS_PROSE reads: each path Markdown or under docs/, reaching no test step (a
  * what's-new page reaches the server's steps, the server's spec and CONTRIBUTING.md its tests, as reach.mjs says). */
@@ -122,7 +130,7 @@ function changes(file) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const [mode, tier, a, b] = process.argv.slice(2);
+  const [mode, tier, a, b, ...away] = process.argv.slice(2);
   if (mode === 'landable') {
     const [note, paths, ...rest] = process.argv.slice(3);
     const parents = [];
@@ -137,15 +145,16 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     const left = unproven(required(tier, changes(b)), results(note));
     // A proof's own browser and routes (the owner, 2026-12-19): green elsewhere is not this proof's.
     if (tier !== 'check') left.push(...ranInLastProof(note, ['browser', 'routes']).filter((s) => !left.includes(s)));
-    if (left.length) console.log(left.join('\n'));
-    process.exitCode = left.length ? 1 : 0;
+    const open = waitsFor(tier, left, away);
+    if (open.length) console.log(open.join('\n'));
+    process.exitCode = open.length ? 1 : 0;
   } else if (mode === 'carried') {
     const steps = carried(tier, changes(b), a ? readFileSync(a, 'utf8') : '');
     if (steps.length) console.log(steps.join('\n'));
   } else if (mode === 'scheduled') {
     console.log(SCHEDULED.join('\n'));
   } else {
-    console.error('required <tier> [paths file] | unproven <tier> <note file> [paths file] | carried <tier> <base note file> [paths file] | scheduled | landable <note file> <paths file> [<note file> <paths file>...]');
+    console.error('required <tier> [paths file] | unproven <tier> <note file> [paths file] [<step>...] | carried <tier> <base note file> [paths file] | scheduled | landable <note file> <paths file> [<note file> <paths file>...]');
     process.exitCode = 2;
   }
 }

@@ -2,6 +2,7 @@
 // alone): a row per artist chip, in the chips' order, each the artist's other records here, newest first; a record shown under an
 // earlier chip is not shown again, and an artist with nothing else here has no row (lib/records/AlbumMore draws each). Pure, so the tests
 // take it as it is.
+import { arranged } from '../wasm/order';
 import { isArtistId, type AlbumChip, type ArtistOf } from './artistIds';
 import { artistCredits } from '../crates/artistCredits';
 
@@ -16,11 +17,10 @@ const isBy = (a: Listed, who: AlbumChip) => {
   return !!a.artists?.some((x) => (id && x.id ? x.id === id : x.name.toLowerCase() === name)) || (!id && artistCredits(a.artist).includes(name));
 };
 
-/** `who`'s other records among `albums`, newest first: never `album` itself, nor one of an artist `above` (a row before it). */
+/** `who`'s other records among `albums`, newest first, of one year by title: never `album` itself, nor one of an artist `above` (a row before it). */
 export function moreFrom<A extends Listed>(albums: readonly A[], album: string, who: AlbumChip, above: readonly AlbumChip[] = []): A[] {
-  return albums
-    .filter((a) => a.id !== album && isBy(a, who) && !above.some((b) => isBy(a, b)))
-    .sort((a, b) => (b.year ?? 0) - (a.year ?? 0) || a.title.localeCompare(b.title));
+  const more = albums.filter((a) => a.id !== album && isBy(a, who) && !above.some((b) => isBy(a, b)));
+  return arranged(more, 'value', false, (a) => ({ value: a.year ? -a.year : null, title: a.title, id: a.id }));
 }
 
 /** Whose rows come under a record: each chip's artist, in the chips' order, once (a chip of the same name and no other id is the

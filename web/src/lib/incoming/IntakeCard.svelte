@@ -9,7 +9,7 @@
 import { getIntakeCard } from './calls';
   import { plural } from '../listening/insights.svelte';
   import Notice from '../ui/Notice.svelte';
-  import { clockText } from '../playing/remote.svelte';
+  import { clockText } from '../core/amounts';
   import Group from '../ui/Group.svelte';
   import Item from '../ui/Item.svelte';
   import { middleOf, peaksOf } from './intakeRows';

@@ -15,7 +15,8 @@ use cratarr_domain::settings::LibraryKind;
 pub enum WantCopy {
     /// Made in the asker's own music.
     Made,
-    /// The asker has no own music, or a copy of it is in theirs already: nothing to say.
+    /// The asker has no own music, or a copy of it is in theirs already, or its one whole copy is in own music switched off: no copy to
+    /// make.
     Nothing,
     /// No copy of it is known whole (S.1): nothing copied; the Want goes to the fetchers.
     NoneWhole,
@@ -26,10 +27,12 @@ pub enum WantCopy {
 }
 
 /// What a Want of a record the library holds copies into its asker's own music (T5): nothing where the asker holds a copy of it in
-/// their own music already; none where no copy is known whole; else the copy, by its catalogue folder and place.
+/// their own music already, nor where it is whole only in own music switched off; none where no copy is known whole; else the copy, by
+/// its catalogue folder and place.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Chosen {
     Theirs,
+    Off,
     NoneWhole,
     From(i64, String),
 }
@@ -42,8 +45,10 @@ pub fn want_copy(copies: &[(Copy, cratarr_catalogue::catalogue::identity::Lacks)
     if asker.is_some_and(|a| copies.iter().any(|(c, _)| c.folder == FolderKey::of_row(a))) {
         return Chosen::Theirs;
     }
-    let whole: Vec<Copy> = copies.iter().filter(|(c, l)| c.kind != LibraryKind::Incoming && !off.contains(&c.folder.number()) && crate::catalogue::identity::copies(*l)).map(|(c, _)| c.clone()).collect();
-    copy_for(&whole, None, &[]).map_or(Chosen::NoneWhole, |c| Chosen::From(c.folder.number(), c.dir.clone()))
+    let whole = copies.iter().filter(|(c, l)| c.kind != LibraryKind::Incoming && crate::catalogue::identity::copies(*l)).map(|(c, _)| c.clone());
+    let (switched_off, on): (Vec<Copy>, Vec<Copy>) = whole.partition(|c| off.contains(&c.folder.number()));
+    let none = if switched_off.is_empty() { Chosen::NoneWhole } else { Chosen::Off };
+    copy_for(&on, None, &[]).map_or(none, |c| Chosen::From(c.folder.number(), c.dir.clone()))
 }
 
 /// When a copy came, of an album listed as that one copy's library lists it: the copy's own date. Where it has none, the record's,

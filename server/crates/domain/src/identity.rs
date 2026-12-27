@@ -71,6 +71,20 @@ pub fn title_key(title: &str) -> String {
     title.split(|c: char| !c.is_alphanumeric()).filter(|w| type_named(w).is_none()).map(fold).collect()
 }
 
+/// The types (`type_named`: "ep", "album") a word of one of two titles names and none of the other's does.
+pub fn types_apart(one: &str, other: &str) -> Vec<&'static str> {
+    let of = |t: &str| -> std::collections::BTreeSet<&'static str> { t.split(|c: char| !c.is_alphanumeric()).filter_map(type_named).collect() };
+    of(one).symmetric_difference(&of(other)).copied().collect()
+}
+
+/// Whether a listed title is a record's but for the word of a type the record is of (`kind`, as its source says it): "Kite EP" is the
+/// EP "Kite", never the album.
+pub fn one_but_for_type(title: &str, kind: Option<&str>, listed: &str) -> bool {
+    let key = title_key(title);
+    let is = |kinds: &[&str]| kind.is_some_and(|k| kinds.iter().any(|x| k.eq_ignore_ascii_case(x)));
+    !key.is_empty() && title_key(listed) == key && types_apart(title, listed).iter().all(|w| if *w == "ep" { is(&["ep", "single"]) } else { is(&["album"]) })
+}
+
 /// The words that may stand beside "deluxe" or "expanded" where a title names such an edition and nothing else.
 const EDITION_WORDS: [&str; 9] = ["deluxe", "expanded", "super", "the", "edition", "version", "anniversary", "limited", "and"];
 
@@ -157,6 +171,18 @@ pub fn held_by_others(held: &[(i64, &str)]) -> std::collections::HashMap<i64, Ve
 pub fn discogs_marked(name: &str) -> bool {
     let name = name.trim_end();
     name.strip_suffix(')').and_then(|n| n.rsplit_once(" (")).is_some_and(|(before, n)| !before.trim().is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Discogs' artists of a release or a master as one line, each its name and the text that joins it to the next: one alone as Discogs
+/// writes the name, its "(n)" mark with it; several without theirs, joined as Discogs joins them ("A, B Feat. C").
+pub fn discogs_line(artists: &[(&str, &str)]) -> String {
+    let bare = |name: &str| if discogs_marked(name) { name.rsplit_once(" (").map_or(name, |(n, _)| n).trim().to_string() } else { name.trim().to_string() };
+    let joined = |join: &str| if matches!(join.trim(), "" | ",") { ", ".to_string() } else { format!(" {} ", join.trim()) };
+    match artists {
+        [] => String::new(),
+        [(one, _)] => one.trim().to_string(),
+        [before @ .., (last, _)] => before.iter().map(|(name, join)| bare(name) + &joined(join)).collect::<String>() + &bare(last),
+    }
 }
 
 /// A reference an artist holds, or a Listed artist carries: its source and its value (an artist's, at that source).
@@ -564,5 +590,41 @@ mod tests {
         assert!(titled_as("Embrace (feat. Phoebe Killdeer)", "Embrace"), "a guest folds");
         assert!(!titled_as("Breakwater", "Pier"));
         assert!(same_title("The Wall (Remastered)", "Wall") && !same_title("", ""));
+    }
+
+    /// A listed title is the record's but for "EP" or "LP" where the record is of that type, never another's.
+    #[test]
+    fn a_title_but_for_the_word_of_its_type() {
+        for (one, other, apart) in [("Kite EP", "Kite", vec!["ep"]), ("Kite EP", "Kite LP", vec!["album", "ep"]), ("Kite EP", "The Kite (ep)", vec![]), ("Epoch", "Kite", vec![])] {
+            assert_eq!(types_apart(one, other), apart, "{one}, {other}");
+        }
+        for (title, kind, listed, same) in [
+            ("Kite", Some("EP"), "Kite EP", true),
+            ("Kite", Some("single"), "Kite EP", true),
+            ("Kite", Some("Album"), "Kite EP", false),
+            ("Kite", None, "Kite EP", false),
+            ("Kite", Some("album"), "Kite LP", true),
+            ("Kite", Some("ep"), "Kite LP", false),
+            ("Kite EP", Some("ep"), "Kite", true),
+            ("Kite", None, "Kite", true),
+            ("Kite", Some("ep"), "Kites EP", false),
+        ] {
+            assert_eq!(one_but_for_type(title, kind, listed), same, "{title} ({kind:?}), {listed}");
+        }
+    }
+
+    /// Discogs' artists as one line: one alone with its mark, several without theirs and joined as Discogs joins them.
+    #[test]
+    fn discogs_artists_are_one_line() {
+        for (artists, line) in [
+            (vec![], ""),
+            (vec![(" Kite (2) ", ",")], "Kite (2)"),
+            (vec![("Kite (2)", ","), ("Orr (3)", "")], "Kite, Orr"),
+            (vec![("Kite", ""), ("Orr", "")], "Kite, Orr"),
+            (vec![("Kite", " & "), ("Orr", "Feat."), ("Fell (12)", "")], "Kite & Orr Feat. Fell"),
+            (vec![("Kite (UK)", "/"), (" Orr ", "")], "Kite (UK) / Orr"),
+        ] {
+            assert_eq!(discogs_line(&artists), line);
+        }
     }
 }

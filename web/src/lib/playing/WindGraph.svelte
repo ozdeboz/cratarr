@@ -5,7 +5,7 @@
   // the limit.
   import { duration, playing, position } from './remote.svelte';
   import type { Wind } from './startStop';
-  import { clockText } from './remote.svelte';
+  import { clockText } from '../core/amounts';
   import SpeedGraph from './SpeedGraph.svelte';
   import { rate, tapPlan } from './windShape';
 

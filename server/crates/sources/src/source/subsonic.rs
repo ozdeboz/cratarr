@@ -14,6 +14,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use cratarr_core::app::library::epoch_now;
+use cratarr_core::source::Loaded;
 use cratarr_core::{
     source::Choice, source::Field, source::FieldKind, source::Fut, source::Kind, source::Library, source::Playing,
     source::PlaylistEvent, source::Source, source::Status, source::text, source::Track, source::Values,
@@ -520,20 +521,6 @@ impl Source for SubsonicSource {
 
     fn now_playing<'a>(&'a self, _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, Option<Playing>> {
         Box::pin(async move {
-            #[derive(Deserialize)]
-            #[serde(rename_all = "camelCase")]
-            struct Entry {
-                #[serde(flatten)]
-                song: Song,
-                username: Option<String>,
-                minutes_ago: Option<i64>,
-                player_name: Option<String>,
-            }
-            #[derive(Deserialize, Default)]
-            struct NowPlaying {
-                #[serde(default)]
-                entry: Vec<Entry>,
-            }
             let np: Option<NowPlaying> = self.api.call("getNowPlaying", &[], "nowPlaying").await?;
             // This account's newest; the server reports no position, only minutes since it started.
             let Some(e) = np
@@ -549,6 +536,13 @@ impl Source for SubsonicSource {
             let started_at = e.minutes_ago.map(|m| epoch_now() - m * 60);
             let track = self.to_track(e.song).await;
             Ok(Some(Playing { track, progress: None, player: e.player_name, started_at, favorite, upcoming: Vec::new() }))
+        })
+    }
+
+    fn loaded<'a>(&'a self, _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, Vec<Loaded>> {
+        Box::pin(async move {
+            let np: Option<NowPlaying> = self.api.call("getNowPlaying", &[], "nowPlaying").await?;
+            Ok(loaded_in(&np.unwrap_or_default().entry))
         })
     }
 
@@ -912,6 +906,29 @@ impl Source for SubsonicSource {
     }
 }
 
+/// One player's line of `getNowPlaying`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NowPlayingEntry {
+    #[serde(flatten)]
+    song: Song,
+    username: Option<String>,
+    minutes_ago: Option<i64>,
+    player_name: Option<String>,
+}
+
+/// `getNowPlaying`'s answer: what plays, every account's.
+#[derive(Deserialize, Default)]
+struct NowPlaying {
+    #[serde(default)]
+    entry: Vec<NowPlayingEntry>,
+}
+
+/// What every account's players have loaded; whether one is paused the server does not say.
+fn loaded_in(entries: &[NowPlayingEntry]) -> Vec<Loaded> {
+    entries.iter().map(|e| Loaded { track: e.song.id.clone(), paused: false }).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -935,6 +952,16 @@ mod tests {
         assert!(s.starred.is_some());
         let d = summarize(&[&s]);
         assert_eq!((d.tracks, d.format.as_deref(), d.bitrate_kbps, d.duration_secs), (1, Some("MP3"), Some(64), Some(4.0)));
+    }
+
+    #[test]
+    fn every_accounts_song_is_loaded() {
+        let np: NowPlaying = serde_json::from_str(
+            r#"{"entry":[{"id":"1","title":"One","username":"a","minutesAgo":2},{"id":"2","title":"Two","username":"b","minutesAgo":0}]}"#,
+        )
+        .unwrap();
+        let loaded: Vec<(String, bool)> = loaded_in(&np.entry).into_iter().map(|l| (l.track, l.paused)).collect();
+        assert_eq!(loaded, [("1".to_string(), false), ("2".to_string(), false)]);
     }
 
     #[test]

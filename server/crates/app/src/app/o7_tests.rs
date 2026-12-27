@@ -17,8 +17,8 @@ use cratarr_discography::discography_catalogue::CatalogueReferences;
 /// question and the group's); incoming's covers asking the release's group after it ask nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_release_is_asked_once_for_every_reader() {
-    let _state = cratarr_records::app::references::TestState::set().await;
-    let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, false);
+    let state = cratarr_records::app::references::TestState::set().await;
+    let was = cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::DISCOGS, false);
     let r = release_id(701);
     let stand_ins = answering(std::slice::from_ref(&r)).await;
     let served = served(77_000);
@@ -27,7 +27,7 @@ async fn a_release_is_asked_once_for_every_reader() {
     let after_read = asked_of(&stand_ins, &r);
     let group = cratarr_records::app::discogs::release_group_of(&served.userdata, &r, cratarr_outside::app::outside::By::for_tests()).await.unwrap();
     let after_covers = asked_of(&stand_ins, &r);
-    cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, was);
+    cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::DISCOGS, was);
     assert_eq!(after_read, 1, "(a) its release asked once for its facts, works and group: {:#?}", stand_ins.asked());
     assert_eq!(group, Some(format!("{r}-group")), "(b) its group, from the kept answer");
     assert_eq!(after_covers, after_read, "(b) incoming's covers asking its group ask nothing");
@@ -37,8 +37,8 @@ async fn a_release_is_asked_once_for_every_reader() {
 /// group asks nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_kept_release_survives_a_restart() {
-    let _state = cratarr_records::app::references::TestState::set().await;
-    let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, false);
+    let state = cratarr_records::app::references::TestState::set().await;
+    let was = cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::DISCOGS, false);
     let dir = std::env::temp_dir().join(format!("cratarr-o7-restart-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -60,7 +60,7 @@ async fn the_kept_release_survives_a_restart() {
     let group = cratarr_records::app::discogs::release_group_of(&again.userdata, &r, cratarr_outside::app::outside::By::for_tests()).await.unwrap();
     let asked = asked_of(&stand_ins, &r);
     drop(again);
-    cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, was);
+    cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::DISCOGS, was);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(group, Some(format!("{r}-group")), "its group, from the answer kept before the restart");
     assert_eq!(asked, 0, "nothing asked after the restart: {:#?}", stand_ins.asked());

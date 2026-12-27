@@ -28,6 +28,12 @@ impl App {
         view
     }
 
+    /// One record of that list, `album` of the server `source`, its copies and how each stands (`Albums::album`): for what asks about one
+    /// record, which copies no whole library.
+    pub(super) async fn album_listed(&self, source: &str, album: &str, acting: &cratarr_domain::serve::who::Acting) -> AlbumsView {
+        self.records().album(source, album, acting).await
+    }
+
     /// Delete a copy the viewer may, into its library's trash (decision 0034). The record stays while another copy does. The Library's
     /// records say which copy and whether the viewer may; the delete writes Incoming's and Requests' as one unit of work, so here, at the
     /// top (0115 point 4).

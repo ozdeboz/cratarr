@@ -326,6 +326,7 @@ impl Catalogue {
             facts_swapped: Mutex::default(),
             folder_rules: RwLock::default(),
             kinds: RwLock::default(),
+            waiting_files: RwLock::default(),
             facts_written,
             facts_need_mb: AtomicU64::new(0),
             ids_lost: Default::default(),

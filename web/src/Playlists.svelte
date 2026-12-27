@@ -4,7 +4,7 @@
   import { askIfMany } from './lib/ui/many.svelte';
   import { plural } from './lib/listening/insights.svelte';
   import ListHead from './lib/lists/ListHead.svelte';
-  import { matchesSearch, PLAYLIST_ORDERS, howMany, pageView, playlistBy, searchNone, usePageAction, usePageMode, usePageWidths } from './lib/lists/pageView.svelte';
+  import { matchesSearch, PLAYLIST_ORDERS, howMany, orderPlaylists, pageView, searchNone, usePageAction, usePageMode, usePageWidths } from './lib/lists/pageView.svelte';
   import { PLAYLIST_WIDTHS } from './lib/playlists/playlistWidths';
   import { passing } from './lib/lists/listFilter.svelte';
   import type { Playlist, PlayMode } from './lib/core/api';
@@ -62,7 +62,7 @@
   import { playlistStats, type PlaylistStats } from './lib/core/api';
   import { addedOn } from './lib/library/albums.svelte';
   import { reach } from './lib/core/reach.svelte';
-  import { clockText } from './lib/playing/remote.svelte';
+  import { clockText } from './lib/core/amounts';
   import { errorWords } from './lib/core/said';
 
   // What is playing and the playlists come from the shell's poll (live.svelte.ts).
@@ -113,12 +113,8 @@
       const i = prefs.pinned.indexOf(id);
       return i < 0 ? Infinity : i;
     };
-    const by = playlistBy<Playlist>(playlistPrefs.playlistOrder, playlistPrefs.playlistDown, (p) => p.member, (p) => stats[p.id]);
-    return [...list].sort((a, b) => {
-      const [pa, pb] = [pin(a.id), pin(b.id)];
-      if ((pa === Infinity) !== (pb === Infinity)) return pa === Infinity ? 1 : -1;
-      return pa === Infinity ? by(a, b) : pa - pb;
-    });
+    const inOrder = orderPlaylists<Playlist>(list, playlistPrefs.playlistOrder, playlistPrefs.playlistDown, (p) => p.member, (p) => stats[p.id]);
+    return inOrder.sort((a, b) => (pin(a.id) === pin(b.id) ? 0 : pin(a.id) - pin(b.id)));
   });
   const shows = $derived(listShows(items.length, pageView.query, deepOf.answeredFor(), deepOf.failedFor()));
   // None by name and the server's finds not in, or an order by facts not in yet (lib/core/loader, the one rule): the list as it

@@ -11,6 +11,7 @@ pub mod editions;
 pub mod facts;
 pub mod holding;
 pub(crate) mod issues_known;
+pub mod named_by_records;
 pub mod labels;
 pub mod lists;
 mod record_log;
@@ -233,6 +234,11 @@ pub trait CatalogueArtists {
     /// artists here (`judge_artist`: the holder of their MusicBrainz id, else the one artist of their name holding none, X8), marked
     /// only where the library has albums by them. On a reader. Blocking.
     fn library_artist_of(&self, mbid: Option<&str>, name: &str) -> Result<Option<i64>>;
+
+    /// The artists here linked by the records the house has (ART-5, `named_by_records`), one or (`only` none) all: how many ids were
+    /// given, the served library owed a refresh where any was. Read on a reader, written only where there is one to give; nothing is
+    /// asked outside. Blocking.
+    fn link_by_records(&self, only: Option<ArtistId>) -> Result<usize>;
 }
 
 /// Artists made one or kept apart, and the Undo of it.
@@ -724,6 +730,12 @@ pub trait CatalogueTracklists {
     /// A list kept for `record` under the reference it was read for (VR7 (b)), at `at`. Blocking.
     fn keep_list(&self, tx: &CatalogueTx, record: i64, r: &Reference, tracks: &[RefTrack], at: i64) -> Result<()>;
 
+    /// The list found by a record's `names` (`facts::by_names`, DSC-4), and what it was read from: no reference's. On a reader. Blocking.
+    fn list_by_name(&self, record: i64, names: &str) -> Result<Option<(Reference, Vec<RefTrack>)>>;
+
+    /// A list found by a record's `names` kept, read `from` there, at `at`. Blocking.
+    fn keep_list_by_name(&self, tx: &CatalogueTx, record: i64, names: &str, from: &Reference, tracks: &[RefTrack], at: i64) -> Result<()>;
+
     /// One reference's list let go of (VR23 (b), (c)): another reference's of the same source stays. Blocking.
     fn forget_list(&self, tx: &CatalogueTx, record: i64, r: &Reference) -> Result<()>;
 
@@ -743,6 +755,10 @@ pub trait CatalogueTracklists {
 
     /// Each source's tracklist of a record, as kept, by source. On a reader. Blocking.
     fn reference_tracks(&self, record: i64) -> Result<Vec<(String, Vec<RefTrack>)>>;
+
+    /// A record's other masters at `r`'s source let go of, each with the list read by it, for a master pasted by hand: those a search
+    /// or a link found; one pasted before stays. Blocking.
+    fn let_go_masters(&self, tx: &CatalogueTx, record: i64, r: &Ref) -> Result<()>;
 
     /// Records waiting for their certain match's list (0.17's step, `lists_to_read`), those tried least first, then the oldest:
     /// (record, release), up to `n`. Blocking.
@@ -1357,6 +1373,16 @@ impl CatalogueArtists for Catalogue {
             Ok(Some((name, refs)))
         };
         read(&*self.reader()?)
+    }
+
+    fn link_by_records(&self, only: Option<ArtistId>) -> Result<usize> {
+        let named = named_by_records::named_in(&*self.reader()?, only)?;
+        if named.is_empty() {
+            return Ok(0);
+        }
+        let linked = self.file().write_blocking(|cat_tx| named_by_records::link_in(cat_tx, &named, now()))?;
+        self.changed_outside_pass();
+        Ok(linked)
     }
 
     fn library_artist_of(&self, mbid: Option<&str>, name: &str) -> Result<Option<i64>> {
@@ -2722,8 +2748,11 @@ impl CatalogueReferences for Catalogue {
 
     fn sourced_records(&self, only: Option<&str>) -> Result<HashSet<String>> {
         let db = self.reader()?;
-        let mut st = db.prepare_cached("SELECT DISTINCT subject FROM \"references\" WHERE subject LIKE 'al-%' AND (?1 IS NULL OR subject = ?1)")?;
-        let rows = st.query_map([only], |r| r.get::<_, String>(0))?;
+        let mut st = db.prepare_cached(match only {
+            Some(_) => "SELECT DISTINCT subject FROM \"references\" WHERE subject = ?1",
+            None => "SELECT DISTINCT subject FROM \"references\" WHERE subject LIKE 'al-%'",
+        })?;
+        let rows = st.query_map(rusqlite::params_from_iter(only), |r| r.get::<_, String>(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -2858,6 +2887,14 @@ impl CatalogueTracklists for Catalogue {
         Ok(())
     }
 
+    fn list_by_name(&self, record: i64, names: &str) -> Result<Option<(Reference, Vec<RefTrack>)>> {
+        lists::by_name_in(&*self.reader()?, record, names)
+    }
+
+    fn keep_list_by_name(&self, tx: &CatalogueTx, record: i64, names: &str, from: &Reference, tracks: &[RefTrack], at: i64) -> Result<()> {
+        lists::keep_by_name_in(tx, record, names, from, tracks, at)
+    }
+
     fn forget_list(&self, tx: &CatalogueTx, record: i64, r: &Reference) -> Result<()> {
         // SE2: the records' tables written here, made as the records.
         let _discography = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
@@ -2905,6 +2942,18 @@ impl CatalogueTracklists for Catalogue {
 
     fn picked(&self, record: i64) -> Result<Option<Reference>> {
         lists::pick_in(&*self.reader()?, record)
+    }
+
+    fn let_go_masters(&self, tx: &CatalogueTx, record: i64, r: &Ref) -> Result<()> {
+        // SE2: the records' tables written here, made as the records.
+        let _discography = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
+        let mut found = tx.prepare_cached("SELECT value FROM \"references\" WHERE subject = ?1 AND source = ?2 AND kind = 'master' AND value <> ?3 AND how <> 'hand'")?;
+        let found: Vec<String> = found.query_map(params![ids::record(record), r.source, r.value], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+        for master in found {
+            tx.execute("DELETE FROM \"references\" WHERE subject = ?1 AND source = ?2 AND kind = 'master' AND value = ?3", params![ids::record(record), r.source, master])?;
+            tx.execute("DELETE FROM reference_tracks WHERE record = ?1 AND source = ?2 AND kind = 'master' AND value = ?3", params![record, r.source, master])?;
+        }
+        Ok(())
     }
 
     fn reference_tracks(&self, record: i64) -> Result<Vec<(String, Vec<RefTrack>)>> {
@@ -3561,6 +3610,8 @@ impl CatalogueForgetting for Catalogue {
         for (record, source) in &gone {
             tx.prepare_cached("DELETE FROM reference_tracks WHERE record = ?1 AND source = ?2")?.execute(params![record, source])?;
         }
+        // Those found by names with them: found again where one is wanted.
+        tx.execute(&format!("DELETE FROM lists_by_name WHERE record IN (SELECT k.record FROM lists_by_name k JOIN records n ON n.id = k.record WHERE {LISTS_FORGETTABLE})"), [now - records::LISTS_KEPT])?;
         Ok(gone.len())
     }
 

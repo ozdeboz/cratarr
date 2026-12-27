@@ -100,10 +100,14 @@ class Figures(unittest.TestCase):
         self.assertFalse(figures.at_rest([*log, (677.0, 'the folder pass begins why="timer"')], flat, 699.0, 25))
 
 
-ROOM = '2026-12-25T15:20:16.817075Z  INFO memory: waiting for room mb=440 charged_mb=409 limit_mb=768 need_mb=134'
+ROOM = '2026-12-25T15:20:21.817075Z  INFO memory: waiting for room job="crate:facts" mb=440 charged_mb=409 limit_mb=768 need_mb=134 waited_s=5'
 JOBS = ('2026-12-25T15:20:21.106648Z  INFO memory: memory mb=441 charged_mb=410 limit_mb=768 threads=22 requests=0 oldest_s=0 waiting= '
         'jobs=artists 12s, crate:facts 5s kept=alike 15 MB')
-GOES = '2026-12-25T15:35:17.036012Z  INFO memory: room without the reserve: the job goes mb=429 charged_mb=397 need_mb=134 waited_s=900'
+AGAIN = ('2026-12-25T15:20:31.836012Z  INFO memory: room again: the job goes job="crate:facts" mb=380 charged_mb=349 limit_mb=768 need_mb=134 '
+         'waited_s=15')
+GOES = ('2026-12-25T15:35:17.036012Z  INFO memory: room without the reserve: the job goes job="crate:facts" mb=429 charged_mb=397 limit_mb=768 '
+        'need_mb=134 waited_s=900')
+TOLD = '2026-12-25T15:40:02.114903Z  INFO memory: waited for room job="analysis" times=7 waited_s=35 longest_s=5 need_mb=310 mb=455'
 
 
 class Waits(unittest.TestCase):
@@ -112,19 +116,25 @@ class Waits(unittest.TestCase):
     def test_a_wait_names_its_job_its_need_and_what_was_in_use(self):
         self.assertTrue(hasattr(figures, 'waits_of'), 'no wait for memory is on the record')
         self.assertEqual(figures.waits_of([BUILT, ROOM, JOBS, GOES]), [{'job': 'crate:facts', 'need': 134, 'used': 440, 'seconds': 900}])
-        # A run ended meanwhile, and a version whose log names no jobs.
+        self.assertEqual(figures.waits_of([ROOM, JOBS, AGAIN]), [{'job': 'crate:facts', 'need': 134, 'used': 440, 'seconds': 15}])
+        # A run ended meanwhile.
         self.assertEqual(figures.waits_of([ROOM, JOBS]), [{'job': 'crate:facts', 'need': 134, 'used': 440, 'seconds': None}])
-        self.assertEqual(figures.waits_of([ROOM, GOES]), [{'job': None, 'need': 134, 'used': 440, 'seconds': 900}])
-        # A short job that began in the same second is over by the wait's last line.
-        both = JOBS.replace('15:20:21', '15:20:17').replace('artists 12s, crate:facts 5s', 'folder pass (walking the folders) 0.1s, crate:facts 0s')
-        self.assertEqual(figures.waits_of([ROOM, both, JOBS, GOES])[0]['job'], 'crate:facts')
-        # A job that began at another time is not the one that waits.
-        self.assertIsNone(figures.waits_of([ROOM, JOBS.replace('crate:facts 5s', 'crate:facts 50s')])[0]['job'])
         self.assertEqual(figures.waits_of([BUILT, JOBS]), [])
 
-    def test_two_waits_are_each_told_how_long_by_their_need(self):
-        other = ROOM.replace('need_mb=134', 'need_mb=108').replace('15:20:16', '15:35:23')
-        self.assertEqual([w['seconds'] for w in figures.waits_of([ROOM, JOBS, GOES, other])], [900, None])
+    def test_a_wait_whose_line_names_no_job_is_no_job_s(self):
+        # Up to 0.20.1 the line said none, and the jobs of the minute's line are no word of who waited.
+        unnamed = ROOM.replace('job="crate:facts" ', '')
+        self.assertEqual(figures.waits_of([unnamed, JOBS]), [{'job': None, 'need': 134, 'used': 440, 'seconds': None}])
+
+    def test_two_waits_are_each_told_how_long_by_their_job(self):
+        other = ROOM.replace('crate:facts', 'analysis')
+        self.assertEqual([(w['job'], w['seconds']) for w in figures.waits_of([ROOM, other, AGAIN])], [('crate:facts', 15), ('analysis', None)])
+        self.assertEqual([w['seconds'] for w in figures.waits_of([ROOM, AGAIN, ROOM, GOES])], [15, 900])
+
+    def test_the_waits_too_short_for_a_line_are_told_as_the_job_ends(self):
+        told = {'job': 'analysis', 'need': 310, 'used': 455, 'seconds': 5, 'times': 7}
+        self.assertEqual(figures.waits_of([BUILT, TOLD]), [told])
+        self.assertEqual(figures.waits_of([ROOM, AGAIN, TOLD]), [{'job': 'crate:facts', 'need': 134, 'used': 440, 'seconds': 15}, told])
 
     def test_a_run_s_record_holds_its_waits(self):
         run = Run(samples((10, 250), (10, 300)), 110.0, 120.0, 112.0, True, [], [ROOM, GOES])

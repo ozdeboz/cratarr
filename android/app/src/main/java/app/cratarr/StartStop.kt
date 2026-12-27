@@ -98,7 +98,6 @@ class StartStop(
     private val checks = object : Runnable {
         override fun run() {
             val now = mutableMapOf<String, () -> Unit>()
-            val winds = tapeListener != null
             val ramps = rampFn != null || running != null
             // A commitment with nothing under way: every control would wait for nothing.
             if (committed != null && !winds && !ramps && stopping == null) now["a commitment with nothing under way"] = {
@@ -256,6 +255,9 @@ class StartStop(
         trackWatch = w
         player.addListener(w)
     }
+
+    /** A wind is under way, or on its way: it goes by places in the queue. */
+    val winds: Boolean get() = tapeListener != null
 
     /** A wind sounds now: the place shown follows it (0.9.10). */
     val rewinding: Boolean get() = tapeListener != null && tapeStarted
@@ -1131,7 +1133,6 @@ class StartStop(
         // braking first where Start and stop is asked for next and previous too, else at once.
         if (tapePrevious && tapeListener != null) {
             val before = {
-                landed = null
                 restart()
                 player.play()
             }
@@ -1565,8 +1566,6 @@ class StartStop(
         val started = stopTape()
         step(if (started) "track on from where the wind got" else "plain jump", "track" to got.index, "at_ms" to got.ms, "rests" to (rest != null || queueEnd), "track_state" to stateName(player.playbackState))
         reset()
-        // No wind counts as listening (0074): where it landed is not heard (the player's count takes it from here).
-        if (started) landed = got.ms
         when {
             !started -> restart?.invoke()
             rest != null || queueEnd -> {
@@ -1874,11 +1873,6 @@ class StartStop(
         @Volatile
         var deckDirection = "R"
             private set
-
-        /** Where the last wind landed (ms into the track it landed in), until the player's count has taken it: what the
-         *  wind passed over is not heard (decision 0074). */
-        @Volatile
-        var landed: Long? = null
 
         /** The volume's share now (1: none), on the player's volume: `PlayOnLink.applyVolume` multiplies it in. */
         @Volatile

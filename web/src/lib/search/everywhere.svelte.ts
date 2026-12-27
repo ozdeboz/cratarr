@@ -7,7 +7,7 @@ import { DOWNLOADS_LISTS } from './downloadsLists.svelte';
 import { INSIGHTS_VIEWS } from '../listening/insightsViews';
 import { DOWNLOADS, INSIGHTS, REQUESTS } from '../core/panel.svelte';
 import { hrefOf, viewOn, type PageId } from '../core/addresses';
-import { REQUESTS_LISTS } from '../requests/requests.svelte';
+import { REQUESTS_LISTS, requests } from '../requests/requests.svelte';
 import { matchedOn, matches, provide, type SearchResult } from '../core/search';
 
 /** A page as the app lists it: its name and its address. */
@@ -45,7 +45,7 @@ export function provideEverywhere(pages: () => PageLink[]) {
   // Health and Settings by their own. Home, Library and Discover only gather, so nothing of theirs; crates and playlists
   // are sets, found as the albums and artists are (the server's); a page itself is never a result.
   const PARTS: PageParts[] = [
-    { page: 'requests', label: 'Requests', parts: () => REQUESTS_LISTS.map((l) => ({ view: REQUESTS + l.id, label: l.label })) },
+    { page: 'requests', label: 'Requests', parts: () => REQUESTS_LISTS.filter((l) => l.id !== 'waiting' || requests.view?.totals.waiting).map((l) => ({ view: REQUESTS + l.id, label: l.label })) },
     { page: 'downloads', label: 'Downloads', parts: () => DOWNLOADS_LISTS.map((l) => ({ view: DOWNLOADS + l.id, label: l.label })) },
     { page: 'insights', label: 'Insights', parts: () => INSIGHTS_VIEWS.map((v) => ({ view: INSIGHTS + v.id, label: v.label, sub: v.group })) },
   ];

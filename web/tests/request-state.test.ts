@@ -11,7 +11,9 @@ const r = (state: Record<string, unknown> | null, extra: Record<string, unknown>
 test("each state in its words, from the server's state", () => {
   assert.equal(standing(r({ state: 'waiting_for_approval' }, { status: 'pending' }), said), 'Waiting · at 5');
   assert.equal(standing(r({ state: 'declined' }, { reason: 'Not on vinyl' }), said), 'Declined: Not on vinyl');
+  assert.equal(standing(r({ state: 'waiting_for_approval' }), said), 'Waits for an administrator', 'WNT-4: whole only in someone else\'s own music');
   assert.equal(standing(r({ state: 'cancelled' }), said), 'Taken back · at 5');
+  assert.equal(standing(r({ state: 'cancelled' }, { reason: 'Its only copy here is gone' }), said), 'Cancelled · Its only copy here is gone', 'by itself, and why');
   assert.equal(standing(r({ state: 'rejected' }), said), 'Rejected');
   assert.equal(standing(r({ state: 'done' }), said), 'In the library');
   assert.equal(standing(r({ state: 'arrived' }), said), 'Arrived');
@@ -22,6 +24,20 @@ test("each state in its words, from the server's state", () => {
   assert.equal(standing(r({ state: 'wanted' }, { line: 'Handed to Lidarr' }), said), 'Handed to Lidarr');
   // SD3: never an approval word; the server's own words for a Want under way.
   assert.equal(standing(r({ state: 'wanted' }), said), 'On its way');
+});
+
+test('what holds a fetch is said, before what was under way', () => {
+  const row = (lidarr: string | null, soulseek: Record<string, unknown> | null, extra: Record<string, unknown> = {}) =>
+    standing(r({ state: 'wanted', ...(lidarr ? { lidarr: { state: lidarr } } : {}), ...(soulseek ? { soulseek } : {}) }, { line: 'Lidarr is looking for it', ...extra }), said);
+  assert.equal(row('stuck', null), "Lidarr can't fetch it");
+  assert.equal(row('not_answering', null), "Lidarr isn't answering");
+  assert.equal(row(null, { state: 'checking' }), 'Checking its files');
+  assert.equal(row('stuck', { state: 'searching' }), 'Soulseek is looking for it', 'what goes on speaks first');
+  assert.equal(row('stuck', { state: 'waiting', why: "Soulseek didn't answer" }), "Soulseek didn't answer");
+  assert.equal(row('not_answering', { state: 'waiting', why: null }), "Lidarr isn't answering", 'before what is only not found yet');
+  assert.equal(standingTone(r({ state: 'wanted', lidarr: { state: 'stuck' } })), 'bad', 'nothing else fetches it');
+  assert.equal(standingTone(r({ state: 'wanted', lidarr: { state: 'stuck' }, soulseek: { state: 'searching' } })), null);
+  assert.equal(fillOf({ state: 'wanted', soulseek: { state: 'checking' } } as never), 1, "a cover's ring stays full while its files are checked");
 });
 
 test('a fetch fills from Lidarr or Soulseek, the further; a card never says the fetcher\'s own words', () => {

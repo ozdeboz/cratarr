@@ -217,7 +217,8 @@ pub struct Now {
     pub position_ms: u64,
     pub duration_ms: Option<u64>,
     volume: u8,
-    repeat: Repeat,
+    /// Kodi's own repeat, by Kodi's word for it; Cratarr keeps it off (`keep_round`).
+    repeat: Option<String>,
 }
 
 /// One Kodi, driven.
@@ -244,6 +245,10 @@ pub struct Driver {
     /// When the item it plays is next looked at for a run-out link of Cratarr's (`unstick`; soon after it connects).
     unstick_at: tokio::time::Instant,
     pub now: Now,
+    /// Repeat, Cratarr's own (MORE-8): the round waits on Kodi's playlist one ahead.
+    pub repeat: Repeat,
+    /// One of the queue's own tracks moved, came or went since the round ahead was looked at.
+    own_changed: bool,
     /// The group it follows, by its leader; `None` alone.
     following: Option<String>,
     /// When it last opened its group's sound (opened again when Kodi stopped it).
@@ -269,10 +274,27 @@ impl Driver {
             renew_at: tokio::time::Instant::now() + RENEW_SOON,
             unstick_at: tokio::time::Instant::now() + RENEW_SOON,
             now: Now { index: -1, ..Now::default() },
+            repeat: Repeat::Off,
+            own_changed: false,
             following: None,
             opened: None,
             accounts,
         }
+    }
+
+    /// Back after its music was handed away (`PlayOn::moved_unheard`): Cratarr's queue for it is empty, and what it plays is known as
+    /// Cratarr's by the tracks that moved. It holds them only where it plays one of them; its report then has it stopped.
+    async fn take_up(&mut self, moved: Vec<QueueTrack>) -> Result<()> {
+        if !self.queue.is_empty() || moved.is_empty() {
+            return Ok(());
+        }
+        (self.held, self.queue) = (moved.len(), moved);
+        self.now = self.read().await?;
+        if !self.now.ours {
+            self.queue.clear();
+            self.held = 0;
+        }
+        Ok(())
     }
 
     /// Its group's sound, for Kodi to open.
@@ -449,32 +471,55 @@ impl Driver {
         self.rpc.call("Player.PlayPause", json!({ "playerid": PLAYER, "play": play })).await.map(|_| ())
     }
 
+    /// A command as it came in: run, a failure said in the log; the version it names is the one reported from here.
+    async fn told(&mut self, v: Value) {
+        if let Some(ver) = v.get("version").and_then(Value::as_u64) {
+            self.version = Some(ver);
+        }
+        match serde_json::from_value::<Command>(v) {
+            Ok(c) => {
+                if let Err(e) = self.run(c).await {
+                    let error = format!("{e:#}");
+                    tracing::warn!(target: "playon", player = self.name.as_str(), error, "command failed");
+                }
+            }
+            Err(e) => {
+                let error = e.to_string();
+                tracing::debug!(target: "playon", player = self.name.as_str(), error, "command not understood");
+            }
+        }
+    }
+
     /// Cratarr's command, on Kodi.
     #[expect(clippy::too_many_lines, clippy::excessive_nesting, reason = "over the limit when it was set (decision 0117)")]
     pub async fn run(&mut self, c: Command) -> Result<()> {
         match unwound(c) {
             Command::Play { tracks, index, position_ms, paused, .. } => {
-                self.rpc.call("Playlist.Clear", json!({ "playlistid": PLAYLIST })).await?;
-                self.queue = tracks.unwrap_or_default();
-                self.held = 0;
+                let tracks = tracks.unwrap_or_default();
+                // Told whole either way: Cratarr hears what is held where a play did not start.
                 self.queue_changed = true;
-                if !self.queue.is_empty() {
-                    let at = index.min(self.queue.len() - 1);
-                    // It plays once its track and a few after it are in; the rest follows between the reads.
-                    self.fill_to(at + 1 + AHEAD).await?;
-                    self.rpc.call("Player.Open", json!({ "item": { "playlistid": PLAYLIST, "position": at } })).await?;
-                    if position_ms > 1000 {
-                        // Kodi takes a seek once the track has started.
-                        for _ in 0..10 {
-                            tokio::time::sleep(Duration::from_millis(300)).await;
-                            if self.seek(position_ms).await.is_ok() {
-                                break;
-                            }
+                if tracks.is_empty() {
+                    tracing::warn!(target: "playon", player = self.name.as_str(), why = "it has no tracks", "play did not start");
+                    return Ok(());
+                }
+                self.rpc.call("Playlist.Clear", json!({ "playlistid": PLAYLIST })).await?;
+                self.queue = tracks;
+                self.held = 0;
+                let at = index.min(self.queue.len() - 1);
+                // It plays once its track and a few after it are in; the rest follows between the reads.
+                self.fill_to(at + 1 + AHEAD).await?;
+                self.rpc.call("Player.Open", json!({ "item": { "playlistid": PLAYLIST, "position": at } })).await?;
+                if position_ms > 1000 {
+                    // Kodi takes a seek once the track has started.
+                    for _ in 0..10 {
+                        tokio::time::sleep(Duration::from_millis(300)).await;
+                        if self.seek(position_ms).await.is_ok() {
+                            break;
                         }
                     }
-                    if paused {
-                        self.pause(json!(false)).await?;
-                    }
+                }
+                if paused {
+                    self.pause(json!(false)).await?;
                 }
             }
             Command::Add { tracks, at, after, now, .. } => {
@@ -495,6 +540,7 @@ impl Driver {
                         self.held += 1;
                     }
                 }
+                self.own_changed |= tracks.iter().any(|t| t.lane.is_none());
                 self.queue.splice(place..place, tracks);
                 self.queue_changed = true;
                 // Played at once: on to the first added, as a tap in the queue goes.
@@ -502,18 +548,22 @@ impl Driver {
                     return Box::pin(self.run(Command::Jump { index: None, entry: Some(entry) })).await;
                 }
             }
-            Command::Remove { index, entry } => {
+            Command::Remove { index, entry, .. } => {
                 if let Some(p) = self.place_of(entry.as_deref(), index) {
                     if p < self.held {
-                        // Kodi keeps the playing track: past it first.
+                        // Kodi keeps the playing track: past it first. With none to go to, it leaves the playlist and plays that track on:
+                        // stopped.
                         if self.now.ours && self.now.index == p as i64 {
                             self.fill_to(p + 2).await?;
                             let _ = self.rpc.call("Player.GoTo", json!({ "playerid": PLAYER, "to": "next" })).await;
+                            if p + 1 == self.queue.len() {
+                                self.rpc.call("Player.Stop", json!({ "playerid": PLAYER })).await?;
+                            }
                         }
                         self.rpc.call("Playlist.Remove", json!({ "playlistid": PLAYLIST, "position": p })).await?;
                         self.held -= 1;
                     }
-                    self.queue.remove(p);
+                    self.own_changed |= self.queue.remove(p).lane.is_none();
                     self.queue_changed = true;
                 }
             }
@@ -534,6 +584,7 @@ impl Driver {
                     self.queue.swap(at, next);
                     at = next;
                 }
+                self.own_changed |= self.queue[to].lane.is_none();
                 self.queue_changed = true;
             }
             Command::Upcoming { tracks, .. } => {
@@ -577,6 +628,15 @@ impl Driver {
                     return Box::pin(self.run(Command::Resume)).await;
                 }
             }
+            // Its music went elsewhere while it was away: silent, its queue kept to go on with. Read first, as it may be the first
+            // thing this driver is told, and a film of Kodi's own is never paused.
+            Command::Stop { kept: true, .. } => {
+                self.now = self.read().await?;
+                if self.now.ours {
+                    self.pause(json!(false)).await?;
+                }
+                self.queue_changed = true;
+            }
             Command::Stop { .. } => {
                 let _ = self.rpc.call("Player.Stop", json!({ "playerid": PLAYER })).await;
                 self.rpc.call("Playlist.Clear", json!({ "playlistid": PLAYLIST })).await?;
@@ -592,8 +652,13 @@ impl Driver {
             }
             Command::Previous => {
                 // As a player does: back to the start after a few seconds in, else the track before.
+                let lanes: Vec<cratarr_rules::Lane> = self.queue.iter().map(|t| t.lane.map_or(cratarr_rules::Lane::Own, Into::into)).collect();
+                let last = usize::try_from(self.now.index).ok().filter(|_| self.repeat == Repeat::All).and_then(|i| cratarr_rules::repeat::repeat_previous(&lanes, i));
                 if self.now.position_ms > 5_000 {
                     self.seek(0).await?;
+                } else if let Some(last) = last {
+                    self.fill_to(last + 1 + AHEAD).await?;
+                    self.rpc.call("Player.GoTo", json!({ "playerid": PLAYER, "to": last })).await?;
                 } else {
                     self.rpc.call("Player.GoTo", json!({ "playerid": PLAYER, "to": "previous" })).await?;
                 }
@@ -620,15 +685,8 @@ impl Driver {
                 }
             }
             Command::Repeat { mode } => {
-                let repeat = match mode {
-                    Repeat::Off => "off",
-                    Repeat::One => "one",
-                    Repeat::All => "all",
-                };
-                if self.now.ours {
-                    self.rpc.call("Player.SetRepeat", json!({ "playerid": PLAYER, "repeat": repeat })).await?;
-                }
-                self.now.repeat = mode;
+                // The round is the next read's (`keep_round`).
+                self.repeat = mode;
             }
             // A group (decision 0037, amended): a Kodi follows, never leads.
             Command::Group { leader, .. } => match leader {
@@ -670,7 +728,7 @@ impl Driver {
             .min(100) as u8;
         let players = self.rpc.call("Player.GetActivePlayers", json!({})).await?;
         let music = players.as_array().into_iter().flatten().any(|p| p.get("playerid").and_then(Value::as_u64) == Some(PLAYER));
-        let mut now = Now { index: -1, volume, repeat: self.now.repeat, ..Now::default() };
+        let mut now = Now { index: -1, volume, ..Now::default() };
         if !music {
             return Ok(now);
         }
@@ -696,12 +754,48 @@ impl Driver {
         now.playing = p.get("speed").and_then(Value::as_f64).unwrap_or(0.0) > 0.0;
         now.position_ms = p.get("time").map(ms_of).unwrap_or(0);
         now.duration_ms = p.get("totaltime").map(ms_of).filter(|d| *d > 0);
-        now.repeat = match p.get("repeat").and_then(Value::as_str) {
-            Some("one") => Repeat::One,
-            Some("all") => Repeat::All,
-            _ => Repeat::Off,
-        };
+        now.repeat = p.get("repeat").and_then(Value::as_str).filter(|r| *r != "off").map(str::to_string);
         Ok(now)
+    }
+
+    /// Repeat's round (MORE-8), looked at with each read of what plays: the round ahead put on Kodi's playlist, and the round played off
+    /// it once the next one plays. Kodi's own repeat is off, which would loop the round with it; `all` set on Kodi itself (its remote, a
+    /// Home Assistant automation) is taken as Cratarr's.
+    pub async fn keep_round(&mut self) -> Result<()> {
+        if !self.now.ours || self.following.is_some() {
+            return Ok(());
+        }
+        if let Some(own) = self.now.repeat.take() {
+            self.rpc.call("Player.SetRepeat", json!({ "playerid": PLAYER, "repeat": "off" })).await?;
+            if own == "all" {
+                self.repeat = Repeat::All;
+            }
+        }
+        let Ok(at) = usize::try_from(self.now.index) else { return Ok(()) };
+        let changed = std::mem::take(&mut self.own_changed);
+        let Some((queue, to)) = super::queue::rounded(&self.queue, at, self.repeat == Repeat::All, changed) else { return Ok(()) };
+        // What is no longer in it, from the end on, so no place moves under the next; what is new follows, as any queue's rest does.
+        let stays: std::collections::HashSet<&str> = queue.iter().map(|t| t.entry.as_str()).collect();
+        for p in (0..self.queue.len()).rev().filter(|p| *p != at) {
+            if stays.contains(self.queue[p].entry.as_str()) {
+                continue;
+            }
+            if p < self.held {
+                self.rpc.call("Playlist.Remove", json!({ "playlistid": PLAYLIST, "position": p })).await?;
+                self.held -= 1;
+            }
+            self.queue.remove(p);
+        }
+        (self.queue, self.now.index, self.queue_changed) = (queue, to as i64, true);
+        Ok(())
+    }
+
+    /// Repeat's round's turn (`drive`'s, after each read); failed, looked at again with the next.
+    async fn round_due(&mut self) {
+        if let Err(e) = self.keep_round().await {
+            let error = format!("{e:#}");
+            tracing::warn!(target: "playon", player = self.name.as_str(), error, "cannot keep its round");
+        }
     }
 
     /// The sleep timer, looked at with each read: its time come, or the track it waited for over.
@@ -725,7 +819,7 @@ impl Driver {
             index: if n.ours { n.index } else { -1 },
             entry: if n.ours { usize::try_from(n.index).ok().and_then(|i| self.queue.get(i)).map(|t| t.entry.clone()) } else { None },
             version: self.version,
-            repeat: Some(n.repeat),
+            repeat: Some(self.repeat),
             sleep: Some(self.sleep.unwrap_or_default()),
             position_ms: n.position_ms,
             duration_ms: n.duration_ms,
@@ -749,6 +843,27 @@ async fn changed(m: &mut Option<tokio::sync::watch::Receiver<bool>>) -> Option<b
     None
 }
 
+/// Kodi's driver acts as Cratarr itself: its work is begun with the server, not by a request.
+const DRIVING: &cratarr_domain::serve::who::Acting = &cratarr_domain::serve::who::Acting::Cratarr;
+
+/// The driver of a Kodi that just joined, with the queue Cratarr holds for it (what Kodi's playlist was filled with before Cratarr
+/// started again), or what it still plays of one that moved. None where Kodi stopped answering.
+async fn begun(me: std::sync::Arc<PlayOn>, cfg: &KodiConfig, accounts: std::sync::Arc<cratarr_accounts::serve::accounts::Accounts>) -> Option<Driver> {
+    let (queue, repeat) = me.get(&cfg.name, DRIVING).map(|v| (v.queue.unwrap_or_default(), v.repeat)).unwrap_or_default();
+    let moved = me.moved_unheard(&cfg.name);
+    drop(me);
+    let mut d = Driver::new(cfg, queue, accounts);
+    d.repeat = repeat;
+    match d.take_up(moved).await {
+        Ok(()) => Some(d),
+        Err(e) => {
+            let error = format!("{e:#}");
+            tracing::warn!(target: "playon", player = cfg.name.as_str(), error, "stopped answering");
+            None
+        }
+    }
+}
+
 /// Drives one Kodi for as long as Cratarr runs (the task is aborted when the settings change).
 pub async fn drive(play_on: Weak<PlayOn>, cfg: KodiConfig) {
     let rpc = Rpc::new(&cfg);
@@ -770,13 +885,12 @@ pub async fn drive(play_on: Weak<PlayOn>, cfg: KodiConfig) {
             tracing::warn!(target: "playon", player = cfg.name.as_str(), "not driven: no server to sign what it plays");
             return;
         };
-        // Kodi's driver: Cratarr's own work, begun with the server (no request's).
-        let acting = &cratarr_domain::serve::who::Acting::Cratarr;
-        let Ok(mut commands) = me.connect_kodi(&cfg.name, cfg.owner.as_deref(), acting) else { return };
-        // The queue Cratarr holds for it: what Kodi's playlist was filled with before Cratarr started again.
-        let queue = me.get(&cfg.name, acting).and_then(|v| v.queue).unwrap_or_default();
-        drop(me);
-        let mut d = Driver::new(&cfg, queue, accounts);
+        let Ok(mut commands) = me.connect_kodi(&cfg.name, cfg.owner.as_deref(), DRIVING) else { return };
+        let Some(mut d) = begun(me, &cfg, accounts).await else {
+            drop(commands);
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            continue;
+        };
         let mut misses = 0;
         // The next read: a deadline of its own, so the fill's chunks (or anything else) do not put it off.
         let mut read_at = tokio::time::Instant::now();
@@ -800,21 +914,7 @@ pub async fn drive(play_on: Weak<PlayOn>, cfg: KodiConfig) {
                 c = commands.next() => {
                     let Some(text) = c else { break };
                     let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
-                    if let Some(ver) = v.get("version").and_then(Value::as_u64) {
-                        d.version = Some(ver);
-                    }
-                    match serde_json::from_value::<Command>(v) {
-                        Ok(c) => {
-                            if let Err(e) = d.run(c).await {
-                                let error = format!("{e:#}");
-                                tracing::warn!(target: "playon", player = d.name.as_str(), error, "command failed");
-                            }
-                        }
-                        Err(e) => {
-                            let error = e.to_string();
-                            tracing::debug!(target: "playon", player = d.name.as_str(), error, "command not understood");
-                        }
-                    }
+                    d.told(v).await;
                     // Read at once: what the command did is reported now.
                     read_at = tokio::time::Instant::now() + Duration::from_millis(300);
                 }
@@ -835,10 +935,11 @@ pub async fn drive(play_on: Weak<PlayOn>, cfg: KodiConfig) {
                                 }
                             }
                             d.keep_sleep().await;
+                            d.round_due().await;
                             let report = d.report();
                             let Some(me) = play_on.upgrade() else { return };
                             // Off the async threads: a new track's ids are SQLite (0.10.2: the slow answers of 2026-10-30).
-                            let _ = me.report_off(d.name.clone(), report, &cratarr_domain::serve::who::Acting::Cratarr).await;
+                            let _ = me.report_off(d.name.clone(), report, DRIVING).await;
                         }
                         Err(e) => {
                             misses += 1;
@@ -860,14 +961,7 @@ pub async fn drive(play_on: Weak<PlayOn>, cfg: KodiConfig) {
 }
 
 #[cfg(any(test, feature = "test-utils"))]
-pub mod testing {
-    use super::*;
-
-    /// A queue's track of Cratarr's named `id`.
-    pub fn t(id: &str) -> QueueTrack {
-        QueueTrack { entry: format!("e-{id}"), source: "cratarr".into(), id: id.into(), name: id.into(), ..QueueTrack::default() }
-    }
-}
+pub mod testing;
 
 #[cfg(test)]
 mod tests {
@@ -883,6 +977,131 @@ mod tests {
         drop(stream);
         assert_eq!(changed(&mut silence).await, None);
         assert!(silence.is_none(), "so the driver's loop takes the next stream's");
+    }
+
+    /// What a case leaves on `d` and its Kodi, as the table writes it: Kodi's own playlist is the queue, and what plays is what is heard.
+    async fn left_by(case: &Value, d: &mut Driver, kodi: &std::sync::Mutex<testing::FakeKodi>) -> Value {
+        use crate::app::queue_cases::{command, letters, tracks};
+        let queue = tracks(case["queue"].as_str().unwrap());
+        let at = queue.iter().position(|t| Some(t.entry.as_str()) == case["playing"].as_str()).unwrap();
+        d.run(Command::play(queue, at, 0)).await.unwrap();
+        d.now = d.read().await.unwrap();
+        let _ = d.report();
+        for told in case["told"].as_array().unwrap() {
+            d.run(command(told)).await.unwrap();
+            d.now = d.read().await.unwrap();
+        }
+        while d.filling() {
+            d.fill_step(usize::MAX).await.unwrap();
+        }
+        let k = kodi.lock().unwrap();
+        let letter = |f: &String| cratarr_accounts::serve::access::unsigned(f).rsplit('/').next().unwrap().to_string();
+        assert_eq!(k.playlist.iter().map(letter).collect::<Vec<_>>().join(" "), letters(&d.queue), "{}: Kodi's own playlist", case["name"]);
+        let mut left = json!({ "queue": letters(&d.queue), "playing": k.sounds.as_ref().map(letter) });
+        if k.sounds.is_some() && k.speed == 0.0 {
+            left["paused"] = json!(true);
+        }
+        if case["after"]["reports"] == json!(true) && d.report().queue.is_some() {
+            left["reports"] = json!(true);
+        }
+        left
+    }
+
+    /// Kodi's driver over the table every player is held to (shared/queue-commands.json).
+    #[tokio::test]
+    async fn kodis_driver_does_as_the_table_says() {
+        let accounts = cratarr_accounts::serve::accounts::Accounts::open(None, &|_| None, std::sync::Arc::new(|_: &str| {})).unwrap();
+        let accounts = std::sync::Arc::new(accounts);
+        let table = crate::app::queue_cases::table();
+        // What Kodi does otherwise today, by name: one mended goes here and in the table's `today` together.
+        let otherwise_today = [
+            "remove: the playing one, the last: the queue ends there",
+            "move: one the player has played by now",
+        ];
+        let today: Vec<&str> = table["cases"].as_array().unwrap().iter().filter(|c| c["today"].get("kodi").is_some()).filter_map(|c| c["name"].as_str()).collect();
+        assert_eq!(today, otherwise_today);
+        let mut otherwise = Vec::new();
+        for case in table["cases"].as_array().unwrap().iter().filter(|c| c.get("told").is_some()) {
+            let (url, kodi) = testing::fake().await;
+            let cfg = KodiConfig { name: "Bedroom".into(), url, stream_from: "http://192.0.2.5:8081".into(), ..KodiConfig::default() };
+            let left = left_by(case, &mut Driver::new(&cfg, Vec::new(), accounts.clone()), &kodi).await;
+            let due = case["today"].get("kodi").unwrap_or(&case["after"]);
+            if left != *due {
+                otherwise.push(format!("{}: {left}, not {due}", case["name"]));
+            }
+        }
+        assert!(otherwise.is_empty(), "{}", otherwise.join("\n"));
+    }
+
+    /// Play On with nothing of its own on disk, and the sign-ins it signs a Kodi's addresses by.
+    async fn play_on(tag: &str) -> std::sync::Arc<PlayOn> {
+        use std::sync::Arc;
+        let d = std::env::temp_dir().join(format!("cratarr-kodi-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(d.join(cratarr_playlists::playlists::PLAYLIST_DIR)).unwrap();
+        let userdata = Arc::new(cratarr_store::userdata::UserData::open(None).unwrap());
+        let catalogue = cratarr_discography::discography_catalogue::open_steps::testing::open_as_top(None);
+        let own = cratarr_base::source::none_of_its_own();
+        let lib = cratarr_base::app::library::Library::new(None, Some(d.to_string_lossy().into_owned()), Vec::new(), Default::default(), None, userdata, None, catalogue, || Ok(false), own).await.unwrap();
+        let journal = Arc::new(cratarr_store::journal::Journal::open(None).unwrap());
+        let state = cratarr_playlists::sync_state::SyncState::open(None).unwrap();
+        let stores = cratarr_playlists::app::playlists::testing::stores_for_tests(&lib, None).await;
+        let sync = Arc::new(cratarr_playlists::app::sync::SyncService::new(lib.clone(), stores, state, journal.clone()));
+        let accounts = Arc::new(cratarr_accounts::serve::accounts::Accounts::open(None, &|_| None, Arc::new(|_: &str| {})).unwrap());
+        PlayOn::new(lib.clone(), Arc::new(cratarr_playlists::app::playlists::PlaylistService::new(lib, sync, journal, None)), Some(accounts), None)
+    }
+
+    /// Waits until `so`, at most 8 s: whether it came.
+    async fn comes(so: impl Fn() -> bool) -> bool {
+        for _ in 0..160 {
+            if so() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        false
+    }
+
+    /// A Kodi out of reach while its music is handed to another player plays on: back, it is stopped as any player is, its queue kept.
+    #[tokio::test]
+    async fn a_kodi_handed_away_from_while_out_of_reach_stops_once_back() {
+        use cratarr_domain::serve::who::Acting::Cratarr;
+        let (p, (url, kodi)) = (play_on("away").await, testing::fake().await);
+        let cfg = KodiConfig { name: "kodi".into(), url: format!("{url}/jsonrpc"), stream_from: "http://192.0.2.5:8081".into(), ..KodiConfig::default() };
+        let _tablet = p.connect("tablet", &Cratarr).unwrap();
+        let seen = |p: &PlayOn| p.get("kodi", &Cratarr);
+        let driver = tokio::spawn(drive(std::sync::Arc::downgrade(&p), cfg.clone()));
+        assert!(comes(|| seen(&p).is_some_and(|v| v.online)).await, "it joined");
+        p.command("kodi", Command::play(vec![t("tr-1"), t("tr-2")], 0, 0), &Cratarr).await.unwrap();
+        assert!(comes(|| seen(&p).is_some_and(|v| v.playing && v.index == 0)).await, "it plays");
+        driver.abort();
+        assert!(comes(|| seen(&p).is_some_and(|v| !v.online)).await, "out of reach");
+        p.command("kodi", Command::Handover { to: "tablet".into() }, &Cratarr).await.unwrap();
+        assert_eq!(kodi.lock().unwrap().speed, 1.0, "nothing reached it");
+
+        let driver = tokio::spawn(drive(std::sync::Arc::downgrade(&p), cfg));
+        assert!(comes(|| kodi.lock().unwrap().speed == 0.0).await, "it plays on what went to the tablet");
+        assert!(comes(|| seen(&p).is_some_and(|v| v.queue_length == 2 && v.index == 0 && !v.playing)).await, "its queue kept: {:?}", seen(&p));
+        assert_eq!(kodi.lock().unwrap().playlist.len(), 2);
+        driver.abort();
+    }
+
+    /// Back playing something of its own, or nothing, it holds none of the music that moved: what is added next is its whole queue.
+    #[tokio::test]
+    async fn a_kodi_back_with_its_own_music_holds_nothing_of_what_moved() {
+        let accounts = cratarr_accounts::serve::accounts::Accounts::open(None, &|_| None, std::sync::Arc::new(|_: &str| {})).unwrap();
+        let accounts = std::sync::Arc::new(accounts);
+        for stopped in [false, true] {
+            let (url, kodi) = testing::fake().await;
+            {
+                let mut k = kodi.lock().unwrap();
+                (k.playlist, k.speed, k.stopped) = (vec!["smb://music/x.flac".into()], 1.0, stopped);
+            }
+            let cfg = KodiConfig { name: "kodi".into(), url, stream_from: "http://192.0.2.5:8081".into(), ..KodiConfig::default() };
+            let mut d = Driver::new(&cfg, Vec::new(), accounts.clone());
+            d.take_up(vec![t("tr-1"), t("tr-2")]).await.unwrap();
+            assert_eq!((d.queue.len(), d.held, d.report().index), (0, 0, -1), "stopped: {stopped}");
+            assert_eq!(kodi.lock().unwrap().speed, 1.0, "left as it is");
+        }
     }
 
     /// Kodi stuck on Cratarr's own link (`stuck_on_own_link`), known from its address alone: after a restart nothing is

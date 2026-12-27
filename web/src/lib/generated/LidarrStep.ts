@@ -5,4 +5,4 @@
  * imported, stuck (its grab failed or stalls), or not handed over (or no longer known or wanted by it). Not handed to it yet, what it
  * waits for, and told to stop on its album's arrival (PB4, the review of preview 1's fixes: what is true).
  */
-export type LidarrStep = "looking" | "grabbed" | "importing" | "imported" | "stuck" | "not_handed" | "waits_for_room" | "waits_for_space" | "waits_for_release" | "stopped";
+export type LidarrStep = "looking" | "grabbed" | "importing" | "imported" | "stuck" | "not_handed" | "waits_for_room" | "waits_for_space" | "waits_for_release" | "stopped" | "not_answering";

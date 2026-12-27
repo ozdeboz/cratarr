@@ -40,6 +40,12 @@ CREATE TABLE IF NOT EXISTS reference_tracks (
   record INTEGER NOT NULL, source TEXT NOT NULL, kind TEXT NOT NULL DEFAULT '', value TEXT NOT NULL DEFAULT '',
   tracks TEXT NOT NULL, at INTEGER NOT NULL,
   PRIMARY KEY (record, source, kind, value)) WITHOUT ROWID;
+-- DSC-4: the tracklist a source has under a record's very names and year (`names`, `facts::by_names`), where no reference of the record
+-- gave one, and what it was read from there. In a table of its own: no reference's list, so nothing that counts or judges by those
+-- reads it, a version before it neither.
+CREATE TABLE IF NOT EXISTS lists_by_name (
+  record INTEGER PRIMARY KEY, names TEXT NOT NULL, source TEXT NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL,
+  tracks TEXT NOT NULL, at INTEGER NOT NULL);
 -- X9: the record made for the first request by its names alone whose names several live albums of the artist share (X8), by
 -- those names folded (`artist|title`): a later such request takes it, so two accounts asking for one name share one record.
 CREATE TABLE IF NOT EXISTS shared_name_records (names TEXT PRIMARY KEY, record INTEGER NOT NULL) WITHOUT ROWID;

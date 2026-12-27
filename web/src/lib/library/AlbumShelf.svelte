@@ -6,6 +6,7 @@
   // Playlists): the list header's icon or a long-press ticks albums, a tap then ticks too, and the select bar
   // (lib/ui/SelectBar) plays, puts next, queues, favours or downloads the ticked ones, one album after another, or opens
   // the menu of one (a tile's menu is this way); several, their menu with what one album's has (lib/files/SeveralAlbums).
+  import { arranged } from '../wasm/order';
   import ChoiceMark from '../ui/ChoiceMark.svelte';
   import { hiddenLibraries } from '../lists/listFilter.svelte';
   import CoverPlay from '../crates/CoverPlay.svelte';
@@ -64,7 +65,7 @@ import { setAlbumFavorite, type ShelfSource } from './calls';
   import type { RecordOrderKey } from '../generated/RecordOrderKey';
   import CardChip from './CardChip.svelte';
   import { cardOf, type CardLayout, drawn, type CoverZones, type Spot } from './cardLayout';
-  import { clockText } from '../playing/remote.svelte';
+  import { clockText } from '../core/amounts';
   import { playing as nowPlaying } from '../playing/remote.svelte';
   import Row from '../lists/Row.svelte';
   import ListHead from '../lists/ListHead.svelte';
@@ -235,38 +236,27 @@ import { setAlbumFavorite, type ShelfSource } from './calls';
     pageView.narrowed = sources.some((s) => (s.libraries ?? []).some((l) => !libraryShown(s.id, l)));
     return () => (pageView.narrowed = false);
   });
-  // Artists without a leading "The", numbers in number order, accents and case aside.
-  const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
-  // Each artist's name as it sorts, made once (a whole Library's sort compares tens of thousands of times).
-  const names = new Map<string, string>();
-  const name = (s: string | null) => {
-    const k = s ?? '';
-    let n = names.get(k);
-    if (n === undefined) names.set(k, (n = k.replace(/^the\s+/i, '')));
-    return n;
-  };
-  const byArtist = (x: ListedAlbum, y: ListedAlbum) => collator.compare(name(x.artist), name(y.artist)) || (x.year ?? 0) - (y.year ?? 0);
-  const byTitle = (x: ListedAlbum, y: ListedAlbum) => collator.compare(x.title, y.title);
-  // An order of one server's albums: how you used them (plays, last played, rating) is per server.
-  const compareIn = (source: string): Record<RecordOrderKey, (x: ListedAlbum, y: ListedAlbum) => number> => {
+  // What an order of one server's albums goes by where it is neither the artist nor the title: how you used them (plays, last played,
+  // rating) is per server.
+  const valueIn = (source: string): Partial<Record<RecordOrderKey, (a: ListedAlbum) => number | null | undefined>> => {
     const use = (a: ListedAlbum) => useOf(source, a.id);
     return {
-      artist: (x, y) => byArtist(x, y) || byTitle(x, y),
-      title: (x, y) => byTitle(x, y) || byArtist(x, y),
-      // Ascending as named (oldest first); the header's arrow turns it round.
-      year: (x, y) => (x.year ?? -1) - (y.year ?? -1) || byArtist(x, y) || byTitle(x, y),
-      added: (x, y) => (x.added ?? 0) - (y.added ?? 0),
-      plays: (x, y) => use(x).plays - use(y).plays || (use(x).played ?? 0) - (use(y).played ?? 0),
-      played: (x, y) => (use(x).played ?? 0) - (use(y).played ?? 0),
-      rating: (x, y) => use(x).rating - use(y).rating || use(x).plays - use(y).plays,
-      quality: (x, y) => qualityOf(x) - qualityOf(y) || byArtist(x, y) || byTitle(x, y),
-      tracks: (x, y) => x.tracks - y.tracks || byArtist(x, y) || byTitle(x, y),
-      // Not known (null) below every known one, whichever way round.
-      length: (x, y) => (x.duration_secs ?? -1) - (y.duration_secs ?? -1) || byArtist(x, y) || byTitle(x, y),
-      // Best match is the words' (`ranked`, below), never a saved one; were it kept, by artist.
-      bestMatch: (x, y) => byArtist(x, y) || byTitle(x, y),
+      year: (a) => a.year,
+      added: (a) => a.added,
+      plays: (a) => use(a).plays,
+      played: (a) => use(a).played || null,
+      rating: (a) => use(a).rating || null,
+      quality: qualityOf,
+      tracks: (a) => a.tracks,
+      length: (a) => a.duration_secs,
     };
   };
+  /** Albums of one server in the order chosen (lib/wasm/order). Best match is the words' (`ranked`, below), never a saved one; were it
+   *  kept, by artist. */
+  function inOrder(source: string, albums: readonly ListedAlbum[]): ListedAlbum[] {
+    const of = valueIn(source)[order];
+    return arranged(albums, of ? 'value' : order === 'title' ? 'title' : 'artist', down, (a) => ({ value: of?.(a), artist: a.artist, title: a.title, year: a.year, id: a.id }));
+  }
   // Best match (0.19.8; the owner: the Library's records only): while words are typed, the records found in how well their
   // name matches them (lib/bestMatch), the order chosen between equals; another order picked meanwhile holds until the
   // words are cleared, and then the order chosen is back.
@@ -280,11 +270,8 @@ import { setAlbumFavorite, type ShelfSource } from './calls';
   const found = $derived(
     sources.map((s) => {
       const on = shownIn(s.id);
-      const cmp = compareIn(s.id)[order];
-      const albums = s.albums.filter((a) => recordOn(a, on) && matches(s, a)).map((a) => heardAs(a, s.library_info, on));
-      if (ranked) return { s, albums: bestFirst(albums, typed, (a) => nameRank(a.title, typed), down ? (x, y) => cmp(y, x) : cmp) };
-      albums.sort(cmp);
-      return { s, albums: down ? albums.reverse() : albums };
+      const albums = inOrder(s.id, s.albums.filter((a) => recordOn(a, on) && matches(s, a)).map((a) => heardAs(a, s.library_info, on)));
+      return { s, albums: ranked ? bestFirst(albums, typed, (a) => nameRank(a.title, typed)) : albums };
     }),
   );
   /** The list header's orders and choice: Best match first while it ranks. */

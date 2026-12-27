@@ -7,10 +7,9 @@ import java.io.File
 
 /**
  * The queue keeps at most 500 played tracks behind the playing one (0.19.6; the 12-10 audit's Android 12; the owner,
- * 2026-12-17, by question: "500"). Repeat all adds a round each time the last track starts and Autoplay a batch when
- * fewer than three are ahead, and nothing took the played ones away: a device left on either for days held thousands,
- * each kept whole in the preferences every 30 s and read whole at each track's start. 500 is the rules crate's
- * QUEUE_MOST, the most one play holds, so repeat all's next round, made from the queue's last one, always finds it whole.
+ * 2026-12-17, by question: "500"). Autoplay adds a batch when fewer than three are ahead, and nothing took the played ones
+ * away: a device left on for days held thousands, each kept whole in the preferences every 30 s and read whole at each
+ * track's start. 500 is the rules crate's QUEUE_MOST, the most one play holds. Under Repeat the round played makes way.
  * Read from the sources (no player here).
  */
 class PlayedBehindTest {
@@ -38,7 +37,7 @@ class PlayedBehindTest {
         assertEquals("the first track plays", 0, playedOver(0))
         assertEquals("the most behind, all kept", 0, playedOver(PLAYED_MOST))
         assertEquals("one past it: the oldest goes", 1, playedOver(PLAYED_MOST + 1))
-        assertEquals("days of repeat all", 2_500, playedOver(3_000))
+        assertEquals("days of Autoplay", 2_500, playedOver(3_000))
         assertEquals("nothing plays", 0, playedOver(-1))
     }
 }

@@ -17,7 +17,8 @@
   import { aimPainted, holdNow, ramping, tapeDir } from './ramping.svelte';
   import { reducedMotion } from '../ui/motion';
   import { portal } from '../ui/portal';
-  import { art, clockText, playingKey, shownCover, shownPlaying } from './remote.svelte';
+  import { clockText } from '../core/amounts';
+  import { art, playingKey, shownCover, shownPlaying } from './remote.svelte';
   import type { Seek } from './seekState.svelte';
   import Waveform from './Waveform.svelte';
   import WaveLens from './WaveLens.svelte';

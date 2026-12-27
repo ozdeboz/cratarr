@@ -9,7 +9,7 @@ use crate::lists_dc1b::{send, world};
 
 /// An Incoming record's id as Incoming lists it (its list is read in the background: asked until it holds the record, a few seconds
 /// at most).
-async fn incoming_record(w: &crate::whole_router::Whole, cookie: &str, title: &str) -> String {
+pub(crate) async fn incoming_record(w: &crate::whole_router::Whole, cookie: &str, title: &str) -> String {
     for _ in 0..50 {
         let (status, view) = send(w, cookie, Method::GET, "/api/incoming", Value::Null).await;
         assert_eq!(status, StatusCode::OK, "{view}");

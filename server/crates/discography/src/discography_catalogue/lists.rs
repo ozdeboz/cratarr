@@ -55,3 +55,26 @@ pub fn keep_list_in(db: &Connection, record: i64, r: &Reference, tracks: &[RefTr
         .execute(params![record, r.source, r.kind, r.value, serde_json::to_string(tracks)?, at])?;
     Ok(())
 }
+
+/// The list found by a record's `names` (DSC-4), and what it was read from; none kept, or one of names it had before. In the caller's
+/// transaction.
+pub fn by_name_in(db: &Connection, record: i64, names: &str) -> Result<Option<(Reference, Vec<RefTrack>)>> {
+    // SE2: the records' tables read here, made as the records.
+    let _discography = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
+    let row: Option<(String, String, String, String)> = db
+        .prepare_cached("SELECT source, kind, value, tracks FROM lists_by_name WHERE record = ?1 AND names = ?2")?
+        .query_row(params![record, names], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .optional()?;
+    row.map(|(source, kind, value, tracks)| Ok((Reference { source, kind, value }, serde_json::from_str(&tracks)?))).transpose()
+}
+
+/// A list found by a record's `names` kept, in place of one found before, on the record it is now (F1.10). In the caller's
+/// transaction.
+pub fn keep_by_name_in(db: &Connection, record: i64, names: &str, from: &Reference, tracks: &[RefTrack], at: i64) -> Result<()> {
+    // SE2: the records' tables written here, made as the records.
+    let _discography = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
+    let record = crate::records::merged_end(db, record)?.unwrap_or(record);
+    db.prepare_cached("INSERT OR REPLACE INTO lists_by_name (record, names, source, kind, value, tracks, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?
+        .execute(params![record, names, from.source, from.kind, from.value, serde_json::to_string(tracks)?, at])?;
+    Ok(())
+}

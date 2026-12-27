@@ -12,7 +12,7 @@ use cratarr_app::app::App;
 use cratarr_core::app::error::ToggleError;
 use crate::ctx::Ctx;
 use cratarr_playlists::{playlists::Repair, playlists::Repairs};
-use super::common::{ApiError, ChannelWriter, Follow, artist_pictures, bandcamp_relay, copy_gains, kept_search_answer, search_page, served_song, searched_answer, without_of};
+use super::common::{ApiError, ChannelWriter, Follow, artist_pictures, bandcamp_relay, copy_gains, kept_search_answer, search_page, served_song, searched_answer, track_file, without_of};
 use cratarr_app::app::app_catalogue::AppCatalogue;
 use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueScan, CatalogueProblems, CatalogueLines};
 
@@ -259,12 +259,11 @@ async fn file(ctx: Ctx, Path((source, id)): Path<(String, String)>, Query(q): Qu
     if source == cratarr_outside::bandcamp_ids::SOURCE {
         return bandcamp_relay(ctx.served.as_deref(), &id, headers.get(header::RANGE).and_then(|v| v.to_str().ok()), 0, &ctx.acting).await;
     }
-    let (cat, who) = (app.library.catalogue(), ctx.listener_from(q.from.as_deref()).await);
+    let who = ctx.listener_from(q.from.as_deref()).await;
     let source_id = (source.clone(), id.clone());
-    let listener = who.clone();
-    let found = cratarr_core::run::spawn_blocking(move || cratarr_playing::stream::locate(&cat, &listener, &source, &id)).await.ok().flatten();
-    let Some((path, _, _)) = found else {
-        return refused(StatusCode::NOT_FOUND, "That track is not in the library.");
+    let path = match track_file(&app, who.clone(), source, id).await {
+        Ok((path, _, _)) => path,
+        Err(why) => return why,
     };
     if q.as_.as_deref() == Some("opus") {
         // Its gains and its shown title (one rule per shown fact), as the library serves the track to who asks.
@@ -713,18 +712,31 @@ async fn search_beyond(ctx: Ctx, Query(s): Query<SearchQuery>) -> Result<Respons
 }
 
 /// A typed search (LK.D8): its words, its page, the sources asked and the kinds listed (each a set; none: the defaults).
-#[derive(Deserialize)]
-struct SearchAsked {
+#[derive(Default, Deserialize)]
+pub(crate) struct SearchAsked {
     #[serde(default)]
-    q: String,
+    pub(crate) q: String,
     #[serde(default)]
-    limit: Option<usize>,
+    pub(crate) limit: Option<usize>,
     #[serde(default)]
-    offset: Option<usize>,
+    pub(crate) offset: Option<usize>,
     #[serde(default)]
     sources: Vec<String>,
     #[serde(default)]
     kinds: Vec<String>,
+}
+
+impl SearchAsked {
+    /// These words' page, of every source and kind.
+    pub(crate) fn of(q: String, limit: Option<usize>, offset: Option<usize>) -> Self {
+        Self { q, limit, offset, ..Self::default() }
+    }
+}
+
+/// What a typed search comes to at once: the answer kept for it (none for no words), or its job's task, begun or joined.
+pub(crate) enum Typed {
+    Kept(Box<cratarr_search::app::beyond::BeyondFound>),
+    Asked(Option<cratarr_runner::Task>),
 }
 
 /// What `POST /api/search/beyond` answers (SCENARIOS-S3 T1: a named answer, from which its TypeScript is generated), while it is read: the task the page follows, none where it has gone already.
@@ -739,36 +751,67 @@ struct SearchBeyondAskedAnswer {
 /// its 600 s, 200; else 202 `{ task }` at once, one Cratarr-owned job a folded query (`lookups::search_key`), whoever asks: a second
 /// asker follows the first's job, another query runs beside it. A reading key's is refused at the door. Nothing asked here.
 async fn search_beyond_asked(ctx: Ctx, Json(b): Json<SearchAsked>) -> Result<Response, ApiError> {
-    let serve = ctx.serve()?;
+    Ok(match typed_search(&ctx.app, &ctx.serve()?, b, ctx.account().as_ref().map(AccountId::as_str).unwrap_or_default()).await {
+        Typed::Kept(found) => Json(*found).into_response(),
+        Typed::Asked(task) => (StatusCode::ACCEPTED, Json(SearchBeyondAskedAnswer { task })).into_response(),
+    })
+}
+
+/// A typed search for the page and the MCP server alike (LK.D8): the answer kept for it within its time, else its one job, begun or
+/// joined and followed by `account`. Nothing asked here.
+pub(crate) async fn typed_search(app: &Arc<App>, serve: &Arc<cratarr_served::serve::Serve>, b: SearchAsked, account: &str) -> Typed {
     let (limit, offset) = search_page(b.limit, b.offset);
     let Some(key) = cratarr_domain::lookups::search_key(&b.q, &b.sources, &b.kinds, limit, offset) else {
-        return Ok(Json(cratarr_search::app::beyond::BeyondFound { q: b.q.trim().to_string(), albums: Vec::new(), artists: Vec::new(), known: None, no_list: Vec::new() }).into_response());
+        return Typed::Kept(Box::new(cratarr_search::app::beyond::BeyondFound { q: b.q.trim().to_string(), albums: Vec::new(), artists: Vec::new(), known: None, no_list: Vec::new(), asking: Vec::new() }));
     };
     if let Some(found) = cratarr_search::app::beyond::kept_search(&key, cratarr_core::app::moment::now_secs()) {
-        return Ok(Json(searched_answer(&ctx.app, &serve, &found, &b.kinds).await).into_response());
+        return Typed::Kept(Box::new(searched_answer(app, serve, &found, &b.kinds).await));
     }
     if let Ok(handle) = cratarr_runner::runner().begin_keyed(cratarr_search::app::beyond::SEARCH_KIND, &key, None) {
-        let (app, s, k, outside) = (ctx.app.clone(), serve.clone(), key.clone(), serve.outside.clone());
-        let _ = cratarr_runner::jobs::run(Arc::new(handle), move |running| search_job(app, s, b.q.trim().to_string(), limit, offset, b.sources, b.kinds, k, cratarr_outside::app::outside::By::job(&outside, running.job())));
+        let (app, s, k) = (app.clone(), serve.clone(), key.clone());
+        let _ = cratarr_runner::jobs::run(Arc::new(handle), move |running| search_job(app, s, b.q.trim().to_string(), limit, offset, b.sources, b.kinds, k, running));
     }
-    let task = cratarr_runner::runner().follow(cratarr_search::app::beyond::SEARCH_KIND, &key, ctx.account().as_ref().map(AccountId::as_str).unwrap_or_default());
-    Ok((StatusCode::ACCEPTED, Json(SearchBeyondAskedAnswer { task })).into_response())
+    Typed::Asked(cratarr_runner::runner().follow(cratarr_search::app::beyond::SEARCH_KIND, &key, account))
 }
 
 /// A typed search's job (LK.D8): MusicBrainz's albums and artists and Discogs' masters for the words (each source asked where the
-/// search names it, each in its own turn; their in-memory answers a query's ten minutes), kept by the search's key; Beyond's day
-/// listing of its artists (C57); its result the answer as `searched_answer` reads it.
+/// search names it, each in its own turn; their in-memory answers a query's ten minutes); Beyond's day listing of its artists (C57);
+/// its result the answer as `searched_answer` reads it. While one source is still asked, its result is
+/// the other's rows (`asking` says whom it waits for). Kept by the search's key only where no source failed.
 #[expect(clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
-async fn search_job(app: Arc<App>, serve: Arc<cratarr_served::serve::Serve>, q: String, limit: usize, offset: usize, sources: Vec<String>, kinds: Vec<String>, key: String, by: cratarr_outside::app::outside::By) -> anyhow::Result<serde_json::Value> {
+async fn search_job(app: Arc<App>, serve: Arc<cratarr_served::serve::Serve>, q: String, limit: usize, offset: usize, sources: Vec<String>, kinds: Vec<String>, key: String, running: Arc<cratarr_runner::jobs::Running>) -> anyhow::Result<serde_json::Value> {
+    use cratarr_core::app::moment::now_secs;
+    let by = cratarr_outside::app::outside::By::job(&serve.outside, running.job());
     let asks = |s: &str| sources.is_empty() || sources.iter().any(|x| x.eq_ignore_ascii_case(s));
-    let (by_mb, by_discogs) = (asks("musicbrainz"), asks("discogs"));
-    let mb = async { if by_mb { cratarr_discover::app::discover::musicbrainz_found(&q, (offset + limit).min(100), by.clone()).await } else { Ok(Default::default()) } };
-    let discogs = async { if by_discogs { cratarr_records::app::discogs::search_masters(&cratarr_records::app::discogs::Discogs::with(serve.userdata.clone()), &q, limit, offset, by.clone()).await } else { Ok(Vec::new()) } };
-    let (mb, discogs) = tokio::join!(mb, discogs);
-    let now = cratarr_core::app::moment::now_secs();
-    let found = cratarr_search::app::beyond::Searched::of(&q, mb, discogs, &asks, by.outside(), now, limit, offset);
-    cratarr_search::app::beyond::keep_listed(&found.artists, now);
-    cratarr_search::app::beyond::keep_search(&key, found.clone());
+    let mut found = cratarr_search::app::beyond::Searched::begun(&q, &asks);
+    let dc = cratarr_records::app::discogs::Discogs::with(serve.userdata.clone());
+    let mb = cratarr_discover::app::discover::musicbrainz_found(&q, (offset + limit).min(100), by.clone());
+    let discogs = cratarr_records::app::discogs::found_masters(&dc, &q, limit, offset, by.clone());
+    tokio::pin!(mb, discogs);
+    let of = found.asking.len() as u64;
+    while !found.asking.is_empty() {
+        tokio::select! {
+            mb = &mut mb, if found.asking.contains(&"musicbrainz") => found.heard_musicbrainz(mb, &serve.outside, now_secs(), limit, offset),
+            discogs = &mut discogs, if found.asking.contains(&"discogs") => found.heard_discogs(discogs, &serve.outside, now_secs()),
+        }
+        if !found.asking.is_empty() {
+            running.found(&searched_answer(&app, &serve, &found, &kinds).await);
+            // A new step is told at once, what was found with it.
+            running.step("Waiting for the other source", of - found.asking.len() as u64, Some(of));
+        }
+    }
+    // Words no row holds may be a track's (DSC-3): the rows so far told, Discogs asked last.
+    if offset == 0 && asks("discogs") && found.may_be_a_track() {
+        found.asking = vec!["discogs"];
+        running.found(&searched_answer(&app, &serve, &found, &kinds).await);
+        running.step("Looking for a track of that name", of, Some(of + 1));
+        found.heard_tracks(cratarr_records::app::discogs::found_by_track(&dc, &q, by.clone()).await);
+    }
+    found.at = now_secs();
+    cratarr_search::app::beyond::keep_listed(&found.artists, found.at);
+    if found.whole() {
+        cratarr_search::app::beyond::keep_search(&key, found.clone());
+    }
     Ok(serde_json::to_value(searched_answer(&app, &serve, &found, &kinds).await)?)
 }
 

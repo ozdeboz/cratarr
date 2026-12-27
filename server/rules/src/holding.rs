@@ -189,7 +189,7 @@ pub fn holding_of(copies: &[CopyFacts], kept: Kept, viewer: &str, on: &On) -> Ho
 }
 
 /// Had for the house (HD11): a copy whole in any library but a waiting upload. Soulseek's RecordHad and the round's copy for
-/// an asker read it; whether the asker can get that copy (their own music on, their room) is the request machine's (DC2).
+/// an asker read it; whether the asker can get that copy (their own music on, their room) is the requests' own.
 pub fn house_has(copies: &[CopyFacts], shortest: Option<u16>) -> bool {
     copies.iter().any(|c| whole(c, shortest) && !matches!(c.library, Library::Incoming { uploader: Some(_), .. }))
 }
@@ -405,7 +405,7 @@ mod tests {
         assert_eq!(holding(&[gone(MORE, T), main_copy(MUSIC, 10)], Some(10), "alice", &On::without(&[MUSIC])), Holding::NotHad);
     }
 
-    /// HD11 (kind 6). Rules 1-3 of the request machine read `house_has`, never "for anyone" (DC2 wires them). Red first on
+    /// HD11 (kind 6). The requests and Soulseek read `house_has`, never "for anyone". Red first on
     /// the waiting upload (today's had rule takes it for the house); the pins `only_arrived_music_counts` (room.rs) and
     /// `two_copies_never_cover_each_other` (backup_list.rs) stay as they are, in their crates.
     #[test]

@@ -17,7 +17,7 @@ const HERE = (path) => fileURLToPath(new URL(path, import.meta.url));
 const STEPS_GREEN = required('landing', ['(no base)']).map((step) => `${step} 0 1s`).join('\n');
 // A landing run's own block: its browser and routes count only there (tiers.mjs ranInLastProof).
 const PROVEN = `landing 2026-12-19T00:00:00Z test\n${STEPS_GREEN}`;
-const READ_PROSE = 'privacy 0 1s\nplan 0 1s';
+const READ_PROSE = 'secrets 0 1s\ncommits 0 1s\nprivacy 0 1s\nplan 0 1s';
 
 /** A repository with the landing's hooks and scripts, a base commit on main proven for landing, and release/0.1 made
  * before the hooks: its git, a commit maker and a prover. */
@@ -71,7 +71,7 @@ test('a tree lands on its own proof, or on a parent proof across prose its reade
   assert.deepEqual(landable(PROVEN, ['server/a.rs'], []), { left: [], from: null });
   assert.deepEqual(landable(STEPS_GREEN, ['server/a.rs'], []).left, ['browser', 'routes'], 'steps run apart are no proof');
   const docs = [{ note: PROVEN, changes: ['docs/plans.md'] }];
-  assert.deepEqual(landable('', ['docs/plans.md'], docs).left, ['privacy', 'plan'], 'privacy and plan read prose: they rerun');
+  assert.deepEqual(landable('', ['docs/plans.md'], docs).left, ['secrets', 'commits', 'privacy', 'plan'], 'what reads prose reruns');
   assert.deepEqual(landable(READ_PROSE, ['docs/plans.md'], docs), { left: [], from: 0 });
   assert.notDeepEqual(landable(READ_PROSE, ['server/a.rs'], [{ note: PROVEN, changes: ['server/a.rs'] }]).left, []);
   assert.notDeepEqual(landable(READ_PROSE, ['docs/plans.md'], [{ note: '', changes: ['docs/plans.md'] }]).left, []);

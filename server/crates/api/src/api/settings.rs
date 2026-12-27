@@ -1765,11 +1765,11 @@ mod tests {
     #[tokio::test]
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn settings_lists_every_source_with_its_switch_and_pace() {
-        let _one = cratarr_store::app::switches::TEST_STATE.write().await;
-        let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::WIKIMEDIA, false);
+        let one = cratarr_store::app::switches::TEST_STATE.write().await;
+        let was = cratarr_store::app::switches::set_for_tests(&one, cratarr_store::app::switches::WIKIMEDIA, false);
         // As the wire carries it.
         let said = serde_json::to_value(super::sources_of(&cratarr_outside::app::outside::Outside::for_tests()).0).unwrap();
-        cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::WIKIMEDIA, was);
+        cratarr_store::app::switches::set_for_tests(&one, cratarr_store::app::switches::WIKIMEDIA, was);
         let rows = said["sources"].as_array().expect("its sources");
         let names: Vec<&str> = rows.iter().filter_map(|r| r["name"].as_str()).collect();
         assert_eq!(

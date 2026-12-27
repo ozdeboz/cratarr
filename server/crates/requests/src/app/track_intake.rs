@@ -21,6 +21,10 @@
 //! step's columns alone (R5). A restart keeps candidates and ticks, follows a fetch under way again by its batch, and sends back
 //! only a search cut off. A passed file's Add and its row's Added are one write, the commit that closes its run (R2); the run is kept
 //! before the file changes, and the item's next Add takes up a run a stop left (DS5).
+//!
+//! From 0.20.2 (the owner, 2026-12-26: "Look first, then add everything") a Keep's damaged track is an item too (`Mends`): a better
+//! copy of the file it is, searched by that file's own names and length, the best found ticked by itself, as the Keep was the yes to
+//! it; heard as every other; put in the damaged file's place on the one path; and the Keep that waits is told.
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -123,6 +127,56 @@ pub struct Item {
     /// Held for its source (TN.1): the class of what it met, `paused` or `away`, while it holds.
     #[serde(skip)]
     pub failure: Option<String>,
+    /// The damaged track of a waiting Keep it is a good copy for; none, an album's missing track.
+    #[serde(skip)]
+    pub mends: Option<Mends>,
+}
+
+/// A damaged track a Keep waits for, as the library has it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct Mends {
+    /// The queued Keep.
+    pub job: u64,
+    /// The library's track, whose file the good copy replaces.
+    pub track: String,
+    pub artist: String,
+    pub length_ms: Option<i64>,
+}
+
+impl Item {
+    /// A track of `album` at `place` (its disc and position), queued: nothing done for it yet.
+    fn queued(id: String, album: AlbumRef, place: (u32, u32), title: String, recording: String) -> Self {
+        Self {
+            id,
+            album,
+            disc: place.0,
+            position: place.1,
+            title,
+            recording,
+            state: State::Queued,
+            candidates: Vec::new(),
+            chosen: None,
+            why: None,
+            undo: None,
+            failed: Vec::new(),
+            misses: 0,
+            due: 0,
+            set_aside: Vec::new(),
+            search: None,
+            fetch: None,
+            asked_by: None,
+            failure: None,
+            mends: None,
+        }
+    }
+
+    /// What it is fetched as where it mends a track: a better copy of it (`Wanted::replace`), its recording the file's own where it
+    /// names one.
+    fn wanted(&self) -> Option<crate::app::track_fetch::Wanted> {
+        let m = self.mends.as_ref()?;
+        let track = crate::app::track_fetch::track_for(self.disc, self.position, &self.title, &m.artist, m.length_ms, &self.recording);
+        Some(crate::app::track_fetch::Wanted { album: self.album.id.clone(), track, replace: Some(m.track.clone()) })
+    }
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -204,6 +258,8 @@ struct Fields {
     set_aside: Vec<String>,
     search: Option<String>,
     fetch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mends: Option<Mends>,
 }
 
 /// The step an item is at, by its state: the one its next time is kept on.
@@ -247,6 +303,7 @@ pub fn rows_of(i: &Item, seq: i64) -> (ItemRow, Vec<StepRow>) {
         set_aside: i.set_aside.clone(),
         search: i.search.clone(),
         fetch: i.fetch.clone(),
+        mends: i.mends.clone(),
     };
     let at = step_at(i.state);
     let steps = ["search", "fetch", "check"]
@@ -310,6 +367,7 @@ pub fn item_of(row: &ItemRow, steps: &[StepRow]) -> Option<Item> {
         fetch: f.fetch,
         asked_by: row.asked_by.clone(),
         failure: at.and_then(|s| s.failure.clone()),
+        mends: f.mends,
     })
 }
 
@@ -640,29 +698,72 @@ fn enqueue(bulk: &BulkQueue, album: &str, release: &cratarr_records::app::track_
                     continue;
                 }
                 q.next += 1;
-                q.items.push(Item {
-                    id: format!("ti-{}", q.next),
-                    album: AlbumRef { source: own.to_string(), id: album.clone(), title: release.title.clone(), artist: release.artist.clone() },
-                    disc: t.disc,
-                    position: t.position,
-                    title: t.title.clone(),
-                    recording: t.recording.clone(),
-                    state: State::Queued,
-                    candidates: Vec::new(),
-                    chosen: None,
-                    why: None,
-                    undo: None,
-                    failed: Vec::new(),
-                    misses: 0,
-                    due: 0,
-                    set_aside: Vec::new(),
-                    search: None,
-                    fetch: None,
-                    asked_by: asked_by.clone(),
-                    failure: None,
-                });
+                let of = AlbumRef { source: own.to_string(), id: album.clone(), title: release.title.clone(), artist: release.artist.clone() };
+                let item = Item::queued(format!("ti-{}", q.next), of, (t.disc, t.position), t.title.clone(), t.recording.clone());
+                q.items.push(Item { asked_by: asked_by.clone(), ..item });
             }
         });
+    }
+}
+
+/// The queue as a Keep asks it for a good copy of a damaged track (base's port, handed in at the top).
+pub struct Mender(pub std::sync::Arc<BulkQueue>);
+
+impl cratarr_base::app::good_copies::GoodCopies for Mender {
+    fn look_for(&self, damaged: &cratarr_base::app::good_copies::Damaged) -> std::result::Result<(), String> {
+        let bulk = &self.0;
+        let item = mending(bulk, damaged).map_err(|e| said(&e))?;
+        queue(bulk, |q| {
+            // Once a Keep: asked again (a stop in between), the one under way goes on.
+            if q.items.iter().any(|i| i.mends.as_ref().is_some_and(|m| m.job == damaged.job) && !i.state.finished()) {
+                return;
+            }
+            q.next += 1;
+            q.items.push(Item { id: format!("ti-{}", q.next), ..item });
+        });
+        run();
+        Ok(())
+    }
+
+    fn let_go(&self, job: u64) {
+        // At any step: a fetch under way finds its item gone at its end, and puts nothing in place.
+        let gone = queue(&self.0, |q| {
+            let at = q.items.iter().position(|i| i.mends.as_ref().is_some_and(|m| m.job == job) && !i.state.finished())?;
+            Some(q.items.remove(at))
+        });
+        if let Some(f) = gone.and_then(|i| i.fetch) {
+            crate::app::track_fetch::drop_fetch(self.0.soulseek(), &f);
+        }
+    }
+}
+
+/// The item that mends `damaged`: the library's track of that file, by its own names, place and length (a file cut short still says how
+/// long it was), and the recording its tags name. Refused where Soulseek can't be asked, or where the record's own copy is another
+/// (kept in Music already): a better copy goes into that one alone. Blocking.
+fn mending(bulk: &BulkQueue, damaged: &cratarr_base::app::good_copies::Damaged) -> Result<Item> {
+    use anyhow::Context as _;
+    use cratarr_catalogue::catalogue_ext::CatalogueTags;
+    let sk = bulk.soulseek();
+    crate::app::track_fetch::slskd_on()?;
+    crate::app::track_fetch::slskd_set(&*sk.userdata().context("Cratarr's own library is not open")?)?.context("Soulseek is not set up")?;
+    let (library, catalogue) = (sk.index().context("Cratarr's own library is not open")?, sk.catalogue().context("Cratarr's own library is not open")?);
+    let (tracks, _, artist, title) = cratarr_base::app::renumber_base::tracks_of_in(&library, &damaged.album)?;
+    let track = tracks.iter().find(|t| t.place == damaged.file).context("the library doesn't know that file as the record's")?;
+    let dir = damaged.file.1.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let read = catalogue.album_tags(cratarr_domain::ids::FolderKey::of_row(damaged.file.0), dir)?;
+    let tags = cratarr_domain::naming::Tags(read.into_iter().find(|(rel, _)| *rel == damaged.file.1).map(|(_, t)| t).unwrap_or_default());
+    let first = |names: [&str; 2]| names.iter().find_map(|n| tags.first(n)).map(str::to_string);
+    let of = AlbumRef { source: cratarr_core::source::cratarr::KIND.id.to_string(), id: damaged.album.clone(), title, artist: artist.clone() };
+    let recording = first(["musicbrainz_trackid", "musicbrainz_recordingid"]).filter(|m| cratarr_store::userdata::is_mbid(m)).unwrap_or_default();
+    let item = Item::queued(String::new(), of, (track.disc.unwrap_or(1), track.track.unwrap_or(0)), track.title.clone(), recording);
+    let mends = Mends { job: damaged.job, track: track.id.clone(), artist: first(["artist", "albumartist"]).unwrap_or(artist), length_ms: Some(i64::from(track.secs) * 1_000).filter(|ms| *ms > 0) };
+    Ok(Item { asked_by: damaged.by.clone(), mends: Some(mends), ..item })
+}
+
+/// The Keep that waits for this item told how it ended, where it mends a track: a good copy in place, or why there is none.
+async fn told_keep(bulk: &BulkQueue, mends: Option<&Mends>, put: std::result::Result<(), String>) {
+    if let (Some(m), Some(host)) = (mends, bulk.host.get().and_then(std::sync::Weak::upgrade)) {
+        host.good_copy(m.job, put).await;
     }
 }
 
@@ -697,8 +798,13 @@ pub fn drop_item(bulk: &BulkQueue, id: &str) {
         let at = q.items.iter().position(|i| i.id == id && !matches!(i.state, State::Fetching | State::Checking | State::Searching))?;
         Some(q.items.remove(at))
     });
-    if let Some(f) = gone.and_then(|i| i.fetch) {
-        crate::app::track_fetch::drop_fetch(bulk.soulseek(), &f);
+    let Some(gone) = gone else { return };
+    if let Some(f) = &gone.fetch {
+        crate::app::track_fetch::drop_fetch(bulk.soulseek(), f);
+    }
+    // A Keep that waited for it waits no longer.
+    if let (Some(m), Some(host)) = (gone.mends.filter(|_| !gone.state.finished()), bulk.host.get().and_then(std::sync::Weak::upgrade)) {
+        cratarr_core::run::spawn(async move { host.good_copy(m.job, Err("it was taken off the list".into())).await });
     }
 }
 
@@ -712,6 +818,8 @@ pub fn clear_finished(bulk: &BulkQueue) {
 /// tests' stands in, with fakes of slskd and AcoustID behind it.
 pub trait Intake: Sync {
     fn search(&self, album: String, recording: String) -> impl Future<Output = Result<String>> + Send;
+    /// A search for a good copy of a damaged track, by what its file says it is.
+    fn search_for(&self, wanted: crate::app::track_fetch::Wanted) -> impl Future<Output = Result<String>> + Send;
     fn fetch(&self, search: String, candidate: usize) -> impl Future<Output = Result<String>> + Send;
     /// A fetch whose check had no verdict checked again on its staged file: whether there was one.
     fn check_again(&self, fetch: &str) -> bool;
@@ -729,6 +837,11 @@ impl Intake for Live<'_> {
     fn search(&self, album: String, recording: String) -> impl Future<Output = Result<String>> + Send {
         let sk = self.0.soulseek().clone();
         async move { crate::app::track_fetch::search_reading(&sk, &album, &recording, &cratarr_domain::serve::who::Acting::Cratarr).await }
+    }
+
+    fn search_for(&self, wanted: crate::app::track_fetch::Wanted) -> impl Future<Output = Result<String>> + Send {
+        let sk = self.0.soulseek().clone();
+        async move { crate::app::track_fetch::search_for(&sk, wanted, &cratarr_domain::serve::who::Acting::Cratarr).await }
     }
 
     fn fetch(&self, search: String, candidate: usize) -> impl Future<Output = Result<String>> + Send {
@@ -815,11 +928,18 @@ async fn search(bulk: &BulkQueue, id: &str, job: cratarr_core::run::job::Job) {
 
 /// [`search`], its search started through `intake` (the tests' stands in for the server's).
 pub async fn search_with<I: Intake>(bulk: &BulkQueue, id: &str, intake: &I) {
-    let Some((album, recording)) = queue(bulk, |q| q.items.iter().find(|i| i.id == id).map(|i| (i.album.id.clone(), i.recording.clone()))) else { return };
+    let Some(item) = queue(bulk, |q| q.items.iter().find(|i| i.id == id).cloned()) else { return };
     with_item(bulk, id, |i| i.state = State::Searching);
-    let sid = match intake.search(album, recording).await {
+    let begun = match item.wanted() {
+        Some(wanted) => intake.search_for(wanted).await,
+        None => intake.search(item.album.id.clone(), item.recording.clone()).await,
+    };
+    let sid = match begun {
         Ok(s) => s,
-        Err(e) => return with_item(bulk, id, |i| search_failed(i, &class(&e), Some(said(&e)), bulk.soulseek().now())),
+        Err(e) => {
+            with_item(bulk, id, |i| search_failed(i, &class(&e), Some(said(&e)), bulk.soulseek().now()));
+            return failed_for_good(bulk, id).await;
+        }
     };
     let started = std::time::Instant::now();
     let seen = loop {
@@ -836,7 +956,9 @@ pub async fn search_with<I: Intake>(bulk: &BulkQueue, id: &str, intake: &I) {
             Some(v) if v.state == Searching::Failed => search_failed(i, &v.failure.unwrap_or(Failure::Other), v.why, bulk.soulseek().now()),
             Some(_) if !fresh.is_empty() => {
                 i.candidates = fresh;
-                (i.state, i.chosen, i.misses, i.why) = (State::Found, i.candidates.first().map(|c| c.id), 0, None);
+                // A Keep's own damaged track: the Keep was the yes to it.
+                let ticked = if i.mends.is_some() { State::Approved } else { State::Found };
+                (i.state, i.chosen, i.misses, i.why) = (ticked, i.candidates.first().map(|c| c.id), 0, None);
             }
             Some(_) => {
                 i.misses += 1;
@@ -846,6 +968,15 @@ pub async fn search_with<I: Intake>(bulk: &BulkQueue, id: &str, intake: &I) {
             None => (i.state, i.why) = (State::Failed, Some("The search did not finish.".into())),
         }
     });
+    failed_for_good(bulk, id).await;
+}
+
+/// The Keep told where the item that mends its track ended with nothing put in place.
+async fn failed_for_good(bulk: &BulkQueue, id: &str) {
+    let ended = queue(bulk, |q| q.items.iter().find(|i| i.id == id && matches!(i.state, State::Failed | State::Refused)).map(|i| (i.mends.clone(), i.why.clone())));
+    if let Some((mends @ Some(_), why)) = ended {
+        told_keep(bulk, mends.as_ref(), Err(why.unwrap_or_else(|| "it could not be fetched".into()))).await;
+    }
 }
 
 /// One approved item fetched, gated and, passed, added to its album; one held at its check gated again on its staged file.
@@ -855,6 +986,17 @@ pub async fn fetch(bulk: &BulkQueue, id: &str, job: cratarr_core::run::job::Job)
 
 /// [`fetch`], through `intake` (the tests' stands in for the server's).
 pub async fn fetch_with<I: Intake>(bulk: &BulkQueue, id: &str, intake: &I) {
+    let mends = queue(bulk, |q| q.items.iter().find(|i| i.id == id).and_then(|i| i.mends.clone()));
+    fetch_step(bulk, id, intake).await;
+    // Put in place: the Keep goes on. Ended without: it is told why.
+    if queue(bulk, |q| q.items.iter().any(|i| i.id == id && i.state == State::Added)) {
+        return told_keep(bulk, mends.as_ref(), Ok(())).await;
+    }
+    failed_for_good(bulk, id).await;
+}
+
+/// [`fetch_with`]'s step.
+async fn fetch_step<I: Intake>(bulk: &BulkQueue, id: &str, intake: &I) {
     let Some((sid, candidate, held, under_way)) = queue(bulk, |q| {
         q.items.iter().find(|i| i.id == id).and_then(|i| {
             let under_way = i.fetch.clone().filter(|f| i.state == State::Fetching && crate::app::track_fetch::fetch_view(bulk.soulseek(), f).is_some());
@@ -965,27 +1107,8 @@ pub mod testing {
     use super::*;
 
     pub fn item(id: &str, state: State) -> Item {
-        Item {
-            id: id.into(),
-            album: AlbumRef { source: "cratarr".into(), id: "al-1".into(), title: "A".into(), artist: "B".into() },
-            disc: 1,
-            position: 1,
-            title: "T".into(),
-            recording: format!("rec-{id}"),
-            state,
-            candidates: Vec::new(),
-            chosen: None,
-            why: None,
-            undo: None,
-            failed: Vec::new(),
-            misses: 0,
-            due: 0,
-            set_aside: Vec::new(),
-            search: None,
-            fetch: None,
-            asked_by: None,
-            failure: None,
-        }
+        let album = AlbumRef { source: "cratarr".into(), id: "al-1".into(), title: "A".into(), artist: "B".into() };
+        Item { state, ..Item::queued(id.into(), album, (1, 1), "T".into(), format!("rec-{id}")) }
     }
 
     pub fn candidate(id: usize, user: &str) -> Candidate {

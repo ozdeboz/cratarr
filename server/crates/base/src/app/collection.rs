@@ -37,6 +37,17 @@ pub struct CollectionSourceView {
     pub libraries: Vec<String>,
 }
 
+impl CollectionSourceView {
+    /// The view, with `album`'s entries alone where one is asked for: a kept list is copied no further than it is read.
+    fn of(&self, album: Option<&str>) -> Self {
+        let albums = match album {
+            Some(id) => self.albums.iter().filter(|a| a.id == id).cloned().collect(),
+            None => self.albums.clone(),
+        };
+        Self { id: self.id.clone(), label: self.label.clone(), supported: self.supported, albums, error: self.error.clone(), as_of: self.as_of, libraries: self.libraries.clone() }
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct CollectionView {
     pub sources: Vec<CollectionSourceView>,
@@ -52,11 +63,28 @@ pub struct CollectionService {
     /// Held while the lists are read: reading a library takes the server half a minute, so a page asking meanwhile
     /// waits for that read instead of starting its own.
     reading: Mutex<()>,
+    /// How many entries its lists have handed out (tests).
+    #[cfg(any(test, feature = "test-utils"))]
+    handed: std::sync::atomic::AtomicUsize,
 }
 
 impl CollectionService {
     pub fn new(lib: Arc<Library>, shelves: Arc<Shelves>) -> Self {
-        Self { lib, shelves, cache: Mutex::new(HashMap::new()), changed: tokio::sync::broadcast::channel(16).0, reading: Mutex::new(()) }
+        Self {
+            lib,
+            shelves,
+            cache: Mutex::new(HashMap::new()),
+            changed: tokio::sync::broadcast::channel(16).0,
+            reading: Mutex::new(()),
+            #[cfg(any(test, feature = "test-utils"))]
+            handed: Default::default(),
+        }
+    }
+
+    /// How many entries its lists have handed out so far: what a question about one record copies of them.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn handed_for_tests(&self) -> usize {
+        self.handed.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Told when a refresh finds a server's list changed.
@@ -72,30 +100,38 @@ impl CollectionService {
 
     /// Every server with a Music library (or only `want`), its albums newest first. The kept lists, read from the
     /// server only when there is none yet (after a start, the first background pass is usually reading it already).
-    #[allow(clippy::await_holding_invalid_type, reason = "one collection read at a time (double-checked; one source as a rule)")]
     pub async fn list(&self, want: Option<&str>) -> CollectionView {
+        self.list_of(want, None).await
+    }
+
+    /// `list`, with the entries of `album` alone where one is asked for.
+    #[allow(clippy::await_holding_invalid_type, reason = "one collection read at a time (double-checked; one source as a rule)")]
+    pub async fn list_of(&self, want: Option<&str>, album: Option<&str>) -> CollectionView {
         let mut sources = Vec::new();
         for (a, s, libraries) in self.music_sources() {
             if want.is_some_and(|w| w != a.cfg.id) {
                 continue;
             }
             let key = key(&a, &libraries);
-            let kept = self.cache.lock().await.get(&key).cloned();
+            let kept = self.cache.lock().await.get(&key).map(|v| v.of(album));
             let view = match kept {
                 Some(v) => v,
                 None => {
                     let _reading = self.reading.lock().await;
-                    let kept = self.cache.lock().await.get(&key).cloned();
+                    let kept = self.cache.lock().await.get(&key).map(|v| v.of(album));
                     match kept {
                         Some(v) => v,
                         None => {
                             let v = self.read(&a, &*s, &libraries).await;
-                            self.cache.lock().await.insert(key, v.clone());
-                            v
+                            let view = v.of(album);
+                            self.cache.lock().await.insert(key, v);
+                            view
                         }
                     }
                 }
             };
+            #[cfg(any(test, feature = "test-utils"))]
+            self.handed.fetch_add(view.albums.len(), std::sync::atomic::Ordering::Relaxed);
             sources.push(view);
         }
         CollectionView { sources }

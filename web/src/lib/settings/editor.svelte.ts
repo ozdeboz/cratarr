@@ -44,7 +44,6 @@ const fromAliases = (text: string): TagAlias[] =>
 const toAliases = (list: TagAlias[] | undefined) => (list ?? []).map((a) => `${a.from.join(', ')} → ${a.to}`).join('\n');
 export const str = (v: unknown) => (typeof v === 'string' ? v : '');
 export const count = (n: number) => n.toLocaleString();
-export const downloadedSize = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`);
 export const since = (epoch: number) => new Date(epoch * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 export const USES: { id: Exclude<LibraryUse, 'own'>; label: string }[] = [

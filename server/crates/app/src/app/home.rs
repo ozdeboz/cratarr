@@ -120,7 +120,7 @@ pub fn now() -> i64 {
 pub async fn coverless(served: Option<&cratarr_served::serve::Serve>) -> HashSet<String> {
     let Some(served) = served else { return HashSet::new() };
     let lib = served.library.clone();
-    cratarr_core::run::spawn_blocking(move || lib.coverless()).await.ok().and_then(Result::ok).unwrap_or_default()
+    cratarr_core::run::spawn_blocking(move || lib.coverless(None)).await.ok().and_then(Result::ok).unwrap_or_default()
 }
 
 /// New for you's albums (`picks`, by id) from `albums`, in the picks' order; one `albums` lacks is left out.

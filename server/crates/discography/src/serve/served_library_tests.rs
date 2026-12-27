@@ -951,7 +951,7 @@ mod tests {
         let tagged = with(sample(), |rows| rows[1].tags.push(("totaltracks".into(), "10".into())));
         let lib = Library::open(None).unwrap();
         crate::serve::served_library::refresh(&lib, &tagged, &FolderRules::default()).unwrap();
-        let mut totals: Vec<Vec<u32>> = lib.track_totals().unwrap().into_values().collect();
+        let mut totals: Vec<Vec<u32>> = lib.track_totals(None).unwrap().into_values().collect();
         totals.sort();
         assert_eq!(totals, [vec![10], vec![10]]);
     }

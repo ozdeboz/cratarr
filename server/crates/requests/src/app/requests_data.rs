@@ -128,18 +128,6 @@ pub trait UserDataRequests {
     fn short(&self) -> &std::sync::atomic::AtomicBool;
 }
 
-/// Which Bandcamp page an album was found by.
-pub trait UserDataBandcampFound {
-    /// The release group an album's page on Bandcamp was found by (W1), where Discover found it by one: what a Want of it sends.
-    fn bandcamp_found_group(&self, page: &str) -> Result<Option<String>>;
-
-    /// Whether Discover's search found this album page by a name (its memory, `bandcamp_found`): a guess, never a record's reference
-    /// (SCENARIOS-DC3 ENT.16; SCENARIOS-LOOKUPS LK.P3).
-    fn bandcamp_found_page(&self, page: &str) -> Result<bool>;
-
-    fn set_bandcamp_found(&self, tx: &UserdataTx, album: &cratarr_domain::ids::AlbumKey, at: i64, page: Option<&str>) -> Result<()>;
-}
-
 impl RequestsData for UserData {
     fn set_migration_part(&self, tx: &UserdataTx, part: &str, report: &serde_json::Value) -> Result<()> {
         put_migration_part(tx, part, report)
@@ -307,36 +295,11 @@ impl UserDataRequests for UserData {
         &self.short_field()
     }
 }
-
-impl UserDataBandcampFound for UserData {
-    fn bandcamp_found_group(&self, page: &str) -> Result<Option<String>> {
-        // SE2: the requests' tables read here, made as the requests.
-        let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
-        let db = self.reader()?;
-        let mut st = db.prepare_cached("SELECT album FROM bandcamp_found WHERE page = ?1 ORDER BY at DESC")?;
-        let keys: Vec<String> = st.query_map([page], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-        Ok(keys.into_iter().find(|k| is_mbid(k)))
-    }
-
-    fn bandcamp_found_page(&self, page: &str) -> Result<bool> {
-        // SE2: the requests' tables read here, made as the requests.
-        let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
-        Ok(self.reader()?.prepare_cached("SELECT 1 FROM bandcamp_found WHERE page = ?1")?.exists([page])?)
-    }
-
-    fn set_bandcamp_found(&self, tx: &UserdataTx, album: &cratarr_domain::ids::AlbumKey, at: i64, page: Option<&str>) -> Result<()> {
-        // SE2: the requests' tables written here, made as the requests.
-        let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
-        tx.execute("INSERT OR REPLACE INTO bandcamp_found (album, at, page) VALUES (?1, ?2, ?3)", params![album.as_str(), at, page])?;
-        Ok(())
-    }
-}
 pub use cratarr_store::userdata::Request;
 use cratarr_store::userdata::UserData;
 use cratarr_base::app::base_data::userdata::put_migration_part;
 use rusqlite::OptionalExtension;
 use rusqlite::params;
-use cratarr_store::userdata::is_mbid;
 use cratarr_domain::ids::AlbumKey;
 use rusqlite::Connection;
 use cratarr_store::userdata::now;

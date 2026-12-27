@@ -248,7 +248,7 @@ fn its_musicbrainz_stand_in_answers_as_musicbrainz_does() {
 
 #[tokio::test]
 async fn relations_are_kept_on_ids_with_their_sources() {
-    let _state = cratarr_records::app::references::TestState::set().await;
+    let state = cratarr_records::app::references::TestState::set().await;
     let w = Whole::open_own_with_data("rel-2").await;
     let world: Shared = Default::default();
     experience(&world);
@@ -302,13 +302,13 @@ async fn relations_are_kept_on_ids_with_their_sources() {
     let now = vec![all[0].clone(), all[3].clone(), all[4].clone()];
     assert_eq!(c, now, "(c)");
     // (d) MusicBrainz switched off: kept, shown.
-    let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::MUSICBRAINZ, false);
+    let was = cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::MUSICBRAINZ, false);
     look_aged(&w, JHE, 31);
     let before = rels_asked(&asks, JHE);
     open(&w, alice, jhe, 5).await;
     assert_eq!(rels_asked(&asks, JHE), before, "(d) switched off: MusicBrainz asked nothing");
     assert_eq!(relations(&w, root, jhe).await, now, "(d) the kept relations stay and show (T-NAMES-4)");
-    cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::MUSICBRAINZ, was);
+    cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::MUSICBRAINZ, was);
     // (e) MusicBrainz: no such artist.
     world.lock().unwrap().rels.insert(JHE.into(), None);
     look_aged(&w, JHE, 31);
@@ -497,7 +497,7 @@ async fn an_alias_finds_and_never_joins() {
 #[tokio::test]
 #[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 async fn stored_relations_show_to_all_and_any_accounts_open_asks_discogs() {
-    let _state = cratarr_records::app::references::TestState::set().await;
+    let state = cratarr_records::app::references::TestState::set().await;
     let w = Whole::open_own_with_data("rel-8").await;
     let world: Shared = Default::default();
     {
@@ -602,12 +602,12 @@ async fn stored_relations_show_to_all_and_any_accounts_open_asks_discogs() {
     }
     // (e) A month on, Discogs switched off: bob's open asks it nothing; the stored stay.
     discogs_aged(&w, sigur, 31);
-    let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, false);
+    let was = cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::DISCOGS, false);
     let before = asks.count("discogs");
     open(&w, bob, sigur, 7).await;
     assert_eq!(asks.count("discogs"), before, "(e) switched off: Discogs asked nothing");
     assert_eq!(relations(&w, bob, sigur).await, shown, "(e) the stored relations stay and show");
-    cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, was);
+    cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::DISCOGS, was);
 }
 
 /// REL.9 (kind 6), the artist route (LK.D7 row 24) and the album route beside it: the Discogs GETs keep and ask nothing, and answer

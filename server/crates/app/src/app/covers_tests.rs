@@ -70,10 +70,10 @@ async fn a_chosen_cover_is_kept_and_shown_everywhere_without_a_file() {
     // The services off: the kept bytes still show (T-COU-7).
     let one = cratarr_store::app::switches::TEST_STATE.write().await;
     let were = [cratarr_store::app::switches::MUSICBRAINZ, cratarr_store::app::switches::DISCOGS]
-        .map(|s| (s, cratarr_store::app::switches::set_for_tests(s, false)));
+        .map(|s| (s, cratarr_store::app::switches::set_for_tests(&one, s, false)));
     assert_eq!(cratarr_discography::pictures::cover_bytes(&lib.serve.library, lib.serve.catalogue(), &album).await.unwrap().map(|(_, b)| b), Some(picked.clone()), "with the services off");
     for (s, was) in were {
-        cratarr_store::app::switches::set_for_tests(s, was);
+        cratarr_store::app::switches::set_for_tests(&one, s, was);
     }
     drop(one);
     // Undo: the cover shown before.

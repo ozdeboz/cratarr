@@ -255,7 +255,7 @@ pub fn hidden_left(library: &Path) -> Vec<String> {
 /// administrator's open of the arrival begins it (LOOKUPS LK.B1: the card's GET hears nothing).
 pub async fn heard_card(s: &Server, album: &Value, library: &Path) -> Value {
     let path = format!("/api/albums/cratarr/{}/card?from={}", album["id"].as_str().unwrap(), crate::id_of(library));
-    s.ok(reqwest::Method::POST, "/api/records/open", serde_json::json!({ "record": album["id"], "from": "incoming" })).await;
+    s.ok(reqwest::Method::POST, "/api/records/open", serde_json::json!({ "record": album["id"] })).await;
     let start = Instant::now();
     loop {
         let card = s.get(&path).await;

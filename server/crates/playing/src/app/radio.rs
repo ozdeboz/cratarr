@@ -38,6 +38,8 @@ use cratarr_rules::{radio::Ask, radio::choose, radio::choose_alike, radio::Index
 pub const LANE_RADIO: cratarr_rules::QueueLane = cratarr_rules::QueueLane::Radio;
 /// The lane of Autoplay's tracks: after everything, when the queue runs out.
 pub const LANE_AUTOPLAY: cratarr_rules::QueueLane = cratarr_rules::QueueLane::Autoplay;
+/// The lane of repeat's round ahead (MORE-8): last, until it begins.
+pub const LANE_REPEAT: cratarr_rules::QueueLane = cratarr_rules::QueueLane::Repeat;
 
 /// A radio mode from before the amendment, as Autoplay: (mode, albums, restart).
 pub fn from_old(mode: Option<Mode>) -> (AutoMode, bool, bool) {

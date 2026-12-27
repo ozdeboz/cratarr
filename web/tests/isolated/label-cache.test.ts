@@ -134,6 +134,5 @@ test("D1: search's label rows are the label's by its id, through the one cache; 
   const results = src('lib/search/GlobalResults.svelte');
   assert.match(results, /const foundLabels = labelsOf\(\(\) => shownItems\.flatMap\(\(x\) => labelOf\(x\.subject\) \?\? \[\]\)\);/);
   const sheet = src('lib/records/sheet/Record.svelte');
-  assert.match(sheet, /const byRef = labelOpenLink\(l\);/, "a label's link by its reference (`label-open:<source>/<id>`)");
-  assert.match(sheet, /if \(byRef\) return void openLabelByRef\(byRef\)\.then\(\(\{ id \}\) => viewOver\(labelSubject\(id\)\)/);
+  assert.match(sheet, /if \(!openLabelLink\(l\)\) viewOver\(href\);/, "a label's link by its reference (`label-open:<source>/<id>`)");
 });

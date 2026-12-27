@@ -289,13 +289,6 @@ export function playPause() {
   send('play-pause');
 }
 
-export function clockText(secs: number) {
-  const s = Math.floor(secs);
-  const mm = String(Math.floor((s % 3600) / 60));
-  const ss = String(s % 60).padStart(2, '0');
-  return s >= 3600 ? `${Math.floor(s / 3600)}:${mm.padStart(2, '0')}:${ss}` : `${mm}:${ss}`;
-}
-
 // Commands. What they lead to is shown at once and the server confirms it; only a failure says something, in a toast.
 // Previous restarts the track past RESTART_AFTER, as every player does (it was 3 s here: from 3 to 5 s in, the remote
 // showed a restart where the player went to the track before).

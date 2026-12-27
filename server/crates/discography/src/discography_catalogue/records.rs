@@ -519,6 +519,8 @@ pub fn merge_records_in(tx: &Connection, from: i64, into: i64) -> Result<()> {
         params![from, into],
     )?;
     tx.execute("DELETE FROM reference_tracks WHERE record = ?1", [from])?;
+    // A list found by its names goes with them (DSC-4).
+    tx.execute("DELETE FROM lists_by_name WHERE record = ?1", [from])?;
     super::facts::merge_in(tx, from, into)?;
     super::credits::merge_in(tx, from, into)?;
     // Its kept cover: the later pick stays, the other a candidate (T-COU-20).
@@ -1702,8 +1704,7 @@ fn an_album(refs: &[(String, String, String)], had: bool) -> bool {
 /// with that class, "EP" an EP's or a single's, "LP" an album's. "Kite EP" names an EP "Kite", never an album "Kite"; "Kite LP" an album
 /// "Kite", never an EP. Between records not had the words are left out alone (`identity::title_key`). Pure.
 pub fn type_agrees(mine: &str, theirs: &str, class: Class) -> bool {
-    let words = |t: &str| -> std::collections::BTreeSet<&'static str> { t.split(|c: char| !c.is_alphanumeric()).filter_map(cratarr_domain::identity::type_named).collect() };
-    words(mine).symmetric_difference(&words(theirs)).all(|w| match *w {
+    cratarr_domain::identity::types_apart(mine, theirs).iter().all(|w| match *w {
         "ep" => matches!(class, Class::Ep | Class::Single),
         _ => class == Class::Album,
     })
@@ -2969,7 +2970,7 @@ pub(super) fn forget_record_in(tx: &Connection, record: i64, now: i64) -> Result
         }
     }
     crate::records::mains_changed(tx, record)?;
-    for table in ["record_labels", "reference_tracks", "lists_to_read", "facts"] {
+    for table in ["record_labels", "reference_tracks", "lists_by_name", "lists_to_read", "facts"] {
         tx.prepare_cached(&format!("DELETE FROM {table} WHERE record = ?1"))?.execute([record])?;
     }
     // Its kept cover and candidates with it (RT01, COU.11).

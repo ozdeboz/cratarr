@@ -7,6 +7,7 @@
   // by its release group, Want in its header; with none known, its Bandcamp album), Play on its cover its Bandcamp preview
   // where one is found; a track its album so; an artist their page, by their id where Cratarr has them (W10). A playlist opens its tracks here (`?spotify=` in the
   // address, so back returns).
+  import { clockText } from '../core/amounts';
   import { untrack } from 'svelte';
   import { hereWith, wordHere } from '../core/addresses';
   import {
@@ -169,7 +170,7 @@ import { getSpotifyAlbums, getSpotifyArtists, getSpotifyPlaylist, getSpotifyPlay
       toast.fail(e, 'Could not start playing');
     }
   }
-  const length = (ms: number | null) => (ms ? `${Math.floor(ms / 60_000)}:${String(Math.round(ms / 1000) % 60).padStart(2, '0')}` : undefined);
+  const length = (ms: number | null) => (ms ? clockText(ms / 1000) : undefined);
   const haveLine = (have: number, of: number, status: SpotifyStatus) =>
     status === 'requested' ? 'Requested' : status === 'missing' ? 'Not here' : status === 'partly' ? `${have} of ${of} here` : 'Here';
 </script>

@@ -1,8 +1,9 @@
 # Every push and pull request runs the gate's quick steps (0.19, decision 0114: one gate, in the repository; 0.20's steps run
 # alone), on a clean machine: `scripts/gate.sh steps versions,deny,page,desktop,android,pure,complexity,plan` (the version numbers, the page's, desktop's and Android's unit tests and checks, the pure
-# core's tests, the server's type check and each codebase's complexity; the script says why each is there). Not the privacy
-# step: it reads a list and a history that are never on GitHub, so it can't answer there (scripts/gate/ci.test.mjs); it runs at
-# every landing and before every push, on the project's own machines. The server's
+# core's tests, the server's type check and each codebase's complexity; the script says why each is there), and beside them, over
+# the commits a pull request brings, `secrets,commits` (no key in a change or a message, each commit's form and test). Not the
+# privacy step: it reads a list and a history that are never on GitHub, so it can't answer there (scripts/gate/ci.test.mjs); it
+# runs at every landing and before every push, on the project's own machines. The server's
 # dependencies (cargo-deny) are a job of their own: they compile nothing, so they answer first. Every server test, the
 # images and the browser suite are the landing tier's, run on the project's own machine; a release still builds from a version
 # tag only (release.yml).
@@ -43,6 +44,31 @@ jobs:
           target: deny
           cache-from: type=gha,scope=ci-deny
           cache-to: ${{ env.CACHE_WRITE == 'true' && 'type=gha,mode=max,scope=ci-deny,ignore-error=true' || '' }}
+
+  # What the proposal's own commits bring: read from its last commit, not from the merge GitHub makes of it, with the history behind
+  # it, since the branch it is for. A push to main brings a release's one commit. A step that runs a commit's test on the commit
+  # before (red) needs this same checkout.
+  proposal:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        id: buildx
+      - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
+      - run: git config user.name gate && git config user.email gate@localhost
+      - run: sh scripts/gate.sh steps secrets,commits
+        env:
+          GATE_BASE: ${{ github.event.pull_request.base.sha || (github.ref != 'refs/heads/main' && 'origin/main') || '' }}
+          GATE_CACHE: ${{ env.CACHE_WRITE == 'true' && 'gha' || 'gha-read' }}
+          BUILDX_BUILDER: ${{ steps.buildx.outputs.name }}
 
   gate:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository

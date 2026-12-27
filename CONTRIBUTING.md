@@ -32,7 +32,7 @@ desktop app (Electron) around the same page. This is how to build it, check a ch
   suppressions (`web/eslint-suppressions.json`) and detekt's baseline (`android/detekt-baseline.xml`), which only shrink and
   are never written by hand.
 - **The hooks**: `git config core.hooksPath scripts/hooks` once, in a clone, turns on the tracked hooks (never set for
-  you): before a commit the privacy check and ESLint on the page's staged files (lint-staged, after `pnpm install` in
+  you): before a commit its message's form and ESLint on the page's staged files (lint-staged, after `pnpm install` in
   `web/`), before a push what it publishes. `--no-verify` skips them; the gate still decides.
 - **Server**: `cargo check` and `cargo nextest run` in `server/` ([cargo-nextest](https://nexte.st), its config in
   `server/.config/nextest.toml`), then `cargo test --doc` for the doctests nextest does not run: the whole suite, not
@@ -51,27 +51,118 @@ desktop app (Electron) around the same page. This is how to build it, check a ch
   to one is a dated amendment to it. Bigger ideas that are not decided yet go in [docs/plans.md](docs/plans.md).
 - **Pages** follow [docs/ui-conventions.md](docs/ui-conventions.md).
 
+### What is checked
+
+Each step runs alone: `scripts/gate.sh steps <step,...> [commit]`, on a clean checkout of a commit, so files not committed are
+never in it. *Always* is every change; *reached*, a change in what the step tests (`scripts/gate/reach.mjs` says which);
+*landing*, a merge to trunk; *release*, a version. GitHub runs the steps [its workflow](.github/workflows/ci.yml) names on every
+push and pull request: the same steps, so its answer is the one you get.
+
+| Step | What it holds | When it is red | Runs |
+|---|---|---|---|
+| `versions` | Every copy of the version says the same. | Set it with `scripts/version.sh X.Y.Z`, never by hand. | always |
+| `secrets` | No password, key or token, no address of a home network, no path into someone's own folder: in a commit's changes and in its message. | Take it out of the commit that brought it, not in a later one; a real key is replaced as well. An example has [its own address](.gitleaks.toml). | always |
+| `commits` | A message in its form, and the test that comes with a change. | See [the test first](#the-test-first). | always |
+| `privacy` | The project's own check of what a commit publishes. | It answers on the project's own machines; elsewhere the gate says so and goes on. | always |
+| `plan` | The gate's own tests; the docs' rules and plans in step; the page's imports pointing down; a release note's shape. | Do what it names. A rule you built loses its "Planned". | always |
+| `complexity` | No function too complex by its own tool: Clippy, ESLint, detekt. | Split the function. The tools hold the old ones, never you. | always |
+| `warnings` | No new warning in the server, code that only tests call among them. | Mend it, or delete the code. | always |
+| `knip` | No unused file, export or package in the page. | Use it or delete it. | always |
+| `clones` | No code copied from another file. | Share it: look for the helper that is there. | always |
+| `callers` | Every route of the server has a caller. | Wire it in, or delete the route. | always |
+| `asserts` | Every test asserts something itself. | Add the assertion; a test made by a wrapper needs its own. | always |
+| `deny` | The server's packages: advisories, licences, sources, duplicates. | Another package or version; ask before an exception. | reached |
+| `generated` | The page's types and the rules' bridge are what the build makes. | Run `scripts/generated.sh` and commit what it writes. | reached |
+| `page` | The page's unit tests and its types. | `pnpm test` and `pnpm check` in `web/`. | reached |
+| `desktop` | The desktop app's tests and check. | `npm test` and `npm run check` in `desktop/`. | reached |
+| `android` | Android's unit tests. | `./gradlew testDebugUnitTest` in `android/`. | reached |
+| `pure` | The rules' and the domain's tests, built without the rest. | These two crates read no disk, clock or network. | reached |
+| `server-tests` | Every test of the server. | `cargo nextest run` in `server/`. | reached |
+| `image` | The image builds. | `docker build .` | reached |
+| `browser` | The page in a real browser, on that image. | `pnpm run e2e:standin e2e/<file>` in `web/` runs one file with no server. | reached |
+| `edits` | How long a build takes after one changed line. | A crate has come to depend on too much. | reached |
+| `mutants` | A test notices each small change made on purpose to the lines you changed in the rules and the domain. | Add the test it asks for. | reached |
+| `routes` | Every route got a good answer in some test. | Test the route. | landing |
+| `red` | Each `Red-Test` fails on the commit before its change, and passes with it. | See [the test first](#the-test-first). | landing |
+| `candidate` | The image says its version and starts on an empty folder. | Read the image's log. | release |
+| `rehearsal` | The last version's data opens in this one, and no row is lost. | Read which table lost rows. | release |
+| `memory` | The image's memory and speed under a fixed load, beside the last version's. | Explain the rise; it is a finding, never a red step. | release |
+| `contract` | The stand-in server of the browser tests answers as the real one does. | Mend the stand-in. | weekly |
+| `coverage` | Which code no test reaches: a map, no percentage. | Nothing to mend: read it. | weekly |
+
+The lists at the repository's root (`warnings.txt`, `knip.txt`, `clones.txt` and the others) hold what was there before a check
+was. They only shrink, and a tool writes them, as the step's own answer says. A new line in one is never the way past a red step.
+
 ## Proposing a change
 
 - A fix, or a small change that stands on its own, can come as a pull request directly. A bigger feature, or a change
   to a written decision (docs/decisions, docs/ui-conventions.md), starts with an issue, so the decision behind it can
   be talked through before the work.
-- A bug is reported as an issue in product terms, its report checked by the privacy check before it is posted:
-  `cratarr-privacy --file report.md`, then `gh issue create -F report.md`.
+- A bug is reported as an issue in product terms: what you did, what you saw, what you expected. Take out names, addresses and
+  keys first, in a log or a picture too: an issue is public at once.
+- Your commits show the name and the address git has for you, for good. GitHub gives you
+  [an address that is not your own](https://docs.github.com/en/account-and-profile/how-tos/email-preferences/setting-your-commit-email-address)
+  to use there.
 - Send a pull request against `main`, one task each, with the checks above run. `main` is the last release, so a
   change made on it fits the release it names.
 - **Commits**: one subject line of at most 72 characters that says what changed for the person using Cratarr, then why, and
   anything a reader of the code later needs: what was measured, what was tried and dropped, which decision it follows.
-- **The test first**: a fix or a feature comes as two commits: first its test alone, which fails (the red, its subject
-  starting with `Red: `), then the change that makes it pass (the green), whose `Red-Test:` trailer names that test; the
-  gate's red step runs it on both. A test the green forgot goes back into it before it lands, never into a commit that
-  changes no file. A change no test can show carries a `No-Red:` line saying why.
+- **The test first**: a fix or a feature comes as two commits, in [the form below](#the-test-first). A pull request without
+  it is closed, with what it lacks said on it.
 - **One rule, one place**: before adding a helper or a check, look for one that does it already and use that; where it does
   not fit, say why in the pull request.
 - **Licences**: what you contribute is under the AGPL-3.0-or-later ([LICENSE](LICENSE)), and under the GPL-2.0 in
   `android/` ([android/LICENSE.md](android/LICENSE.md)). Code copied or translated from another project keeps a notice
   naming its origin, copyright holder and licence, and says what was changed
   ([decision 0030](docs/decisions/0030-cratarr-serves-opensubsonic.md)).
+
+### The test first
+
+First the test alone. It fails by an assertion, not by a name or a file that isn't there yet: where the change adds a function,
+this commit has it too, answering wrongly.
+
+```
+Red: a shuffled queue plays its last track again
+
+The queue is drawn again when it ends, and the track that just played
+can come first in it.
+```
+
+Then the change that makes it pass:
+
+```
+A shuffled queue never plays a track twice in a row
+
+Drawn again, the queue keeps the track that just played from its first
+place. Tried first: leaving it out of the draw, which lost it for that
+round.
+
+Red-Test: web/tests/shuffle.test.ts
+```
+
+- **The subject**: at most 72 characters, what changes for the person using Cratarr. **Below it**: why, what was measured, what
+  was tried and dropped. These messages stay in the project's history, with their author.
+- **`Red-Test:`** names the test the first commit added or changed: a test file of the page (a browser test too,
+  `web/e2e/…`), the desktop app, Android or the gate by its path, a test of the server by its function's name. More than
+  one: a line each. They are the message's last lines, after one blank line and with none between them.
+- **`No-Red:`** in its place, with the reason, where no test can show the change (a text, a comment, a build file).
+- A test you forgot goes into the first commit, not into a third one.
+- The other lines in the project's history (`Red:` with a commit, `No-Note:`, `Co-Authored-By:`) are added when a proposal is
+  taken in; you needn't.
+- What is asked is that a test shows the change, not a share of code covered.
+
+### A test that holds
+
+- It tests what the code does, never what its source text says.
+- It shows its precondition first; else it can fail for another reason than the one it names.
+- It says what it expects: a wait that gives up by an error is no assertion.
+- It runs on Windows too: a file's path by `fileURLToPath`, compared with forward slashes.
+- A browser test that answers for the server with `route` opens its page with `serviceWorkers: 'block'`; the page's own worker
+  asks past it otherwise. Look first at what the stand-in server answers (`web/e2e/standin.mjs`): it lists no records.
+- An answer or a command changed between the server and its clients changes the fixtures both read (`shared/`) in the same commit.
+- The page runs the rules crate as WebAssembly that is kept in the repository: a new function there needs
+  `scripts/rules-wasm.sh` before the page can call it.
+- Code moved to another file: search every suite for the old path, the browser's and Android's too.
 
 ## How the repository is kept
 

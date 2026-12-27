@@ -61,10 +61,10 @@ import { AAC, ALAC, canPlayHere, losslessForms, Managed, MP4, MPEG, OPUS, Source
 export { canPlayHere };
 import { heard as readClock, heardSpeed } from './player/heard';
 import { shuffled } from '../core/shuffle';
-import { notStartedOf } from './didNotStart';
+import { didNotStart, notStartedOf } from './didNotStart';
 import { toast } from '../core/toast.svelte';
 import { albumWiseWith, levelRules, levelWith, type Level } from '../wasm/level';
-import { addPlace, jumpPlace, nowOrder, queuedOrder, replaceOrder, type PlayNow } from '../wasm/queuePlace';
+import { addPlace, jumpPlace, nowOrder, previousInRound, queuedOrder, replaceOrder, roundOrder, type PlayNow } from '../wasm/queuePlace';
 import { errorWords, Said } from '../core/said';
 
 import type { LocalTrack } from '../core/localTrack';
@@ -113,8 +113,7 @@ export const local = $state({
   starting: false,
   /** Seconds into the playing track. */
   position: 0,
-  /** How many tracks ended by themselves on this page's own stream: it went on to the next one, repeat one began its track
-   *  again, the queue's last ended. The sleep timer's end of the track (lib/sleep), which a move by hand never is. */
+  /** How many tracks ended by themselves on this page's own stream: it went on to the next one, the queue's last ended. The sleep timer's end of the track (lib/sleep), which a move by hand never is. */
   ends: 0,
   /** The playing track's length (s), when known. */
   duration: null as number | null,
@@ -128,7 +127,7 @@ export const local = $state({
   levelKnown: true,
   /** What comes of the album or playlist plays shuffled (the player's shuffle switch). */
   shuffled: false,
-  /** Repeat (decision 0033, amended): off, one (the playing track), all (the album or playlist). */
+  /** Repeat (decision 0033, amended 2026-12-21; MORE-8): off, or all: the queue goes round, its next round waiting one ahead. */
   repeat: 'off' as Repeat,
   /** The sleep timer of the player that plays elsewhere (the app, Cratarr's player), as it reports it; null when none
    *  is set or it fired. */
@@ -206,6 +205,15 @@ let appending = false;
 let appendingIndex = -1;
 /** The last queue index appended to the stream. */
 let lastAppended = -1;
+/** How many tracks the round played took out before the playing one, in all (`letGoPlayed`), and a queue index that stays its track's
+ *  as they go: what waits with an index (an append, a fresh stream opening) reads it again each time. */
+let gone = 0;
+const follows = (index: number) => {
+  const before = gone;
+  return () => index - (gone - before);
+};
+/** A round began while something here held a queue index of its own (`holdsPlaces`): the one played makes way at a later tick. */
+let roundOwed = false;
 /** The queue index `local.error` is about: it goes once a later track plays. */
 let errorIndex = -1;
 /** The track that could not be asked for, Cratarr out of reach (lib/playing/player/holdOn): nothing after it is asked for. What the
@@ -594,6 +602,7 @@ async function evict(keep = BEHIND) {
 async function appendTrack(index: number, from: number, gen: number, whole = false, again = false) {
   const t = local.queue[index];
   if (!t) return;
+  const at = follows(index);
   wantGain(index, true);
   appending = true;
   appendingIndex = index;
@@ -630,13 +639,13 @@ async function appendTrack(index: number, from: number, gen: number, whole = fal
       }
       throw new Said(`${t.name || 'A track'}: ${text || 'it could not be loaded.'}`);
     }
-    if (hold?.index === index) hold = null;
+    if (hold?.index === at()) hold = null;
     // Part of a file from a moment that does not say where it begins (x-start-ms): never taken as its start (0.10: a
     // Bandcamp preview's seek, so placed, came out short and was passed over). Asked again from its top instead.
     if (from > 0 && !whole && res.status === 206 && !res.headers.has('x-start-ms')) {
       playback('warn', 'stream from a moment without its start', { track: t.id, source: t.source, from });
       ctl.abort();
-      return appendTrack(index, from, gen, true, again);
+      return appendTrack(at(), from, gen, true, again);
     }
     const type = res.headers.get('content-type') ?? '';
     const kind = !type.startsWith('audio/mp4') ? MPEG : type.includes('opus') ? OPUS : type.includes('alac') ? ALAC : type.includes('mp4a') || type.includes('aac') ? AAC : MP4;
@@ -645,7 +654,7 @@ async function appendTrack(index: number, from: number, gen: number, whole = fal
       // The next form down, where there is one: asked again at once.
       if (demote(t, `not taken: ${kind}`) && gen === generation) {
         ctl.abort();
-        return appendTrack(index, from, gen, whole, again);
+        return appendTrack(at(), from, gen, whole, again);
       }
       throw new Said(`${t.name}: this browser cannot play ${kind === MP4 ? 'FLAC' : kind === OPUS ? 'Opus' : kind === ALAC ? 'ALAC' : kind === AAC ? 'AAC' : 'MP3'} here.`);
     }
@@ -656,7 +665,7 @@ async function appendTrack(index: number, from: number, gen: number, whole = fal
     let placed = false;
     let length: number | null = null;
     const told = Number(res.headers.get('x-duration-ms')) / 1000 || null;
-    const segment: Segment = { index, start, length: null, told };
+    const segment: Segment = { index: at(), start, length: null, told };
     /** An MP3's encoder delay: its LAME header's, else as the stream says it (Cratarr's own MP3 form has no header and
      *  sends x-pre-skip, 0.9.8). */
     const delayOf = (h: Mp3Head) => h.delay || Number(res.headers.get('x-pre-skip')) || 0;
@@ -670,7 +679,7 @@ async function appendTrack(index: number, from: number, gen: number, whole = fal
         sb = ms!.addSourceBuffer(kind);
         if (Managed) sb.addEventListener('bufferedchange', purged);
         const added = sb;
-        added.addEventListener('error', () => playback('warn', 'buffer error', { index, mime: kind }));
+        added.addEventListener('error', () => playback('warn', 'buffer error', { index: at(), mime: kind }));
         mime = kind;
       } else if (mime !== kind) {
         await waitUpdate();
@@ -717,8 +726,9 @@ async function appendTrack(index: number, from: number, gen: number, whole = fal
       const offset = start + made - skip / rate;
       sb.timestampOffset = kind === MPEG ? mp3Offset(offset, start, made, !!Managed) : offset;
       if (kind === MPEG)
-        playback('info', 'mp3 placed', { index, rate, skip, sentFrom, offset: Math.round(offset * 1000) / 1000, set: Math.round(sb.timestampOffset * 1000) / 1000, from: sb.appendWindowStart, to: Number.isFinite(sb.appendWindowEnd) ? Math.round(sb.appendWindowEnd * 10) / 10 : null });
+        playback('info', 'mp3 placed', { index: at(), rate, skip, sentFrom, offset: Math.round(offset * 1000) / 1000, set: Math.round(sb.timestampOffset * 1000) / 1000, from: sb.appendWindowStart, to: Number.isFinite(sb.appendWindowEnd) ? Math.round(sb.appendWindowEnd * 10) / 10 : null });
       segment.length = length;
+      segment.index = at();
       segments.push(segment);
       placedSegment = segment;
       // Its level from its first sample.
@@ -769,10 +779,10 @@ async function appendTrack(index: number, from: number, gen: number, whole = fal
     const passedOver = start + (segment.length ?? 0) <= streamEnd;
     if (passedOver)
       // Which it was: a place asked at its very end (the page's), or a file shorter than its length says (the library's).
-      playback('warn', 'track passed over', { index, track: t.id, from: Math.round(from * 10) / 10, told, why: told !== null && from >= told - 1 ? 'asked at its end' : 'shorter than told' });
+      playback('warn', 'track passed over', { index: at(), track: t.id, from: Math.round(from * 10) / 10, told, why: told !== null && from >= told - 1 ? 'asked at its end' : 'shorter than told' });
     streamEnd = Math.max(streamEnd, start + (segment.length ?? 0));
-    lastAppended = index;
-    if (index === local.queue.length - 1 && ms?.readyState === 'open') {
+    lastAppended = at();
+    if (at() === local.queue.length - 1 && ms?.readyState === 'open') {
       await waitUpdate();
       ms.endOfStream();
     }
@@ -782,7 +792,7 @@ async function appendTrack(index: number, from: number, gen: number, whole = fal
     // Cratarr out of reach, which says nothing of this track: held here, none of what follows asked for, so the queue does not
     // run out while the stream plays what it has. Said by nothing but the player waiting.
     if (e instanceof NotReached) {
-      hold = heldAt(hold, { index, from, whole }, Date.now(), refusedFor());
+      hold = heldAt(hold, { index: at(), from, whole }, Date.now(), refusedFor());
       unreached();
       return;
     }
@@ -794,28 +804,28 @@ async function appendTrack(index: number, from: number, gen: number, whole = fal
     if (placedSegment && here && reached) {
       placedSegment.length = here.offset + ahead();
       streamEnd = Math.max(streamEnd, placedSegment.start + placedSegment.length);
-      if (!again) return appendTrack(index, placedSegment.length, gen, whole, true);
+      if (!again) return appendTrack(at(), placedSegment.length, gen, whole, true);
     }
     // Broke before its turn: what came of it goes, and it is asked for once more, which tells Cratarr gone from a track that
     // will not come.
     if (placedSegment && !reached && !again) {
-      cutFrom(index);
-      return appendTrack(index, 0, gen, false, true);
+      cutFrom(at());
+      return appendTrack(at(), 0, gen, false, true);
     }
     local.error = errorWords(e, `${t.name || 'A track'}: it could not be played.`);
-    errorIndex = index;
+    errorIndex = at();
     // Skip what cannot play, as a player does. The queue's last (or only) track ends the stream there instead: the one
     // before it plays out and the queue ends, or, playing itself, it plays out what is in and stands there (the 0.15
     // desktop app, 2026-11-04: a failed resume stalled silent with its clock counting on, and never moved on).
-    if (index < local.queue.length - 1) {
-      lastAppended = index;
+    if (at() < local.queue.length - 1) {
+      lastAppended = at();
       // Not reached yet, it takes no time in the stream: placed already (it failed midway), that segment becomes the
       // empty one, not a second segment for the track.
       if (placedSegment && !reached) placedSegment.length = 0;
-      else if (!reached) segments.push({ index, start: streamEnd, length: 0, told: null });
+      else if (!reached) segments.push({ index: at(), start: streamEnd, length: 0, told: null });
     } else {
-      lastAppended = index;
-      if (index === local.index && !ahead()) {
+      lastAppended = at();
+      if (at() === local.index && !ahead()) {
         audio?.pause();
         local.starting = false;
       }
@@ -840,6 +850,7 @@ async function fresh(index: number, from = 0, play = true) {
   // next one plays from its start, or the queue's last stands at its own.
   const r = resumePlace(index, from, local.queue[index]?.duration_secs, local.queue.length, local.repeat, play);
   if (r.index !== index) return fresh(r.index, r.from, r.play);
+  const at = follows(index);
   from = r.from;
   play = r.play;
   const gen = ++generation;
@@ -856,17 +867,17 @@ async function fresh(index: number, from = 0, play = true) {
   sb = null;
   mime = null;
   local.index = index;
-  // Before its append: the queue's last ends the stream, and repeat all goes on past it. Not all who land here go by
-  // `fill` (a wind's landing, the playing track taken out).
-  nextRound();
+  // Before its append: the queue's last ends the stream, and repeat goes on past it. Not all who land here go by `fill` (a wind's
+  // landing, the playing track taken out).
+  turnRound(false, true);
   local.position = from;
   local.error = null;
-  wantGain(index, true);
-  wantGain(index + 1);
+  wantGain(at(), true);
+  wantGain(at() + 1);
   ms = new Source!();
   const url = URL.createObjectURL(ms);
   audio.src = url;
-  playback('info', 'fresh', { index, track: local.queue[index]?.id ?? null, from: Math.round(from * 10) / 10, play });
+  playback('info', 'fresh', { index: at(), track: local.queue[at()]?.id ?? null, from: Math.round(from * 10) / 10, play });
   // From rest (not a track run into while playing on, nor the tape's own handover): not playing until it sounds.
   if (play && local.paused && !tape.rewindFetch) local.starting = true;
   watchSource(ms);
@@ -875,7 +886,7 @@ async function fresh(index: number, from = 0, play = true) {
   // The element holds the stream now; the URL is no longer needed (each seek or jump makes a new one).
   URL.revokeObjectURL(url);
   if (gen !== generation) return;
-  await appendTrack(index, from, gen);
+  await appendTrack(at(), from, gen);
 }
 
 /** Whether the browser wants audio fetched now: always, except a managed stream between its endstreaming and
@@ -936,8 +947,9 @@ function tick() {
   // own stop (quiet) shows playing.
   // The tape's deadlines reached (lib/playing/player/graces): their transitions, at the clock's moments.
   settleTape();
+  if (roundOwed) turnRound();
   local.paused = tape.quietPause ? false : (tape.committed ?? audio.paused);
-  if (followStream(where(tape.heldAt ?? audio.currentTime))) return;
+  followStream(where(tape.heldAt ?? audio.currentTime));
   if (local.error && local.index > errorIndex && !audio.paused) local.error = null;
   // The media controls show the playing track whenever it becomes the one playing, started or resumed (lib/playing/player/mediaSession).
   const now = { index: local.index, playing: !local.paused };
@@ -951,34 +963,26 @@ function tick() {
   }
 }
 /** The place shown, from where the stream is (`w`): a head wind's, a rewind's, else the stream's own, its track followed
- *  where the stream went on to the next by itself (the crossings told once its place is set). True where Repeat one sent
- *  it back to the start of the track instead: the tick goes no further. */
-function followStream(w: ReturnType<typeof where>): boolean {
+ *  where the stream went on to the next by itself (the crossings told once its place is set). */
+function followStream(w: ReturnType<typeof where>) {
   if (headWind) {
     local.position = headPlace(headWind);
-    return false;
+    return;
   }
-  if (!w) return false;
+  if (!w) return;
   if (tape.rewinding) {
     local.position = tape.rewindPos ?? local.position;
-    return false;
+    return;
   }
   const went = w.seg.index !== local.index;
   if (went) {
     crossed(local.index, w.seg.index);
-    // Repeat one: the stream went on to the next track by itself; back to the start of this one. (Next and previous
-    // set the index themselves, so they still move on.)
-    if (local.repeat === 'one' && w.seg.index === local.index + 1) {
-      jump(local.index);
-      return true;
-    }
     local.index = w.seg.index;
     fill();
   }
   local.position = tape.rewindPos ?? inTrack(w);
   local.duration = w.seg.length ?? w.seg.told;
   if (went) for (const f of crossings) f();
-  return false;
 }
 /** The stream kept ahead of what plays: a held track asked for again when due, else the next track appended once the
  *  stream's end comes near. */
@@ -1291,8 +1295,6 @@ if (audio) {
   audio.addEventListener('ended', () => {
     // The queue's last track ended by itself (`local.ends`).
     local.ends++;
-    // Repeat one on the queue's last track: no next one for the clock to see the stream cross into, so it is here.
-    if (local.repeat === 'one' && !handed()) return void fresh(local.index, 0, true);
     local.paused = true;
   });
 }
@@ -1492,7 +1494,7 @@ export function reportedBy(m: {
   notStartedOf(m.notStarted);
   if (fromBefore(m)) return;
   const trackBefore = trackKey(local.queue[local.index]);
-  if (m.repeat === 'off' || m.repeat === 'one' || m.repeat === 'all') local.repeat = m.repeat;
+  if (typeof m.repeat === 'string') local.repeat = repeatOf(m.repeat);
   // Left out: not said (a report of the queue alone); null: none.
   if (m.sleep !== undefined) local.sleep = m.sleep;
   if (typeof m.radio === 'boolean') local.radio = m.radio;
@@ -1730,24 +1732,32 @@ export function shuffleUpcoming(): LocalTrack[] | null {
   while (run < after.length && after[run].lane === 'radio') run++;
   const rest = after.slice(run);
   const own = rest.filter((t) => !t.lane);
-  if (own.length < 2) return null;
-  const others = rest.filter((t) => t.lane && t.lane !== 'autoplay');
+  // Repeat's round ahead is mixed by itself, last (MORE-8): to hear another order next, shuffle again.
+  const round = rest.filter((t) => t.lane === 'repeat');
+  if (own.length < 2 && round.length < 2) return null;
+  const others = rest.filter((t) => t.lane && t.lane !== 'autoplay' && t.lane !== 'repeat');
   const tail = rest.filter((t) => t.lane === 'autoplay');
   local.shuffled = false;
-  replaceUpcoming([...ahead, ...after.slice(0, run), ...shuffled(own), ...others, ...tail]);
+  replaceUpcoming([...ahead, ...after.slice(0, run), ...shuffled(own), ...others, ...tail, ...shuffled(round)]);
   return before;
 }
 
-/** Repeat off, one or all: the player that plays applies it (here, the app, or Cratarr's player). Repeat all turns
- *  Autoplay off: both say what comes when the queue ends (decision 0036, amended). Radio lives with both. */
+/** Repeat as a player or a kept queue says it: `one`, from before MORE-8, is off. */
+const repeatOf = (mode: unknown): Repeat => (mode === 'all' ? 'all' : 'off');
+
+/** Repeat off or on (MORE-8), one of Autoplay's choices: the player that plays applies it (here, the app, or Cratarr's player). On
+ *  turns Autoplay off, off takes the round ahead out. Radio lives with both. */
 export function setRepeat(mode: Repeat) {
   local.repeat = mode;
   if (mode === 'all' && local.autoplay) {
     local.autoplay = null;
     dropAhead('autoplay');
   }
-  if (handed()) return hand('repeat', { mode });
-  nextRound();
+  if (handed()) {
+    if (mode === 'off') dropAhead('repeat');
+    return hand('repeat', { mode });
+  }
+  turnRound();
 }
 
 /** Radio on or off (decision 0036, amended). While on, the player that plays inserts `count` tracks like each of the
@@ -1815,7 +1825,7 @@ export function setAutoplay(mode: AutoplayMode | 'stop', opts: { albums?: boolea
   };
   if (was && (was.mode !== next.mode || was.albums !== next.albums || JSON.stringify(was.within) !== JSON.stringify(next.within))) dropAhead('autoplay');
   local.autoplay = next;
-  if (local.repeat === 'all') local.repeat = 'off';
+  repeatOff();
   // What is given only: the player keeps the rest (a player's view does not show the seed here).
   if (handed()) {
     return hand('autoplay', {
@@ -1835,8 +1845,8 @@ export function setAutoplay(mode: AutoplayMode | 'stop', opts: { albums?: boolea
 function arm() {
   if (!defaultsKnown.yes) return;
   const a = defaults.autoplay;
-  if (a.arm && !local.autoplay) local.autoplay = { mode: a.mode, albums: a.albums, restart: false, seed: [], within: null };
-  if (local.autoplay && local.repeat === 'all') local.repeat = 'off';
+  // A queue that repeats has its answer already (MORE-8: Repeat is one of its choices).
+  if (a.arm && !local.autoplay && local.repeat === 'off') local.autoplay = { mode: a.mode, albums: a.albums, restart: false, seed: [], within: null };
 }
 /** Auto arm told to the player that plays elsewhere, after its new queue. */
 function handArm() {
@@ -1854,8 +1864,15 @@ export function startWith(_c: Choices) {
   arm();
 }
 
+/** Repeat off as another of Autoplay's choices comes on, its round ahead out. */
+function repeatOff() {
+  if (local.repeat === 'off') return;
+  local.repeat = 'off';
+  dropAhead('repeat');
+}
+
 /** A lane's tracks still to come, out here (the player that plays elsewhere does the same with what it is told). */
-function dropAhead(lane: 'radio' | 'autoplay') {
+function dropAhead(lane: 'radio' | 'autoplay' | 'repeat') {
   if (local.index < 0) return;
   const kept = local.queue.slice(local.index + 1).filter((t) => t.lane !== lane);
   if (kept.length === local.queue.length - local.index - 1) return;
@@ -1878,7 +1895,7 @@ export async function startRadio(seed: string[], from: string | null, within: Wi
   if (!tracks.length) throw new Said('Nothing like it was found.');
   // Set before the play: a play of Autoplay's tracks only keeps its seed.
   local.autoplay = { mode, albums, restart: false, seed, within };
-  if (local.repeat === 'all') local.repeat = 'off';
+  repeatOff();
   if (handed()) await handAnswered('autoplay', { mode, albums, restart: false, seed, within });
   const picks = (tracks as LocalTrack[]).map((t) => ({ ...t, lane: 'autoplay' as const }));
   playQueue(picks, 0, from, 0, false, false, true);
@@ -1934,10 +1951,10 @@ function stillPlays(cur: LocalTrack, key: string) {
   return now === cur || (!!now && radioMark(now, local.index) === key);
 }
 
-/** This page's own stream, after any change of track or of what comes next: under repeat all the next round where the
- *  last track plays, Radio's inserts for the playing own track, and Autoplay's tracks when the queue runs low. */
-function fill() {
-  nextRound();
+/** This page's own stream, after any change of track or of what comes next: repeat's round (`changed`: one of the queue's own tracks
+ *  moved, came or went), Radio's inserts for the playing own track, and Autoplay's tracks when the queue runs low. */
+function fill(changed = false) {
+  turnRound(changed);
   insertRadio();
   fillAutoplay();
 }
@@ -2024,24 +2041,52 @@ function fillAutoplay() {
     });
 }
 
-/** Under repeat all, while the last track plays here: the next round of the album or playlist after it (decision 0033,
- *  amended: those added by hand play once; shuffled anew when the queue plays shuffled, not starting with the track
- *  that just played). The stream then goes on into it without a gap. */
-function nextRound() {
-  if (handed() || local.repeat !== 'all' || local.index < 0 || local.index !== local.queue.length - 1) return;
-  const byPlace = new Map<number, LocalTrack>();
-  for (const t of local.queue) if (!t.lane && t.n !== undefined) byPlace.set(t.n, t);
-  let round = byPlace.size
-    ? [...byPlace.entries()].sort((a, b) => a[0] - b[0]).map(([, t]) => t)
-    : local.queue.filter((t, i, all) => !t.lane && all.findIndex((x) => x.source === t.source && x.id === t.id) === i);
-  if (!round.length) return;
-  if (local.shuffled) {
-    round = shuffled(round);
-    const last = local.queue[local.index];
-    if (round.length > 1 && round[0].source === last.source && round[0].id === last.id) round.push(round.shift()!);
-  }
-  // New entries for the new round's tracks; their places stay.
-  local.queue = [...local.queue, ...round.map(({ entry: _, ...t }) => t)];
+/** Repeat's round on this page's own stream (rules::repeat_round, MORE-8): the round ahead made, made again or taken out, and the round
+ *  played gone once the next one plays, the stream going on under it. `changed`: one of the queue's own tracks moved, came or went.
+ *  `opening`: a fresh stream, which holds nothing yet to cut. */
+function turnRound(changed = false, opening = false) {
+  roundOwed = false;
+  if (handed() || local.index < 0) return;
+  const made = roundOrder(local.queue, local.index, local.repeat === 'all', changed);
+  if (!made) return;
+  const played = local.index - made.at;
+  if (played && holdsPlaces()) return void (roundOwed = true);
+  const before = local.queue;
+  const named = new Set<number>();
+  local.queue = made.order.map((o) => {
+    const t = before[o.from];
+    // A new entry for each track of the round ahead; its place in the album or playlist stays.
+    if (named.has(o.from)) return { ...withoutEntry(t), lane: 'repeat' as const };
+    named.add(o.from);
+    return (t.lane ?? 'own') === o.lane ? t : asPlaced(t, o.lane);
+  });
+  // What follows the playing track as the stream may hold it already: up to here nothing changed.
+  const playing = made.order[made.at].from;
+  let same = made.at;
+  while (same < made.order.length && made.order[same].from === playing + same - made.at) same++;
+  const held = before.length - played;
+  if (played) letGoPlayed(played);
+  if (!opening && same < held) cutFrom(same);
+}
+const withoutEntry = ({ entry: _, ...t }: LocalTrack): LocalTrack => t;
+
+/** Whether something here holds a queue index of its own, for a moment: a wind or its landing, a hold, a ramp that ends in a move, a
+ *  handover waiting for its stream. */
+const holdsPlaces = () => !!tape.rewinding || tape.rewindFetch || !!headWind || holdState !== null || tape.committed !== null || landing.size > 0;
+
+/** The queue let go of `n` tracks before the playing one: every index this stream keeps moves with them. */
+function letGoPlayed(n: number) {
+  gone += n;
+  segments = segments.filter((s) => s.index >= n);
+  for (const s of segments) s.index -= n;
+  lastAppended -= n;
+  appendingIndex -= n;
+  errorIndex -= n;
+  if (streamFrom) streamFrom = { ...streamFrom, index: streamFrom.index - n };
+  if (hold) hold = { ...hold, index: hold.index - n };
+  shown = { ...shown, index: shown.index - n };
+  local.left = local.left && local.left.index >= n ? { ...local.left, index: local.left.index - n } : null;
+  local.index -= n;
 }
 
 /** Everything after the playing track, replaced; the playing track plays on. */
@@ -2081,8 +2126,6 @@ export function playQueue(tracks: LocalTrack[], index = 0, from: string | null =
   else if (!moved && !over && index > 0) [tracks, index] = [tracks.slice(index), 0];
   // A queue moved here whole keeps its shuffle.
   local.shuffled = shuffle || looksShuffled(tracks, index);
-  // Something new turns repeat one off; repeat all stays (decision 0033, amended).
-  if (local.repeat === 'one') local.repeat = 'off';
   // Radio stays as it is; so does Autoplay, but off and armed it starts (the owner, 2026-10-25: auto arm), after the
   // new album or playlist, which is its seed. Autoplay's tracks only are "Start radio", which brings
   // its own seed (decision 0036, amended); a queue moved here whole keeps what it had.
@@ -2180,6 +2223,8 @@ function playMade(made: PlayNow, tracks: LocalTrack[]) {
   const moved = placesMoved(made.order, local.index) > 0;
   if (moved) return void skipRamped(() => fresh(at, 0, true));
   cutFrom(Math.min(at, local.index + 1));
+  // The tracks played now are the queue's own: in the round ahead too.
+  turnRound(true);
   void skipRamped(() => jump(at));
 }
 
@@ -2255,16 +2300,17 @@ export function move(from: number, to: number) {
   const after = to === 0 ? '' : q[to - 1].entry;
   if (handed()) return hand('move', { from, to, ...(t.entry && after !== undefined ? { entry: t.entry, after } : {}) });
   cutFrom(Math.min(from, to));
+  turnRound(!t.lane);
 }
 
 /** Takes upcoming track `index` (a queue index after the playing track) out of the queue: the queue sheet's swipe. */
 export function remove(index: number) {
   if (index <= local.index || index >= local.queue.length) return;
-  const entry = local.queue[index].entry;
+  const { entry, lane } = local.queue[index];
   local.queue = local.queue.filter((_, i) => i !== index);
   if (handed()) return hand('remove', { index, ...(entry ? { entry } : {}) });
   cutFrom(index);
-  fill();
+  fill(!lane);
 }
 
 /** As `remove`, counted in what comes next. */
@@ -2290,6 +2336,7 @@ export function removePlaying() {
     return;
   }
   fresh(i, 0, true);
+  turnRound(true);
 }
 
 /** Takes the tracks `match` picks out of what plays and comes next (excluded, decision 0024 amended 2026-10-19): the
@@ -2451,8 +2498,9 @@ export function previous() {
     return void settle().then(before);
   }
   if (tape.rewinding) return windTakeover('previous');
-  // Repeat all: previous on the first track goes to the last.
-  if (local.repeat === 'all' && local.index === 0 && local.position <= RESTART_AFTER && local.queue.length > 1) return void skipRamped(() => jump(local.queue.length - 1));
+  // Repeat: previous on the queue's first track goes to its last own one (MORE-8).
+  const last = local.repeat === 'all' && local.position <= RESTART_AFTER ? previousInRound(local.queue.map((t) => t.lane ?? 'own'), local.index) : null;
+  if (last !== null) return void skipRamped(() => jump(last));
   if (local.position > RESTART_AFTER) {
     // Its start again: a tape's rewind where the device asks it.
     // Off: there plainly (never a seek's wind instead).
@@ -2694,7 +2742,7 @@ function takeUp(k: KeptQueue, play: boolean) {
   Object.assign(local, {
     queue: k.tracks,
     shuffled: k.shuffled,
-    repeat: k.repeat,
+    repeat: repeatOf(k.repeat),
     radio: k.radio,
     radioBy: k.radioBy,
     radioCount: k.radioCount,
@@ -4875,6 +4923,20 @@ function resumeCommand(): boolean {
   return true;
 }
 
+/** A stop that keeps its queue (back after its music moved on while it was away): silent at once, with no Start and stop, at the
+ *  place it was, to go on with. */
+function stopKept() {
+  const wound = tape.rewinding ? windNow(tape.rewinding) : null;
+  endRewind();
+  atOnce();
+  if (wound) {
+    tapeDir.state = 'forward';
+    return restAt(wound.index, wound.pos);
+  }
+  audio?.pause();
+  local.paused = true;
+}
+
 /** One of Cratarr's commands, on this page's own player, as the app's player takes them (PlayOnLink.kt). What a page
  *  cannot do is left: sync play (it joins no group), the measurements. Whether it wants sound from it (a play that a
  *  browser may hold back until the page has been touched once). */
@@ -4883,14 +4945,18 @@ export function playOnCommand(m: Record<string, unknown>): boolean {
   switch (m.command) {
     case 'play': {
       const tracks = numbered(tracksOf(m.tracks));
-      if (!tracks.length) return false;
+      if (!tracks.length) {
+        // Said here, named as Cratarr names the queue; what plays plays on.
+        const name = typeof m.queue_name === 'string' && m.queue_name ? m.queue_name : 'The play';
+        didNotStart(name, typeof m.queue_id === 'string' ? m.queue_id : name, 'it has no tracks', 'refused');
+        return false;
+      }
       const index = Math.min(Math.max(0, typeof m.index === 'number' ? m.index : 0), tracks.length - 1);
       // Cratarr's queue as it is (shuffled already, its hand-added ones in it): this page keeps none of its own. The one
       // it leaves goes into this browser's list, and the new one is known by Cratarr's id and name.
       const left = standing();
       local.queue = tracks;
       local.shuffled = m.shuffle === true;
-      if (local.repeat === 'one') local.repeat = 'off';
       local.from = typeof m.queue_name === 'string' ? m.queue_name : null;
       keepLocal(left, typeof m.queue_id === 'string' ? m.queue_id : newQueueId());
       const from = (typeof m.position_ms === 'number' ? m.position_ms : 0) / 1000;
@@ -4930,6 +4996,10 @@ export function playOnCommand(m: Record<string, unknown>): boolean {
       togglePlay(plainToggle(m));
       return !audio.paused;
     case 'stop':
+      if (m.kept === true) {
+        stopKept();
+        return false;
+      }
       atOnce();
       stop();
       return false;
@@ -4943,7 +5013,7 @@ export function playOnCommand(m: Record<string, unknown>): boolean {
       if (typeof m.position_ms === 'number') seek(m.position_ms / 1000, m.wind === true ? true : undefined);
       return false;
     case 'repeat':
-      if (m.mode === 'off' || m.mode === 'one' || m.mode === 'all') setRepeat(m.mode);
+      setRepeat(repeatOf(m.mode));
       return false;
     case 'radio':
       setRadio(m.on === true, {

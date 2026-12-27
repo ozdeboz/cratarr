@@ -28,7 +28,6 @@ use super::own::{Kept, List, Own};
 use super::{Index, Marks, Sounds};
 use crate::crates::{self, Alike, Condition, Facts, Favourites, Use, View, World};
 use crate::lists::TrackOrderKey;
-use crate::names::{name_key, natural_keys};
 use crate::radio::{self, Ask};
 use crate::similarity::Weights;
 use crate::{Rng, ids};
@@ -902,36 +901,41 @@ fn file_of(line: &str) -> String {
     line.rsplit('/').next().unwrap_or(line).to_string()
 }
 
-/// Rows in an order of the page's list, as the server's `sort_rows`: names by their natural order; numbers with one a row does not have
-/// first (last, turned round); plays counting none as 0; equals keeping the crate's own order.
-fn sorted(mut rows: Vec<Row>, by: TrackOrderKey, down: bool) -> Vec<Row> {
-    let way = |o: std::cmp::Ordering| if down { o.reverse() } else { o };
-    let text = |r: &Row| -> String {
-        match by {
-            TrackOrderKey::Title => r.name.clone().unwrap_or_else(|| r.file.clone()),
-            TrackOrderKey::Artist => r.artist.clone().unwrap_or_default(),
-            TrackOrderKey::AlbumArtist => r.album_artist.clone().unwrap_or_default(),
-            _ => r.album.clone().unwrap_or_default(),
-        }
+/// Rows in an order of the page's list, by the one order (LK5, `lists::order`), as the server's `sort_rows`: a title its file's name
+/// where it has none, plays counting none as 0.
+fn sorted(rows: Vec<Row>, by: TrackOrderKey, down: bool) -> Vec<Row> {
+    use crate::lists::{By, Item};
+    let text = |r: &Row| match by {
+        TrackOrderKey::AlbumArtist => r.album_artist.clone(),
+        TrackOrderKey::Album => r.album.clone(),
+        _ => None,
     };
-    let number = |r: &Row| -> Option<f64> {
-        match by {
-            TrackOrderKey::Length => r.duration_secs,
-            TrackOrderKey::Tempo => r.bpm.map(f64::from),
-            TrackOrderKey::Year => r.year.map(f64::from),
-            TrackOrderKey::Track => r.track.map(|t| f64::from(r.disc.unwrap_or(1)) * 10_000.0 + f64::from(t)),
-            TrackOrderKey::Plays => Some(f64::from(r.play_count.unwrap_or(0))),
-            TrackOrderKey::LastPlayed => r.last_played.map(|t| t as f64),
-            _ => r.added.map(|t| t as f64),
-        }
+    let number = |r: &Row| match by {
+        TrackOrderKey::Length => r.duration_secs,
+        TrackOrderKey::Tempo => r.bpm.map(f64::from),
+        TrackOrderKey::Year => r.year.map(f64::from),
+        TrackOrderKey::Track => r.track.map(|t| f64::from(r.disc.unwrap_or(1)) * 10_000.0 + f64::from(t)),
+        TrackOrderKey::Plays => Some(f64::from(r.play_count.unwrap_or(0))),
+        TrackOrderKey::LastPlayed => r.last_played.map(|t| t as f64),
+        TrackOrderKey::Added => r.added.map(|t| t as f64),
+        _ => None,
     };
-    if matches!(by, TrackOrderKey::Title | TrackOrderKey::Artist | TrackOrderKey::AlbumArtist | TrackOrderKey::Album) {
-        let mut keyed: Vec<(Vec<char>, Row)> = rows.into_iter().map(|r| (name_key(&text(&r)), r)).collect();
-        keyed.sort_by(|a, b| way(natural_keys(&a.0, &b.0)));
-        return keyed.into_iter().map(|(_, r)| r).collect();
-    }
-    rows.sort_by(|a, b| way(number(a).partial_cmp(&number(b)).unwrap_or(std::cmp::Ordering::Equal)));
-    rows
+    let item = |r: &Row| Item {
+        text: text(r),
+        number: number(r),
+        artist: r.artist.clone(),
+        year: r.year.map(f64::from),
+        title: Some(r.name.clone().unwrap_or_else(|| r.file.clone())),
+        id: Some(r.id.clone().unwrap_or_else(|| r.entry.clone())),
+    };
+    let by = match by {
+        TrackOrderKey::Title => By::Title,
+        TrackOrderKey::Artist => By::Artist,
+        _ => By::Value,
+    };
+    let at = crate::lists::order_items(by, down, &rows.iter().map(item).collect::<Vec<_>>());
+    let mut taken: Vec<Option<Row>> = rows.into_iter().map(Some).collect();
+    at.into_iter().filter_map(|i| taken[i].take()).collect()
 }
 
 #[cfg(test)]

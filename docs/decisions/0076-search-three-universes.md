@@ -70,3 +70,28 @@ through what is connected; and the **unindexed universe**, what only a live sear
 "Opened as a missing album is … Bandcamp's preview where found, else the menu with Want and the source's page" no longer
 holds. A result that is not in the library opens its record, as every album not in the library does since 0.17
 ([changelog](../CHANGELOG.md)).
+
+## Amendment (2026-12-26): found by its artist and title
+
+The owner, on a record Discogs lists as "artist - title" and the search did not show for those two words: "Discogs is my
+prime focus", "dive deeper". Discogs' search gives its rows in a poor order of its own, many matched inside what a row
+doesn't show (a catalogue number, a credit).
+
+- **Ranked by the words, both sources' rows together.** Those whose artist and title hold every word first, the closer
+  the higher, by the one matcher; then those that hold some; those that hold none last. Rows that stand alike keep their
+  source's order. An album is still one row only by a reference, never by a name.
+- **Discogs is asked for its longest page at once** (100 rows), so an album far down it is ranked too; the pages shown
+  come out of it.
+- **Initials written with points** ("R.E.M.") are asked of MusicBrainz as the one word it keeps them as.
+- **The first source's rows show while the other is asked**, and the answer says whom it still asks. A source that failed is
+  named, and an answer that lacks one is never kept.
+- **The log says what each source gave**: how many rows, how many hold all the words, and the place of the first of those
+  in the source's own order. Never the words.
+- **Where Discogs' answer to the words holds no such row**, it is asked again until one does: a word with points inside
+  run together (it reads "r.e.m." as something else than "rem"), then by its own fields, the words split between the artist
+  and the title, four ways at most.
+- **Where no row of either source holds all the words, they may be a track's**: Discogs is asked last for its masters with such a
+  track, and the tracklists of the first five are read, so a row names the track. Six questions more at most. The field is known
+  from other programs, not from Discogs' own documentation, which could not be read: a count as large as everything Discogs has
+  means it was not heard, and then nothing is shown of it. The log says that count
+  ([DSC-3](../reference/spec/outside-sources.md#dsc-3-a-record-is-found-by-a-track-on-it)).

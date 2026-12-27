@@ -115,42 +115,126 @@ pub struct FoundMaster {
     pub year: Option<i32>,
     pub cover: Option<String>,
     pub url: String,
+    /// The track of it that holds the words, where it was found by one (`found_by_track`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track: Option<String>,
 }
 
-/// Discogs' masters for the words, a page of `limit` from `offset` (the key's search: none without it); kept a few
-/// minutes per query, so typing back and forth asks nothing again.
-pub async fn search_masters(dc: &Discogs, q: &str, limit: usize, offset: usize, by: cratarr_outside::app::outside::By) -> Result<Vec<FoundMaster>> {
+/// The longest page of its search Discogs gives.
+const LONGEST_PAGE: usize = 100;
+
+/// Discogs' masters for the words, a page of `limit` from `offset` (the key's search: none without it): out of Discogs' longest pages,
+/// each ranked by the words (`search_masters`), so an album Discogs lists far down stands first, and the next page asks nothing more.
+pub async fn found_masters(dc: &Discogs, q: &str, limit: usize, offset: usize, by: cratarr_outside::app::outside::By) -> Result<Vec<FoundMaster>> {
+    let mut out = Vec::new();
+    for page in offset / LONGEST_PAGE.. {
+        let found = search_masters(dc, q, page + 1, by.clone()).await?;
+        let last = found.len() < LONGEST_PAGE;
+        out.extend(found.into_iter().skip(offset.saturating_sub(page * LONGEST_PAGE)).take(limit - out.len()));
+        if last || out.len() >= limit {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// Masters with a track of these words (DSC-3), asked where no row's artist and title hold them: Discogs' search by its `track` field,
+/// then the tracklists of the first five it gives, those that hold some of the words before. Each names the track that holds them, with
+/// its artist's name; one with no such track is none. A count of `ALL_OF_THEM` or more says that Discogs didn't hear the field: nothing
+/// is read or shown of it, and the log says so, as it says every count.
+pub async fn found_by_track(dc: &Discogs, q: &str, by: cratarr_outside::app::outside::By) -> Result<Vec<FoundMaster>> {
+    let words = cratarr_domain::search::words(q);
+    if words.is_empty() || dc.saved().await.is_none() {
+        return Ok(Vec::new());
+    }
+    let Some(v) = get(dc, &masters_asked(&[("track", q.trim())], 1)?, by.clone()).await? else { return Ok(Vec::new()) };
+    let (of, listed) = (counted(&v), masters_in(&v));
+    let heard = of < ALL_OF_THEM;
+    let mut found = Vec::new();
+    for m in cratarr_domain::search::best_first(listed, &words, |m| (&m.artist, &m.title)).into_iter().take(if heard { TRACKLISTS_READ } else { 0 }) {
+        let Some(answer) = get(dc, &format!("/masters/{}", m.id), by.clone()).await? else { continue };
+        let tracks = super::references::list_of_discogs(&answer).into_iter().map(|t| (cratarr_domain::search::standing(&m.artist, &t.title, &words), t.title));
+        let best = tracks.filter(|(held, _)| *held >= 1.0).max_by(|(a, _), (b, _)| a.total_cmp(b));
+        found.extend(best.map(|(_, track)| FoundMaster { track: Some(track), ..m }));
+    }
+    tracing::info!(target: "beyond", source = "Discogs", of, heard, rows = found.len(), by = "track", "a search's count");
+    Ok(found)
+}
+
+/// How many tracklists a search by a track reads.
+const TRACKLISTS_READ: usize = 5;
+
+/// A count no track's name comes near, and Discogs' masters all together are over: they are millions.
+const ALL_OF_THEM: i64 = 1_000_000;
+
+/// The masters in an answer of Discogs' search, in its order.
+fn masters_in(v: &Value) -> Vec<FoundMaster> {
+    let row = |r: &Value| {
+        let id = r["id"].as_u64()?;
+        let whole = r["title"].as_str()?;
+        let (artist, title) = whole.split_once(" - ").unwrap_or(("", whole));
+        let cover = r["cover_image"].as_str().or(r["thumb"].as_str()).filter(|c| !c.is_empty() && !c.contains("spacer.gif")).map(str::to_string);
+        let url = r["uri"].as_str().map_or_else(|| format!("https://www.discogs.com/master/{id}"), |p| format!("https://www.discogs.com{p}"));
+        Some(FoundMaster { id, title: title.trim().to_string(), artist: clean_name(artist.trim()), year: r["year"].as_str().and_then(|y| y.parse().ok()), cover, url, track: None })
+    };
+    v["results"].as_array().into_iter().flatten().filter_map(row).collect()
+}
+
+/// How many rows Discogs says a question has in all; -1 where it doesn't say.
+fn counted(answer: &Value) -> i64 {
+    answer["pagination"]["items"].as_i64().unwrap_or(-1)
+}
+
+/// The question to Discogs' search for masters by these fields: its longest page, from 1.
+fn masters_asked(fields: &[(&str, &str)], page: usize) -> Result<String> {
+    let mut u = reqwest::Url::parse("https://x/database/search")?;
+    u.query_pairs_mut().append_pair("type", "master").extend_pairs(fields).append_pair("per_page", &LONGEST_PAGE.to_string()).append_pair("page", &page.to_string());
+    Ok(format!("/database/search?{}", u.query().unwrap_or_default()))
+}
+
+/// A page (from 1) of Discogs' masters for the words, the longest it gives, best first by them (`search::standing`: Discogs' own order
+/// is poor); kept a few minutes per query (`lookups::folded`: never one spelling's answer for another's), so typing back and forth asks
+/// nothing again.
+async fn search_masters(dc: &Discogs, q: &str, page: usize, by: cratarr_outside::app::outside::By) -> Result<Vec<FoundMaster>> {
     type Kept = std::collections::HashMap<String, (std::time::Instant, Vec<FoundMaster>)>;
     static KEPT: std::sync::OnceLock<std::sync::Mutex<Kept>> = std::sync::OnceLock::new();
     let q = q.trim();
     if q.is_empty() || dc.saved().await.is_none() {
         return Ok(Vec::new());
     }
-    let limit = limit.clamp(1, 50);
-    let page = offset / limit + 1;
-    let key = format!("{}|{limit}|{page}", cratarr_rules::names::key(q));
+    let key = format!("{}|{page}", cratarr_domain::lookups::folded(q));
     let kept = KEPT.get_or_init(Default::default);
     if let Some((at, found)) = kept.lock().unwrap_or_else(|p| p.into_inner()).get(&key).cloned()
         && at.elapsed() < Duration::from_secs(600)
     {
         return Ok(found);
     }
-    let mut u = reqwest::Url::parse("https://x/database/search")?;
-    u.query_pairs_mut().append_pair("type", "master").append_pair("q", q).append_pair("per_page", &limit.to_string()).append_pair("page", &page.to_string());
-    let Some(v) = get(dc, &format!("/database/search?{}", u.query().unwrap_or_default()), by).await? else { return Ok(Vec::new()) };
-    let found: Vec<FoundMaster> = v["results"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|r| {
-            let id = r["id"].as_u64()?;
-            let whole = r["title"].as_str()?;
-            let (artist, title) = whole.split_once(" - ").unwrap_or(("", whole));
-            let cover = r["cover_image"].as_str().or(r["thumb"].as_str()).filter(|c| !c.is_empty() && !c.contains("spacer.gif")).map(str::to_string);
-            let url = r["uri"].as_str().map_or_else(|| format!("https://www.discogs.com/master/{id}"), |p| format!("https://www.discogs.com{p}"));
-            Some(FoundMaster { id, title: title.trim().to_string(), artist: clean_name(artist.trim()), year: r["year"].as_str().and_then(|y| y.parse().ok()), cover, url })
-        })
-        .collect();
+    let words = cratarr_domain::search::words(q);
+    let whole_in = |found: &[FoundMaster]| cratarr_domain::search::whole_among(found.iter().map(|m| (m.artist.as_str(), m.title.as_str())), &words);
+    let read = |v: &Value, by: &'static str| -> Vec<FoundMaster> {
+        let found = masters_in(v);
+        let (whole, first) = whole_in(&found);
+        tracing::info!(target: "beyond", source = "Discogs", rows = found.len(), whole, first = first.unwrap_or(0), of = counted(v), page, by, "a search's answer");
+        found
+    };
+    let Some(v) = get(dc, &masters_asked(&[("q", q)], page)?, by.clone()).await? else { return Ok(Vec::new()) };
+    let mut found = read(&v, "words");
+    // Where the words as asked gave no row that holds them all (the owner, 2026-12-26), until one does: run together where they have
+    // points inside, then by its own fields.
+    let together = cratarr_domain::search::run_together(q);
+    let split = cratarr_domain::search::splits(&cratarr_domain::search::words(together.as_deref().unwrap_or(q)));
+    let ways = together.iter().map(|q| vec![("q", q.as_str())]).chain(split.iter().map(|(artist, title)| vec![("artist", artist.as_str()), ("release_title", title.as_str())]));
+    for way in ways {
+        if page > 1 || whole_in(&found).0 > 0 {
+            break;
+        }
+        // What the words gave stays where a question more is not answered.
+        let Ok(Some(v)) = get(dc, &masters_asked(&way, 1)?, by.clone()).await else { break };
+        let more: Vec<FoundMaster> = read(&v, "otherwise").into_iter().filter(|m| !found.iter().any(|f| f.id == m.id)).collect();
+        found.extend(more);
+    }
+    let mut found = cratarr_domain::search::best_first(found, &words, |m| (&m.artist, &m.title));
+    found.truncate(LONGEST_PAGE);
     kept.lock().unwrap_or_else(|p| p.into_inner()).insert(key, (std::time::Instant::now(), found.clone()));
     Ok(found)
 }
@@ -277,22 +361,37 @@ pub(crate) async fn mb_links(entity: &str, id: &str, by: cratarr_outside::app::o
 /// An album's master: MusicBrainz's link from its release group, else Discogs' search by artist and title (with the
 /// key only: Discogs' search needs it), the first whose "Artist - Title" is the album's.
 pub async fn master_of(dc: &Discogs, release_group: Option<&str>, artist: &str, title: &str, by: cratarr_outside::app::outside::By) -> Result<Option<u64>> {
-    Ok(masters_of(dc, release_group, artist, title, by).await?.into_iter().next())
+    Ok(masters_of(dc, release_group, artist, title, by).await?.into_iter().next().map(|(id, _)| id))
 }
 
 /// The masters Discogs' search finds for an album by its names alone (F53.7, an arrival's job: never by a link it has not, never
 /// Bandcamp's): every one of its first five whose "Artist - Title" is the album's, in the search's order; none without a key.
 pub async fn masters_by_names(dc: &Discogs, artist: &str, title: &str, by: cratarr_outside::app::outside::By) -> Result<Vec<u64>> {
-    masters_of(dc, None, artist, title, by).await
+    Ok(masters_of(dc, None, artist, title, by).await?.into_iter().map(|(id, _)| id).collect())
+}
+
+/// The one master whose artist, title and year are all an album's (DSC-4): none where two are, or where its year is another's or not
+/// given; none without a key.
+async fn master_named(dc: &Discogs, artist: &str, title: &str, year: i32, by: cratarr_outside::app::outside::By) -> Result<Option<u64>> {
+    let mut same = masters_of(dc, None, artist, title, by).await?.into_iter().filter(|(_, y)| *y == Some(year)).map(|(id, _)| id);
+    Ok(same.next().filter(|_| same.next().is_none()))
+}
+
+/// The tracklist of the master of an album's very names and year (`master_named`), and the master: its main release's.
+pub async fn listed_by_names(dc: &Discogs, artist: &str, title: &str, year: i32, by: cratarr_outside::app::outside::By) -> Result<Option<(u64, Value)>> {
+    let Some(id) = master_named(dc, artist, title, year, by.clone()).await? else { return Ok(None) };
+    let Some(main) = master(dc, id, by.clone()).await?.and_then(|m| m.main_release) else { return Ok(None) };
+    Ok(release_raw(dc, main, by).await?.map(|v| (id, v)))
 }
 
 /// An album's possible masters: MusicBrainz's link from its release group alone, else every one of Discogs' first five
-/// search results whose "Artist - Title" is the album's, in the search's order (a same-named single or EP among them).
-async fn masters_of(dc: &Discogs, release_group: Option<&str>, artist: &str, title: &str, by: cratarr_outside::app::outside::By) -> Result<Vec<u64>> {
+/// search results whose "Artist - Title" is the album's, in the search's order (a same-named single or EP among them); each with the
+/// year Discogs gives it there.
+async fn masters_of(dc: &Discogs, release_group: Option<&str>, artist: &str, title: &str, by: cratarr_outside::app::outside::By) -> Result<Vec<(u64, Option<i32>)>> {
     if let Some(rg) = release_group
         && let Some(id) = id_in(&mb_links("release-group", rg, by.clone()).await?, "master")
     {
-        return Ok(vec![id]);
+        return Ok(vec![(id, None)]);
     }
     if artist.trim().is_empty() || title.trim().is_empty() || dc.saved().await.is_none() {
         return Ok(Vec::new());
@@ -301,7 +400,7 @@ async fn masters_of(dc: &Discogs, release_group: Option<&str>, artist: &str, tit
     q.query_pairs_mut().append_pair("type", "master").append_pair("artist", artist).append_pair("release_title", title).append_pair("per_page", "5");
     let Some(v) = get(dc, &format!("/database/search?{}", q.query().unwrap_or_default()), by).await? else { return Ok(Vec::new()) };
     let want = cratarr_rules::names::loose(&format!("{artist} - {title}"));
-    Ok(v["results"].as_array().into_iter().flatten().filter(|r| r["title"].as_str().is_some_and(|t| cratarr_rules::names::loose(t) == want)).filter_map(|r| r["id"].as_u64()).collect())
+    Ok(v["results"].as_array().into_iter().flatten().filter(|r| r["title"].as_str().is_some_and(|t| cratarr_rules::names::loose(t) == want)).filter_map(|r| Some((r["id"].as_u64()?, r["year"].as_str().and_then(|y| y.parse().ok())))).collect())
 }
 
 /// Some of a master's releases (its `main` one left out: the master's images are its), each with what it is
@@ -340,6 +439,11 @@ pub async fn version_formats(dc: &Discogs, master: u64, most: usize, by: cratarr
 /// A release as Discogs gives it: its formats and tracklist (Renumber).
 pub async fn release_raw(dc: &Discogs, release: u64, by: cratarr_outside::app::outside::By) -> Result<Option<Value>> {
     get(dc, &format!("/releases/{release}"), by).await
+}
+
+/// What Discogs says of a master or a release, as it is; none where it has none of that number.
+pub async fn said_of(dc: &Discogs, r: &cratarr_catalogue::catalogue::identity::Ref, by: cratarr_outside::app::outside::By) -> Result<Option<Value>> {
+    get(dc, &format!("/{}s/{}", r.kind, r.value), by).await
 }
 
 /// A release's images, the primary first.
@@ -401,7 +505,7 @@ pub fn provide(outside: std::sync::Arc<cratarr_outside::app::outside::Outside>) 
 pub fn start(reader: &super::reader::RecordReader) {
     let due = |reader: super::reader::RecordReader| async move {
         let records = super::discogs_facts::pass_due(reader.library.clone(), reader.catalogue.clone(), reader.userdata.clone(), cratarr_core::app::moment::now_secs()).await.ok()?;
-        (!records.0.is_empty() || super::works::discogs_due(&reader.library, &reader.userdata).await).then(|| (super::discogs_facts::PASS_KIND.to_string(), records))
+        (!records.0.is_empty() || super::works::discogs_due(&reader.userdata).await).then(|| (super::discogs_facts::PASS_KIND.to_string(), records))
     };
     let work = |reader: super::reader::RecordReader, (due, typed): (Vec<(String, String, String)>, std::collections::HashSet<String>), job: std::sync::Arc<cratarr_runner::Running>| {
         // Its questions are its job's (OS2), asked as they were before the gate: for someone, so the pause never stops one midway.
@@ -411,8 +515,8 @@ pub fn start(reader: &super::reader::RecordReader) {
                 super::discogs_facts::pass_with(&reader, due, &typed, &job, by.clone()).await;
             }
             // Classical's (0.10): only through MusicBrainz's links.
-            if let Err(e) = super::works::discogs_pass(&reader.library, &reader.userdata, by).await {
-                tracing::info!("discogs: the works' genres and names not asked now: {e:#}");
+            if let Err(e) = super::works::discogs_pass(&reader.userdata, by).await {
+                tracing::info!("discogs: the works' names not asked now: {e:#}");
             }
             Ok(())
         }
@@ -880,11 +984,11 @@ mod tests {
     async fn discogs_follows_its_limit_headers() {
         use cratarr_outside::app::turn::class_at;
         use cratarr_domain::failures::Failure;
-        let _one = cratarr_store::app::switches::TEST_STATE.write().await;
+        let one = cratarr_store::app::switches::TEST_STATE.write().await;
         // Its turn on a clock of its own (PRF-1): no pin.
         let clock = cratarr_core::run::clock::Clock::at(1_800_000_000);
         let per_minute_was = PER_MINUTE.swap(0, Ordering::Relaxed);
-        let reading = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BACKGROUND, true);
+        let reading = cratarr_store::app::switches::set_for_tests(&one, cratarr_store::app::switches::BACKGROUND, true);
         let creds = ("AbCdEf1234567890".to_string(), "Secret1234567890".to_string());
         // 60 a minute, one call fewer left each time down to none; then 25 a minute; then a bare 429 twice, and a 429 saying 30.
         let mut script: std::collections::VecDeque<Scripted> = (1..=60).map(|n| Scripted(200, Some(60), Some(60 - n), None)).collect();
@@ -945,11 +1049,11 @@ mod tests {
         assert_eq!(at(64)[0] - at(63)[2], gap(25), "three limit answers, then one answer: a person's question at its gap (O8)");
 
         // Switched off: nothing asked.
-        let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, false);
+        let was = cratarr_store::app::switches::set_for_tests(&one, cratarr_store::app::switches::DISCOGS, false);
         let off = master(65).await;
-        cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, was);
+        cratarr_store::app::switches::set_for_tests(&one, cratarr_store::app::switches::DISCOGS, was);
         PER_MINUTE.store(per_minute_was, Ordering::Relaxed);
-        cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BACKGROUND, reading);
+        cratarr_store::app::switches::set_for_tests(&one, cratarr_store::app::switches::BACKGROUND, reading);
         assert!(off.unwrap().is_none() && at(65).is_empty(), "switched off, asked nothing");
         assert!(fake.violations.lock().unwrap().is_empty(), "{:?}", fake.violations.lock().unwrap());
     }
@@ -1479,18 +1583,6 @@ where
     Ok(ArtistFound { id: artist_id_of(&links, search(name.to_string()).await?.as_ref(), name), link_unread })
 }
 
-/// Discogs' genres and styles of a release or master MusicBrainz links (0.10, `app::works`: `release:<id>`,
-/// `master:<id>`); empty where Discogs has none. Never a search: the link is MusicBrainz's.
-pub async fn linked_genres(dc: &Discogs, link: &str, by: cratarr_outside::app::outside::By) -> Result<Vec<String>> {
-    let path = match link.split_once(':') {
-        Some(("release", id)) if id.chars().all(|c| c.is_ascii_digit()) => format!("/releases/{id}"),
-        Some(("master", id)) if id.chars().all(|c| c.is_ascii_digit()) => format!("/masters/{id}"),
-        _ => return Ok(Vec::new()),
-    };
-    let Some(v) = get(dc, &path, by).await? else { return Ok(Vec::new()) };
-    Ok(strings(&v["genres"]).into_iter().chain(strings(&v["styles"])).collect())
-}
-
 tokio::task_local! {
     /// The Discogs artists one job has asked for, by id, and their answers (REL.8: one artist's due read asks Discogs once, for its
     /// picture, its facts and its relations together).
@@ -1731,18 +1823,18 @@ mod facts_tests {
     #[test]
     fn a_discogs_pass_stops_at_its_next_album_when_paused() {
         use cratarr_store::{app::switches::BACKGROUND, app::switches::set_for_tests, app::switches::TEST_STATE};
-        let _one = TEST_STATE.blocking_write();
-        let was = set_for_tests(BACKGROUND, true);
+        let one = TEST_STATE.blocking_write();
+        let was = set_for_tests(&one, BACKGROUND, true);
         let mut asked = Vec::new();
         for n in until_paused(vec![1, 2, 3], "test") {
             asked.push(n);
             if n == 1 {
-                set_for_tests(BACKGROUND, false);
+                set_for_tests(&one, BACKGROUND, false);
             }
         }
-        set_for_tests(BACKGROUND, true);
+        set_for_tests(&one, BACKGROUND, true);
         let all = until_paused(vec![1, 2, 3], "test").collect::<Vec<_>>();
-        set_for_tests(BACKGROUND, was);
+        set_for_tests(&one, BACKGROUND, was);
         assert_eq!(asked, [1]);
         assert_eq!(all, [1, 2, 3]);
     }
@@ -1767,13 +1859,13 @@ mod facts_tests {
         let job = r.begin_keyed(super::TYPING, super::TYPING, None).unwrap();
         job.step("Typing records", 30, Some(300));
         let said = turn.heard_answer(reqwest::StatusCode::TOO_MANY_REQUESTS, &cratarr_outside::app::turn::fakes::headers(&[("retry-after", "60".into())]));
-        assert_eq!(said, Err(Paused { source: "discogs", until: t0 + 60 }));
+        assert_eq!(said, Err(Paused { source: "discogs", until: t0 + 60, unreachable: false }));
         super::on_turn(&job, &turn);
         let row = r.rows()[0].clone();
         assert_eq!((row.state, row.done, row.waits.as_ref().and_then(|w| w.until)), (cratarr_runner::State::Waiting, Some(30), Some(t0 + 60)), "waits, its step kept");
         assert_eq!(row.words(&|_| "14:05".to_string()), "Typing records · 30 of 300 · Paused for Discogs until 14:05", "its service named (RN2.4)");
         assert_eq!(journal.pause("discogs").unwrap().map(|p| p.until), Some(t0 + 60), "its row in source_pauses");
-        assert_eq!(turn.take_within(false, std::time::Duration::from_secs(10)).await, Err(Paused { source: "discogs", until: t0 + 60 }), "a page told until when");
+        assert_eq!(turn.take_within(false, std::time::Duration::from_secs(10)).await, Err(Paused { source: "discogs", until: t0 + 60, unreachable: false }), "a page told until when");
         let start = tokio::time::Instant::now();
         turn.take(true).await;
         assert!(start.elapsed() >= std::time::Duration::from_secs(60), "the pass's next question from the turn alone, at its time");

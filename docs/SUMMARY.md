@@ -45,6 +45,7 @@
 - [Decisions](decisions/README.md)
 - [The runway](plans.md)
   - [0.20, now: the move](versions/0.20.md)
+    - [Adding while it plays: the new files first](versions/0.20-new-files-first.md)
   - [0.21, next: data and state](versions/0.21.md)
   - [0.22: identity](versions/0.22.md)
   - [0.19, shipped](versions/0.19.md)

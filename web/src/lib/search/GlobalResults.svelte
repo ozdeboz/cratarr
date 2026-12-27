@@ -21,7 +21,7 @@ import { includeArtist } from '../crates/calls';
   import CoverStatus from '../listening/CoverStatus.svelte';
   import CoverBusy from '../library/CoverBusy.svelte';
   import Icon from '../ui/Icon.svelte';
-  import { beyondAgain, beyondAlbum, globalAsked, globalFailed, globalGroups, globalSearch, loadAll, moreBeyond, openBeyond, searchAgain, showAll, type Found, type FoundGroup } from './globalSearch.svelte';
+  import { beyondAgain, beyondAlbum, beyondSaid, beyondTry, globalAsked, globalFailed, globalGroups, globalSearch, loadAll, moreBeyond, openBeyond, searchAgain, showAll, type Found, type FoundGroup } from './globalSearch.svelte';
   import { leaveSearch, rememberSearch } from '../lists/searchScope.svelte';
   import type { BeyondArtist } from '../core/api';
   import MenuEntry from '../ui/MenuEntry.svelte';
@@ -32,7 +32,8 @@ import { includeArtist } from '../crates/calls';
   import { artistLabel, artistOpen, ownArtistId } from '../records/artistIds';
   import { artistRow } from '../core/artistCache';
   import { artistsOf, labelsOf } from '../core/cache.svelte';
-  import { labelOf, labelSubject } from '../records/labelPage';
+  import { labelOf, labelOpenLink, labelSubject } from '../records/labelPage';
+  import { openLabelLink } from '../records/openLabelLink';
   import { libraryDots, openArtistPage, openNotHad } from '../library/albums.svelte';
   import type { Openable } from '../library/openRecord';
   import { pageView } from '../lists/pageView.svelte';
@@ -116,6 +117,8 @@ import { includeArtist } from '../crates/calls';
   let workOpen = $state<{ mbid: string; title: string } | null>(null);
   let workMenu = $state<{ mbid: string; title: string } | null>(null);
   const workOf = (it: SearchResult) => ({ mbid: it.subject.slice('work:'.length), title: it.title });
+  /** A result as a link names what it opens. */
+  const linkOf = (it: Found) => ({ href: it.subject, title: it.title });
   /** The panel a result opens by its subject, where it opens one (lib/core/navStep: one showing already lets the search go at
    *  once); none for an address, a sheet, or one opened as a record not here. */
   const panelOf = (it: Found): string | undefined => {
@@ -123,6 +126,8 @@ import { includeArtist } from '../crates/calls';
     if (it.kind === 'track' && it.track) return it.subject;
     if (ownArtistId(it)) return artistSubject('cratarr', rowOf(it).id ?? ownArtistId(it)!);
     if (labelOfRow(it)) return labelSubject(labelOfRow(it)!);
+    // A label named by a reference alone: which page, Cratarr says once it is found or made.
+    if (labelOpenLink(linkOf(it))) return undefined;
     return it.subject;
   };
   function open(it: Found) {
@@ -147,7 +152,7 @@ import { includeArtist } from '../crates/calls';
     else if (ownArtistId(it)) viewOver(artistSubject('cratarr', rowOf(it).id ?? ownArtistId(it)!));
     // A label by its id (LBL.3): its page, the one it was joined into where it was.
     else if (labelOfRow(it)) viewOver(labelSubject(labelOfRow(it)!));
-    else viewOver(it.subject);
+    else if (!openLabelLink(linkOf(it))) viewOver(it.subject);
   }
   async function takeBack(it: SearchResult) {
     leftOut = null;
@@ -212,6 +217,8 @@ import { includeArtist } from '../crates/calls';
    *  index of Cratarr's records answers for Cratarr, its nothing said as before the fold (global search kept when it finds
    *  nothing, 0.19's changes). */
   const away = $derived(reach.away);
+  /** How Beyond's sources stand for the words: one still asked, or one that failed, with Try again. */
+  const sources = $derived(beyondSaid());
   /** Nothing in Cratarr for the words: only Beyond, if anything (then shown whole under the line). */
   const nothingHere = $derived(asked && !shownGroups.some((g) => g.kind !== 'beyond'));
 </script>
@@ -300,7 +307,9 @@ import { includeArtist } from '../crates/calls';
         </ul>
       {/if}
     {/each}
-    {#if away}<Notice text="" away="Find more music needs Cratarr." />{/if}
+    {#if away}<Notice text="" away="Find more music needs Cratarr." />
+    {:else if sources && 'missing' in sources}<Notice text={sources.missing} onretry={beyondTry} away="Find more music needs Cratarr." />
+    {:else if sources}<p class="credit" role="status">{sources.asking}</p>{/if}
   </section>
 {:else if q}
   <!-- Nothing yet, the server's answer for these words not in: the wait, not "nothing" (lib/core/search listShows). -->

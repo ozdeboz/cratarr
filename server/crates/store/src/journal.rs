@@ -365,6 +365,9 @@ pub struct Journal {
     key: u64,
 }
 
+/// The handler name an action given up keeps its reason under (`Journal::gave_up`).
+const GIVEN_UP: &str = "given-up";
+
 /// The next journal's key: one a journal opened, never twice in a process.
 static NEXT_KEY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
@@ -434,6 +437,8 @@ impl Journal {
         conn.execute_batch(crate::intake::SCHEMA).context("creating the saved queues")?;
         // The one table of Changes (GF), in this file too.
         conn.execute_batch(crate::entries::SCHEMA).context("creating the table of Changes")?;
+        // The old files still to go (CPY-8), written with their move's event.
+        conn.execute_batch(crate::old_files::SCHEMA).context("creating the list of old files")?;
         for (table, column) in ADDED_COLUMNS {
             let name = column.split_whitespace().next().unwrap_or_default();
             let has: bool = conn
@@ -513,11 +518,15 @@ impl Journal {
 
     /// Write-ahead: write what is about to be done, before doing it, in its caller's transaction (S11). Nobody hears of it
     /// until `applied`; a crash in between leaves it in `intents`, to be finished or forgotten (whichever the disk shows).
-    /// Returns its id.
+    /// Returns its id. What was given up of the same record is forgotten: somebody acts on it again.
     pub fn intend(&self, tx: &JournalTx, at: i64, event: &Event, by: Option<&AccountId>) -> Result<EventId> {
         // SE2: the base's tables written here, made as the base.
         let _base = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Base>();
         let event = serde_json::to_string(event)?;
+        let same = "SELECT id FROM events WHERE applied = 2 AND json_extract(event, '$.source') = json_extract(?1, '$.source')
+                    AND json_extract(event, '$.album_id') = json_extract(?1, '$.album_id')";
+        tx.execute(&format!("DELETE FROM handled WHERE event IN ({same})"), [&event])?;
+        tx.execute(&format!("DELETE FROM events WHERE id IN ({same})"), [&event])?;
         tx.execute("INSERT INTO events (at, event, applied, account) VALUES (?1, ?2, 0, ?3)", params![at, event, by.map(AccountId::as_str)])?;
         Ok(tx.last_insert_rowid())
     }
@@ -542,6 +551,33 @@ impl Journal {
         tx.execute("DELETE FROM handled WHERE event = ?1", [id])?;
         tx.execute("DELETE FROM events WHERE id = ?1 AND applied = 0", [id])?;
         Ok(())
+    }
+
+    /// The intended action cannot be done any more: over like one forgotten, but kept with why in its caller's transaction, for
+    /// Health. Its `applied` is 2, which nothing that reads an intent or an action done takes for one, an older version neither.
+    pub fn gave_up(&self, tx: &JournalTx, id: EventId, at: i64, why: &str) -> Result<()> {
+        // SE2: the base's tables written here, made as the base.
+        let _base = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Base>();
+        tx.execute("UPDATE events SET applied = 2 WHERE id = ?1 AND applied = 0", [id])?;
+        self.done(tx, id, GIVEN_UP, at, &serde_json::json!(why))
+    }
+
+    /// What was given up at `since` (epoch seconds) or after and why, the latest first. One whose record is acted on again is not
+    /// among them (`intend`).
+    pub fn given_up(&self, since: i64) -> Result<Vec<(Entry, String)>> {
+        // SE2: the base's tables read here, made as the base.
+        let _base = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Base>();
+        let db = self.reader()?;
+        let mut st = db.prepare(
+            "SELECT e.id, e.at, e.event, h.result FROM events e JOIN handled h ON h.event = e.id AND h.handler = ?1
+             WHERE e.applied = 2 AND h.at >= ?2 ORDER BY h.at DESC, e.id DESC",
+        )?;
+        let rows = st.query_map(params![GIVEN_UP, since], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?;
+        rows.map(|r| {
+            let (id, at, event, why) = r?;
+            Ok((Entry { id, at, event: serde_json::from_str(&event)?, undone: false, applied: false }, serde_json::from_str(&why)?))
+        })
+        .collect()
     }
 
     /// Actions intended but not known to have happened (a crash in between), oldest first.
@@ -1026,6 +1062,52 @@ mod tests {
         assert_eq!(j.pending("playlists", 0).unwrap().len(), 1, "per handler");
         assert_eq!(j.result(id, "acquisition").unwrap(), Some(serde_json::json!([7, 8])));
         assert_eq!(j.result(id, "playlists").unwrap(), None);
+    }
+
+    #[test]
+    fn an_action_given_up_keeps_its_reason() {
+        let j = Journal::open(None).unwrap();
+        let mut rx = j.subscribe();
+        let intend = |title: &str| j.write_blocking(|tx| j.intend(tx, 100, &rejected(title), None)).unwrap();
+        let id = intend("Album");
+        j.write_blocking(|tx| j.gave_up(tx, id, 200, "no room")).unwrap();
+        let said = |since| j.given_up(since).unwrap().into_iter().map(|(e, why)| (e.id, e.applied, why)).collect::<Vec<_>>();
+        assert_eq!(said(200), [(id, false, "no room".to_string())]);
+        assert!(said(201).is_empty(), "given up before then");
+        assert!(j.intents().unwrap().is_empty() && j.pending("acquisition", 0).unwrap().is_empty() && rx.try_recv().is_err(), "neither to do nor done");
+        assert_eq!(j.album_fate("jellyfin", "a1").unwrap(), None);
+        let again = intend("Album");
+        assert!(said(0).is_empty() && j.get(id).unwrap().is_none(), "asked again");
+        assert_eq!(j.intents().unwrap().iter().map(|e| e.id).collect::<Vec<_>>(), [again]);
+    }
+
+    /// Every question 0.20.0 asks of `events` that `applied` decides, in its own words (its `begun` of any handler): started
+    /// on this data again, it takes a move given up here for none to do and none done. Frozen: they stay however the journal's change.
+    #[test]
+    fn an_older_version_passes_over_an_action_given_up() {
+        let j = Journal::open(None).unwrap();
+        let asks = [
+            "SELECT id FROM events WHERE applied = 0 ORDER BY id",
+            "SELECT id FROM events e WHERE applied = 1 AND undone_at IS NULL
+             AND EXISTS (SELECT 1 FROM handled h WHERE h.event = e.id AND h.handler <> '') ORDER BY id",
+            "SELECT id FROM events e WHERE at >= 0 AND undone_at IS NULL AND applied = 1
+             AND NOT EXISTS (SELECT 1 FROM handled h WHERE h.event = e.id AND h.handler = 'acquisition') ORDER BY id",
+            "SELECT id FROM events WHERE applied = 1 AND at >= 0 ORDER BY id DESC",
+            "SELECT id FROM events WHERE applied = 1 AND undone_at IS NULL AND json_extract(event, '$.kind') NOT IN ('album_copied', 'album_replaced_from_copy')
+             AND json_extract(event, '$.source') = 'jellyfin' AND json_extract(event, '$.album_id') = 'a1' ORDER BY id DESC LIMIT 1",
+        ];
+        let answered = |ask: &str| j.reader().unwrap().prepare(ask).unwrap().exists([]).unwrap();
+        let id = j.write_blocking(|tx| j.intend(tx, 100, &rejected("Album"), None)).unwrap();
+        assert!(answered(asks[0]), "one to do is seen");
+        j.write_blocking(|tx| j.gave_up(tx, id, 200, "no room")).unwrap();
+        for ask in asks {
+            assert!(!answered(ask), "{ask}");
+        }
+        let done = j.write_blocking(|tx| j.record(tx, 300, &rejected("Album"), None)).unwrap();
+        j.write_blocking(|tx| j.done(tx, done, "playlists", 301, &serde_json::json!([]))).unwrap();
+        for ask in &asks[1..] {
+            assert!(answered(ask), "one done is seen: {ask}");
+        }
     }
 
     #[test]

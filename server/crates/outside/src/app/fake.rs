@@ -141,13 +141,13 @@ impl Fake {
 }
 
 /// A client's timeout as the network gives it (its question to a socket that took the connection and never answered), said of `url`:
-/// the error a silenced source's ask ends with, as the source's own client's would be.
+/// the error a silenced source's ask ends with, as the source's own client's would be once sent (`reach::host_alone`).
 async fn timed_out(url: reqwest::Url) -> reqwest::Error {
     let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a socket of the test's own");
     let at = format!("http://{}/", silent.local_addr().expect("its address"));
     let e = reqwest::Client::new().get(at).timeout(std::time::Duration::from_millis(1)).send().await.expect_err("a socket that never answers");
     drop(silent);
-    e.with_url(url)
+    cratarr_core::app::reach::host_alone(e.with_url(url))
 }
 
 #[cfg(test)]

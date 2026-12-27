@@ -81,8 +81,7 @@ fun placeNamed(entries: List<String?>, entry: String?, place: Int): Int =
 
 /**
  * The most played tracks the queue keeps behind the playing one (the 12-10 audit's Android 12; the owner, 2026-12-17, by
- * question: "500"): the rules crate's QUEUE_MOST, the most one play holds, so repeat all's next round, made from the
- * queue's last one, always finds it whole.
+ * question: "500"): the rules crate's QUEUE_MOST, the most one play holds. A queue that repeats keeps its length by itself.
  */
 const val PLAYED_MOST = 500
 
@@ -117,12 +116,15 @@ fun identityOf(t: JSONObject): JSONObject = JSONObject().apply { for (k in IDENT
  * The same track again as a new entry in the queue (SCENARIOS-PB PB.11c, PB.14: a played track tapped plays again; the queue's
  * past only grows): an entry of its own, in the queue's own lane, not added by hand (PB.8), asked by no one.
  */
-fun againAsNew(item: MediaItem): MediaItem {
-    val track = trackOf(item)?.apply {
-        remove("lane")
-        remove("asked_by")
-        put("entry", UUID.randomUUID().toString())
-    } ?: return item
+fun againAsNew(item: MediaItem): MediaItem = retold(item) {
+    remove("lane")
+    remove("asked_by")
+    put("entry", UUID.randomUUID().toString())
+}
+
+/** The same item, its track described with [change]: its file stays, so one that plays goes on. */
+fun retold(item: MediaItem, change: JSONObject.() -> Unit): MediaItem {
+    val track = trackOf(item)?.apply(change) ?: return item
     val extras = Bundle(item.mediaMetadata.extras ?: Bundle()).apply { putString(TRACK, track.toString()) }
     return item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(extras).build()).build()
 }

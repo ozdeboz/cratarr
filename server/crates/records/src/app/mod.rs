@@ -8,6 +8,7 @@ pub mod editions;
 pub mod beyond;
 pub mod bandcamp_credit;
 pub mod labels;
+pub mod open_link;
 pub mod references;
 pub mod references_door;
 pub mod discogs_facts;

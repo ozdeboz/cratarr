@@ -272,6 +272,45 @@ mod tests {
         std::fs::remove_dir_all(&d).ok();
     }
 
+    /// CPY-8's table 5: an old file that waits for its player stands in Incoming with no row. The walk passes over it and names no
+    /// problem; once its waiting ends (it changed: a new download under its name), it is an arrival as any other.
+    #[test]
+    fn a_file_that_waits_is_no_arrival_until_it_ends() {
+        let d = music();
+        let cat = crate::catalogue::testing::open_with_folders(None, vec![d.clone()]).unwrap();
+        let waits = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let asked = waits.clone();
+        cat.set_waiting_files(std::sync::Arc::new(move |folder, rel, _, _| {
+            folder == cratarr_domain::ids::FolderKey::of_row(0) && rel.ends_with("01 One.mp3") && asked.load(std::sync::atomic::Ordering::SeqCst)
+        }));
+        assert_eq!(cat.walk_all(), Vec::<String>::new(), "no problem to tell");
+        assert_eq!(cat.status().unwrap().files, 1, "the other file alone");
+        waits.store(false, std::sync::atomic::Ordering::SeqCst);
+        cat.walk_all();
+        assert_eq!(cat.status().unwrap().files, 2);
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// The library not changed over yet: the file has its row, which stays as it was, whatever the disk shows meanwhile.
+    #[test]
+    fn a_known_file_that_waits_is_neither_changed_nor_gone() {
+        let d = music();
+        let cat = crate::catalogue::testing::walked_and_read(vec![d.clone()]);
+        let rows = |cat: &Catalogue| -> Vec<(String, i64, bool)> {
+            let db = cat.db();
+            let mut st = db.prepare("SELECT rel, size, gone_at IS NOT NULL FROM files ORDER BY rel").unwrap();
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().map(Result::unwrap).collect()
+        };
+        let before = rows(&cat);
+        assert_eq!(before.len(), 2);
+        cat.set_waiting_files(std::sync::Arc::new(|_, rel, _, _| rel.ends_with("01 One.mp3")));
+        let one = before.iter().find(|r| r.0.ends_with("01 One.mp3")).unwrap().0.clone();
+        std::fs::write(d.join(&one), "written through its other name, longer").unwrap();
+        cat.walk_all();
+        assert_eq!(rows(&cat), before);
+        std::fs::remove_dir_all(&d).ok();
+    }
+
     #[test]
     fn a_walk_records_new_changed_and_gone_files() {
         let d = music();

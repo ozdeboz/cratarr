@@ -280,6 +280,20 @@ pub struct ReleaseType {
     pub performers: Vec<String>,
 }
 
+/// What one player of a source has loaded: its track, as the source names it, playing or paused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Loaded {
+    pub track: String,
+    pub paused: bool,
+}
+
+impl Loaded {
+    /// What the followed player alone has loaded.
+    pub fn of(playing: Option<Playing>) -> Vec<Loaded> {
+        playing.map(|p| Loaded { track: p.track.id, paused: p.progress.is_some_and(|g| g.paused) }).into_iter().collect()
+    }
+}
+
 /// How far into the playing track we are.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(any(test, feature = "test-utils"), derive(ts_rs::TS))]
@@ -656,6 +670,12 @@ pub trait Source: Send + Sync {
 
     /// What is playing now, following the player chosen in the settings when the plugin has that notion.
     fn now_playing<'a>(&'a self, _acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, Option<Playing>>;
+
+    /// What every player of the source has loaded, whichever is followed: a moved record's old files wait for each (CPY-8). An error
+    /// where the source cannot tell. By default the followed player's alone.
+    fn loaded<'a>(&'a self, acting: &'a cratarr_domain::serve::who::Acting) -> Fut<'a, Vec<Loaded>> {
+        Box::pin(async move { Ok(Loaded::of(self.now_playing(acting).await?)) })
+    }
 
     /// What plays on `player` (as `Playing::player` named it); without one, or on a source with no such notion, as
     /// `now_playing`. Carry-on (0.9.8) asks the player it stopped, not whichever is followed by then.

@@ -61,6 +61,9 @@ mod gen_words_tests;
 mod search_missing_tests;
 #[cfg(test)]
 mod hs01_issues_tests;
+// One record's own health: the whole library's answer about it, read of that record alone.
+#[cfg(test)]
+mod one_record_health_tests;
 // The server's start: every loop that asks an outside source, begun in one place (LK.S1).
 pub mod start;
 #[cfg(test)]
@@ -390,7 +393,6 @@ impl App {
         ));
         incoming.hear_arrivals(Arc::new(cratarr_requests::app::arrivals::LibraryArrivals { lib: library.clone(), journal: journal.clone(), soulseek: soulseek.clone() }));
         incoming.listen();
-        incoming.work();
         let commands = Self::commands_of(&journal, served.as_ref(), log, records.as_ref(), &incoming).await;
         let playing = PlayingService::new(library.clone(), playlists.clone());
         let differ: Arc<cratarr_record_writes::app::file_facts::Differ> = Arc::default();
@@ -460,6 +462,9 @@ impl App {
         let opus_copies = cratarr_playing::opus_copies::OpusCopies::open(cfg.data_dir.as_deref());
         // The bulk queue, this server's (G2.3), Soulseek's handle in it.
         let bulk_queue = Arc::new(cratarr_requests::app::track_intake::BulkQueue::of(soulseek.clone()));
+        incoming.hear_good_copies(Arc::new(cratarr_requests::app::track_intake::Mender(bulk_queue.clone())));
+        // Only now: a Keep that meets a damaged track asks for a good copy of it.
+        incoming.work();
         let app = Arc::new(Self {
             library,
             sync,

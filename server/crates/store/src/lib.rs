@@ -11,6 +11,7 @@ pub mod files;
 pub mod intake;
 pub mod journal;
 pub mod moved;
+pub mod old_files;
 pub mod opening;
 pub mod placement;
 pub mod schema;

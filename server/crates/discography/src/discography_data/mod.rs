@@ -93,15 +93,6 @@ pub trait UserDataDiscogs {
     fn discogs_albums_stamp(&self) -> Result<i64>;
 
     fn set_discogs_facts(&self, tx: &UserdataTx, subject: &str, facts: Option<&str>, at: i64) -> Result<()>;
-
-    /// Discogs' genres and styles of a linked release or master (none found: empty).
-    fn set_discogs_link_genres(&self, tx: &UserdataTx, link: &str, genres: &[String], at: i64) -> Result<()>;
-
-    /// Every linked release's or master's genres and styles.
-    fn discogs_link_genres(&self) -> Result<HashMap<String, Vec<String>>>;
-
-    /// The links asked about since `since`.
-    fn discogs_links_asked(&self, since: i64) -> Result<HashSet<String>>;
 }
 
 /// A record held against its release: matched, complete.
@@ -117,11 +108,11 @@ pub trait UserDataReleaseMatches {
 
     fn set_album_match(&self, tx: &UserdataTx, album: &str, found: Option<&str>, at: i64) -> Result<()>;
 
-    /// When each album was last held against its releases (`app::incomplete`).
-    fn album_complete_at(&self) -> Result<std::collections::HashMap<String, i64>>;
+    /// When each album was last held against its releases (`app::incomplete`), or when `only` was.
+    fn album_complete_at(&self, only: Option<&str>) -> Result<std::collections::HashMap<String, i64>>;
 
-    /// The albums found missing tracks: (album, what it misses as JSON).
-    fn albums_incomplete(&self) -> Result<Vec<(String, String)>>;
+    /// The albums found missing tracks, or `only` where it was: (album, what it misses as JSON).
+    fn albums_incomplete(&self, only: Option<&str>) -> Result<Vec<(String, String)>>;
 
     fn set_album_complete(&self, tx: &UserdataTx, album: &str, found: Option<&str>, discs: Option<u32>, at: i64) -> Result<()>;
 
@@ -435,31 +426,6 @@ impl UserDataDiscogs for UserData {
         tx.execute("INSERT OR REPLACE INTO discogs_facts (subject, at, facts) VALUES (?1, ?2, ?3)", params![subject, at, facts])?;
         Ok(())
     }
-
-    fn set_discogs_link_genres(&self, tx: &UserdataTx, link: &str, genres: &[String], at: i64) -> Result<()> {
-        // SE2: the records' tables written here, made as the records.
-        let _discography = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
-        tx.execute("INSERT OR REPLACE INTO discogs_link_genres (link, genres, at) VALUES (?1, ?2, ?3)", params![link, genres.join("\u{1f}"), at])?;
-        Ok(())
-    }
-
-    fn discogs_link_genres(&self) -> Result<HashMap<String, Vec<String>>> {
-        // SE2: the records' tables read here, made as the records.
-        let _discography = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
-        let db = self.reader()?;
-        let mut st = db.prepare("SELECT link, genres FROM discogs_link_genres")?;
-        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, cratarr_index::serve::index_rows::words(&r.get::<_, String>(1)?))))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
-    fn discogs_links_asked(&self, since: i64) -> Result<HashSet<String>> {
-        // SE2: the records' tables read here, made as the records.
-        let _discography = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
-        let db = self.reader()?;
-        let mut st = db.prepare("SELECT link FROM discogs_link_genres WHERE at >= ?1")?;
-        let rows = st.query_map([since], |r| r.get::<_, String>(0))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
 }
 
 impl UserDataReleaseMatches for UserData {
@@ -500,21 +466,24 @@ impl UserDataReleaseMatches for UserData {
         Ok(())
     }
 
-    fn album_complete_at(&self) -> Result<std::collections::HashMap<String, i64>> {
+    fn album_complete_at(&self, only: Option<&str>) -> Result<std::collections::HashMap<String, i64>> {
         // SE2: the incoming's album_complete read here, made as the incoming.
         let _incoming = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Incoming>();
         let db = self.reader()?;
-        let mut st = db.prepare_cached("SELECT album, at FROM album_complete")?;
-        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+        let mut st = db.prepare_cached(if only.is_some() { "SELECT album, at FROM album_complete WHERE album = ?1" } else { "SELECT album, at FROM album_complete" })?;
+        let rows = st.query_map(rusqlite::params_from_iter(only), |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    fn albums_incomplete(&self) -> Result<Vec<(String, String)>> {
+    fn albums_incomplete(&self, only: Option<&str>) -> Result<Vec<(String, String)>> {
         // SE2: the incoming's album_complete read here, made as the incoming.
         let _incoming = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Incoming>();
         let db = self.reader()?;
-        let mut st = db.prepare_cached("SELECT album, found FROM album_complete WHERE found IS NOT NULL")?;
-        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let mut st = db.prepare_cached(match only {
+            Some(_) => "SELECT album, found FROM album_complete WHERE found IS NOT NULL AND album = ?1",
+            None => "SELECT album, found FROM album_complete WHERE found IS NOT NULL",
+        })?;
+        let rows = st.query_map(rusqlite::params_from_iter(only), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -722,7 +691,7 @@ impl UserDataWorks for UserData {
     fn works_stamp(&self) -> Result<i64> {
         let db = self.reader()?;
         let mut stamp: i64 = 0;
-        for table in ["mb_releases", "mb_works", "mb_work_parents", "artist_person", "discogs_names", "discogs_link_genres"] {
+        for table in ["mb_releases", "mb_works", "mb_work_parents", "artist_person", "discogs_names"] {
             let (n, at): (i64, i64) = db.query_row(&format!("SELECT count(*), coalesce(sum(at), 0) FROM {table}"), [], |r| Ok((r.get(0)?, r.get(1)?)))?;
             stamp = stamp.wrapping_mul(31).wrapping_add(n).wrapping_mul(31).wrapping_add(at);
         }

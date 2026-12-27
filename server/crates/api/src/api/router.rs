@@ -70,6 +70,8 @@ pub async fn request_ids(mut req: axum::extract::Request, next: axum::middleware
     // Where its time goes (S0, the owner 2026-11-27: all slowness out): its work on the async worker, its wait for a blocking
     // thread and its work there, its store waits; the rest went waiting on something else.
     let cost = std::sync::Arc::new(cratarr_core::run::cost::Cost::default());
+    // And what it holds in memory, by its route.
+    let held = cratarr_core::run::held::Held::named(route.as_str());
     // The whole-library requests share one turn (SCENARIOS-S4 S4.6, S4.15), the others waiting in the order they came: named in
     // memory's line as they wait, their wait in their slow line.
     let asked = std::time::Instant::now();
@@ -85,7 +87,7 @@ pub async fn request_ids(mut req: axum::extract::Request, next: axum::middleware
         Some(Err(cratarr_core::run::whole::NotLetIn::Busy)) => {
             (StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, HeaderValue::from_static("5"))], Json(cratarr_domain::serve::error_body::ErrorBody::new("Cratarr is busy. Try again in a moment."))).into_response()
         }
-        _ => cratarr_core::run::cost::measured(cost.clone(), next.run(req).instrument(span.clone())).await,
+        _ => cratarr_core::run::held::counted(held.clone(), cratarr_core::run::cost::measured(cost.clone(), next.run(req).instrument(span.clone()))).await,
     };
     drop((seen, whole));
     let ms = started.elapsed().as_millis();
@@ -94,7 +96,7 @@ pub async fn request_ids(mut req: axum::extract::Request, next: axum::middleware
         let (async_ms, pool_wait_ms, pool_ms, store_wait_ms) = cost.ms();
         let permit_wait_ms = cost.permit_ms();
         span.in_scope(|| {
-            tracing::warn!(target: "server", client, path = route.as_str(), status, ms = ms as u64, async_ms, pool_wait_ms, pool_ms, store_wait_ms, turn_wait_ms, permit_wait_ms, "slow response")
+            tracing::warn!(target: "server", client, path = route.as_str(), status, ms = ms as u64, async_ms, pool_wait_ms, pool_ms, store_wait_ms, turn_wait_ms, permit_wait_ms, held_mb = held.most_mb(), "slow response")
         });
     }
     let mut res = said(res, &route, &ids, quiet, &client, &span).await;

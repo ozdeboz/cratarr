@@ -2849,7 +2849,7 @@ impl CrateService {
                 Some(user) => userdata.own_song_plays(&user)?,
                 None => HashMap::new(),
             };
-            let coverless = library.coverless()?;
+            let coverless = library.coverless(None)?;
             new_picks(
                 |offset| {
                     let page = library.album_list(&cratarr_index::serve::read::AlbumOrder::Newest, NEW_PAGE, offset, None)?;
@@ -2902,7 +2902,7 @@ impl CrateService {
                 .collect();
             past.sort_by_key(|p| p.1);
             // Of albums with a cover only (Home shows none without, the owner 2026-10-24).
-            let coverless = library.coverless()?;
+            let coverless = library.coverless(None)?;
             let album_of: HashMap<String, String> = library.albums_of(&past.iter().map(|p| p.0.clone()).collect::<Vec<_>>())?.into_iter().collect();
             past.retain(|(s, _)| album_of.get(s).is_none_or(|a| !coverless.contains(a)));
             past.truncate(DIG);
@@ -2957,7 +2957,7 @@ impl CrateService {
                 unplayed * (1.0 - 0.5 * familiar)
             };
             // Home shows no album without a cover (the owner, 2026-10-24).
-            let coverless = library.coverless()?;
+            let coverless = library.coverless(None)?;
             let mut albums: Vec<(String, f64)> = by_album
                 .iter()
                 .filter(|(id, _)| !coverless.contains(*id) && !out.contains(*id))
@@ -3012,7 +3012,7 @@ impl CrateService {
                 .map(|(id, (n, sum, _))| (id, sum / f64::from(n)))
                 .collect();
             // Home shows no album without a cover (the owner, 2026-10-24).
-            let coverless = library.coverless()?;
+            let coverless = library.coverless(None)?;
             near.retain(|(id, _)| !coverless.contains(id));
             near.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
             near.truncate(MOMENT_POOL * 4);

@@ -99,7 +99,7 @@ pub const CLAIMS: Claims<'static> = Claims {
                 "artist_person", "artist_photos", "artist_relations", "artist_rows", "artist_said", "bandcamp_credits", "bandcamp_pages", "composer_keys",
                 "cover_candidates",
                 "credits", "discogs_facts", "discogs_genres", "discogs_link_genres", "discogs_master_types", "discogs_masters",
-                "discogs_names", "facts", "label_reads", "label_rows", "label_said", "list_reread", "lists_to_read", "mb_releases",
+                "discogs_names", "facts", "label_reads", "label_rows", "label_said", "list_reread", "lists_by_name", "lists_to_read", "mb_releases",
                 "mb_work_parents", "mb_works", "original_years", "record_covers", "record_references", "reference_tracks", "references",
                 "related_artists", "release_types", "renumber_matched", "rg_covers", "work_titles",
             ],
@@ -121,14 +121,15 @@ pub const CLAIMS: Claims<'static> = Claims {
         (
             Owner::Requests,
             &[
-                "bandcamp_found", "discography", "discover_answer", "discover_around", "discover_found", "journal.intake_items",
-                "journal.intake_marks", "journal.intake_steps", "journal.source_pauses", "refusals", "request", "spotify.accounts",
-                "spotify.lists", "spotify.mb",
+                "bandcamp_found", "discography", "discover_answer", "discover_around", "discover_found", "discover_picks",
+                "journal.intake_items", "journal.intake_marks", "journal.intake_steps", "journal.source_pauses", "refusals", "request",
+                "spotify.accounts", "spotify.lists", "spotify.mb",
             ],
         ),
-        // The incoming's: each album's review and how complete it is, the file runs, and what the intake card heard of a copy (the
-        // card is Incoming's, 0.20's list; it alone hears and keeps it, until each hearing is kept with its file: versions/0.21).
-        (Owner::Incoming, &["album_complete", "album_review", "file_runs", "intake_heard"]),
+        // The incoming's: each album's review and how complete it is, the file runs, what the intake card heard of a copy (the
+        // card is Incoming's, 0.20's list; it alone hears and keeps it, until each hearing is kept with its file: versions/0.21),
+        // and the old files that wait for whoever plays them.
+        (Owner::Incoming, &["album_complete", "album_review", "file_runs", "intake_heard", "old_files"]),
     ],
     reads: &[
         (Owner::Catalogue, &["analysis", "analysis_band_wave", "analysis_failed", "analysis_shape", "audiomuse", "beat_this"]),
@@ -448,7 +449,7 @@ mod tests {
         let catalogue = [
             "artist_list_ids", "artist_list_reads", "artist_master_rows", "artist_relations", "artist_rows", "artist_said",
             "bandcamp_credits", "bandcamp_pages", "cover_candidates", "credits", "discogs_master_types", "discogs_masters", "facts", "label_reads", "label_rows", "label_said",
-            "list_reread", "lists_to_read", "record_covers", "reference_tracks", "references",
+            "list_reread", "lists_by_name", "lists_to_read", "record_covers", "reference_tracks", "references",
         ];
         let userdata = [
             "album_matches", "artist_person", "composer_keys", "discogs_facts", "discogs_genres", "discogs_link_genres", "discogs_names",
@@ -527,7 +528,7 @@ mod tests {
     /// Bandcamp pages found, the saved queues of what is fetched and the sources' pauses, and the Spotify accounts' file.
     #[test]
     fn the_requests_claim_their_asks_and_queues() {
-        for table in ["bandcamp_found", "discography", "discover_answer", "discover_around", "discover_found", "refusals", "request"] {
+        for table in ["bandcamp_found", "discography", "discover_answer", "discover_around", "discover_found", "discover_picks", "refusals", "request"] {
             assert_eq!(CLAIMS.owner_in(StoreName::Userdata, table), Some(Owner::Requests), "{table}");
         }
         for table in ["intake_items", "intake_marks", "intake_steps", "source_pauses"] {

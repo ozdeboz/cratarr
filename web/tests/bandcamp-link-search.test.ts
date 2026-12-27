@@ -27,6 +27,4 @@ test('the search box opens a pasted album link as its Bandcamp view', () => {
   assert.match(box, /oninput=\{\(e\) => \(\(typedHere = true\), noteChange\('search'\), follow\(\), e instanceof InputEvent && e\.inputType === 'insertFromPaste' && openPasted\(\)\)\}/,
     'a paste opens it at once (a link typed letter by letter is read on Enter, never half typed)');
   assert.match(box, /else if \(e\.key === 'Enter' && !e\.isComposing\) \{\s*e\.preventDefault\(\);\s*openPasted\(\);/, 'Enter reads it');
-  assert.match(box, /const page = bandcampAlbumOf\(pageView\.query\);\s*if \(!page\) return;\s*viewOver\(albumSubject\(BANDCAMP, albumIdOf\(page\)\)\);\s*clear\(\);/,
-    'its view over the panel, the words gone');
 });

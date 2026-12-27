@@ -41,9 +41,12 @@ impl HealthHost for App {
         self.soulseek().outside()
     }
 
-    fn incoming_copies<'a>(&'a self, acting: &'a cratarr_domain::serve::who::Acting) -> Asked<'a, Vec<Copies>> {
+    fn incoming_copies<'a>(&'a self, only: Option<(&'a str, &'a str)>, acting: &'a cratarr_domain::serve::who::Acting) -> Asked<'a, Vec<Copies>> {
         Box::pin(async move {
-            let view = App::albums(self, None, acting).await;
+            let view = match only {
+                Some((source, album)) => self.album_listed(source, album, acting).await,
+                None => App::albums(self, None, acting).await,
+            };
             let named = |l: &cratarr_libraries::app::albums::LibraryView| LibraryNamed { id: l.id.clone(), name: l.name.clone() };
             view.sources.into_iter().map(|s| Copies { source: s.id.to_string(), libraries: s.library_info.iter().map(named).collect(), albums: s.albums }).collect()
         })
@@ -52,6 +55,18 @@ impl HealthHost for App {
     fn conversions_failed(&self) -> Vec<Failed> {
         let failed = |j: &cratarr_incoming::app::incoming::JobView| serde_json::to_value(j.state).ok().and_then(|v| v.as_str().map(|s| s == "failed")) == Some(true);
         self.incoming.jobs().into_iter().filter(failed).map(|j| Failed { source: j.source, album: j.album_id, title: j.title, why: j.why }).collect()
+    }
+
+    fn moves_given_up(&self) -> Asked<'_, anyhow::Result<Vec<Failed>>> {
+        let incoming = self.incoming.clone();
+        Box::pin(async move {
+            let given_up = cratarr_core::run::spawn_blocking(move || incoming.moves_given_up()).await??;
+            let failed = |(entry, why): (cratarr_store::journal::Entry, String)| match entry.event {
+                cratarr_store::journal::Event::AlbumAdopted { source, album_id, title, .. } => Some(Failed { source, album: album_id, title, why: Some(why) }),
+                _ => None,
+            };
+            Ok(given_up.into_iter().filter_map(failed).collect())
+        })
     }
 
     fn conversion_queue_aside(&self) -> (Vec<(String, Option<i64>)>, bool) {
@@ -86,21 +101,23 @@ impl HealthHost for App {
         Box::pin(cratarr_requests::app::requests::handover_findings(self, library, catalogue, userdata))
     }
 
-    fn arrived(&self) -> Asked<'_, Vec<Arrived>> {
+    fn arrived<'a>(&'a self, only: Option<&'a str>) -> Asked<'a, Vec<Arrived>> {
         Box::pin(async move {
-            let waiting = self.intake_waiting().await;
+            let waiting = match only {
+                Some(album) => self.intake_waiting_of(album).await,
+                None => self.intake_waiting().await,
+            };
             waiting.into_iter().map(|w| Arrived { judged: w.verdict.is_some(), source: w.source, album: w.album, title: w.title, artist: w.artist }).collect()
         })
     }
 
-    fn records_still_short<'a>(&'a self, library: &'a Arc<cratarr_index::serve::library::Library>, userdata: &'a Arc<cratarr_store::userdata::UserData>) -> Asked<'a, anyhow::Result<cratarr_health::app::health_host::RecordsShort>> {
-        let library = library.clone();
-        let userdata = userdata.clone();
-        Box::pin(async move { cratarr_core::run::spawn_blocking(move || Ok(cratarr_discography::facts::still_short(&library, &userdata)?.into_iter().collect())).await? })
+    fn records_still_short<'a>(&'a self, library: &'a Arc<cratarr_index::serve::library::Library>, userdata: &'a Arc<cratarr_store::userdata::UserData>, only: Option<&'a str>) -> Asked<'a, anyhow::Result<cratarr_health::app::health_host::RecordsShort>> {
+        let (library, userdata, only) = (library.clone(), userdata.clone(), only.map(str::to_string));
+        Box::pin(async move { cratarr_core::run::spawn_blocking(move || Ok(cratarr_discography::facts::still_short(&library, &userdata, only.as_deref())?.into_iter().collect())).await? })
     }
 
-    fn records_held_complete<'a>(&'a self, userdata: &'a Arc<cratarr_store::userdata::UserData>) -> Asked<'a, anyhow::Result<std::collections::HashSet<String>>> {
-        let userdata = userdata.clone();
-        Box::pin(async move { cratarr_core::run::spawn_blocking(move || Ok(userdata.album_complete_at()?.into_keys().collect())).await? })
+    fn records_held_complete<'a>(&'a self, userdata: &'a Arc<cratarr_store::userdata::UserData>, only: Option<&'a str>) -> Asked<'a, anyhow::Result<std::collections::HashSet<String>>> {
+        let (userdata, only) = (userdata.clone(), only.map(str::to_string));
+        Box::pin(async move { cratarr_core::run::spawn_blocking(move || Ok(userdata.album_complete_at(only.as_deref())?.into_keys().collect())).await? })
     }
 }

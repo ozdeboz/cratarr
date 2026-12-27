@@ -73,6 +73,17 @@ export function versionLines(e: RecordEntity): Line[] {
   });
 }
 
+/** The save a request that waits for an administrator is approved by (WNT-4): the server's Save to of the copy that would play first,
+ *  into the first main library of `libraries` (the server's own, in its order). None where the record offers none. */
+export function saveFirst(e: RecordEntity, libraries: readonly { id: string; kind: string }[]): ActionView | null {
+  const mains = libraries.filter((l) => l.kind === 'main').map((l) => l.id);
+  const order = e.entities.filter((v) => v.kind === 'copy').map((v) => v.id);
+  const place = (list: readonly string[], id: string | undefined) => (id !== undefined && list.includes(id) ? list.indexOf(id) : list.length);
+  const saves = e.actions.filter((a) => a.name === 'save_to' && a.fields?.to !== undefined && mains.includes(a.fields.to));
+  const before = (a: ActionView, b: ActionView) => place(order, a.fields?.from) - place(order, b.fields?.from) || place(mains, a.fields?.to) - place(mains, b.fields?.to);
+  return saves.sort(before)[0] ?? null;
+}
+
 /** The Head's state line (RS2): its words as sent, its time said by the page's one when() (RV8). */
 export const stateLine = (e: RecordEntity, say: (s: number) => string = when) => (e.state.at ? `${e.state.words} ${say(e.state.at)}` : e.state.words);
 

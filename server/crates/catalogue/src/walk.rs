@@ -24,6 +24,35 @@ pub fn walk(root: &Path) -> std::io::Result<(Vec<Found>, usize)> {
     walk_with_covers(root).map(|(found, _, unread)| (found, unread.len()))
 }
 
+/// Whether an audio file lies under `root`, as [`walk`] finds them: it stops at the first. A place that cannot be read counts as one, as
+/// what lies there is unread, not gone.
+pub fn holds_any(root: &Path) -> std::io::Result<bool> {
+    let mut stack = vec![root.to_path_buf()];
+    let mut first = true;
+    while let Some(dir) = stack.pop() {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(e) if first => return Err(e),
+            Err(_) => return Ok(true),
+        };
+        first = false;
+        for entry in entries {
+            let Ok(entry) = entry else { return Ok(true) };
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else { continue };
+            if name.starts_with('.') {
+                continue;
+            }
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => stack.push(entry.path()),
+                Ok(kind) if kind.is_file() && is_audio(&name) => return Ok(true),
+                Ok(_) => {}
+                Err(_) => return Ok(true),
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Every audio file under `root`, and every cover file beside them (0.9.7: Cratarr's cover names, `covers::CANDIDATES`,
 /// not empty), each with its size and time: a cover changed on disk changes its album's stamp. And the places below the root it could
 /// not read (a folder it could not list, a file it could not look at), relative as the files are: what lies there is unread, not
@@ -98,13 +127,17 @@ mod tests {
         std::fs::write(d.join("A - B (2020)/cover.jpg"), b"x").unwrap();
         std::fs::write(d.join(".cratarr-backups/old.mp3"), b"x").unwrap();
         std::fs::write(d.join("Chill.m3u"), b"x").unwrap();
+        assert!(holds_any(&d).unwrap());
         let (found, skipped) = walk(&d).unwrap();
         assert_eq!(skipped, 0);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].rel, "A - B (2020)/01 x.FLAC");
         assert_eq!(found[0].size, 5);
         assert!(found[0].mtime > 0);
-        assert!(walk(&d.join("missing")).is_err(), "an unreadable root is an error");
+        assert!(walk(&d.join("missing")).is_err() && holds_any(&d.join("missing")).is_err(), "an unreadable root is an error");
+        std::fs::create_dir_all(d.join("none/.trash")).unwrap();
+        std::fs::write(d.join("none/.trash/1.mp3"), b"x").unwrap();
+        assert!(!holds_any(&d.join("none")).unwrap(), "hidden files are none");
         std::fs::write(d.join("A - B (2020)/folder.jpg"), b"").unwrap();
         let (_, covers, _) = walk_with_covers(&d).unwrap();
         assert_eq!(covers.iter().map(|c| c.rel.as_str()).collect::<Vec<_>>(), ["A - B (2020)/cover.jpg"], "its cover beside it; an empty one is none");

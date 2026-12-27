@@ -23,7 +23,9 @@ crates/discover/src/app/discover.rs | bandcamp_page_held | 1 | references: its d
 crates/discover/src/app/discover.rs | bandcamp_page_of | 2 | answer: an artist's own Bandcamp page by MusicBrainz's link (BC-2); an artist, no record
 crates/discover/src/app/discover.rs | edition_page | 1 | rule: BC-7 on Discover's card
 crates/records/src/app/bandcamp_credit.rs | album_page | 3 | rule: a Bandcamp record's page made plain before MusicBrainz is asked who links it (BCA.1, BCA.2), and as the key its kept credit is read by (credit_of) and its one job a page is begun by (begin, BCA.6); a normal form, no fetch; no record
-crates/discover/src/app/discover.rs | listen_links | 2 | answer: Discover's card's links, a release group's answer (no record; its Bandcamp page by BC-7, opened along with it)
+crates/discover/src/app/discover.rs | listen_links | 1 | answer: Discover's card's links, a release group's answer (no record; its Bandcamp page by BC-7, opened along with it)
+crates/discover/src/app/linked.rs | album_page | 2 | rule: a page's normal form, as a page a card took by its title is remembered a guess (LOOK-4, BC-2); no record
+crates/discover/src/app/owed.rs | listen_links | 3 | answer: Discover's card's links, as an earlier look learnt them or MusicBrainz answers (no record; LOOK-1)
 crates/discover/src/app/discover.rs | own_bandcamp | 5 | answer: an artist's own Bandcamp page from MusicBrainz's artist links; an artist, no record
 crates/records/src/app/labels.rs | album_page | 1 | references: an open's card page made the opened record's reference, as a link (SRC-5)
 crates/records/src/app/references.rs | album_page | 3 | references: a pasted link and a release's answer made the record's references (the one place they are made)

@@ -207,6 +207,10 @@ CREATE TABLE labels (id INTEGER PRIMARY KEY AUTOINCREMENT, born INTEGER NOT NULL
 CREATE TABLE labels_bare (label INTEGER PRIMARY KEY, since INTEGER NOT NULL);
 -- table list_reread
 CREATE TABLE list_reread (artist INTEGER NOT NULL, source TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (artist, source)) WITHOUT ROWID;
+-- table lists_by_name
+CREATE TABLE lists_by_name (
+  record INTEGER PRIMARY KEY, names TEXT NOT NULL, source TEXT NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL,
+  tracks TEXT NOT NULL, at INTEGER NOT NULL);
 -- table lists_to_read
 CREATE TABLE lists_to_read (record INTEGER PRIMARY KEY, release TEXT NOT NULL, at INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0);
 -- table meta

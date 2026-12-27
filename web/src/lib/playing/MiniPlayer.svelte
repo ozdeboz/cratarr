@@ -31,7 +31,8 @@
   import { panel } from '../core/panel.svelte';
   import { prefs } from '../core/prefs.svelte';
   import Cover from '../ui/Cover.svelte';
-  import { art, clockText, coverFailed, coverSrc, shownCover, duration, favorite, paused, pending, playing, shownPlaying, position, seekTo, send, toggleFavorite, playPause, rampInert, shownPaused, waveStill, playingKey } from './remote.svelte';
+  import { clockText } from '../core/amounts';
+  import { art, coverFailed, coverSrc, shownCover, duration, favorite, paused, pending, playing, shownPlaying, position, seekTo, send, toggleFavorite, playPause, rampInert, shownPaused, waveStill, playingKey } from './remote.svelte';
   import SeekWave from './SeekWave.svelte';
   import { Seek } from './seekState.svelte';
   import { askedOf, playerShown } from './following.svelte';

@@ -7,7 +7,7 @@
   import ConfirmSheet from '../ui/ConfirmSheet.svelte';
   import { appInfo, inApp, setDevice, toApp, type MobileData } from '../core/app.svelte';
   import { kept, sharesShow } from '../core/kept.svelte';
-  import { downloadedSize } from './editor.svelte';
+  import { sizeText } from '../core/amounts';
   import Group from '../ui/Group.svelte';
   import Item from '../ui/Item.svelte';
   import { offerReset, pref } from '../core/reset.svelte';
@@ -54,7 +54,7 @@
     <!-- Four choices: the row says it, the choice sheet picks it (the owner, 2026-10-25). -->
     <Item
       name="Storage"
-      line={kept.known ? `${downloadedSize(kept.used)} used` : null}
+      line={kept.known ? `${sizeText(kept.used)} used` : null}
       more="When it runs out, what was kept longest ago shrinks first: its tracks furthest from its start go."
       value={BUDGETS.find((b) => b.value === String(appInfo.syncBudgetGb))?.label ?? null}
       onclick={() => (choosingStorage = true)}
@@ -78,7 +78,7 @@
   {#if sharesShow()}
     <Group title="By account">
       {#each kept.accounts as a (a.account)}
-        <Item name={accountName(a.account)} line={a.here ? 'Signed in here' : null} value={downloadedSize(a.bytes)}>
+        <Item name={accountName(a.account)} line={a.here ? 'Signed in here' : null} value={sizeText(a.bytes)}>
           <button onclick={() => (removing = a.account)}>Remove</button>
         </Item>
       {/each}
@@ -93,7 +93,7 @@
   <!-- The installed page's own downloads (0.9.8, lib/offline): what it holds, and in which quality (the owner,
        2026-10-26: Opus in the options too). -->
   <Group>
-    <Item name="Kept in this browser" value={`${Object.keys(offline.kept).length} tracks · ${downloadedSize(keptBytes())}`} />
+    <Item name="Kept in this browser" value={`${Object.keys(offline.kept).length} tracks · ${sizeText(keptBytes())}`} />
     <ChoiceRow
       name="Quality"
       more="Smaller copies: Cratarr makes Opus copies of lossless files (AAC where this browser plays no Opus), about a fifth of the size; lossy files come as they are. Originals: the files as they are, where this browser plays them."

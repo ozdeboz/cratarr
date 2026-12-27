@@ -2,7 +2,8 @@
 //! (`Store::fence_for_tests`), and while the guard it gets lives, every statement any of the store's connections prepares is asked
 //! of it by SQLite's authorizer, beside SE2's owners (`owned::check`): a read of a table it keeps out, or a write outside the
 //! tables it lets be written, is refused there. Whatever a statement read and wrote, what was refused, and how many statements
-//! ran ([`Seen`]) the guard holds for the test to read. Tests only: nothing here is in a release build.
+//! ran ([`Seen`]) the guard holds for the test to read, with the rows each stepped through of a table read whole. Tests only:
+//! nothing here is in a release build.
 //!
 //! - **Asked at prepare, so the caches are emptied:** a statement cached before the fence went up (`prepare_cached`) would not be
 //!   asked again; the store's writer and its free readers drop their cached statements as the fence goes up and as it comes down.
@@ -14,7 +15,7 @@
 //!   would count its runs to the later, so it panics instead, naming both ([`hold`]): a count never silently wrong.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use cratarr_domain::store::StoreName;
@@ -38,6 +39,9 @@ pub struct Seen {
     pub written: BTreeSet<String>,
     pub refused: Vec<String>,
     pub runs: usize,
+    /// The statements that read a table whole, or a whole index of one, each with the rows it stepped through by SQLite's own count,
+    /// all its runs together: a read by a key is not among them.
+    pub scanned: BTreeMap<String, usize>,
 }
 
 /// A store's fence while one is up, and what it saw: one slot, every connection's authorizer reading it.
@@ -139,14 +143,28 @@ pub(crate) fn let_go(id: (usize, bool)) {
     });
 }
 
-/// A statement began on this thread: a run of the fence up on the store it holds last, if one is.
-pub(crate) fn ran() {
+/// `say` to the fence up on the store this thread holds last, if one is.
+fn tell(say: impl FnOnce(&mut Seen)) {
     HOLDING.with(|h| {
         if let Some((_, slot, _)) = h.borrow().last()
             && let Some((_, seen)) = slot.lock().unwrap_or_else(PoisonError::into_inner).as_ref()
         {
-            seen.lock().unwrap_or_else(PoisonError::into_inner).runs += 1;
+            say(&mut seen.lock().unwrap_or_else(PoisonError::into_inner));
         }
+    });
+}
+
+/// A statement began on this thread: a run of the fence up on the store it holds last, if one is.
+pub(crate) fn ran() {
+    tell(|seen| seen.runs += 1);
+}
+
+/// A statement ended on this thread, having stepped through `rows` rows of a table read whole since it was prepared: said to the fence
+/// up on the store it holds last, if one is.
+pub(crate) fn scanned(sql: &str, rows: usize) {
+    tell(|seen| {
+        let most = seen.scanned.entry(sql.to_string()).or_default();
+        *most = rows.max(*most);
     });
 }
 
@@ -195,6 +213,24 @@ mod tests {
         drop(f);
         assert_eq!(v, 1);
         assert_eq!(seen.columns, BTreeSet::from(["a.v".to_string(), "a.w".to_string()]), "the result's and the condition's, never x: {seen:?}");
+    }
+
+    /// A statement that reads a table whole is said with the rows it stepped through; one that finds its row by the key is not.
+    #[test]
+    fn a_table_read_whole_is_said_with_its_rows() {
+        let s = Store::new(StoreName::Catalogue, None, {
+            let w = super::super::open(None).unwrap();
+            w.execute_batch("CREATE TABLE a (id INTEGER PRIMARY KEY, v INTEGER); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 40) INSERT INTO a SELECT i, i FROM n;").unwrap();
+            w
+        })
+        .unwrap();
+        let f = s.fence_for_tests(Fence::default());
+        let v: i64 = s.read_blocking("by its key", |c| Ok(c.query_row("SELECT v FROM a WHERE id = 7", [], |r| r.get(0))?)).unwrap();
+        assert_eq!((v, f.seen().scanned), (7, BTreeMap::new()), "one row, by its key");
+        let _: i64 = s.read_blocking("whole", |c| Ok(c.query_row("SELECT max(v + 0) FROM a", [], |r| r.get(0))?)).unwrap();
+        let seen = f.seen();
+        assert_eq!(seen.scanned.keys().collect::<Vec<_>>(), ["SELECT max(v + 0) FROM a"]);
+        assert!(seen.scanned.values().all(|rows| (39..=40).contains(rows)), "{seen:?}");
     }
 
     /// K3: a write outside the tables the fence lets be written is refused; one inside is made, and said.

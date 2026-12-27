@@ -29,19 +29,19 @@ fn count_live(cat: &Catalogue) -> i64 {
     cat.db_for_tests().query_row("SELECT count(*) FROM records WHERE merged_into IS NULL", [], |r| r.get(0)).unwrap()
 }
 
-/// The switches as the test sets them, put back when it ends, however it ends.
-struct Switched(Vec<(&'static str, bool)>);
+/// The switches as the test sets them under the lock it holds, put back when it ends, however it ends.
+struct Switched<'a>(&'a cratarr_store::app::switches::Held, Vec<(&'static str, bool)>);
 
-impl Switched {
-    fn to(set: &[(&'static str, bool)]) -> Self {
-        Switched(set.iter().map(|(name, on)| (*name, cratarr_store::app::switches::set_for_tests(name, *on))).collect())
+impl<'a> Switched<'a> {
+    fn to(held: &'a cratarr_store::app::switches::Held, set: &[(&'static str, bool)]) -> Self {
+        Switched(held, set.iter().map(|(name, on)| (*name, cratarr_store::app::switches::set_for_tests(held, name, *on))).collect())
     }
 }
 
-impl Drop for Switched {
+impl Drop for Switched<'_> {
     fn drop(&mut self) {
-        for (name, on) in &self.0 {
-            cratarr_store::app::switches::set_for_tests(name, *on);
+        for (name, on) in &self.1 {
+            cratarr_store::app::switches::set_for_tests(self.0, name, *on);
         }
     }
 }
@@ -59,7 +59,7 @@ async fn an_artists_bandcamp_list_joins_the_records_of_its_names() {
     use cratarr_store::{app::switches::BANDCAMP, app::switches::DISCOGS, app::switches::MUSICBRAINZ, app::switches::TEST_STATE};
     use cratarr_domain::facts::RefTrack;
     use cratarr_domain::ids::served as ids;
-    let _one = TEST_STATE.write().await;
+    let one = TEST_STATE.write().await;
     let d = std::env::temp_dir().join(format!("cratarr-f2-joined-{}", std::process::id()));
     std::fs::create_dir_all(d.join(cratarr_playlists::playlists::PLAYLIST_DIR)).unwrap();
     let lib = cratarr_base::app::library::Library::new(None, Some(d.to_string_lossy().into_owned()), Vec::new(), Default::default(), None, Arc::new(cratarr_store::userdata::UserData::open(None).unwrap()), None, cratarr_discography::discography_catalogue::open_steps::testing::open_as_top(None), || Ok(false), cratarr_base::source::none_of_its_own()).await.unwrap();
@@ -71,7 +71,7 @@ async fn an_artists_bandcamp_list_joins_the_records_of_its_names() {
     let first = count_live(&cat);
     settled(&cat, cratarr_domain::ids::ArtistId::from_raw(artist), &[their_musicbrainz()]).await;
     assert_eq!(count_live(&cat), first, "MusicBrainz's list: rows, no record made");
-    let _switched = Switched::to(&[(MUSICBRAINZ, false), (DISCOGS, false), (BANDCAMP, true)]);
+    let _switched = Switched::to(&one, &[(MUSICBRAINZ, false), (DISCOGS, false), (BANDCAMP, true)]);
     let before = count_records(&cat);
     let rows = settled(&cat, cratarr_domain::ids::ArtistId::from_raw(artist), &[their_bandcamp()]).await;
     assert_eq!(count_records(&cat), before, "no record made");

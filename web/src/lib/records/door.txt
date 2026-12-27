@@ -25,6 +25,7 @@ entityOpen.ts
 favourites.svelte.ts
 handedOn.ts
 labelPage.ts
+openLabelLink.ts
 recordPage.ts
 sheet/Record.svelte
 sheet/record.ts

@@ -260,8 +260,9 @@ export type RecordSheetProps = {
   /** What its opener shows of it, for the Head until the entity comes (LV7). */
   title?: string;
   credit?: string | null;
-  /** 'cover': straight on Change cover (Health's records without one). */
-  start?: 'menu' | 'cover';
+  /** 'cover': straight on Change cover (Health's records without one). 'save': straight on Save to a main library (Approve on a
+   *  request that waits for an administrator). */
+  start?: 'menu' | 'cover' | 'save';
   /** The place's own addition (a crate's tracks of it), drawn as its Context section. */
   context?: Snippet | null;
   /** A copy left its library (moved, replaced or deleted): its opener's list kept true. */

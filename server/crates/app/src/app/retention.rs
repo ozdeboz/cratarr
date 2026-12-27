@@ -310,7 +310,16 @@ async fn pass_reading(parts: Forgetting, now: i64, sources: &[Arc<dyn ArtistList
         return Ok(None);
     }
     let c = cat.clone();
-    let waits = cratarr_core::run::spawn_blocking(move || forgetting_waits(&c, now)).await?;
+    let waits = cratarr_core::run::spawn_blocking(move || {
+        // ART-5: the artists their records name are linked before their lists are read again, by the ids.
+        match c.link_by_records(None) {
+            Ok(0) => {}
+            Ok(ids) => tracing::info!(target: "library", ids, "artists linked by the records here"),
+            Err(e) => tracing::warn!(target: "library", "the artists' records not read for who they are: {e:#}"),
+        }
+        forgetting_waits(&c, now)
+    })
+    .await?;
     // Background work: the pause holds its questions (OS2).
     let reread = reread(&parts, sources, paused, now, cratarr_outside::app::outside::By::background(&parts.outside, &job)).await?;
     let done = cratarr_core::run::spawn_blocking(move || -> Result<Passed> {
@@ -853,6 +862,23 @@ mod tests {
         assert_eq!(records(quiet_pass(&served, NOW + 3600).await), None, "an hour later: not due");
         assert!(cat.record(second).unwrap().is_some());
         assert_eq!(records(quiet_pass(&served, NOW + DAY).await), Some(vec![second]), "a day later");
+    }
+
+    /// ART-5: the day's pass links the artists their own records name, before it reads a list: one credited on a record had whose Discogs
+    /// release names them by an id holds it then, one no record names stays as they are. Red first: both stay a name.
+    #[tokio::test]
+    async fn the_pass_links_the_artists_their_records_name() {
+        use cratarr_records::app::records_catalogue::RecordsCatalogue;
+        let served = served(None, 83_000);
+        let cat = served.catalogue().clone();
+        let [named, other] = library_artists(&cat, 2)[..] else { panic!("two artists") };
+        let record: i64 = cat.db_for_tests().query_row("SELECT record FROM record_artists WHERE artist = ?1", [named], |r| r.get(0)).unwrap();
+        let said = cratarr_catalogue::catalogue::credits::CreditRow { person: Some("3909".into()), name: "Artist 0".into(), word: "artist".into(), ..Default::default() };
+        cat.file().write_blocking(|cat_tx| cat.keep_credits(cat_tx, record, "discogs", "release:5390", Some(&[said]), false, 1)).unwrap();
+        quiet_pass(&served, NOW).await.expect("due");
+        let held = |artist: i64| cat.references_of(&ids::artist(artist)).unwrap().into_iter().map(|(r, _)| (r.source, r.value)).collect::<Vec<_>>();
+        assert_eq!(held(named), [("discogs".to_string(), "3909".to_string())]);
+        assert_eq!(held(other), []);
     }
 
     /// A data folder's store that cannot be read (a folder in the queues' place): it may name any record.

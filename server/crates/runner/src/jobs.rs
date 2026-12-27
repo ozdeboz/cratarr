@@ -651,6 +651,16 @@ impl Runner {
         self.list().iter().find(|k| k.task.kind == kind && k.key.as_deref() == Some(key) && k.ended.is_none()).map(Kept::row)
     }
 
+    /// Waits until no job of `kind` and `key` runs; at once where none does. For a job that builds on what another brings (a record's
+    /// page on its read).
+    pub async fn until_ended(&self, kind: &str, key: &str) {
+        let mut changed = self.subscribe_activity();
+        while self.running(kind, key).is_some() {
+            // A job's end is told after it is made; a change missed (this one fell behind) is seen a second later.
+            let _ = tokio::time::timeout(Duration::from_secs(1), changed.recv()).await;
+        }
+    }
+
     /// What a schedule shows, told to Activity's pages where it changed (RN2.3): its row between its rounds, or its leaving where it
     /// showed one and shows nothing now. Its round's job tells its own patches.
     fn tell_schedule(&self, kind: &str) {
@@ -785,6 +795,18 @@ impl Runner {
         list.retain(|k| k.ended.is_none_or(|e| now - e < KEPT_SECS));
         // Its own jobs, and the Cratarr-owned ones it follows (N8).
         list.iter().filter(|k| k.task.told_to(account)).map(|k| k.task.clone()).collect()
+    }
+
+    /// The task of this id once it has ended, for work of the server's own that waits for one (a page follows it by its patches): none
+    /// where the runner doesn't know it (any more).
+    pub async fn ended(&self, id: u64) -> Option<Task> {
+        loop {
+            let task = self.list().iter().find(|k| k.task.id == id).map(|k| k.task.clone())?;
+            if task.finished.is_some() {
+                return Some(task);
+            }
+            tokio::time::sleep(EVERY).await;
+        }
     }
 
     /// `account` follows the Cratarr-owned job of `kind` and `key` (N8, R-M1: an open several accounts may make): the one running,
@@ -958,6 +980,7 @@ impl Runner {
             if let Some(words) = &k.task.error {
                 ended_in_error(k.task.id, &k.task.kind, &k.by, words, k.refused);
             }
+            cratarr_core::memwatch::waited_in_all(&k.task.kind);
             if let Some(j) = self.journal()
                 && let Err(e) = j.write_blocking(|tx| j.end_job(tx, &k.job_row()))
             {
@@ -1163,12 +1186,17 @@ where
     let task = handle.runner.list().iter().find(|k| k.task.id == handle.id).map(|k| k.task.clone()).ok_or("The task went missing.")?;
     // Boxed at once (S8): a job's work moves no further by value than here, through the scopes and the spawn.
     let fut = Box::pin(work(Arc::new(Running { handle: handle.clone(), job: cratarr_core::run::job::Job::of_the_runner() })));
+    // What it holds in memory, by its kind.
+    let held = cratarr_core::run::held::Held::named(task.kind.as_str());
+    let fut = cratarr_core::run::held::counted(held.clone(), fut);
+    let kind = task.kind.clone();
     // Tests: its work marked a job's in the scope it was begun in (LOOKUPS LK.0b: an ask inside a job's work is the job's).
     #[cfg(any(test, feature = "test-utils"))]
     let fut = cratarr_core::run::scope::as_job(fut);
     // As the account that asked (a playlist an import makes is its own).
     cratarr_core::run::spawn(async move {
         let result = fut.await;
+        cratarr_core::memwatch::held_at_most(&kind, held.most_mb());
         match Arc::try_unwrap(handle) {
             Ok(h) => h.finish(result),
             // The work kept a copy of its handle: end it through that one's state.
@@ -1226,6 +1254,26 @@ mod tests {
         job.finish(Ok(()));
         let task = r.of_at("root", T0 + 7).into_iter().find(|t| t.id == id);
         assert_eq!(task.map(|t| (t.started, t.finished)), Some((T0, Some(T0 + 7))), "kept its hour, timed by its clock");
+    }
+
+    /// A job waited for has ended when the wait has; one of another key, or one that does not run, is not waited for.
+    #[tokio::test(start_paused = true)]
+    async fn a_job_waited_for_has_ended() {
+        let r = fresh();
+        r.until_ended("record:read", "al-1").await;
+        let (job, _other) = (r.begin_keyed("record:read", "al-1", None).unwrap(), r.begin_keyed("record:read", "al-2", None).unwrap());
+        let ended = AtomicBool::new(false);
+        let work = async {
+            tokio::time::sleep(Duration::from_secs(90)).await;
+            ended.store(true, Ordering::SeqCst);
+            job.finish(Ok(()));
+        };
+        let wait = async {
+            r.until_ended("record:read", "al-1").await;
+            ended.load(Ordering::SeqCst)
+        };
+        let ((), waited) = tokio::join!(work, wait);
+        assert!(waited, "waited for as long as it ran");
     }
 
     /// LK.S1's shape (RV12 (d)): a schedule names its kind, period and pause in the runner's list, a second of one kind is refused;

@@ -134,7 +134,7 @@ test('asked again every 4 s for its first eight asks, then every 30 s, with no l
 const view = readFileSync(new URL('../src/lib/playlists/PlaylistView.svelte', import.meta.url), 'utf8');
 
 test("an empty album's place: PageLoading naming the read while a record not had's list is read, else emptyLine's line in the .empty paragraph where \"No tracks yet.\" sat", () => {
-  assert.match(view, /import \{ albumRowSub, emptyPlace, isNotHad, keptRows, listCount, lookAgainAfter, opensOnView \} from '\.\.\/records\/recordPage';/);
+  assert.match(view, /import \{ albumRowSub, emptyPlace, isNotHad, keptRows, listCount, lookAgainAfter, opensOnce \} from '\.\.\/records\/recordPage';/);
   assert.match(
     view,
     /\{:else if rows && !rows\.length\}\s*\{#if nothing\}[\s\S]{0,300}?\{:else\}\s*(<!--[^>]*-->\s*)?\{@const place = emptyPlace\(notHad && albumHead \? \{ \.\.\.albumHead, not_had: true \} : \{\}\)\}\s*\{#if 'reading' in place\}<PageLoading held=\{false\} waits=\{place\.reading\} \/>\{:else\}<p class="empty">\{place\.line\}<\/p>\{\/if\}/,
@@ -174,6 +174,15 @@ test("a record not had's track list loader holds no panel: its header, Want and 
   assert.match(view, /<SimilarLists kind="crate" id=\{crate\} \/>\{\/if\}\s*\{\/if\}\s*\{@render albumFoot\(\)\}/, 'the same foot under its tracks once they come');
 });
 
+// DSC-4: tracks no reference of the record gave are said to be found by its names, beside their count.
+test('a record whose tracks were found by its names says so', () => {
+  const head = { notHad: true, shown: 11, playable: 0, byName: true };
+  assert.equal(listCount(head), '11 tracks · found by name');
+  assert.equal(listCount({ ...head, shown: 0 }), '', 'nothing of a list not shown');
+  const view = readFileSync(new URL('../src/lib/playlists/PlaylistView.svelte', import.meta.url), 'utf8');
+  assert.match(view, /byName: !!albumHead\?\.list_by_name/, 'as the album says');
+});
+
 // F17: a record not had's list head counts the tracks it lists, never "0 tracks" beside a list or a loader.
 test('a record not had counts the tracks it lists, or none; never 0 beside a list', () => {
   assert.equal(listCount({ notHad: true, shown: 11, playable: 0 }), '11 tracks', 'Night Ferry: 11 rows read from MusicBrainz');
@@ -182,7 +191,7 @@ test('a record not had counts the tracks it lists, or none; never 0 beside a lis
   assert.equal(listCount({ notHad: true, shown: 1, playable: 0 }), '1 track');
   for (const shown of [0, 1, 11]) assert.notEqual(listCount({ notHad: true, shown, playable: 0 }), '0 tracks');
   const view = readFileSync(new URL('../src/lib/playlists/PlaylistView.svelte', import.meta.url), 'utf8');
-  assert.match(view, /count=\{crate \? plural\(total, 'track'\) : listCount\(\{ notHad, shown: shownRows\.length, playable: shownPlayable\.length \}\)\}/, "the list head's count is listCount's");
+  assert.match(view, /count=\{crate \? plural\(total, 'track'\) : listCount\(\{ notHad, shown: shownRows\.length, playable: shownPlayable\.length\b[^}]*\}\)\}/, "the list head's count is listCount's");
   assert.doesNotMatch(view, /count=\{plural\(crate \? total : shownPlayable\.length, 'track'\)\}/);
 });
 

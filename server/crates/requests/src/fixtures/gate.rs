@@ -193,6 +193,23 @@ pub fn gate_cases_once() -> &'static Path {
     })
 }
 
+/// Tests: track `n` (from 1) of `r` at `to` above CD quality, 24-bit 96 kHz FLAC, a tone of its length: a file a Keep converts.
+#[cfg(any(test, feature = "test-utils"))]
+pub fn above_cd(r: &GateRecord, n: usize, to: &Path) {
+    use cratarr_media::convert::testing::{sine, write_wav24};
+    let tone = to.with_extension("wav");
+    write_wav24(&tone, 96_000, &sine(96_000, 1_000.0, 0.5, f64::from(r.tracks[n - 1].1), 2));
+    cratarr_media::convert::to_flac_told(&tone, to, cratarr_domain::convert::Limit { bits: 24, rate: 96_000 }, |_| {}).unwrap();
+    std::fs::remove_file(&tone).unwrap();
+}
+
+/// Tests: `file` decoded to its end: its damaged packets, and the whole seconds it sounds.
+#[cfg(any(test, feature = "test-utils"))]
+pub fn decoded(file: &Path) -> (u32, u64) {
+    let walked = cratarr_media::analysis::walk(file, |_, _, _| {}).unwrap();
+    (walked.damaged, walked.frames / u64::from(walked.rate))
+}
+
 /// slskd sharing folders, the end-to-end suite's fake (`tests/sk6_harness`), compiled here too so its answers are read by the real
 /// client (`the_sharing_slskd_answers_the_client_as_slskd_does`).
 #[cfg(test)]

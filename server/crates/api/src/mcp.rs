@@ -4,7 +4,7 @@
 //! in), a reading key enough: every tool reads, none changes anything. Few tools, each with an action or filters, so a
 //! client's list stays short (the grouped tools of Jellyfin's MCP servers).
 //!
-//! The tools: `search` (the library, as the page's search), `albums` (records by type, classical, set by hand, with
+//! The tools: `search` (the library, as the page's search, and what it shows beyond the library), `albums` (records by type, classical, set by hand, with
 //! why each is what it is), `album` (one record: its facts and tracks), `classical` (composers, a composer's works, a
 //! work), `health` (the library's findings: missing tracks, unreadable files…), `crates` (the account's crates, or one
 //! crate's tracks).
@@ -70,6 +70,13 @@ pub struct SearchArgs {
     /// At most this many of each kind (default 20).
     #[serde(default)]
     pub limit: Option<usize>,
+    /// Also what MusicBrainz and Discogs have for the words beyond the library, as the page's search shows it (it may take half a
+    /// minute where one is busy).
+    #[serde(default)]
+    pub beyond: bool,
+    /// Beyond the library: skip this many of each source's records (paging).
+    #[serde(default)]
+    pub beyond_offset: Option<usize>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -179,6 +186,27 @@ fn admitted(who: &Who) -> Result<Administrator, McpError> {
     Ok(Administrator(who.clone()))
 }
 
+/// How long a search beyond the library is waited for: longer than its job waits for a busy source.
+const BEYOND_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// What the page's search shows beyond the library, as the tool gives it: each record with its place in the order shown, its sources and
+/// how many of the `words` its artist and title hold; the artists; the sources that failed. Pure.
+fn beyond(found: &Value, words: &[String]) -> Value {
+    let list = |name: &str| found[name].as_array().into_iter().flatten();
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    let rows: Vec<Value> = list("albums")
+        .enumerate()
+        .map(|(i, a)| {
+            json!({
+                "place": i + 1, "artist": a["artist"], "title": a["title"], "year": a["year"], "track": a["track"], "sources": a["sources"],
+                "words_held": cratarr_domain::search::words_held(&text(&a["artist"]), &text(&a["title"]), words),
+                "release_group": a["release_group"], "discogs_master": a["discogs"], "record": a["record"], "in_library": a["have"],
+            })
+        })
+        .collect();
+    json!({ "words": words.len(), "rows": rows, "artists": found["artists"], "failed": list("no_list").collect::<Vec<_>>() })
+}
+
 /// A record as a list gives it: what it is, and why.
 fn row(a: &cratarr_core::source::Album) -> Value {
     let r = &a.release;
@@ -223,12 +251,37 @@ impl Cratarr {
         albums
     }
 
-    #[tool(description = "Search Cratarr's library as its page does: artists, albums, tracks, works and composers for some words.")]
+    /// What the page's search shows beyond the library for these words, as this account (`beyond`): the page's own search, its kept
+    /// answer or its one job, waited for.
+    async fn beyond(&self, a: &SearchArgs, account: &str) -> Result<Value, McpError> {
+        use crate::api::library::{SearchAsked, Typed, typed_search};
+        let serve = self.app.served.clone().ok_or_else(|| failed("Cratarr's own library is not open."))?;
+        let asked = SearchAsked::of(a.query.clone(), a.limit, a.beyond_offset);
+        let words = cratarr_domain::search::words(&a.query);
+        let task = match typed_search(&self.app, &serve, asked, account).await {
+            Typed::Kept(found) => return Ok(beyond(&serde_json::to_value(&*found).map_err(failed)?, &words)),
+            Typed::Asked(task) => task.ok_or_else(|| failed("The task went missing."))?,
+        };
+        let ended = tokio::time::timeout(BEYOND_FOR, cratarr_runner::runner().ended(task.id)).await.map_err(|_| failed("The search took too long: ask it again."))?;
+        match ended.and_then(|t| t.error.map_or_else(|| t.result.ok_or_else(String::new), Err).ok()) {
+            Some(found) => Ok(beyond(&found, &words)),
+            None => Err(failed("The search could not be asked.")),
+        }
+    }
+
+    #[tool(description = "Search Cratarr's library as its page does: artists, albums, tracks, works and composers for some words. With \
+        `beyond`, also the records MusicBrainz and Discogs have for them, in the order the page shows them, with how many of the words \
+        each holds and which source failed.")]
     async fn search(&self, Parameters(a): Parameters<SearchArgs>, ctx: RequestContext<RoleServer>) -> Result<CallToolResult, McpError> {
         let who = who(&ctx)?;
         let acting = cratarr_domain::serve::who::Acting::of(&who);
         let limit = a.limit.unwrap_or(20).clamp(1, 100);
         let found = cratarr_search::app::search::search(&self.app, &a.query, &a.kinds, limit, 0, &[], &acting).await.map_err(failed)?;
+        if !a.beyond {
+            return answer(&found);
+        }
+        let mut found = serde_json::to_value(&found).map_err(failed)?;
+        found["beyond"] = self.beyond(&a, &who.user).await?;
         answer(&found)
     }
 
@@ -346,7 +399,7 @@ impl ServerHandler for Cratarr {
             .with_instructions(
                 "Cratarr's music library, read only. `albums` lists records with their release type and why (type_from: who said \
                  it; type_why: the rule that decided it), what is set by hand, and whether each is classical and why; `album` gives \
-                 one with its tracks; `search` finds by words; `classical` reads composers and works; `health` lists problems such \
+                 one with its tracks; `search` finds by words, beyond the library too where asked; `classical` reads composers and works; `health` lists problems such \
                  as missing tracks; `crates` reads the account's crates; `requests` reads the account's requests and what fetches them."
                     .to_string(),
             )

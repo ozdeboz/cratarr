@@ -91,7 +91,11 @@ pub fn follow(library: Arc<library::Library>, catalogue: Arc<Catalogue>, notices
         loop {
             let builder = notices.clone();
             // Built as every change of the library is, by the top's builder (core's `Notices`, OWN-1 S4).
-            match cratarr_core::run::spawn_blocking(move || builder.library_changed(cratarr_core::run::job::Builder::Job(job))).await {
+            // No runner's job, so what it holds is counted here, by the name it has in memory's lines.
+            let build = cratarr_core::run::held::on(Some(cratarr_core::run::held::Held::named("library build")), || {
+                cratarr_core::run::spawn_blocking(move || builder.library_changed(cratarr_core::run::job::Builder::Job(job)))
+            });
+            match build.await {
                 Ok(Err(e)) => tracing::error!(target: "library", reason = %format!("{e:#}"), "library not built"),
                 Err(e) => tracing::error!(target: "library", reason = %e, "library build stopped"),
                 // Once ready after a start, the catalogue links the built-in source's ids without waiting for its
@@ -209,7 +213,7 @@ impl LibraryBuilder {
         // A record's facts set by hand, and the albums found missing tracks (0.13: typed as their whole release).
         let overrides = self.serve.userdata.overrides()?;
         let set = self.serve.userdata.overrides_stamp(None)?;
-        let mut incomplete: Vec<(String, String)> = self.serve.userdata.albums_incomplete()?;
+        let mut incomplete: Vec<(String, String)> = self.serve.userdata.albums_incomplete(None)?;
         incomplete.sort_unstable();
         // The tracks a work names (decision 0110): the work-titles job's, a kept fact as the others.
         let work_titles = self.serve.userdata.work_titles()?;

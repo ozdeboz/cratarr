@@ -39,8 +39,9 @@ as it is now.
 
 - A source's own word comes first. Its Retry-After is waited out, up to an hour (Bandcamp and Spotify: a day). The quota its
   replies give (`RateLimit`, `X-RateLimit-*`) is never exceeded within its window, and a spent quota holds it for that window.
-- After a "slow down", a source eases back. Its gap widens with each one, up to 32 times its pace, and narrows a step with each
-  answer. The next hold starts a rung below the last, not at its first.
+- MusicBrainz' "busy" for everyone is no limit of ours: it is asked again at once (MB-4).
+- After a "slow down", a source eases back. The background's gap doubles with each one, up to four times its pace, and narrows a
+  step with each answer; a person's questions keep its pace. The next hold starts a rung below the last, not at its first.
 - A hold's end, and the rounds of the schedules that ask sources, are moved on by a little of their own, so they don't all fall
   together.
 
@@ -140,6 +141,18 @@ Planned: later (Classical by its works).
 From: the owner, 2026-12-03: "I do want to adhere to recommended standard best practices"; decided (night): MusicBrainz's
 documented form, reused by any Wikidata client.
 
+### MB-4 Busy for everyone is asked again
+
+Its servers over what they carry, MusicBrainz declines most questions, whoever asks, and says so (`X-RateLimit-Who: global`, its
+search's `search-shed`) with a second to wait. Such a question is asked again after what it says, at the source's own pace, never
+held longer: a page's up to 12 times, a job's and the background's up to 40. A refusal that names our own address holds as any
+other (SRC-2).
+
+- **Never:** a page left without MusicBrainz' part, or a job put off, by one question declined for everyone's load.
+
+From: the owner, 2026-12-26 ("Can you not dive deeper??"), from that day's measure (30 questions, 6 answered, 24 declined so) and
+MetaBrainz' own word on its headers: a global zone's 503 means its servers are overloaded, whoever asks.
+
 ## Discogs
 
 ### DSC-1 Asked with the server's own key
@@ -152,6 +165,52 @@ From: the server's own Discogs key, read at each request (0.18).
 
 Also: REL.8 (the plan's scenarios).
 
+### DSC-2 A Discogs link opens its record
+
+A link to a release or a master on Discogs, pasted into search (or typed there, on Enter), opens its record
+([REC-7](records-and-copies.md#rec-7-every-album-opens-as-its-record-never-as-a-sources)), in every form Discogs writes it: a
+language before it, the title beside its number, no `https://`. A record here that holds the number opens at once. For any other
+Discogs is asked, in a job (SRC-1), for its title and artists; its record is then made with them and opens. A release whose master's
+record is here opens that record, as it is. The words stay in the field until something opens.
+
+This is the way to an unofficial record too: the search itself lists Discogs' masters alone.
+
+- **Given:** an unofficial release's link, `discogs.com/release/4711-Kite-Theory-Night-Ferry`, no master, nothing here holding it.
+- **When:** it's pasted into search.
+- **Then:** the page says that Discogs is asked, and the record opens under the names Discogs gives, the words gone.
+- **Never:** a name read out of the link; a record opened over other words, typed while Discogs was asked; a silent failure (Discogs
+  switched off, busy, or without that number is said).
+
+From: the owner, 2026-12-26 ("pasting discogs url should open like bandcamp"; unofficial records in the search itself: "No").
+
+### DSC-3 A record is found by a track on it
+
+Where no record's artist and title hold all the words of a search, Discogs is asked for its records with such a track, after
+everything else the search asks. The tracklists of the first five are read, and those that have the track are shown, each naming it:
+below the records whose artist and title hold the words, above every other. The rows found before show meanwhile, and the search says
+that Discogs is still asked.
+
+- **Never:** a record whose tracklist, as Discogs gives it, doesn't hold the words; a row for a record listed already (its row names the
+  track); more than six questions a search; an answer kept that lacks this part because Discogs refused it.
+
+From: the owner, 2026-12-26 (asked whether the search can find deep at Discogs, then "Yes"), decision
+[0076](../../decisions/0076-search-three-universes.md).
+
+### DSC-4 A record no reference lists is found at Discogs by its names
+
+A record not here whose references give no tracklist, and that has no link to Discogs, is looked up there by its artist, title and
+year. The one master that has all three gives its tracks: the page shows them, and says that they were found by name. A reference that
+gives a list takes its place at once.
+
+A request is searched on Soulseek by such a list too, where no source is still to answer. What it finds is never certain: it says
+"Tracklist found by name" beside its tick and waits for it, and every check after the fetch stands.
+
+- **Never:** a tracklist where two masters match, or where the year is another; a reference of the record, its picture, its artists or
+  its completeness from it; a question where the record has a link to Discogs.
+
+From: the owner, 2026-12-26, the proposal quoted back. It amends VR8 (no list is read by a name search) for what a page shows and for a request
+(asked whether that is too risky for a download: "Yes" to this).
+
 ## Bandcamp
 
 Bandcamp has no API for this. Cratarr reads Bandcamp's public pages, as the person's browser would, and holds itself to the rules
@@ -160,7 +219,9 @@ below, because Bandcamp's terms forbid scraping by automated means and its `robo
 ### BC-1 Only on someone's behalf
 
 Cratarr reads Bandcamp only for something a person does: opening a record, an artist, a label or a request; playing or
-previewing; Discover; radio with Bandcamp on. No job reads Bandcamp on its own: a request's job uses what is kept.
+previewing; Discover; radio with Bandcamp on. No job reads Bandcamp on its own: a request's job uses what is kept, and so does
+Discover's look by night ([LOOK-5](discover.md#look-5-a-look-every-night-by-itself)). Work of Cratarr's own is refused where
+Bandcamp's pages are asked for.
 
 From: [decision 0105](../../decisions/0105-no-source-ranks-above-another.md) (amended 2026-11-27).
 
@@ -173,6 +234,10 @@ isn't Bandcamp's search: a page it finds becomes a link once its tracklist match
 
 - a record's own reference;
 - the Bandcamp link MusicBrainz lists for a release group, a release or an artist;
+- the list on an artist's linked account, for a Discover card of that artist and of that title
+  ([LOOK-4](discover.md#look-4-a-card-takes-its-page-from-its-artists-linked-account));
+- the list on an artist's linked account, for a record of that artist not had and of that title, kept only once the page's
+  tracks are the record's ([BC-14](#bc-14-a-record-not-had-takes-its-page-from-its-artists-linked-account));
 - a label's account, as an album page names it;
 - a link a person pasted;
 - a web search's hit, kept only once its tracklist matches the record's
@@ -181,22 +246,23 @@ isn't Bandcamp's search: a page it finds becomes a link once its tracklist match
 Why: a name match is only a guess, and Bandcamp's own search can trip its bot check, which pauses every Bandcamp read for a day.
 A web search never touches Bandcamp, and the tracklist check turns its guess into a match.
 
-- **Given:** a Discover suggestion whose release group has no Bandcamp link at MusicBrainz.
+- **Given:** a Discover suggestion whose release group has no Bandcamp link at MusicBrainz, by an artist linked to no account.
 - **When:** Discover's look runs.
-- **Then:** the card has no Bandcamp page; Bandcamp is asked nothing.
+- **Then:** the card has no Bandcamp page; Bandcamp is asked nothing. By an artist linked to an account, the card takes the page
+  that account lists by its title, one or none (amended 2026-12-26).
 - **Never:** Bandcamp's search asked by any name, anywhere. A source scan of the server's production code finds no caller.
 
 From: [decision 0109](../../decisions/0109-the-bandcamp-rule.md), its text in
 [decision 0105](../../decisions/0105-no-source-ranks-above-another.md) (amended 2026-11-27 and 2026-12-02); the owner,
-2026-12-03 (a web search is not Bandcamp's search).
+2026-12-03 (a web search is not Bandcamp's search) and 2026-12-26 (an artist's linked account).
 
 Also: ENT.15, ENT.16 (the plan's scenarios).
 
 ### BC-3 Each page at most once a day
 
-A page is read at most once a day and its facts are kept. A stream played and a cover shown are not page reads. A bot check
-pauses every Bandcamp read for a day. There is no daily budget beyond that, and no job rechecks the stored links: a page is
-read again only when someone opens what it belongs to and its facts are a day old.
+A page is read at most once a day and its facts are kept, an account's list of albums too. A stream played and a cover shown
+are not page reads. A bot check pauses every Bandcamp read for a day. There is no daily budget beyond that, and no job
+rechecks the stored links: a page is read again only when someone opens what it belongs to and its facts are a day old.
 
 From: [decision 0105](../../decisions/0105-no-source-ranks-above-another.md) (amended 2026-11-27); no bulk recheck, the owner,
 2026-12-02.
@@ -273,8 +339,8 @@ show (SRC-5). The person can remove it in the record's References sheet, and a r
 - **The search:** the record's artist and title, limited to `bandcamp.com`, through DuckDuckGo; only album pages
   (`…/album/…`) count, the first five of them.
 - **The check, on each candidate in turn, at most three pages read:** the same number of tracks; each track's title the
-  record's in the same position after the usual folding (case, punctuation, "feat." parts); each length within three seconds
-  where both are known. The first candidate that passes is kept. A candidate that fails is never kept for this record.
+  record's in the same position after the usual folding (case, punctuation, "feat." parts); each length within two seconds
+  where both are known, as every tracklist is compared (MTC-1, BC-14). The first candidate that passes is kept. A candidate that fails is never kept for this record.
 - **Switched off:** with the address empty, or Bandcamp switched off (BC-4), nothing is searched.
 
 Why: many small releases have a Bandcamp page that no provider links, while a web search finds it at once. The tracklist turns
@@ -379,6 +445,25 @@ account's address shown, and matched to no artist except as an offered guess.
 
 Also: BU.6.
 
+### BC-14 A record not had takes its page from its artist's linked account
+
+A record not had with no Bandcamp reference, by an artist linked to an account there, is looked for in that account's list by its
+title, as [LOOK-4](discover.md#look-4-a-card-takes-its-page-from-its-artists-linked-account) looks for a card's: one page or none.
+That page is read once and becomes the record's Bandcamp reference only where its tracks are the record's: as many, in order, each
+title the record's own, each length within two seconds where both are known. The title alone never makes it the record's. A page
+Discover's card had by the title already is checked first, for a new artist too.
+
+- **When:** a person opens or wants the record (BC-1), as a job of its own (SRC-1), once the record's own read has brought its
+  tracks. A record none of its sources lists the tracks of has nothing read for it.
+- **Kept:** as every reference, with the page's tracks and tags. A page that fails isn't read again for this record for 30 days.
+- **Given:** a record not had, "Harbour Lights", three tracks at MusicBrainz, whose artist's account lists "Harbour Lights".
+- **When:** a person opens it.
+- **Then:** its page plays from that account's page, if the three tracks are the record's; if they aren't, it has no Bandcamp page.
+- **Never:** a page set in place of one a person pasted; a page that is another record's; an artist looked for by name;
+  Bandcamp's search.
+
+From: the owner, 2026-12-26.
+
 ## YouTube
 
 ### YT-1 A link out, never played
@@ -439,26 +524,34 @@ twice: another recording with the same title and a length that fits, or one in t
 other recording, it's refused, unless AcoustID has no fingerprint of the recording asked for: the file is then judged as one it
 knows nothing of. A file AcoustID knows nothing of passes on its title and length, by which its folder was found.
 
+The length is heard before AcoustID is asked. Within two seconds of the list's it fits. Up to ten seconds off, the sound decides: a
+shorter file passes where it falls into silence by itself, a longer one where what it has more is silence. One that breaks off, one
+that still plays where it ends, and any file further off is refused.
+
 Where AcoustID can't be asked (away, at its limit, or, for a record fetched whole, while background reading is paused), the file
 isn't judged: a record fetched whole and the bulk queue's tracks hold at their check, with nothing set aside and nobody blamed,
 and ask again later; a single track's fetch stops and says why.
 
 - **Never:** AcoustID asked before a file's sound has passed; a file judged by AcoustID's silence.
 
-From: single-track fetch (0.9.8) and the owner's gate of 2026-10-26 (a score of 0.9); the references door (0.17).
+From: single-track fetch (0.9.8) and the owner's gate of 2026-10-26 (a score of 0.9); the references door (0.17); the length by
+the sound, the owner, 2026-12-26.
 
 Also: SKR1.2 to SKR1.6 (the plan's scenarios: the twin rule, 2026-12-06).
 
-### AID-2 A record in Incoming is heard when its card is opened
+### AID-2 A record in Incoming is heard when it's opened
 
-When an administrator opens a record waiting in Incoming, a job hears its copy, once: each track decoded whole for its faults, and
-AcoustID asked which recordings each one is, those it is at least 0.9 sure of kept with the copy. The card's AcoustID check then
+When an administrator opens a record with a copy waiting in Incoming, a job hears that copy, once: each track decoded whole for
+its faults, and AcoustID asked which recordings each one is, those it is at least 0.9 sure of kept with the copy. A FLAC says how
+much sound it holds: one that holds less, cut short or with a stretch the decoder steps over, is damaged. The copy waiting decides,
+not the place it's opened from: its card in Health and its page in the Library each begin it. The card's AcoustID check then
 counts the tracks AcoustID knows as the release the card names, or as any recording where it names none ("AcoustID knows 9 of 9
 recordings as the release has them"): green for all of them, amber for half or more, red for fewer. Without the server's key the
 check is amber: "AcoustID is not set up: Settings › Server". Until the job is done, the card's checks say "Being heard". Cratarr
 suggests Keep only where every check is green and AcoustID agrees.
 
-- **Never:** AcoustID asked when a record is read or matched, or about a record in a main library.
+- **Never:** AcoustID asked when a record is read or matched, or about a copy in a main library; a hearing begun by a user's open,
+  or by an open of a record with no copy waiting in Incoming.
 
 From: the intake card (0.14, the owner, 2026-11-02); the references door (0.17).
 

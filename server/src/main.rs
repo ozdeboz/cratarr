@@ -190,6 +190,12 @@ mod spotify_whole;
 // One's Discover through the router: suggestions and artists said no to or hidden, the exclusions listed and taken back.
 #[cfg(test)]
 mod discover_whole;
+// Discover's looks by night, for each account by itself, and what an account's open reads after one.
+#[cfg(test)]
+mod discover_night;
+// The Bandcamp page of a record not had: one known by its title alone is a guess.
+#[cfg(test)]
+mod record_page_whole;
 // One's Last.fm history import through the router: whose and the key kept, never shown; begun; undone.
 #[cfg(test)]
 mod lastfm_whole;
@@ -342,6 +348,18 @@ mod artists_pic;
 
 #[cfg(test)]
 mod artists_lookups;
+// A Discogs link pasted in search opens its record (0.20.2).
+#[cfg(test)]
+mod discogs_link_whole;
+// An album outside the library found by its artist and title (0.20.2).
+#[cfg(test)]
+mod search_beyond_whole;
+// A damaged track mended before its record is added (0.20.2).
+#[cfg(test)]
+mod damaged_track_whole;
+// A tracklist found by a record's names, where no reference gives one (0.20.2).
+#[cfg(test)]
+mod list_by_name_whole;
 // The relations run (0.18's REL): SCENARIOS-DC3 REL.2-REL.3, REL.6-REL.9, NAMES.13's groups, MATCH.8 (f)'s related half.
 #[cfg(test)]
 mod artists_rel;
@@ -381,6 +399,8 @@ mod state_who;
 mod pool_s3f;
 #[cfg(test)]
 mod compress_s48;
+#[cfg(test)]
+mod moving_whole;
 #[cfg(test)]
 mod whats_new_uc02;
 #[cfg(test)]
@@ -454,8 +474,9 @@ fn make_and_leave(flag: &str, make: fn(&std::path::Path) -> Result<Vec<std::path
 }
 
 /// mimalloc, not musl's own, on trial (S4.0 measured by phase, 2026-11-29): with musl's, a facts build's let-go memory stayed resident.
+/// What it gives and takes back is counted to the request or the job it is for (`run::held`).
 #[global_allocator]
-static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+static ALLOCATOR: cratarr_core::run::held::Counted<mimalloc::MiMalloc> = cratarr_core::run::held::Counted(mimalloc::MiMalloc);
 
 // mimalloc's own: every thread's freed memory handed back to the system (`force`), not kept for the next allocation.
 unsafe extern "C" {
@@ -705,9 +726,12 @@ async fn start(workers: usize) -> Result<()> {
     if !sizing {
         let linker = app.clone();
         // After each pass the analyses sweep the signals of files gone (AN2.5): theirs, above the catalogue (cut 10).
-        crate::run::spawn(cratarr_catalogue::catalogue_ext::folders::run(app.library.catalogue(), move || linker.library.connected_sources(), |c| {
-            c.sweep_signals();
-        }));
+        crate::run::spawn(crate::run::held::counted(
+            crate::run::held::Held::named("folder pass"),
+            cratarr_catalogue::catalogue_ext::folders::run(app.library.catalogue(), move || linker.library.connected_sources(), |c| {
+                c.sweep_signals();
+            }),
+        ));
         // 0.19.1's step (`join_id_twins`): once, after this start's first build.
         let (joiner, serve, mut built) = (app.clone(), served.clone(), served.library.subscribe_built());
         crate::run::spawn(async move {

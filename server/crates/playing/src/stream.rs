@@ -54,7 +54,7 @@ impl FlacToMp4 {
     }
 
     fn from_source(source: Box<dyn symphonia::core::io::MediaSource>, from_ms: u64) -> Result<Self> {
-        let mss = MediaSourceStream::new(source, Default::default());
+        let mss = MediaSourceStream::new(Box::new(cratarr_media::span::Span::new(source, 0)?), Default::default());
         let mut hint = Hint::new();
         hint.with_extension("flac");
         let mut reader = symphonia::default::get_probe()
@@ -305,11 +305,14 @@ pub enum Kind {
     Mp3,
 }
 
+/// A track's file, its kind and its length in milliseconds, as [`locate`] says them.
+pub type Located = (std::path::PathBuf, Option<Kind>, Option<u64>);
+
 /// A track's file on Cratarr's own mount and how it is streamed, the copy that plays for `who`; `None` when the catalogue
 /// does not know the track or its file is gone. Blocking (the catalogue).
 /// Where a server's track is on disk, its kind (None: not one that plays here), and its length as the catalogue read
 /// it (milliseconds). Not the analysis's: its decoder stopped early on a few files (7 s for a 7:48 FLAC).
-pub fn locate(cat: &cratarr_store::catalogue::Catalogue, who: &Listener, source: &str, item: &str) -> Option<(std::path::PathBuf, Option<Kind>, Option<u64>)> {
+pub fn locate(cat: &cratarr_store::catalogue::Catalogue, who: &Listener, source: &str, item: &str) -> Option<Located> {
     let (folder, rel) = cratarr_discography::serve::listener::place(who, cat, source, item)?;
     let duration_ms = cat.duration_of(FolderKey::of_row(folder), &rel);
     let path = cat.folders().get(FolderKey::of_row(folder))?.join(rel);
@@ -480,6 +483,14 @@ mod tests {
             out.extend(buf.iter().map(|v| v >> 16)); // symphonia gives 16-bit samples scaled to i32
         }
         out
+    }
+
+    /// A tag behind the last frame costs the stream no sound: gapless goes on where the track really ends.
+    #[test]
+    fn a_tag_behind_a_flac_costs_no_sound() {
+        let (whole, samples) = flac(4096 * 12 + 1000);
+        let tagged = [&whole[..], b"TAG", &[b' '; 125]].concat();
+        assert_eq!(decode_mp4(remux(&tagged, 0).0).len(), samples.len());
     }
 
     fn remux(bytes: &[u8], from_ms: u64) -> (Vec<u8>, FlacInfo, usize) {

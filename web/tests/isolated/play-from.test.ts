@@ -93,16 +93,6 @@ test('a track that breaks is asked for again from the same copy', async () => {
   assert.deepEqual(asked(), [['r1', 0, COPY], ['r1', 50, COPY]]);
 });
 
-test("Repeat one's replay asks for the same copy", async () => {
-  record(track('r1', 100));
-  await play(COPY);
-  setRepeat('one');
-  await runFor(105);
-  assert.equal(audio.heard()?.track, 'r1');
-  assert.ok(server.addresses.length > 1, 'its start was asked for again');
-  assert.deepEqual([...new Set(asked().map(([, , copy]) => copy))], [COPY]);
-});
-
 test("Repeat all's next round goes on naming the copy", async () => {
   record(track('r1', 40), track('r2', 40));
   await play(COPY);

@@ -15,12 +15,15 @@ export type QueueExports = {
   queue_most: () => number;
   jump_place: (current: number, target: number, len: number) => number;
   play_queued: (ptr: number, len: number, current: number, at: number, count: number, most: number) => number;
+  repeat_round: (ptr: number, len: number, tracks: number, playing: number, on: number, changed: number) => number;
+  repeat_previous: (ptr: number, len: number, playing: number) => number;
+  asks_before_filling: (toCome: number, fills: number) => number;
 };
 
 /** A track's lane as the rules name them (add_place.json's): `own`, `next` (Play next's), `last` (Add to queue's),
- *  `radio`, `autoplay`, else one not known. */
-const LANE: Record<string, number> = { own: 0, next: 1, radio: 2, autoplay: 3, last: 5 };
-const NAMED = ['own', 'next', 'radio', 'autoplay', 'other', 'last'];
+ *  `radio`, `autoplay`, `repeat` (its round ahead), else one not known. */
+const LANE: Record<string, number> = { own: 0, next: 1, radio: 2, autoplay: 3, last: 5, repeat: 6 };
+const NAMED = ['own', 'next', 'radio', 'autoplay', 'other', 'last', 'repeat'];
 
 /** The lanes written into room of the rules' own, for `call`; freed after. */
 function withLanes<T>(x: QueueExports, lanes: readonly string[], call: (ptr: number) => T): T {
@@ -98,6 +101,37 @@ export function playQueuedWith(x: QueueExports, lanes: readonly string[], curren
   });
 }
 
+/** A queue's track as repeat reads it: who it is, its place in the album or playlist, its lane. */
+export type RoundTrack = { source: string; id: string; n?: number; lane?: string };
+
+/** rules::repeat_round (MORE-8): what repeat makes of `queue` with the track at `playing` playing, a place named a second time a
+ *  copy; `changed`: an edit moved, added or took out one of its own tracks. Null where nothing changes. */
+export function repeatRoundWith(x: QueueExports, queue: readonly RoundTrack[], playing: number, on: boolean, changed: boolean): PlayNow | null {
+  // One number for one track of the album or playlist, wherever it stands.
+  const numbers = new Map<string, number>();
+  const number = (t: RoundTrack) => {
+    const key = `${t.source}/${t.id}/${t.n ?? ''}`;
+    if (!numbers.has(key)) numbers.set(key, numbers.size);
+    return numbers.get(key)!;
+  };
+  return withLanes(x, queue.map((t) => t.lane ?? 'own'), (p) => {
+    const at = queue.length ? x.queue_alloc(4 * queue.length) : 0;
+    try {
+      if (at) queue.forEach((t, i) => new DataView(x.memory.buffer, at).setUint32(4 * i, number(t), true));
+      const made = x.repeat_round(p, queue.length, at, playing, on ? 1 : 0, changed ? 1 : 0);
+      return made ? answerOf(x, made) : null;
+    } finally {
+      if (at) x.queue_free(at, 4 * queue.length);
+    }
+  });
+}
+
+/** rules::repeat_previous: where Previous goes on the queue's first track under repeat; null for nowhere of its own. */
+export function repeatPreviousWith(x: QueueExports, lanes: readonly string[], playing: number): number | null {
+  const at = withLanes(x, lanes, (p) => x.repeat_previous(p, lanes.length, playing));
+  return at < 0 ? null : at;
+}
+
 let rules: QueueExports | null = null;
 /** rules.wasm made ready, as the page starts (and in the tests, which wait for it). */
 export const queueRulesReady: Promise<void> = instantiateRules(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))).then(
@@ -140,6 +174,20 @@ export function queuedOrder(lanes: readonly string[], current: number | null, ma
 export function nowOrder(lanes: readonly string[], current: number | null, added: number): PlayNow | null {
   return rules ? playNowWith(rules, lanes, current, added, 0, rules.queue_most()) : null;
 }
+
+/** What repeat makes of the queue, once rules.wasm is ready; nothing until then (the queue plays as it is). */
+export function roundOrder(queue: readonly RoundTrack[], playing: number, on: boolean, changed: boolean): PlayNow | null {
+  return rules ? repeatRoundWith(rules, queue, playing, on, changed) : null;
+}
+
+/** Where Previous goes on the queue's first track under repeat, once rules.wasm is ready. */
+export function previousInRound(lanes: readonly string[], playing: number): number | null {
+  return rules ? repeatPreviousWith(rules, lanes, playing) : null;
+}
+
+/** Whether a person is asked before the queue fills itself again (rules::asks_before_filling, MORE-9): `toCome` tracks left once the
+ *  edit is made, `fills`: repeat or Autoplay on. Not asked until rules.wasm is ready. */
+export const asksBeforeFilling = (toCome: number, fills: boolean) => rules !== null && rules.asks_before_filling(toCome, fills ? 1 : 0) === 1;
 
 /** The rule's place, once rules.wasm is ready; at the end until then. */
 export function addPlace(lanes: readonly string[], current: number | null, by: 'next' | 'last'): number {

@@ -1032,9 +1032,9 @@ mod playing_tests {
     /// Bandcamp named: it has no page. F1.4: one with no reference, or only an AcoustID one, says it has none to read one from.
     #[tokio::test]
     async fn a_record_whose_sources_are_switched_off_says_so_at_once() {
-        let _state = TestState::set().await;
-        set_for_tests(MUSICBRAINZ, false);
-        set_for_tests(DISCOGS, false);
+        let state = TestState::set().await;
+        set_for_tests(state.held(), MUSICBRAINZ, false);
+        set_for_tests(state.held(), DISCOGS, false);
         let cat = Arc::new(Catalogue::open(None).unwrap());
         let record = cat.record_for_tests("Answered", 0);
         for r in [Ref::new("musicbrainz", "release-group", "00000000-0000-4000-8000-000000000514"), Ref::new("discogs", "master", "4001")] {
@@ -1605,6 +1605,8 @@ pub mod requests_testing {
         wants: Vec<String>,
         cancels: Vec<String>,
         statuses: HashMap<String, Progress>,
+        /// Asked how far it is, it doesn't answer.
+        away: bool,
         wanted: Mutex<Vec<String>>,
         cancelled: Mutex<Vec<String>>,
         violations: Mutex<Vec<String>>,
@@ -1627,6 +1629,11 @@ pub mod requests_testing {
         /// Saying how far it is with these groups.
         pub(crate) fn with_statuses(self, statuses: &[(&str, Progress)]) -> Self {
             Strict { statuses: statuses.iter().map(|(g, p)| (g.to_string(), p.clone())).collect(), ..self }
+        }
+
+        /// Not answering when asked how far it is.
+        pub(crate) fn away() -> Self {
+            Strict { away: true, ..Self::default() }
         }
 
         pub fn wanted(&self) -> Vec<String> {
@@ -1661,6 +1668,9 @@ pub mod requests_testing {
         }
 
         fn statuses<'a>(&'a self, groups: &'a [String]) -> cratarr_core::source::Fut<'a, HashMap<String, Progress>> {
+            if self.away {
+                return Box::pin(async { Err(anyhow::anyhow!("error sending request for url (http://lidarr.test:8686/api/v1/queue)")) });
+            }
             let known: HashMap<String, Progress> = groups.iter().filter_map(|g| Some((g.clone(), self.statuses.get(g)?.clone()))).collect();
             Box::pin(async move { Ok(known) })
         }
@@ -2004,7 +2014,8 @@ mod requests_tests {
     use cratarr_requests::app::requests::testing::asked_for;
     use super::requests_testing::*;
     use crate::app::app_catalogue::testing::{Logged, held_in, kept_request, now_of, state_of, stops_due, upgraded};
-    use cratarr_requests::app::requests_data::{UserDataRequests, UserDataBandcampFound};
+    use cratarr_discover::bandcamp_found::UserDataBandcampFound;
+    use cratarr_requests::app::requests_data::UserDataRequests;
     use cratarr_requests::app::requests::ALREADY_HAD;
     use cratarr_domain::app::requests::APPROVED;
     use cratarr_requests::app::requests::CANCELLED;
@@ -2463,6 +2474,53 @@ mod requests_tests {
         assert_eq!(v.line, "Nothing fetches it: Lidarr doesn't know it, and Soulseek is off");
         let v = views_read(sk, vec![(r, Holding::None)], None, On { lidarr: false, soulseek: true }).remove(0);
         assert!(!v.ask_lidarr_again, "Lidarr off: not asked again");
+    }
+
+    /// A request's row says what holds its fetch, never what was under way before. Its files being checked, not "fetched 100%"; its
+    /// source away, in its own words and not a percentage standing still; Soulseek switched off, never a frozen "Found".
+    #[tokio::test]
+    async fn a_row_says_what_holds_its_soulseek_fetch() {
+        use cratarr_requests::{app::soulseek::change_for_tests, app::soulseek::list_for_tests, app::soulseek::State};
+        const ID: &str = "ss-row-holds";
+        let sk = &Arc::new(cratarr_requests::app::soulseek::Soulseek::without_server());
+        let serve = served();
+        let wanted = record_of_album(serve.catalogue(), None, "Rowan Fell", "Quiet Lanes", None, None).unwrap();
+        let r = Request { id: 7, fetched: Some(SOULSEEK_SEARCHES.into()), ..asked_for(wanted) };
+        list_for_tests(sk, ID, wanted);
+        let later = cratarr_core::app::moment::now_secs() + 600;
+        let row = |soulseek: bool| {
+            let v = views_read(sk, vec![(r.clone(), Holding::None)], None, On { lidarr: true, soulseek }).remove(0);
+            (serde_json::to_value(&v.state).unwrap()["soulseek"].clone(), v.line, v.hand_over_again)
+        };
+        change_for_tests(sk, ID, |i| (i.state, i.percent, i.due, i.why) = (State::Checking, 100.0, 0, None));
+        assert_eq!(row(true).0, serde_json::json!({ "state": "checking" }), "its files are being checked");
+        for state in [State::Approved, State::Fetching, State::Checking] {
+            change_for_tests(sk, ID, |i| (i.state, i.percent, i.due, i.why) = (state, 10.0, later, Some("Soulseek didn't answer".into())));
+            assert_eq!(row(true).0, serde_json::json!({ "state": "waiting", "why": "Soulseek didn't answer" }), "{state:?}, held");
+        }
+        for state in [State::Found, State::Fetching] {
+            change_for_tests(sk, ID, |i| (i.state, i.percent, i.due, i.why) = (state, 10.0, 0, None));
+            assert_eq!(row(false), (serde_json::Value::Null, "Nothing fetches it: Soulseek is off".to_string(), true), "{state:?}, switched off");
+        }
+    }
+
+    /// Lidarr asked how far it is and not answering: the row of a request it took says so, and its story too. One Soulseek alone
+    /// searches for says nothing of Lidarr.
+    #[tokio::test]
+    async fn a_row_says_that_lidarr_isnt_answering() {
+        const G: [&str; 2] = ["00000000-0000-4000-8000-000000002471", "00000000-0000-4000-8000-000000002472"];
+        let sk = &Arc::new(cratarr_requests::app::soulseek::Soulseek::without_server());
+        let serve = room_shape();
+        with_accounts(&serve);
+        let took = kept_request(&serve, "ann", not_had(&serve, "Two Rooms", G[0]), G[0], 100, "Lidarr is looking for it");
+        let soulseeks = kept_request(&serve, "ann", not_had(&serve, "Night Ferry", G[1]), G[1], 110, SOULSEEK_SEARCHES);
+        let lidarr = Strict::away();
+        let of = views(sk, &own_stores(&serve), Some(&lidarr), vec![now_of(&serve, took.id), now_of(&serve, soulseeks.id)]).await;
+        let said = |v: &View| serde_json::to_value(&v.state).unwrap()["lidarr"].clone();
+        assert_eq!(said(&of[0]), serde_json::json!({ "state": "not_answering" }));
+        assert_eq!(said(&of[1]), serde_json::Value::Null, "never Lidarr's to fetch");
+        let story = told(sk, &serve, Some(&lidarr), "ann", false, took.id).await;
+        assert_eq!(serde_json::to_value(&story).unwrap()["lidarr"], serde_json::json!({ "step": "not_answering" }), "as its row");
     }
 
     /// C54: a record not had's page shows the account's newest request of it, whatever its status, as the Requests page shows it, by
@@ -3572,13 +3630,20 @@ mod requests_tests {
     async fn two_askers_of_one_record_each_see_its_soulseek_part() {
         // Its stories read slskd's switch (`part_of`'s `off`), which the next test turns off for a while: read under the lock.
         let _state = cratarr_store::app::switches::TEST_STATE.read().await;
-        let sk = &Arc::new(cratarr_requests::app::soulseek::Soulseek::without_server());
         use cratarr_requests::{app::soulseek::change_for_tests, app::soulseek::list_for_tests, app::soulseek::State};
+        use cratarr_requests::app::track_fetch::{SLSKD_FOLDER, SLSKD_KEY, SLSKD_URL};
         use cratarr_base::app::soulseek_base::Word;
         const G: &str = "00000000-0000-4000-8000-000000002841";
         const ID: &str = "ss-rq01-5";
         let (serve, dir) = room_shape_above("rq01-5", 96_500);
         with_accounts(&serve);
+        // Set up, as a Soulseek that fetches is: one that isn't says nothing on a row.
+        let folder = dir.join("slskd").to_string_lossy().into_owned();
+        for (key, value) in [(SLSKD_URL, "http://slskd.invalid:5030"), (SLSKD_KEY, "a-key"), (SLSKD_FOLDER, folder.as_str())] {
+            serve.userdata.file().write_blocking(|ud_tx| serve.userdata.set_import_choice(ud_tx, key, value)).unwrap();
+        }
+        let list = cratarr_requests::app::soulseek_list::SoulseekList::of(&serve.outside, &serve.data_dir);
+        let sk = &Arc::new(cratarr_requests::app::soulseek::Soulseek::of(&own_stores(&serve), &serve.outside, &serve.journal, &serve.data_dir, &crate::app::discography_db::testing::of(&serve), list));
         { let cat = serve.catalogue(); cat.file().write_blocking(|cat_tx| cat.number_above(cat_tx, 9_630)) }.unwrap();
         let x = not_had(&serve, "Quiet Lanes", G);
         let ra = kept_request(&serve, "ann", x, G, 100, SOULSEEK_SEARCHES);
@@ -3617,7 +3682,7 @@ mod requests_tests {
         const G: [&str; 3] = ["00000000-0000-4000-8000-000000002851", "00000000-0000-4000-8000-000000002852", "00000000-0000-4000-8000-000000002853"];
         const ID: &str = "ss-rq01-7";
         const HANDED: &str = "Lidarr is looking for it; Soulseek searches for it";
-        let _state = cratarr_store::app::switches::TEST_STATE.write().await;
+        let state = cratarr_store::app::switches::TEST_STATE.write().await;
         let (serve, dir) = room_shape_above("rq01-7", 96_700);
         with_accounts(&serve);
         let cat = serve.catalogue().clone();
@@ -3641,9 +3706,9 @@ mod requests_tests {
         assert_eq!(away.lidarr, None, "no Lidarr part");
         assert!(matches!(away.view.state, RequestState::Wanted { lidarr: None, .. }), "no Lidarr word: {:?}", away.view.state);
         // (d) slskd switched off: the item as kept, nothing moving.
-        let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::SLSKD, false);
+        let was = cratarr_store::app::switches::set_for_tests(&state, cratarr_store::app::switches::SLSKD, false);
         let off = told(sk, &serve, lidarr, "ann", false, r.id).await.soulseek;
-        cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::SLSKD, was);
+        cratarr_store::app::switches::set_for_tests(&state, cratarr_store::app::switches::SLSKD, was);
         assert_eq!(off, Some(Part { off: true, ..next.clone() }), "as kept, slskd off");
         // (e) X merged into Y.
         let y = cat.record_for_tests("Night Ferry (Remastered)", 0);
@@ -3836,6 +3901,154 @@ mod requests_tests {
         assert_eq!(rows_of(&cat, ANN).len(), hers.len() + apart.len(), "space again: her copy made at the round");
         assert_eq!(now_of(&serve, anns.id).status, DELIVERED, "then delivered");
         assert!(strict.violations().is_empty(), "{:?}", strict.violations());
+    }
+
+    /// `room_shape` with AL02's accounts, and "Two Rooms", of the release group `group`, whole only in bob's own music: the record, and
+    /// its files' places.
+    fn two_rooms_of_bobs(group: &str) -> (Arc<Serve>, i64, Vec<(i64, String)>) {
+        let serve = room_shape();
+        with_accounts(&serve);
+        let (record, files) = held_in(&serve, "Two Rooms", 2, group, BOB, 10, 50);
+        (serve, record, files)
+    }
+
+    /// WNT-2: a record that waited in Incoming when ann asked for it (her line says it is here), and then went into bob's own music,
+    /// is still hers to get: the round makes her copy and delivers her request. A line that says the record is here says nothing of
+    /// her copy.
+    #[tokio::test]
+    async fn a_request_that_says_had_is_looked_at_again() {
+        const R: &str = "00000000-0000-4000-8000-000000000451";
+        let (serve, r, files) = two_rooms_of_bobs(R);
+        let cat = serve.catalogue().clone();
+        let hers = kept_request(&serve, "ann", r, R, 100, ALREADY_HAD);
+        let (strict, house) = (Strict::expecting_nothing(), Copies::of(&cat, &files, &[("ann", ANN)], false));
+        let h = Hands { lidarr: Some(&strict), soulseek: true, house: &house, floor: Floor { data_dir: None, disks: &Roomy } };
+        round_with(&h, &own_stores(&serve), cratarr_core::app::moment::now_secs(), &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
+        assert_eq!(house.asked(), [("ann".to_string(), r)], "her copy looked for");
+        assert_eq!(rows_of(&cat, ANN).len(), files.len(), "and made");
+        assert_eq!(now_of(&serve, hers.id).status, DELIVERED);
+        assert!(strict.violations().is_empty(), "no fetcher asked: {:?}", strict.violations());
+    }
+
+    /// WNT-4: ann has no own music, and R is whole only in bob's: her Want waits for an administrator, and says so. No fetcher is asked,
+    /// Soulseek takes no item of it, nothing is copied, at the asking or at a round, and Health names it for those who answer. Once an
+    /// administrator saved bob's copy into Music, the next round delivers it.
+    #[tokio::test]
+    async fn a_want_of_what_only_another_has_waits_for_an_administrator() {
+        let sk = &Arc::new(cratarr_requests::app::soulseek::Soulseek::without_server());
+        const R: &str = "00000000-0000-4000-8000-000000000452";
+        let (serve, r, files) = two_rooms_of_bobs(R);
+        let cat = serve.catalogue().clone();
+        let (strict, house) = (Strict::expecting_nothing(), Copies::of(&cat, &files, &[], false));
+        let h = Hands { lidarr: Some(&strict), soulseek: true, house: &house, floor: Floor { data_dir: None, disks: &Roomy } };
+        let hers = ask_record_with(&h, &own_stores(&serve), &AccountId::from_raw("ann"), r, &cratarr_domain::serve::who::Acting::Account { account: cratarr_domain::ids::AccountId::from_raw("ann"), admin: false, scope: cratarr_domain::serve::who::Scope::Full, home: true }).await.unwrap();
+        for when in ["asked", "a round on"] {
+            let row = now_of(&serve, hers.id);
+            assert_eq!((row.status.as_str(), row.fetched.as_deref()), (APPROVED, Some("Waits for an administrator")), "{when}");
+            assert_eq!(state_of(sk, &serve, hers.id).await, RequestState::WaitingForApproval, "{when}");
+            assert_eq!(waiting(&serve.library, &serve.catalogue, &serve.userdata).unwrap().iter().map(|w| w.id).collect::<Vec<_>>(), [hers.id], "{when}: Health names it");
+            let (approved, _) = cratarr_requests::app::soulseek::requests_taken(&serve.userdata, &cat, &serve.library.kinds()).unwrap();
+            assert!(!approved.iter().any(|a| a.id == hers.id), "{when}: not among the requests Soulseek reads");
+            round_with(&h, &own_stores(&serve), cratarr_core::app::moment::now_secs(), &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
+        }
+        // Health names it as an administrator answers it: its record opens, and what to do there.
+        let health = cratarr_requests::app::health_requests::check_requests(sk, Some(&serve.library), Some(&serve.catalogue), Some(&serve.userdata), None).unwrap();
+        let item = &health.iter().find(|f| f.key == "requests:waiting").expect("listed").items[0];
+        assert_eq!(item.album, Some(("cratarr".to_string(), cratarr_domain::ids::served::record(r))), "a tap opens its record");
+        assert_eq!(item.line.as_deref(), Some("Glass Harbour · asked by ann · only in someone else's music: save it into a main library from here"));
+        assert!(rows_of(&cat, ANN).is_empty() && rows_of(&cat, MUSIC).is_empty(), "nothing copied before an administrator did");
+        cat.copy_for_tests(r, cratarr_domain::ids::FolderKey::of_row(MUSIC));
+        round_with(&h, &own_stores(&serve), cratarr_core::app::moment::now_secs(), &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
+        assert_eq!(now_of(&serve, hers.id).status, DELIVERED, "saved into Music: hers too");
+        assert!(waiting(&serve.library, &serve.catalogue, &serve.userdata).unwrap().is_empty(), "and waits for no one");
+        assert!(strict.violations().is_empty(), "no fetcher asked: {:?}", strict.violations());
+    }
+
+    /// WNT-4: a request stuck before comes loose at the next round, and waits for an administrator; her room full does not change that.
+    /// Every round looks at it again: once ann's own music is on, her copy is made as any asker's, and her request is delivered.
+    #[tokio::test]
+    async fn own_music_switched_on_ends_the_wait_for_an_administrator() {
+        const R: &str = "00000000-0000-4000-8000-000000000453";
+        let (serve, r, files) = two_rooms_of_bobs(R);
+        let cat = serve.catalogue().clone();
+        let hers = kept_request(&serve, "ann", r, R, 100, ALREADY_HAD);
+        let (strict, off, on) = (Strict::expecting_nothing(), Copies::of(&cat, &files, &[], false), Copies::of(&cat, &files, &[("ann", ANN)], false));
+        let round = async |house: &Copies| {
+            let h = Hands { lidarr: Some(&strict), soulseek: true, house, floor: Floor { data_dir: None, disks: &Roomy } };
+            round_with(&h, &own_stores(&serve), cratarr_core::app::moment::now_secs(), &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
+            let row = now_of(&serve, hers.id);
+            (row.status, row.fetched.unwrap_or_default())
+        };
+        let waits = (APPROVED.to_string(), "Waits for an administrator".to_string());
+        assert_eq!(round(&off).await, waits, "one stuck so comes loose");
+        put_file(&cat, ANN, "Mine/1.flac", None, gb(101.0), 10, false, 100);
+        assert_eq!(round(&off).await, waits, "over her room: Music's copy takes none of it");
+        serve.accounts.users.set_room("ann", gb(200.0)).unwrap();
+        assert_eq!(round(&on).await, (DELIVERED.to_string(), COPIED_INTO_OWN.to_string()), "her own music on");
+        assert!(strict.violations().is_empty(), "no fetcher asked: {:?}", strict.violations());
+    }
+
+    /// WNT-4: the only copy goes before an administrator has answered: the round cancels the request by itself, and it says why. A copy
+    /// is gone once it is in the trash, or a day after its files went (a folder renamed outside Cratarr is back under its new name
+    /// within it); one whose library is out of use for now is not.
+    #[tokio::test]
+    async fn the_only_copy_gone_cancels_what_waits_for_an_administrator() {
+        const R: &str = "00000000-0000-4000-8000-000000000454";
+        let now = cratarr_core::app::moment::now_secs();
+        for (case, sql, cancelled) in [
+            ("in the trash", format!("trashed = '{now}/Two Rooms'"), true),
+            ("just gone", format!("gone_at = {now}"), false),
+            ("gone two days", format!("gone_at = {}", now - 2 * 86_400), true),
+            ("its library out of use", "folder = -folder".to_string(), false),
+        ] {
+            let serve = room_shape();
+            with_accounts(&serve);
+            let cat = serve.catalogue().clone();
+            let (r, files) = held_in(&serve, "Two Rooms", 2, R, BOB, 10, 50);
+            let hers = kept_request(&serve, "ann", r, R, 100, "Waits for an administrator");
+            let (strict, house) = (Strict::expecting_nothing(), Copies::of(&cat, &files, &[], false));
+            let h = Hands { lidarr: Some(&strict), soulseek: true, house: &house, floor: Floor { data_dir: None, disks: &Roomy } };
+            round_with(&h, &own_stores(&serve), now, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
+            assert_eq!(now_of(&serve, hers.id).status, APPROVED, "{case}: it waits while the copy is there");
+            cat.execute_for_tests(&format!("UPDATE files SET {sql} WHERE folder = {BOB}"));
+            round_with(&h, &own_stores(&serve), now, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
+            let row = now_of(&serve, hers.id);
+            let want = if cancelled { (CANCELLED, Some("Its only copy here is gone"), None) } else { (APPROVED, None, Some("ann")) };
+            assert_eq!((row.status.as_str(), row.reason.as_deref(), row.decided_by.as_deref()), want, "{case}");
+            assert!(strict.violations().is_empty(), "{case}: no fetcher asked: {:?}", strict.violations());
+        }
+    }
+
+    /// WNT-4 (the owner, 2026-12-26: Approve on the request too): what waits for an administrator is among everyone's waiting requests on
+    /// the Requests page of those who answer them, newest first, counted, and read on by page; an asker who answers none has no such
+    /// list, and their own is counted as waiting. One under way is not among them, nor one whose record is in Music since.
+    #[tokio::test]
+    async fn what_waits_for_an_administrator_is_listed_for_those_who_answer() {
+        use cratarr_domain::serve::who::{Acting, Scope};
+        use cratarr_requests::app::requests::{Which, list, more};
+        const R: &str = "00000000-0000-4000-8000-000000000455";
+        const G: &str = "00000000-0000-4000-8000-000000000456";
+        let (serve, r, _) = two_rooms_of_bobs(R);
+        let d = std::env::temp_dir().join(format!("cratarr-waiting-listed-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let saved = cratarr_store::settings::Saved { music_folder: Some(d.to_string_lossy().into_owned()), ..Default::default() };
+        let app = crate::app::App::new(cratarr_core::config::Config::from_lookup(|_| None).unwrap(), saved, cratarr_store::settings::Origin::Env, Some(serve.clone()), cratarr_discography::discography_catalogue::open_steps::testing::open_as_top(None), cratarr_store::userdata::open_steps::testing::for_tests()).await.unwrap();
+        let hers = kept_request(&serve, "ann", r, R, 100, "Waits for an administrator").id;
+        let later = kept_request(&serve, "eve", r, R, 200, "Waits for an administrator").id;
+        kept_request(&serve, "ann", not_had(&serve, "Quiet Lanes", G), G, 300, SOULSEEK_SEARCHES);
+        let stores = own_stores(&serve);
+        let who = |name: &str, admin: bool| Acting::Account { account: AccountId::from_raw(name), admin, scope: Scope::Full, home: true };
+        let ids = |views: Vec<View>| views.iter().map(|v| v.request.id).collect::<Vec<_>>();
+        let roots = list(&*app, &stores, "root", &who("root", true)).await.unwrap();
+        assert_eq!((roots.totals.waiting, roots.totals.mine_waiting), (Some(2), 0), "counted");
+        assert_eq!(ids(roots.waiting.expect("root answers requests")), [later, hers], "the newest first, none under way");
+        assert_eq!(ids(more(&*app, &stores, "root", Which::Waiting, later, &who("root", true)).await.unwrap()), [hers], "read on from the last one shown");
+        let anns = list(&*app, &stores, "ann", &who("ann", false)).await.unwrap();
+        assert_eq!((anns.waiting.is_none(), anns.totals.waiting, anns.totals.mine_waiting), (true, None, 1), "no one else's, her own counted as waiting");
+        serve.catalogue().copy_for_tests(r, cratarr_domain::ids::FolderKey::of_row(MUSIC));
+        let after = list(&*app, &stores, "root", &who("root", true)).await.unwrap();
+        assert_eq!((after.waiting.map(|w| w.len()), after.totals.waiting), (Some(0), Some(0)), "in Music since: nobody's to answer");
+        std::fs::remove_dir_all(&d).ok();
     }
 
     /// AL02.7 (OQ-R4, the owner's answer, 2026-11-17: 0.16's pending requests "go ahead" at the upgrade, like any Want of an account
@@ -4719,6 +4932,38 @@ mod soulseek_tests {
         assert!(door.violations().is_empty(), "{:?}", door.violations());
     }
 
+    /// DSC-4: a request whose record no reference lists is searched by Discogs' tracks of its very names and year. A reference that gives
+    /// a list since takes its place at the next search.
+    #[tokio::test]
+    async fn a_request_no_reference_lists_is_searched_by_a_list_found_by_name() {
+        use cratarr_catalogue::catalogue::identity::Ref;
+        let sk = &Arc::new(Soulseek::without_server());
+        let _state = cratarr_records::app::references::TestState::set().await;
+        let cat = Arc::new(cratarr_catalogue::catalogue::testing::open_with_folders(None, vec![PathBuf::from("/music")]).unwrap());
+        let record = cat.record_for_tests("Tide Tables", 0);
+        cat.execute_for_tests(&format!("UPDATE records SET artist = 'Glass Harbour', year = 2012 WHERE id = {record}"));
+        let list = |titles: [&str; 2]| -> Vec<Track> { titles.into_iter().zip(1..).map(|(t, n)| Track { side: None, disc: 1, position: n, title: t.into(), length_ms: Some(200_000), recording: None }).collect() };
+        let named = list(["Slack Water", "Neap"]);
+        let read = |r: Ref| {
+            let found = (r.kind == "by-name").then(|| (named.clone(), Some(Ref::new("discogs", "master", "77")), cratarr_records::app::references::ReadMore::default()));
+            std::future::ready(anyhow::Ok(found))
+        };
+        let it = Item { record: Record { record, ..found_twice("ss-named").record }, state: State::Waiting, due: 0, folders: Vec::new(), tracks: Vec::new(), untimed: Vec::new(), ..found_twice("ss-named") };
+        kept(sk, |q| q.items.push(it.clone()));
+        let reading = || cratarr_records::app::references::ReadingContext::new(read, crate::app::app_serve::testing::learns());
+        let goes = read_its_list(sk, "ss-named", &it, &cat, reading()).await;
+        let now_it = item(sk, "ss-named").unwrap();
+        assert!(goes, "searched by it: {:?}", now_it.why);
+
+        let own = list(["Harbour", "Pier"]);
+        cat.file().write_blocking(|cat_tx| cat.set_reference_tracks(cat_tx, record, "musicbrainz", &own)).unwrap();
+        assert!(cat.file().write_blocking(|cat_tx| cat.set_reference(cat_tx, &cratarr_domain::ids::served::record(record), &Ref::new("musicbrainz", "release", "1cc00000-0000-4000-8000-000000000801"), "link")).unwrap());
+        kept(sk, |q| q.items.iter_mut().for_each(|i| i.state = State::Waiting));
+        let waits = item(sk, "ss-named").unwrap();
+        assert!(read_its_list(sk, "ss-named", &waits, &cat, reading()).await);
+        assert_eq!(item(sk, "ss-named").unwrap().tracks, own, "a reference's list takes its place");
+    }
+
     /// KM13's busy-source half (OQ-VR-10 (b), X21, decision 0105 rule 1; VR27): a busy source never stops another. Record 11:
     /// MusicBrainz paused for a minute, Bandcamp's list kept (an open read it), Discogs giving no list now: judged by the list kept
     /// and searched now, MusicBrainz asked again later. A second record, MusicBrainz paused and no list kept: Waiting until the pause
@@ -4751,7 +4996,7 @@ mod soulseek_tests {
             move |r: Ref| -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Option<cratarr_records::app::references::Read>>> + Send>> {
                 asked.lock().unwrap().push(r.source.clone());
                 Box::pin(std::future::ready(match r.source.as_str() {
-                    "musicbrainz" => Err(cratarr_outside::app::turn::Paused { source: "MusicBrainz", until: t + 60 }.into()),
+                    "musicbrainz" => Err(cratarr_outside::app::turn::Paused { source: "MusicBrainz", until: t + 60, unreachable: false }.into()),
                     // The job reads no Bandcamp page (0109): as `list_reader` answers it.
                     "bandcamp" => Err(NotKept.into()),
                     _ => Ok(None),
@@ -4797,17 +5042,17 @@ mod soulseek_tests {
             app::switches::BACKGROUND, app::switches::set_for_tests, app::switches::TEST_STATE,
         };
         use cratarr_core::app::switches::PAUSED;
-        let _one = TEST_STATE.write().await;
+        let one = TEST_STATE.write().await;
         let cat = Arc::new(cratarr_catalogue::catalogue::testing::open_with_folders(None, vec![PathBuf::from("/music")]).unwrap());
         let record = cat.record_for_tests("Two Rooms", 2);
         waiting_with(sk, "ss-y7-paused", Vec::new(), Vec::new());
         with_item(sk, "ss-y7-paused", |i| i.record.record = record);
         let it = item(sk, "ss-y7-paused").unwrap();
-        let was = set_for_tests(BACKGROUND, false);
+        let was = set_for_tests(&one, BACKGROUND, false);
         let paused = listing(&it, &cat, cratarr_records::app::references::ReadingContext::new(never_read, crate::app::app_serve::testing::learns()), now()).await;
-        set_for_tests(BACKGROUND, true);
+        set_for_tests(&one, BACKGROUND, true);
         let unpaused = listing(&it, &cat, cratarr_records::app::references::ReadingContext::new(|_| std::future::ready(Ok(None)), crate::app::app_serve::testing::learns()), now()).await;
-        set_for_tests(BACKGROUND, was);
+        set_for_tests(&one, BACKGROUND, was);
         assert_eq!(paused, Listing::Later(PAUSED.into(), ROUND_AT_LEAST));
         assert_ne!(unpaused, paused, "unpaused, its list is read");
     }
@@ -4880,7 +5125,11 @@ mod soulseek_tests {
         // names, is a guess, whose list is never read for the record, and no Soulseek job reads a Bandcamp page: Bandcamp asked
         // nothing, and with every reference a guess it waits a round for one to be confirmed, never Stuck.
         let asked = std::sync::atomic::AtomicUsize::new(0);
-        let reader = |r| {
+        // Discogs is asked by its names (DSC-4), and has none.
+        let reader = |r: cratarr_catalogue::catalogue::identity::Ref| {
+            if r.source == "discogs" {
+                return std::future::ready(Ok(None));
+            }
             asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             bandcamp_list(r)
         };
@@ -4897,7 +5146,8 @@ mod soulseek_tests {
     #[tokio::test]
     async fn a_record_with_no_tracklist_says_why() {
         let (cat, items, d) = fx01("no-list");
-        let checked = |_| std::future::ready(Err(anyhow::Error::from(cratarr_outside::bandcamp::NotRead)));
+        // Discogs has none of its names (DSC-4); whatever a reference would be read from fails.
+        let checked = |r: cratarr_catalogue::catalogue::identity::Ref| std::future::ready(if r.source == "discogs" { Ok(None) } else { Err(anyhow::Error::from(cratarr_outside::bandcamp::NotRead)) });
         assert_eq!(listing(of_request(&items, 8), &cat, cratarr_records::app::references::ReadingContext::new(checked, crate::app::app_serve::testing::learns()), now()).await, Listing::None("No list to judge by".into()), "Quiet Lanes holds no reference");
         assert!(items.iter().all(|i| i.record.request != 6), "Tide Tables is had");
         let away = |_| std::future::ready(Err(anyhow::anyhow!("MusicBrainz could not be reached")));
@@ -4937,8 +5187,8 @@ mod soulseek_tests {
             settings::Libraries, settings::LibrarySetting, settings::Saved, settings::SourceConfig,
         };
         use cratarr_domain::settings::LibraryKind;
-        let _one = TEST_STATE.write().await;
-        let was = set_for_tests(SLSKD, true);
+        let one = TEST_STATE.write().await;
+        let was = set_for_tests(&one, SLSKD, true);
         let server = |name: &str, record: i64| {
             let d = std::env::temp_dir().join(format!("cratarr-g23-soulseek-{name}-{}", std::process::id()));
             std::fs::remove_dir_all(&d).ok();
@@ -4968,7 +5218,7 @@ mod soulseek_tests {
         let records = sk.list.item_records();
         let library = sk.library().map_err(|e| format!("{e:#}"));
         let places = sk.places();
-        set_for_tests(SLSKD, was);
+        set_for_tests(&one, SLSKD, was);
         for d in [&da, &db] {
             std::fs::remove_dir_all(d).ok();
         }
@@ -5051,7 +5301,7 @@ mod soulseek_tests {
         assert!(held_within(ss4.due, SLSKD_AGAIN, when), "ss-4 held a while: {} against {when:?}", ss4.due);
         assert_eq!((ss5.state, ss5.batch.as_deref(), ss5.percent, ss5.chosen), (State::Fetching, Some("b5"), 40.0, Some(0)), "ss-5");
         assert!(held_within(ss5.due, SLSKD_AGAIN, when), "ss-5 held a while: {} against {when:?}", ss5.due);
-        let acoustid_pause = Paused { source: "acoustid", until: limited + 120 }.to_string();
+        let acoustid_pause = Paused { source: "acoustid", until: limited + 120, unreachable: false }.to_string();
         assert_eq!((ss6.state, ss6.batch.as_deref(), ss6.due, ss6.why.as_deref()), (State::Checking, Some("b6"), limited + 120, Some(acoustid_pause.as_str())), "ss-6");
         for id in ["ss-3", "ss-4", "ss-5", "ss-6"] {
             let (a, b) = (&after[id], &before[id]);
@@ -5112,7 +5362,7 @@ mod soulseek_tests {
         };
         use cratarr_core::app::switches::PAUSED;
         // Its App on a clock of its own (PRF-1): no pin; the switches' state written, as it sets them.
-        let _one = TEST_STATE.write().await;
+        let one = TEST_STATE.write().await;
         let clock = Clock::given_at_t0();
         let cat = Arc::new(cratarr_store::catalogue::Catalogue::open(None).unwrap());
         let (both, alone) = (cat.record_for_tests("Harbour Lights", 0), cat.record_for_tests("Neap Season", 0));
@@ -5151,10 +5401,10 @@ mod soulseek_tests {
 
         // Background reading paused: AcoustID not asked at the check, a list not read; each waits a while saying so, no deadline.
         let from = clock.given().now_secs();
-        let was = set_for_tests(BACKGROUND, false);
+        let was = set_for_tests(&one, BACKGROUND, false);
         fetch_from(sk, "ss-c", &slskd, &slskd_dir, &gate).await;
         search_in(sk, "ss-b", &cat, cratarr_records::app::references::ReadingContext::new(never_read, crate::app::app_serve::testing::learns()), ready(&slskd)).await;
-        set_for_tests(BACKGROUND, was);
+        set_for_tests(&one, BACKGROUND, was);
         let paused = (from, clock.given().now_secs());
         let held = on_disk(&d);
         let (c, b) = (&held["ss-c"], &held["ss-b"]);
@@ -5169,11 +5419,11 @@ mod soulseek_tests {
         // MusicBrainz's list alone, waits a round, away, not Stuck.
         let read = |r: Ref| async move { if r.source == "musicbrainz" { cratarr_records::app::references::read_reference(cratarr_records::app::discogs::Discogs::anonymous(), r, cratarr_outside::app::outside::By::for_tests()).await } else { Ok(Some((tide_list(), None, Default::default()))) } };
         let from = clock.given().now_secs();
-        let was = set_for_tests(MUSICBRAINZ_ON, false);
+        let was = set_for_tests(&one, MUSICBRAINZ_ON, false);
         search_in(sk, "ss-b", &cat, cratarr_records::app::references::ReadingContext::new(&read, crate::app::app_serve::testing::learns()), ready(&slskd)).await;
         search_in(sk, "ss-n", &cat, cratarr_records::app::references::ReadingContext::new(&read, crate::app::app_serve::testing::learns()), ready(&slskd)).await;
         let off = cratarr_records::app::references::read_reference(cratarr_records::app::discogs::Discogs::anonymous(), Ref::new("musicbrainz", "release", "r-neap"), cratarr_outside::app::outside::By::for_tests()).await.unwrap_err();
-        set_for_tests(MUSICBRAINZ_ON, was);
+        set_for_tests(&one, MUSICBRAINZ_ON, was);
         let off_round = (from, clock.given().now_secs());
         assert!(away(&off), "switched off: away, no deadline");
         let held = on_disk(&d);
@@ -5187,7 +5437,7 @@ mod soulseek_tests {
         // slskd switched off at t0+10: Low Water and Undertow wait for it, a round and a while, away with no deadline.
         clock.to(10).await;
         let from = clock.given().now_secs();
-        let slskd_was = set_for_tests(SLSKD_ON, false);
+        let slskd_was = set_for_tests(&one, SLSKD_ON, false);
         let Err(off) = ready(&slskd).await else { panic!("slskd switched off is not ready") };
         assert!(off.is::<cratarr_outside::app::references_turn::SwitchedOff>() && away(&off), "switched off: away, no deadline");
         search_in(sk, "ss-s", &cat, cratarr_records::app::references::ReadingContext::new(never_read, crate::app::app_serve::testing::learns()), ready(&slskd)).await;
@@ -5204,7 +5454,7 @@ mod soulseek_tests {
 
         // Switched on at t0+100, slskd still away: both taken up at once, and held for slskd away (a round, a while), asked once each.
         clock.to(100).await;
-        set_for_tests(SLSKD_ON, true);
+        set_for_tests(&one, SLSKD_ON, true);
         switched_on(sk);
         assert_eq!((next_search(sk).as_deref(), next_fetch(sk).as_deref()), (Some("ss-s"), Some("ss-a")), "taken up at once");
         let from = clock.given().now_secs();
@@ -5220,15 +5470,15 @@ mod soulseek_tests {
         }
 
         // Switched off again, Spring Tide waiting on it; switched on at t0+301, slskd back: asked at once.
-        set_for_tests(SLSKD_ON, false);
+        set_for_tests(&one, SLSKD_ON, false);
         search_in(sk, "ss-x", &cat, cratarr_records::app::references::ReadingContext::new(never_read, crate::app::app_serve::testing::learns()), ready(&slskd)).await;
         assert_eq!(on_disk(&d)["ss-x"].why.as_deref(), Some(switched_off.as_str()));
         clock.to(301).await;
-        set_for_tests(SLSKD_ON, true);
+        set_for_tests(&one, SLSKD_ON, true);
         switched_on(sk);
         assert_eq!(item(sk, "ss-x").map(|i| i.due), Some(T0 + 301), "taken up at once");
         search_in(sk, "ss-x", &cat, cratarr_records::app::references::ReadingContext::new(never_read, crate::app::app_serve::testing::learns()), ready(&slskd)).await;
-        set_for_tests(SLSKD_ON, slskd_was);
+        set_for_tests(&one, SLSKD_ON, slskd_was);
         assert_eq!(on_disk(&d)["ss-x"].state, State::Found);
         let (words, at) = fake.searches_asked().last().cloned().unwrap();
         assert!(words == "Glass Harbour Spring Tide" && (T0 + 301..=clock.given().now_secs()).contains(&at), "asked at once: {words} at {at}");
@@ -5273,7 +5523,7 @@ mod soulseek_tests {
         search_in(sk, "ss-q", &cat, cratarr_records::app::references::ReadingContext::new(&read, crate::app::app_serve::testing::learns()), ready(&slskd)).await;
         let held = on_disk(&d);
         let (p, q) = (&held["ss-p"], &held["ss-q"]);
-        let pause = Paused { source: "musicbrainz", until: T0 + 60 }.to_string();
+        let pause = Paused { source: "musicbrainz", until: T0 + 60, unreachable: false }.to_string();
         assert_eq!((p.state, p.misses, p.due, p.why.as_deref(), p.tracks.len()), (State::Waiting, 2, T0 + 60, Some(pause.as_str()), 0), "held to MusicBrainz's deadline, no try");
         assert_eq!((q.state, q.why.as_deref()), (State::Stuck, Some("No list to judge by")), "no list at all");
         assert!(asked.lock().unwrap().is_empty() && fake.asked.lock().unwrap().is_empty(), "nothing asked");
@@ -5348,7 +5598,7 @@ mod soulseek_tests {
         // AcoustID's hold from its code 14 (the check reads its file first, the clock on a little).
         let limited = heard.asked.lock().unwrap()[0].0;
         let until = limited + 600;
-        let acoustid_pause = Paused { source: "acoustid", until }.to_string();
+        let acoustid_pause = Paused { source: "acoustid", until, unreachable: false }.to_string();
         let ss6 = &before["ss-6"];
         assert_eq!((ss6.state, ss6.batch.as_deref(), ss6.due, ss6.why.as_deref()), (State::Checking, Some("b6"), until, Some(acoustid_pause.as_str())), "held at its check");
         assert_eq!([kept_until("slskd"), kept_until("acoustid")], [None, Some(until)], "AcoustID's hold kept as it is set; none of slskd's (SK2.6)");

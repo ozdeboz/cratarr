@@ -40,9 +40,9 @@ pub fn artist_id(catalogue: &Catalogue, name: &str) -> Result<Option<String>> {
 /// The albums found missing tracks whose rows still fit them (A3.4), each with its row: what Health's records missing tracks, a
 /// record's own health rows (and their "Ask for the full album") and the missing tracks' release read. The one read of them, where
 /// the rows and the songs are both in reach. Blocking.
-pub fn still_short(library: &Library, userdata: &UserData) -> Result<Vec<(String, Incomplete)>> {
-    let counts = library.song_counts()?;
-    let rows = userdata.albums_incomplete()?.into_iter().filter_map(|(album, json)| Some((album, serde_json::from_str::<Incomplete>(&json).ok()?)));
+pub fn still_short(library: &Library, userdata: &UserData, only: Option<&str>) -> Result<Vec<(String, Incomplete)>> {
+    let counts = library.song_counts(only)?;
+    let rows = userdata.albums_incomplete(only)?.into_iter().filter_map(|(album, json)| Some((album, serde_json::from_str::<Incomplete>(&json).ok()?)));
     Ok(fitting(rows, &counts))
 }
 

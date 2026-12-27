@@ -89,8 +89,8 @@ const playing = (): Playing => ({
   winding: rewindNow.on || rewindNow.asked,
 });
 
-// The end of the track: the stream pauses as its track ends by itself (it went on to the next one, repeat one began it
-// again, the queue's last ended) or is in its last quarter second at its own pace, and the next track stays where it began,
+// The end of the track: the stream pauses as its track ends by itself (it went on to the next one, or the
+// queue's last ended) or is in its last quarter second at its own pace, and the next track stays where it began,
 // to be played from its start. A move by hand is no end: the timer stays for the end of the track then playing (the owner,
 // 2026-12-16, by question; lib/player/sleepTimer's endOfTrack).
 $effect.root(() => {

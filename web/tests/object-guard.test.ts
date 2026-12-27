@@ -296,7 +296,7 @@ const OBJECTS: Record<string, Obj> = {
   // look-alike Undo toasts (not journaled) count as name sites.
   'Journal entry': {
     map: { row: 4, chip: 1, name: 8, picture: 2 },
-    pin: { row: 5, chip: 1, name: 11, picture: 2 },
+    pin: { row: 5, chip: 1, name: 10, picture: 2 },
     one: { chip: 'lib/ui/undo.svelte.ts', picture: 'lib/files/FileChanges.svelte' },
     marks: [
       { part: 'row', re: /<button\b[^\n]{0,100}?\bundo\w*\([^\n]{0,60}?>Undo<\/button>/, why: "an Undo written into a row of its own (FileChanges' record row, HealthPanel's intake row, ImportPart's playlist row)" },

@@ -198,7 +198,7 @@ async fn make_now(library: &Arc<cratarr_index::serve::library::Library>, catalog
     let (answered, no_artists, everywhere) = cratarr_core::run::spawn_blocking(move || crate::app::discover::leaves_out(&catalogue2, &userdata2, &a)).await??;
     let mut albums = crate::app::discover::one_list(candidates, &|c| have.has(c), &have.known, &answered, &no_artists);
     albums.retain(|s| !crate::app::discover::excluded_everywhere(s, &everywhere));
-    cratarr_records::app::cover_cache::warm(userdata.clone(), data_dir.clone(), outside, albums.iter().filter_map(|s| s.cover.clone()).collect());
+    cratarr_records::app::cover_cache::warm(userdata.clone(), data_dir.clone(), outside, cratarr_outside::app::outside::Why::ForSomeone, albums.iter().filter_map(|s| s.cover.clone()).collect());
     let (userdata, a) = (userdata.clone(), account.to_string());
     cratarr_core::run::spawn_blocking(move || {
         change(&userdata, &a, |st| {

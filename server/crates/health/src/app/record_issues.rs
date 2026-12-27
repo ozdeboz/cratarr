@@ -34,23 +34,34 @@ pub fn of(library: &cratarr_index::serve::library::Library, catalogue: &std::syn
         },
         None => None,
     };
+    let subject_of = |id: &str| format!("album:{id}");
     let kinds = library.kinds();
     let sure = |folder: i64| cratarr_domain::serve::library::kind_in(&kinds, FolderKey::of_row(folder)).0 != cratarr_domain::settings::LibraryKind::Incoming;
     let kept = catalogue.issues_known(number, &sure)?;
-    let lastfm = userdata.subjects_with_words("lastfm")?;
-    let asked = userdata.asked_all()?;
-    let hand = userdata.overrides()?;
+    // One record's alone where one is asked for: each of these is a whole library's else.
+    let lastfm = match only {
+        Some(id) => (!userdata.words_of(&subject_of(id), "lastfm")?.is_empty()).then(|| subject_of(id)).into_iter().collect(),
+        None => userdata.subjects_with_words("lastfm")?,
+    };
+    let asked = userdata.asked_all(only.map(subject_of).as_deref())?;
+    let hand = match only {
+        Some(id) => HashMap::from([(id.to_string(), userdata.overrides_of(id)?)]),
+        None => userdata.overrides()?,
+    };
     let stored = cratarr_records::app::words::stored(catalogue)?;
-    let coverless = library.coverless()?;
+    let coverless = library.coverless(only)?;
     let named: HashMap<String, (String, String, Vec<(Option<u32>, Option<u32>)>)> =
-        library.numbering()?.into_iter().map(|(id, name, artist, numbers)| (id, (name, artist, numbers))).collect();
-    let totals = library.track_totals()?;
+        library.numbering(only)?.into_iter().map(|(id, name, artist, numbers)| (id, (name, artist, numbers))).collect();
+    let totals = library.track_totals(only)?;
     // A had record's year by the one rule, as its files read now (FINDINGS-SF: never stored).
-    let years = library.every_album_years()?;
+    let years = match only {
+        Some(id) => library.album_years_of(&[id.to_string()])?,
+        None => library.every_album_years()?,
+    };
     let mut out = Vec::new();
     for k in kept {
         let id = ids::record(k.record);
-        let subject = format!("album:{id}");
+        let subject = subject_of(&id);
         let listed = named.get(&id);
         let (title, artist) = listed.map_or((k.title.clone(), k.artist.clone()), |(name, artist, _)| (name.clone(), artist.clone()));
         let record = Record { id: id.clone(), title, had: k.had, live: true };

@@ -77,6 +77,13 @@ impl Reference {
     }
 }
 
+/// What a record is looked up by at a source by its names (DSC-4): its artist, title and year, apart by U+001F; none without all three.
+/// A list found so is kept with them, so one of names it no longer has is none.
+pub fn by_names(artist: &str, title: &str, year: Option<i32>) -> Option<String> {
+    let year = year.filter(|y| *y > 0)?;
+    (!artist.trim().is_empty() && !title.trim().is_empty()).then(|| format!("{artist}\u{1f}{title}\u{1f}{year}"))
+}
+
 /// One kept list (`reference_tracks`' row): the reference it was read for, its tracks, when, and whether it is a guess's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct List {
@@ -906,5 +913,14 @@ mod tests {
         let hand = resolve_type(Some("single"), Some("album"), None, &said);
         assert_eq!((hand.value.as_deref(), type_why(&hand.by)), (Some("single"), "set by you"));
         assert_eq!(resolve_type(None, Some("album"), None, &said).by, ["rule"], "after Reset, the rule's again");
+    }
+
+    /// A record is looked up by its names only where it has all three.
+    #[test]
+    fn a_record_is_looked_up_by_artist_title_and_year() {
+        assert_eq!(by_names("Rowan Fell", "Quiet Lanes", Some(1)).as_deref(), Some("Rowan Fell\u{1f}Quiet Lanes\u{1f}1"));
+        for (artist, title, year) in [("Rowan Fell", "Quiet Lanes", None), ("Rowan Fell", "Quiet Lanes", Some(0)), ("Rowan Fell", "Quiet Lanes", Some(-1)), (" ", "Quiet Lanes", Some(1994)), ("Rowan Fell", "", Some(1994))] {
+            assert_eq!(by_names(artist, title, year), None, "{artist:?}, {title:?}, {year:?}");
+        }
     }
 }

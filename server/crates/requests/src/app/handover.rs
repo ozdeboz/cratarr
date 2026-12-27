@@ -9,7 +9,7 @@
 
 use super::requests::{
     ALREADY_HAD, COPIED_INTO_OWN, LIDARR_AWAY, LIDARR_KEPT, LIDARR_TO_TELL, LIDARR_TOLD, NOT_COPIED, SOULSEEK_SEARCHES, STOPPED_ON_ARRIVAL, WAITS_FOR_RELEASE,
-    WAITS_FOR_ROOM, WAITS_FOR_SPACE,
+    WAITS_FOR_ADMIN, WAITS_FOR_ROOM, WAITS_FOR_SPACE,
 };
 use cratarr_domain::request::{Handed, House, Lidarr, On, Wait};
 
@@ -18,7 +18,7 @@ use cratarr_domain::request::{Handed, House, Lidarr, On, Wait};
 pub enum Line {
     /// What was handed, and to whom (the house's copy too).
     Handed(Handed),
-    /// It waits (for room, for space, for its release): the line as written, which its own readers keep.
+    /// It waits (for room, for space, for its release, for an administrator): the line as written, which its own readers keep.
     Waits(String),
     /// Words no rule wrote: read as nothing handed (N34: never an error), and the round hands it again.
     Unread(String),
@@ -38,7 +38,7 @@ pub fn line_of(fetched: Option<&str>) -> Line {
     if let Some(why) = text.strip_prefix(NOT_COPIED).and_then(|r| r.strip_prefix(": ")) {
         return house(House::NotCopied(why.to_owned()));
     }
-    if text == WAITS_FOR_ROOM || text == WAITS_FOR_SPACE || text.starts_with(WAITS_FOR_RELEASE) {
+    if [WAITS_FOR_ROOM, WAITS_FOR_SPACE, WAITS_FOR_ADMIN].contains(&text) || text.starts_with(WAITS_FOR_RELEASE) {
         return Line::Waits(text.to_owned());
     }
     if text == NO_FETCHER {
@@ -90,12 +90,12 @@ pub fn handover_line(handed: &Handed) -> String {
         House::AlreadyHad => return ALREADY_HAD.to_owned(),
         House::Copied => return COPIED_INTO_OWN.to_owned(),
         House::NotCopied(why) => return format!("{NOT_COPIED}: {why}"),
-        House::Nothing | House::CopyOwed => {}
+        House::Nothing => {}
     }
     let said = handed.said.as_deref().unwrap_or_default();
     let not_handed = |words: &str| format!("{NOT_HANDED}{words}");
     let (lidarr, stop) = match handed.lidarr {
-        Lidarr::NotYet | Lidarr::StoppedForSpace => (None, None),
+        Lidarr::NotYet => (None, None),
         Lidarr::Took => (Some(said.to_owned()), None),
         Lidarr::Unknown | Lidarr::Refused => (Some(not_handed(said)), None),
         Lidarr::Away => (Some(if said.is_empty() { LIDARR_AWAY.to_owned() } else { not_handed(said) }), None),
@@ -127,34 +127,44 @@ pub fn shown_line(handed: &Handed, on: On) -> String {
     let soulseek = if on.soulseek { "Soulseek isn't searching for it" } else { "Soulseek is off" };
     match lidarr {
         Some(l) => format!("{NOTHING_FETCHES}{l}, and {soulseek}"),
+        // Soulseek's alone, switched off since.
+        None if handed.soulseek => format!("{NOTHING_FETCHES}{soulseek}"),
         None => format!("{NOTHING_FETCHES}no fetcher is connected"),
     }
 }
 
 /// Whether the fetchers are on a hand-over: neither a house line nor a stop (the one reader of it: the line shown, Health's items).
 pub(crate) fn handing(handed: &Handed) -> bool {
-    matches!(handed.house, House::Nothing | House::CopyOwed) && matches!(handed.lidarr, Lidarr::NotYet | Lidarr::Took | Lidarr::Unknown | Lidarr::Refused | Lidarr::Away)
+    handed.house == House::Nothing && matches!(handed.lidarr, Lidarr::NotYet | Lidarr::Took | Lidarr::Unknown | Lidarr::Refused | Lidarr::Away)
 }
 
-/// What a line says the request waits for (DW1': the one reader of the waits), and the day a release waits for where the line
-/// names one.
+/// Whether a line says the request waits for an administrator (WNT-4).
+pub(crate) fn for_admin(fetched: Option<&str>) -> bool {
+    fetched == Some(WAITS_FOR_ADMIN)
+}
+
+/// What a line says the request waits for of itself (DW1': the one reader of these waits), and the day a release waits for where the
+/// line names one. None where it waits for an administrator (`for_admin`).
 pub(crate) fn wait_of(fetched: Option<&str>) -> Option<(Wait, Option<String>)> {
     let Line::Waits(text) = line_of(fetched) else { return None };
     if text == WAITS_FOR_ROOM {
         Some((Wait::Room, None))
     } else if text == WAITS_FOR_SPACE {
         Some((Wait::Space, None))
+    } else if for_admin(Some(text.as_str())) {
+        None
     } else {
         let day = text.strip_prefix(WAITS_FOR_RELEASE).map(str::trim).filter(|d| !d.is_empty()).map(str::to_owned);
         Some((Wait::Release, day))
     }
 }
 
-/// Whether a line says the house's copy for its asker was looked at already (C52, T5, AL02; DW1'): copied, not copied (why), nothing
-/// to copy into, or waiting for room or for space.
+/// Whether a line says the house's copy for its asker was looked at already (C52, T5, AL02; DW1'): copied, not copied (why), or
+/// waiting for room or for space. That the record is here says nothing of its asker's copy (WNT-2): it may have waited in Incoming
+/// then, and gone into someone else's own music since.
 pub(crate) fn house_looked(fetched: Option<&str>) -> bool {
     match line_of(fetched) {
-        Line::Handed(h) => matches!(h.house, House::AlreadyHad | House::Copied | House::NotCopied(_)),
+        Line::Handed(h) => matches!(h.house, House::Copied | House::NotCopied(_)),
         Line::Waits(_) => matches!(wait_of(fetched), Some((Wait::Room | Wait::Space, _))),
         Line::Unread(_) => false,
     }
@@ -174,7 +184,7 @@ pub(crate) fn lidarr_words(fetched: Option<&str>) -> Option<String> {
         Line::Unread(text) => return Some(text),
         Line::Waits(_) => return None,
     };
-    if !matches!(h.house, House::Nothing | House::CopyOwed) || matches!(h.lidarr, Lidarr::NotYet | Lidarr::StoppedForSpace) {
+    if h.house != House::Nothing || h.lidarr == Lidarr::NotYet {
         return None;
     }
     Some(handover_line(&Handed { soulseek: false, house: House::Nothing, ..h }))
@@ -338,16 +348,18 @@ mod tests {
         assert_eq!(super::wait_of(Some("Waits for its release: 4 Dec")), Some((Wait::Release, Some("4 Dec".into()))));
         assert_eq!(super::wait_of(Some(WAITS_FOR_RELEASE)), Some((Wait::Release, None)), "no day");
         assert_eq!(super::wait_of(Some("Lidarr is looking for it")), None);
+        assert_eq!(super::wait_of(Some(WAITS_FOR_ADMIN)), None, "an administrator's, not its own");
+        assert_eq!(super::line_of(Some(WAITS_FOR_ADMIN)), Line::Waits(WAITS_FOR_ADMIN.into()));
         assert_eq!(super::wait_of(None), None);
     }
 
     /// DW1': the house's lines and the room and space waits as the copy looked at.
     #[test]
     fn the_house_lines_read_through_line_of() {
-        for f in [COPIED_INTO_OWN, ALREADY_HAD, WAITS_FOR_ROOM, WAITS_FOR_SPACE, "Not copied into your music: Cratarr can't write in your music (read-only mount)"] {
+        for f in [COPIED_INTO_OWN, WAITS_FOR_ROOM, WAITS_FOR_SPACE, "Not copied into your music: Cratarr can't write in your music (read-only mount)"] {
             assert!(super::house_looked(Some(f)), "{f}");
         }
-        for f in [None, Some(SOULSEEK_SEARCHES), Some("Waits for its release: 4 Dec"), Some("Lidarr is looking for it")] {
+        for f in [None, Some(ALREADY_HAD), Some(WAITS_FOR_ADMIN), Some(SOULSEEK_SEARCHES), Some("Waits for its release: 4 Dec"), Some("Lidarr is looking for it")] {
             assert!(!super::house_looked(f), "{f:?}");
         }
     }

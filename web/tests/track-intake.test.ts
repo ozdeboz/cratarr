@@ -38,8 +38,8 @@ const item = (id: string, state: State, extra: Record<string, unknown> = {}) => 
 test('each state says where it stands; a found one its chosen copy, or the one picked', () => {
   assert.equal(itemLine(item('1', 'queued')), 'Waiting to be looked for');
   assert.equal(itemLine(item('1', 'searching')), 'Looking for it');
-  assert.equal(itemLine(item('1', 'found')), 'FLAC 16/44.1 · 30 MB · free slot · someone');
-  assert.equal(itemLine(item('1', 'found'), 1), 'MP3 320 kbps · 30 MB · free slot · someone');
+  assert.equal(itemLine(item('1', 'found')), 'FLAC 16/44.1 · 31.5 MB · free slot · someone');
+  assert.equal(itemLine(item('1', 'found'), 1), 'MP3 320 kbps · 31.5 MB · free slot · someone');
   assert.equal(itemLine(item('1', 'none')), 'Not found');
   assert.equal(itemLine(item('1', 'none', { misses: 3, due: 1_000 + 4 * 3600 }), undefined, 1_000), 'Not found · 3 times · again in 4 hours');
   assert.equal(itemLine(item('1', 'none', { misses: 4, due: 1_000 + 7 * 86_400 }), undefined, 1_000), 'Not found · 4 times · again in 7 days');

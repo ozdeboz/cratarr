@@ -11,6 +11,7 @@ pub mod collection;
 pub mod follow;
 pub mod backup_list;
 pub mod backup_list_write;
+pub mod good_copies;
 pub mod library;
 pub mod runtime_base;
 pub mod retention_base;

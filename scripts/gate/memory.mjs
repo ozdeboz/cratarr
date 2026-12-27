@@ -196,7 +196,8 @@ function against(reference, ours, theirs, { loads, figures, session }) {
   return said;
 }
 
-/** What the waits for memory in `ours` say against each reference's runs in `same`: `{ findings, notes }`, a line a load and job. */
+/** What the waits for memory in `ours` say against each reference's runs in `same`: `{ findings, notes }`, a line a load and job. A
+ *  record with no `waits` is of a tool that noted none: whether that run waited is not known, and the line says so. */
 function waitsIn(ours, same, references) {
   const said = { findings: [], notes: [] };
   const waited = ours.flatMap((r) => (r.waits ?? []).map((w) => ({ ...w, load: r.load, run: r })));
@@ -205,13 +206,18 @@ function waitsIn(ours, same, references) {
     const of = (runs) => runs.filter((r) => r.load === its[0].load);
     // A load alone in its kind is run by this image only: there is no reference to it.
     const ran = references.map((ref) => ({ ...ref, runs: of(same.filter((r) => r.tree === ref.tree)) })).filter((ref) => ref.runs.length);
-    const none = ran.filter((ref) => ref.runs.every((r) => !r.waits?.length));
+    const known = ran.map((ref) => ({ ...ref, runs: ref.runs.filter((r) => r.waits) })).filter((ref) => ref.runs.length);
+    const none = known.filter((ref) => ref.runs.every((r) => !r.waits.length));
+    const had = known.filter((ref) => !none.includes(ref));
     const most = (field) => Math.max(...its.map((w) => w[field] ?? 0));
-    const how = most('seconds') ? `up to ${most('seconds')} s` : 'not to its end';
+    const how = most('seconds') ? `up to ${most('seconds')} s` : 'its end not seen';
     const what = `${key} waited for room in ${new Set(its.map((w) => w.run)).size} of ${of(ours).length} runs, ${how}, for ${most('need')} MB with up to ${most('used')} MB in use`;
     const names = (refs) => refs.map((r) => r.name).join(', ');
-    if (none.length) said.findings.push(`${what}; in none of ${names(none)}`);
-    else if (ran.length) said.notes.push(`${what}; as with ${names(ran)}`);
+    const silent = ran.filter((ref) => !known.some((k) => k.tree === ref.tree));
+    const unknown = silent.length ? `; not known of ${names(silent)}` : '';
+    if (none.length) said.findings.push(`${what}; in none of ${names(none)}${unknown}`);
+    else if (had.length) said.notes.push(`${what}; as with ${names(had)}${unknown}`);
+    else if (silent.length) said.findings.push(`${what}${unknown}`);
     else said.findings.push(`${what}; no other release's runs to hold it to`);
   }
   return said;

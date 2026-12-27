@@ -9,7 +9,6 @@
 # SCENARIOS-TP18 §2 by hand: a name check cannot see them.
 
 # ── play counting and scrobbling (0.19) ──
-PLAYED_AT | android/app/src/main/java/app/cratarr/Plays.kt
 LASTFM_MOST_S | android/app/src/main/java/app/cratarr/Scrobblers.kt, web/src/lib/listening/scrobbleDevice.ts
 # ── Play On (0.19) ──
 DUCKED | android/app/src/main/java/app/cratarr/PlayOnLink.kt, server/crates/playing/src/app/playon.rs, web/src/lib/playing/localPlayer.svelte.ts

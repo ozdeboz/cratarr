@@ -366,7 +366,8 @@ function connect() {
     } else if (m.command === 'stop' && typeof m.moved_to === 'string' && m.moved_to !== player) {
       // The music moved to another player (a handover there): this one stops, and its screen follows the music
       // (0.10; the owner, 2026-10-30: the laptop stayed on its own empty player when the tablet took it over).
-      playOnCommand(m);
+      // The screen leaves its queue for the other player's, so a stop that keeps it keeps it in the list, as any queue left.
+      playOnCommand({ command: 'stop' });
       followTo(m.moved_to);
     } else if (playOnCommand(m)) {
       // A play the browser may hold back: until the page has been touched once, it asks for that.
@@ -374,8 +375,9 @@ function connect() {
       if (touched === false) target.tapToPlay = true;
       else setTimeout(() => (target.tapToPlay = local.paused && local.index >= 0), 1500);
     }
-    // An edit of an entry not held here: the two queues differ, and this one is told whole, once.
-    reportSoon(m.command === 'play' || apart);
+    // An edit of an entry not held here: the two queues differ, and this one is told whole, once. So is one kept over a stop, which
+    // Cratarr took as gone when its music moved on.
+    reportSoon(m.command === 'play' || apart || m.kept === true);
   });
   es.onerror = () => {
     // Refused or gone for good (an error answer ends an EventSource): again later, never in a rush (a proxy bans

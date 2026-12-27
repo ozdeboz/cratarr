@@ -6,7 +6,7 @@
 // and sends no play line.
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fromRest, player, settle } from '../harness/fakeStream.ts';
+import { fromRest, player, settle, track } from '../harness/fakeStream.ts';
 
 const { local } = player;
 const { toast } = await import('../../src/lib/core/toast.svelte.ts');
@@ -100,4 +100,14 @@ test("the player's own error on the first track (PF7), and a play from Cratarr n
   player.reportedBy({ index: -1, paused: true, notStarted: { seq: 63, reason: 'made-up', why: 'x', track: null, name: null } });
   await settle();
   assert.equal(plays().at(-1)?.play?.reason, 'app');
+});
+
+test('a play from Cratarr with no tracks in it says so, named as Cratarr names the queue, and what plays plays on', async () => {
+  player.playQueue([track('a', 200)]);
+  await settle();
+  assert.equal(player.playOnCommand({ command: 'play', tracks: [], index: 0, queue_id: 'q-7', queue_name: 'Night Walks' }), false);
+  await settle();
+  assert.equal(toast.current?.text, 'Night Walks did not start: it has no tracks.');
+  assert.deepEqual(plays().map((p) => p.play), [{ record: 'q-7', track: null, reason: 'refused' }]);
+  assert.deepEqual([local.queue.map((t) => t.id), local.paused], [['a'], false]);
 });

@@ -178,6 +178,16 @@ fn reads_subject(served: &Serve, store: Option<&cratarr_records::app::artists::A
     }))
 }
 
+/// An artist linked by the records the house has, where they name one (ART-5, `link_by_records`): said in the log; one that can't be
+/// stays by their name, and the open goes on. Blocking.
+fn linked_by_records(served: &Serve, artist: ArtistId) {
+    match served.catalogue().link_by_records(Some(artist)) {
+        Ok(0) => {}
+        Ok(ids) => tracing::info!(target: "artists", artist = artist.number(), ids, "an artist linked by a record here"),
+        Err(e) => tracing::warn!(target: "artists", artist = artist.number(), "an artist's records not read for who they are: {e:#}"),
+    }
+}
+
 /// An artist's open (`POST /api/artists/open { artist }`; SCENARIOS-LOOKUPS LK.D3, LK.D4; SCENARIOS-DC3 ENT.14; NAMES.14 (b)), any
 /// account's: what is due of it (`artist_reads::due`: its name, its facts by every id held, each list) read as one Cratarr-owned job
 /// keyed by the artist, whoever opens it; never on a GET. The job running, its task (followed by `account`); none where nothing was
@@ -185,7 +195,13 @@ fn reads_subject(served: &Serve, store: Option<&cratarr_records::app::artists::A
 pub async fn begin_reads(served: Arc<Serve>, records: Arc<cratarr_discography::app::discography_db::DiscographyDb>, store: Option<Arc<cratarr_records::app::artists::ArtistInfo>>, artist: ArtistId, account: Option<&str>) -> Option<cratarr_runner::jobs::Task> {
     let key = cratarr_domain::ids::served::artist(artist.number());
     let (s, st) = (served.clone(), store.clone());
-    let subject = match cratarr_core::run::spawn_blocking(move || reads_subject(&s, st.as_deref(), artist)).await {
+    let subject = match cratarr_core::run::spawn_blocking(move || {
+        // ART-5: first by the house's own records, so what follows reads them by their ids and asks no source who the name is.
+        linked_by_records(&s, artist);
+        reads_subject(&s, st.as_deref(), artist)
+    })
+    .await
+    {
         Ok(Ok(Some(subject))) => subject,
         Ok(Ok(None)) => return None,
         Ok(Err(e)) => {

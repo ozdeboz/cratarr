@@ -42,6 +42,7 @@ pub(crate) struct Membership {
 
 pub(crate) use cratarr_served::serve::error_body::refused;
 use cratarr_index::index_data::IndexData;
+use cratarr_catalogue::catalogue_ext::CatalogueMoves;
 use cratarr_discography::discography_catalogue::CatalogueRecordRows;
 
 /// Whether `group` is one of the request's own players, or a group one of them plays in (decision 0051).
@@ -399,7 +400,14 @@ pub(crate) async fn want_read(reader: &cratarr_records::app::reader::RecordReade
         return None;
     }
     let _ = cratarr_records::app::references::begin_read(reader, records.clone(), record, cratarr_outside::app::outside::By::listed_page(&reader.outside)).await;
+    look_for_page(reader, records.clone(), record).await;
     cratarr_runner::runner().follow(cratarr_records::app::references::READ_KIND, &cratarr_domain::ids::served::record(record), account)
+}
+
+/// The Bandcamp page of a record opened or wanted, looked for where it has none (BC-14): a job of its own, after the record's read.
+pub(crate) async fn look_for_page(reader: &cratarr_records::app::reader::RecordReader, records: Arc<cratarr_discography::app::discography_db::DiscographyDb>, record: i64) {
+    let told = cratarr_discover::app::discover::BegunFor { userdata: reader.userdata.clone(), records };
+    cratarr_discover::app::record_page::begin(reader.catalogue.clone(), told, record).await;
 }
 
 /// What a Bandcamp read that failed says to the asker (O1): an administrator its cause; anyone else a plain word, never an address or a
@@ -417,6 +425,22 @@ pub(crate) fn bandcamp_failed(served: Option<&cratarr_served::serve::Serve>, e: 
 /// The most of a preview's stream read before it is sent when it starts at a moment, to find its first whole frame
 /// there (a frame is 417 or 418 bytes at 128 kb/s).
 const PREVIEW_HEAD: usize = 4096;
+
+/// The file a track plays from for `who`, its kind and its length; else the answer that says why not: no such track, or its file on its
+/// way to another place (`being_moved`).
+pub(crate) async fn track_file(app: &App, who: Listener, source: String, id: String) -> Result<cratarr_playing::stream::Located, Response> {
+    let cat = app.library.catalogue();
+    // Read before the row is, too: a move that ends in between leaves the place it had.
+    let (moves, moving) = (cat.clone(), cat.copies_are_moving());
+    let found = cratarr_core::run::spawn_blocking(move || cratarr_playing::stream::locate(&cat, &who, &source, &id)).await.ok().flatten();
+    let Some(found) = found else {
+        return Err(refused(StatusCode::NOT_FOUND, "That track is not in the library."));
+    };
+    match cratarr_playing::files::being_moved(&found.0, moving || moves.copies_are_moving()).await {
+        Some(again) => Err(again),
+        None => Ok(found),
+    }
+}
 
 /// A preview's track relayed from Bandcamp as it is sent (nothing kept): its MP3 as it is, whatever form a player asks
 /// for, with its length from its album's page (`x-duration-ms`).

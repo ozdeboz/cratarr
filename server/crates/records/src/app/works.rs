@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use cratarr_catalogue::catalogue::credits::CreditRow;
-use cratarr_discography::discography_data::{UserDataDiscogs, UserDataMusicBrainz, UserDataWorks, UserDataPersons};
+use cratarr_discography::discography_data::{UserDataMusicBrainz, UserDataWorks, UserDataPersons};
 use cratarr_discography::discography_catalogue::CatalogueReferences;
 use crate::app::records_catalogue::RecordsCatalogue;
 
@@ -698,32 +698,17 @@ async fn ask_artists(userdata: &std::sync::Arc<cratarr_store::userdata::UserData
     Ok(n)
 }
 
-/// Discogs' part, in its own rounds (`discogs::start`), only through MusicBrainz's links: the genres of the linked
-/// releases (the release's own, else its master) of albums whose files' and MusicBrainz's genres leave the gate shut,
-/// and the real names and aliases of the linked artists.
-pub async fn discogs_pass(library: &std::sync::Arc<cratarr_index::serve::library::Library>, userdata: &std::sync::Arc<cratarr_store::userdata::UserData>, by: cratarr_outside::app::outside::By) -> Result<()> {
+/// Discogs' part, in its own rounds (`discogs::start`), only through MusicBrainz's links: the real names and aliases of the linked
+/// artists.
+pub async fn discogs_pass(userdata: &std::sync::Arc<cratarr_store::userdata::UserData>, by: cratarr_outside::app::outside::By) -> Result<()> {
     // Switched off: asked nothing, and nothing kept as if Discogs had nothing.
     if !cratarr_store::app::switches::is_on(cratarr_store::app::switches::DISCOGS) {
         return Ok(());
     }
-    let library = library.clone();
-    let userdata = userdata.clone();
     let now = cratarr_core::app::moment::now_secs();
-    let library2 = library.clone();
-    let userdata2 = userdata.clone();
-    let (links, artists) = cratarr_core::run::spawn_blocking(move || discogs_links_due(&library2, &userdata2, now)).await??;
+    let due = userdata.clone();
+    let artists = cratarr_core::run::spawn_blocking(move || discogs_names_due(&due, now)).await??;
     // The pause looked at before each (Y7).
-    for link in super::discogs::until_paused(links, "works: Discogs' genres") {
-        let genres = match super::discogs::linked_genres(&super::discogs::Discogs::with(userdata.clone()), &link, by.clone()).await {
-            Ok(g) => g,
-            Err(e) => {
-                tracing::info!("works: Discogs' genres stopped: {e:#}");
-                break;
-            }
-        };
-        let ud = userdata.clone();
-        cratarr_core::run::spawn_blocking(move || ud.file().write_blocking(|ud_tx| ud.set_discogs_link_genres(ud_tx, &link, &genres, cratarr_core::app::moment::now_secs()))).await??;
-    }
     for id in super::discogs::until_paused(artists, "works: Discogs' names") {
         let (real, aliases) = match super::discogs::artist_names(&super::discogs::Discogs::with(userdata.clone()), id, by.clone()).await {
             Ok(names) => names.unwrap_or_default(),
@@ -739,44 +724,23 @@ pub async fn discogs_pass(library: &std::sync::Arc<cratarr_index::serve::library
 }
 
 /// Whether Discogs' part of the works has anything due now, asked without a job (SCENARIOS-RN2 RN2.1).
-pub async fn discogs_due(library: &std::sync::Arc<cratarr_index::serve::library::Library>, userdata: &std::sync::Arc<cratarr_store::userdata::UserData>) -> bool {
+pub async fn discogs_due(userdata: &std::sync::Arc<cratarr_store::userdata::UserData>) -> bool {
     if !cratarr_store::app::switches::is_on(cratarr_store::app::switches::DISCOGS) {
         return false;
     }
-    let library = library.clone();
     let userdata = userdata.clone();
     let now = cratarr_core::app::moment::now_secs();
-    cratarr_core::run::spawn_blocking(move || discogs_links_due(&library, &userdata, now).map(|(l, a)| !l.is_empty() || !a.is_empty())).await.ok().and_then(Result::ok).unwrap_or(false)
+    cratarr_core::run::spawn_blocking(move || discogs_names_due(&userdata, now).map(|a| !a.is_empty())).await.ok().and_then(Result::ok).unwrap_or(false)
 }
 
-/// The links and artists Discogs' part of the works asks at `now`: the linked releases of albums whose genres leave the gate shut,
-/// not asked yet, and the linked artists not named yet, `DISCOGS_BATCH` each at most. Blocking.
-fn discogs_links_due(library: &std::sync::Arc<cratarr_index::serve::library::Library>, userdata: &std::sync::Arc<cratarr_store::userdata::UserData>, now: i64) -> Result<(Vec<String>, Vec<u64>)> {
-    let (lib, ud) = (library, userdata);
-    let asked = ud.discogs_links_asked(now - AGAIN_SECS)?;
-    let releases = ud.mb_releases()?;
-    let mut links: Vec<String> = Vec::new();
-    for a in lib.work_albums()? {
-        let Some(stored) = a.release.as_ref().and_then(|r| releases.get(r)).and_then(|j| serde_json::from_str::<Stored>(j).ok()) else { continue };
-        if super::classical::gate(a.genres.iter().chain(&stored.genres).map(String::as_str)) {
-            continue;
-        }
-        if let Some(link) = stored.discogs.first()
-            && !asked.contains(link)
-            && !links.contains(link)
-        {
-            links.push(link.clone());
-        }
-        if links.len() >= DISCOGS_BATCH {
-            break;
-        }
-    }
+/// The linked artists not named yet at `now`, `DISCOGS_BATCH` at most. Blocking.
+fn discogs_names_due(ud: &cratarr_store::userdata::UserData, now: i64) -> Result<Vec<u64>> {
     let named = ud.discogs_names_asked(now - AGAIN_SECS)?;
     let mut artists: Vec<u64> = ud.artist_discogs()?.into_values().filter(|d| !named.contains(d)).collect();
     artists.sort_unstable();
     artists.dedup();
     artists.truncate(DISCOGS_BATCH);
-    Ok((links, artists))
+    Ok(artists)
 }
 
 #[cfg(test)]

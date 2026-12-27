@@ -22,6 +22,7 @@ import { albumSubject, artistMoved, viewOver } from '../core/panel.svelte';
 import { tasks } from '../core/tasks.svelte';
 import { albumIdOf, BANDCAMP } from '../playing/bandcampPreview';
 import { howToOpen, type Openable } from './openRecord';
+import { pastedLink } from './pastedLink';
 import type { ArtistOpen } from '../core/artistIds';
 import { goToArtist } from '../core/goToArtist';
 import { prefs } from '../core/prefs.svelte';
@@ -279,8 +280,29 @@ export async function openNotHad(x: Openable, label?: string | null, of?: string
   if (!how) return;
   if ('record' in how) return viewOver(albumSubject('cratarr', how.record));
   if ('bandcamp' in how) return viewOver(albumSubject(BANDCAMP, albumIdOf(how.bandcamp)));
-  const { record } = await openRecord(how.open);
-  viewOver(albumSubject('cratarr', record));
+  viewOver(albumSubject('cratarr', await openRecord(how.open)));
+}
+
+/** Opens what a link pasted in search names (lib/library/pastedLink): a Bandcamp album's view, a Discogs release's or master's record.
+ *  Whether it opened: not where `text` is no such link, nor where `still` says the link is no longer wanted when Discogs has answered,
+ *  nor where it couldn't be, which is said. */
+export async function openPasted(text: string, still: () => boolean): Promise<boolean> {
+  const link = pastedLink(text);
+  if (!link) return false;
+  if ('bandcamp' in link) {
+    viewOver(albumSubject(BANDCAMP, albumIdOf(link.bandcamp)));
+    return true;
+  }
+  try {
+    // No title: a name read out of the link would be a guess, so Discogs gives it.
+    const record = await openRecord({ ...link, title: '', artist: '' }, () => toast.show({ text: 'Asking Discogs about it' }));
+    if (!still()) return false;
+    viewOver(albumSubject('cratarr', record));
+    return true;
+  } catch (e) {
+    toast.fail(e, "It couldn't be opened");
+    return false;
+  }
 }
 
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   // What can be done for one Health item (F28.2): Health's row opened in place and a record's health sheet draw it alike, by one
   // when-table (lib/health/healthTools), in today's order. The sheets its tools open are its host's, which it is told of.
+  import { clockText } from '../core/amounts';
   import { type HealthItem } from '../core/api';
 import { changeDrop, changeRetry, joinArtist, keepApart, missingAccept, missingGone } from './calls';
   import type { ReleaseTrack } from './replaceTrack';
@@ -113,7 +114,7 @@ import { changeDrop, changeRetry, joinArtist, keepApart, missingAccept, missingG
     }
     ongone();
   }
-  const clock = (ms: number | null) => (ms ? `${Math.floor(ms / 60000)}:${String(Math.round((ms / 1000) % 60)).padStart(2, '0')}` : '');
+  const clock = (ms: number | null) => (ms ? clockText(ms / 1000) : '');
 </script>
 
 <div class="opened" class:flush>

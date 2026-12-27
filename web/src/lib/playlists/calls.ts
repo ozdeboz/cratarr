@@ -11,7 +11,6 @@ import type { CopyPlaylistAnswer } from '../generated/CopyPlaylistAnswer';
 import type { CoverRef } from '../generated/CoverRef';
 import type { EditPlaylistAnswer } from '../generated/EditPlaylistAnswer';
 import type { ManyRows } from '../generated/ManyRows';
-import type { OpenRecordAnswer } from '../generated/OpenRecordAnswer';
 import type { OpsAnswer } from '../generated/OpsAnswer';
 import type { PlaylistChanged } from '../generated/PlaylistChanged';
 import type { PrepareExportAnswer } from '../generated/PrepareExportAnswer';
@@ -114,9 +113,6 @@ export const tasteFits = (ids: string[]) =>
  *  that fit the account's taste best, best first (Cratarr's song ids). */
 export const artistPicks = (name: string, without?: string[], id?: string | null) =>
   quietly<ArtistPicksAnswer>(withQuery(route('/api/artists/picks'), `?${new URLSearchParams({ name, ...(id ? { id } : {}), ...(without?.length ? { without: without.join(',') } : {}) })}`));
-/** A record's page viewed is its open (0.18.4, RV12): what is due of it begins as jobs; its read's task where one runs. */
-export const openRecordById = (record: string) =>
-  post<OpenRecordAnswer>(route('/api/records/open'), { record });
 /** Those of `ids` a playlist does not hold yet, added in one call (0.9.4). */
 export const appendNew = (id: string, source: string, ids: string[]) =>
   post<AppendTracksAnswer>(route('/api/playlists/{id}/append', id), { source, ids, only_new: true });

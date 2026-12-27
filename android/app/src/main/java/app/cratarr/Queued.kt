@@ -20,9 +20,16 @@ internal fun playingPlace(p: Player): Int = when {
 internal fun arrange(p: Player, order: List<Int>, added: List<MediaItem>) {
     val len = p.mediaItemCount
     val kept = order.filter { it < len }.toSet()
-    for (i in len - 1 downTo 0) if (i !in kept) p.removeMediaItem(i)
+    // A run at a time, as the new ones at the end: repeat's round comes and goes whole.
+    var end = len
+    while (end > 0) {
+        val start = (end - 1 downTo 0).takeWhile { it !in kept }.lastOrNull() ?: end
+        if (start < end) p.removeMediaItems(start, end)
+        end = minOf(start, end - 1)
+    }
     val now = (0 until len).filter { it in kept }.toMutableList()
-    order.forEachIndexed { k, from ->
+    val last = order.takeLastWhile { it >= len }
+    order.dropLast(last.size).forEachIndexed { k, from ->
         if (from >= len) {
             p.addMediaItem(k, added[from - len])
             now.add(k, from)
@@ -34,4 +41,5 @@ internal fun arrange(p: Player, order: List<Int>, added: List<MediaItem>) {
             }
         }
     }
+    if (last.isNotEmpty()) p.addMediaItems(last.map { added[it - len] })
 }

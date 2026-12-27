@@ -20,7 +20,7 @@
   import { innerWidth } from 'svelte/reactivity/window';
   import { filtersOn } from '../lists/listFilter.svelte';
   import { pageView, searchFor } from '../lists/pageView.svelte';
-  import { pageCovered, panelBeside, albumSubject, viewOver } from '../core/panel.svelte';
+  import { pageCovered, panelBeside } from '../core/panel.svelte';
   import { askHidden, type Hidden } from '../lists/pageView.svelte';
   import { globalAsked, globalGroups, globalSearch } from '../search/globalSearch.svelte';
   import { chooseScope, searchScope } from '../lists/searchScope.svelte';
@@ -33,7 +33,7 @@
   import { inSpotify, SPOTIFY_FILTER } from '../discover/spotify.svelte';
   import { dimmedIn } from '../lists/quickCrate';
   import { crateCards } from '../search/SearchCrateCard.svelte';
-  import { albumIdOf, BANDCAMP, bandcampAlbumOf } from '../playing/bandcampPreview';
+  import { openPasted as openLink } from '../library/albums.svelte';
 
   let {
     page = null,
@@ -111,12 +111,16 @@
     searching = false;
   }
   // A Bandcamp album link pasted (or typed, on Enter: never half typed) opens its Bandcamp view (Preview, Want) as a card
-  // found there does (0.19.7, the owner, 2026-12-17, by question), the words gone with it.
-  function openPasted() {
-    const page = bandcampAlbumOf(pageView.query);
-    if (!page) return;
-    viewOver(albumSubject(BANDCAMP, albumIdOf(page)));
-    clear();
+  // found there does (0.19.7, the owner, 2026-12-17, by question), the words gone with it; a Discogs release's or master's its record
+  // (0.20.2). Asked once: a paste, then Enter, is one link.
+  let opening = '';
+  async function openPasted() {
+    const text = pageView.query;
+    if (text === opening) return;
+    opening = text;
+    const opened = await openLink(text, () => pageView.query === text);
+    opening = '';
+    if (opened) clear();
   }
 
   // The page's work, as the search (the owner, 2026-10-24): a tap on its button unfolds the pill into its progress, the

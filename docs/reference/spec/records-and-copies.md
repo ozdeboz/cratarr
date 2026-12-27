@@ -536,9 +536,21 @@ changeable at each Keep. It takes the target's naming template and quality limit
 to FLAC at it, and lossy files are never touched. Move between main libraries does the same. Each is one plan and one Undo
 (WRT-1, WRT-2).
 
+A file that turns out damaged while it's converted, a FLAC with sound missing among them, stops the Keep before anything is
+moved. The record then waits in Incoming, whole, while a good copy of that track is looked for on Soulseek, and its row says which
+track it is and that. The copy is found by the file's own names and length, and heard as every fetched track is (AID-1); the best is
+taken without another tick, as the Keep was the yes to it, and the next one where it fails. In the damaged file's place, it lets the
+Keep begin again by itself, and everything goes in at once. A record with two damaged tracks waits twice: the Keep meets the second
+only once the first is mended. Cancel conversion takes the wish back.
+
+- **Never:** a record in a main library with that track missing or damaged; a good copy put in after the wish was taken back.
+
+Where no copy can be looked for (Soulseek not set up or switched off; a Replace, whose record has a copy in a main library already),
+the page says which track it is, that it's damaged, and that nothing was moved. What the decoder said goes to the log.
+
 From: [decision 0096](../../decisions/0096-libraries-equal.md) (point 4, amended 2026-11-02), [decision
 0101](../../decisions/0101-own-music-one-track-id-library-on-the-device.md) (point 2), [decision
-0013](../../decisions/0013-keep-and-replace.md).
+0013](../../decisions/0013-keep-and-replace.md) (amended 2026-12-26).
 
 ### INC-4 Replace swaps two copies of one record, keeping every track
 
@@ -547,7 +559,8 @@ id, so plays, stars and playlist lines follow; the old copy goes to the trash. I
 new copy, which is also how a copy short of tracks is refused. It can only replace a copy in a main library, only where a copy
 is there, and not while the copy is being converted. A Replace carries the sheet it was asked from, and is refused when the
 album changed since. A missing year is asked for, then the Replace goes on; while the main library's layout is still being
-learnt, the Replace waits in the queue.
+learnt, the Replace waits in the queue. One whose new files don't fit is refused before anything is touched, saying how much more
+room is needed, as Keep and Save to are (CPY-8).
 
 From: [decision 0013](../../decisions/0013-keep-and-replace.md), [decision
 0101](../../decisions/0101-own-music-one-track-id-library-on-the-device.md) (amended 2026-11-07).

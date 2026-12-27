@@ -20,6 +20,11 @@ pub mod settings;
 pub mod similarity;
 pub mod source;
 pub mod web;
+/// Its tests count what they hold (`run::held`).
+#[cfg(test)]
+#[global_allocator]
+static COUNTED: run::held::Counted<std::alloc::System> = run::held::Counted(std::alloc::System);
+
 /// Now, in seconds since 1970, as the catalogue's rows keep time.
 pub fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)

@@ -1,5 +1,6 @@
 use cratarr_core::db::file::UserdataTx;
 use cratarr_domain::ids::AccountId;
+use cratarr_domain::lookups::Looked;
 use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
 use cratarr_store::userdata::{UserData, now};
@@ -19,11 +20,12 @@ pub struct Answer {
     pub cover: Option<String>,
 }
 
-/// What Discover last found for an account and its Around let go of, with the plays they came from.
+/// What Discover last found for an account, ListenBrainz's picks for it and its Around let go of, with the plays they came from.
 pub fn forget_looks(conn: &rusqlite::Connection, user: &AccountId) -> Result<()> {
     // SE2: the requests' tables written here, made as the requests.
     let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
     conn.execute("DELETE FROM discover_found WHERE user = ?1", [user.as_str()])?;
+    conn.execute("DELETE FROM discover_picks WHERE user = ?1", [user.as_str()])?;
     conn.execute("DELETE FROM discover_around WHERE user = ?1", [user.as_str()])?;
     Ok(())
 }
@@ -38,7 +40,21 @@ pub trait DiscoverData {
     /// Discover's suggestions for `user` as last looked up (JSON), and when (decision 0069).
     fn discover_found(&self, user: &AccountId) -> Result<Option<(i64, String)>>;
 
+    /// When `discover_found` was looked up, and by how many nights in a row (LOOK-5), its cards not read.
+    fn discover_looked(&self, user: &AccountId) -> Result<Option<Looked>>;
+
     fn set_discover_found(&self, tx: &UserdataTx, user: &AccountId, at: i64, found: &str) -> Result<()>;
+
+    /// `discover_found` as `tx` sees it, for a change of what is kept.
+    fn discover_found_in(&self, tx: &UserdataTx, user: &AccountId) -> Result<Option<(i64, String)>>;
+
+    /// The accounts whose suggestions as last looked up have records MusicBrainz has not answered for (LOOK-1: a card's `owed`).
+    fn discover_owed(&self) -> Result<Vec<AccountId>>;
+
+    /// The picks a part of ListenBrainz's last answered with for `user`, there as `name` (JSON), and when (LOOK-2).
+    fn discover_picks(&self, user: &AccountId, part: &str, name: &str) -> Result<Option<(i64, String)>>;
+
+    fn set_discover_picks(&self, tx: &UserdataTx, user: &AccountId, part: &str, name: &str, at: i64, picks: &str) -> Result<()>;
 
     /// Discover's Around artists for `user` (JSON, 0.9.7).
     fn discover_around(&self, user: &AccountId) -> Result<Option<String>>;
@@ -86,10 +102,48 @@ impl DiscoverData for UserData {
         Ok(self.reader()?.query_row("SELECT at, found FROM discover_found WHERE user = ?1", [user.as_str()], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
     }
 
+    fn discover_looked(&self, user: &AccountId) -> Result<Option<Looked>> {
+        // SE2: the requests' tables read here, made as the requests.
+        let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
+        let looked = "SELECT at, coalesce(json_extract(found, '$.nights'), 0) FROM discover_found WHERE user = ?1";
+        Ok(self.reader()?.query_row(looked, [user.as_str()], |r| Ok(Looked { at: r.get(0)?, nights: r.get(1)? })).optional()?)
+    }
+
     fn set_discover_found(&self, tx: &UserdataTx, user: &AccountId, at: i64, found: &str) -> Result<()> {
         // SE2: the requests' tables written here, made as the requests.
         let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
         tx.execute("INSERT OR REPLACE INTO discover_found (user, at, found) VALUES (?1, ?2, ?3)", params![user.as_str(), at, found])?;
+        Ok(())
+    }
+
+    fn discover_found_in(&self, tx: &UserdataTx, user: &AccountId) -> Result<Option<(i64, String)>> {
+        // SE2: the requests' tables read here, made as the requests.
+        let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
+        Ok(tx.query_row("SELECT at, found FROM discover_found WHERE user = ?1", [user.as_str()], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+    }
+
+    fn discover_owed(&self) -> Result<Vec<AccountId>> {
+        // SE2: the requests' tables read here, made as the requests.
+        let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
+        let db = self.reader()?;
+        let mut st = db.prepare_cached(
+            "SELECT user FROM discover_found
+             WHERE EXISTS (SELECT 1 FROM json_each(discover_found.found, '$.albums') AS card WHERE json_extract(card.value, '$.owed')) ORDER BY user",
+        )?;
+        Ok(st.query_map([], |r| r.get::<_, String>(0))?.map(|u| u.map(AccountId::from_raw)).collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn discover_picks(&self, user: &AccountId, part: &str, name: &str) -> Result<Option<(i64, String)>> {
+        // SE2: the requests' tables read here, made as the requests.
+        let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
+        let picks = "SELECT at, picks FROM discover_picks WHERE user = ?1 AND part = ?2 AND name = ?3";
+        Ok(self.reader()?.query_row(picks, params![user.as_str(), part, name], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+    }
+
+    fn set_discover_picks(&self, tx: &UserdataTx, user: &AccountId, part: &str, name: &str, at: i64, picks: &str) -> Result<()> {
+        // SE2: the requests' tables written here, made as the requests.
+        let _requests = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Requests>();
+        tx.execute("INSERT OR REPLACE INTO discover_picks (user, part, name, at, picks) VALUES (?1, ?2, ?3, ?4, ?5)", params![user.as_str(), part, name, at, picks])?;
         Ok(())
     }
 

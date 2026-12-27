@@ -60,8 +60,7 @@ under *For a point release*, below:
 - Back, one place at a time (APP-6), in 0.20.1. S. Written.
 - A page catches up when its live channel opens. S.
 - Outside players' screens: which player, the account's hearts, `--open`. S each.
-- Adding never interrupts (CPY-8). M.
-- Keep and Replace on a playing album without a gap. M.
+- Adding never interrupts, Keep and Replace on a playing record without a gap with it (CPY-8). M, in parts.
 - A crate's panel as the Library (CRT-5). M.
 
 ### Next: 0.21, data and state: one owner, one home on disk ([versions/0.21](versions/0.21.md))
@@ -515,6 +514,9 @@ takes the next item here as spare work, red first; the version's work comes firs
   copy into Incoming of the same day. Two more kinds found by reading (2026-12-25): own music switched off for the one who holds
   the only copy, where nobody may copy from it and the request goes to the fetchers; and, own music on, a record that waited in
   Incoming when it was asked for and then went into someone else's own music, a plain bug in the same line of code. S-M.
+  How an administrator rules (the owner, 2026-12-26, by question): on the request itself, by an Approve beside the taking back that
+  is there, and on the record by Save to Music, as today; the two are one act by one call. The request says "Waits for an
+  administrator" and opens the record. Page and app with it.
 - **0.20.2, decided** (the owner, 2026-12-25, by question): the request and Soulseek machines nobody runs go, and what they say
   better goes into production's own words first, each red first: Soulseek switched off or not answering, Lidarr stuck or not
   answering, files being checked. Where production is right by ruling (someone else's own copy, a copy still owed, a record just
@@ -537,6 +539,15 @@ takes the next item here as spare work, red first; the version's work comes firs
   build are let in together: `/api/filter`, `/api/albums` and `/api/index/changes` count as 50 MB each against a budget
   of 200, so four go at once (547, 577 and 605 MB). That the budget sets it is read from the timing, not yet run with
   another. With it, memory counted by request and by job. M.
+  Measured on 2026-12-26 (0.20.1's image, 768 MB, four runs a form, medians): the busy load tops out at 568 MB (499 to 587), 1.8 s
+  after the build, while the twelve whole reads are made together. One after another they top out at 486, and the last person
+  waits 22 s instead of 11, so they stay together. Ten records' own problems asked at once each read the whole library: that one
+  is mended, and measured beside its base (seven runs and six, the whole load): the top is no lower (586 MB against 572, within
+  the runs' spread), what is held until the build ends is (410 against 477), the build takes 6.8 s instead of 9.2, and the
+  problems are answered at once instead of after 3 to 4 s.
+- **0.20.3**: the radio's index let go of once the library is built again. It is kept until the facts are swapped, some five
+  seconds in which it can answer nothing any more: about 30 MB by reading, not measured on a pair of its own, which comes first
+  (the mend above was expected to lower the top too, and did not). A red counts it: an index kept, a build with another print, nothing kept before the facts are swapped. S.
 
 - **0.20.2, decided** (the owner, 2026-12-21, in talk; placed the same day on a proposal: a fix of the queue growing a
   round each time and the chip saying Off, server and page and app together, so not a 0.19 point release's, written
@@ -609,6 +620,120 @@ takes the next item here as spare work, red first; the version's work comes firs
   address or account name ("ListenBrainz didn't answer. Showing its picks from 20 December."), an unreachable hold saying
   so. Written on the moved code (discover.rs and turn.rs are split by B1a). Server, page's words. M.
 
+- **0.20.2, decided** (the owner, 2026-12-26, by question; seen on production that day, read only): every page of Discover gains
+  additions. Measured: one list of 500 holds all four pages, the gaps take 387 of it (one composer 96), and 51 records of the
+  account's own artists out in the last 90 days, known from their discographies, are cut before a page sees them; a look comes
+  only when Discover is opened, 25 artists of 1,395 each time, so 987 lists are over a month old; since 23 December Alike gained
+  none. Wanted, each red first: (1) *each page its own room*: Fresh holds every record of the last 90 days by the account's
+  artists; the gaps a few records an artist, so many artists have their turn; one page never takes another's places. (2) *A look
+  every night by itself*, for many more artists, as a background job that gives way to anyone waiting and keeps to each source's
+  pace; the background switch holds it. (3) *Nothing learnt is lost*: a record's pages, tracks and length stay as last known; one
+  a busy source did not answer is owed and asked again by its own job, and the log says how many. With it the ListenBrainz item
+  below. (4) *Bandcamp through the artist's own page*: where an artist's Bandcamp page is linked (MusicBrainz's or Discogs' link,
+  or by hand), a suggestion of that artist takes its page from that list by title; never Bandcamp's search, never an artist by
+  name (BC-2 kept). Server; the pages as they are. M-L.
+- **0.20.2, decided** (the owner, 2026-12-26: "Discogs is my prime focus"; seen on production that day, first of the Discogs items):
+  a record Discogs and MusicBrainz both have is found by its artist and title. Seen: an album whose master Discogs lists as
+  "artist - title", searched by those two words, not among the first of 36 rows, the ones shown matching inside catalogue
+  numbers; MusicBrainz busy that minute, its answer (that album first) missing and nothing said. Read in the code: Beyond's rows
+  stand in the source's own order, 20 a page, never ranked by the words as every other group is; a failed source is in the
+  answer (`no_list`) and the page shows it nowhere; a half answer is kept its ten minutes. Not known yet: whether that master was
+  further down or not sent at all. Wanted, each red first: (1) Discogs asked for its longest page at once (100), and the rows of
+  both sources ranked by the one matcher: those whose artist and title hold all the words first, those that hold none last.
+  (2) Where no row holds all of them, Discogs asked again by its own fields, the words split between `artist` and
+  `release_title`, a few questions at most. (3) MusicBrainz busy: its question waits and goes again within the search's job, the
+  page saying so and adding its rows as they come; a source that failed in the end is named, with Try again; an answer that lacks
+  a source is never kept. (4) *The dark number*: a search says in the log, without its words, how many rows each source gave,
+  how many hold all the words and the place of the first, so what is missed can be counted. The records with a known master
+  give the measure: their artist and title asked, how many are found and where. Server and page. M.
+  Found by reading on (the owner, the same evening: "Also dive deeper"), each red first with the above: (5) *rows skipped*: the next
+  page is asked from the number of rows shown, both sources' together, and each source takes it for its own place; with
+  MusicBrainz' 20 and Discogs' 20 shown, Discogs goes on at its page 3, and its rows 21 to 40, and MusicBrainz' too, are never
+  shown (since the fold of 2026-12-04). Each source has its own place in the pages. (6) *A page keeps a half answer for as long as
+  it is open* (`beyondKept`, no end), whatever the server does after its ten minutes. (7) *Words by points*: "m.o.r." is read as
+  three words of one letter, so MusicBrainz puts the album fourth, not first; asked run together as well. Discogs' kept answers go
+  by the letters alone ("m.o.r. nlp" gets "mor nlp"'s, and "morn lp" too): by the words as asked.
+  **The cause, found the same evening** in the jobs' kept results (production, read only): the search as reported never went to
+  Discogs. "mor n.l.p." was asked at 17:34:56; "mor nlp", "m.o.r. nlp" and three more within ten minutes were given its 36 rows; at
+  18:10 "mornlp" was asked and found nothing, and four other spellings were given that nothing. Discogs has the master in its first
+  20 rows for "mor n" alone. So (7)'s second half comes first; 14 of the 89 searches of that hour got another search's answer.
+- **0.20.2, decided** (the owner, 2026-12-26: "Can you not dive deeper??"; the cause under Discover's missing links, an artist's
+  missing members and a search without MusicBrainz): MusicBrainz' busy answers are waited out as it asks. Measured that evening, 30
+  questions at one a second: 6 answered, 24 a 503 with `Retry-After: 1`, for everyone (`X-RateLimit-Who: global` or `search-shed`),
+  not for us. Cratarr reads each as its own limit: it holds every question 5 s, doubling to a minute, whatever the answer says, and
+  tells a person's question at once, after one try; a search asks two. So: silent in all 163 searches kept of that day; answers kept
+  of a release 24 on 6 December, 1 a day since the 22nd. Wanted, red first: a 503 or 429 that says it is not ours (its zone's `Who`)
+  is asked again after what it says, at MusicBrainz' own pace of one a second, never doubled: a page's or a search's question for
+  some 20 s, the page saying so meanwhile, the background's until it is answered or many in a row fail; one that is ours (our
+  address over its limit) holds as now. Then what was missed is asked again: the records and artists whose last read failed. Health
+  says how many of its questions a source answers. Server. M.
+- **0.20.2, decided** (the owner, 2026-12-26, asked in talk: "Yes"): the MCP server's `search` reads Beyond too, so what the search
+  shows from Discogs and MusicBrainz can be checked from there: the rows in the order shown, each with its source, how many of the
+  words it holds, and the sources that failed. It reads, as every tool there ([0090](decisions/0090-mcp-server.md)): the answer kept
+  for those words, else the same search job as the page's, by the account whose key it is; never a source's key, never in the
+  answer or an error. A reading key's `POST /api/search/beyond` stays refused elsewhere. After the item above. Server. S.
+- **0.20.2, decided** (the owner, 2026-12-26, who asked whether the search can find deep at Discogs, then "Yes"): a record is found at
+  Discogs by a track on it. Its search answers no tracklists (title, artist, year, picture), and a list is a question each, 60 a
+  minute. So one more question a search, once the words settle: the masters with a track of these words (its `track` field, from
+  its documentation by memory: tried first, on the server's own key, before anything is built on it); of the best five the
+  tracklist is read, so the row names the track that matched, as the library's own deep find does, and is kept as that record's
+  list, so opening it asks nothing. Below the rows whose title or artist hold the words; a master there already is one row, its
+  track named. Six questions a search at most, a person's before the background's; its part said as asked still while it is. None
+  for words the title or artist rows answer whole. After the item above on the search. Server and page. M.
+- **0.20.2, decided** (the owner, 2026-12-26, by question): a record's page finds its Bandcamp page in its artist's own list. BC-8's
+  aim without a web search: opened, a record not here with no Bandcamp page, whose artist has a Bandcamp account linked (101 of the
+  471 such records on that day), is looked for in that account's album list, as a Discover card is (LOOK-4): by title, then its
+  page read once and kept only where its tracklist is the record's by BC-8's own check. A job of the open, once a day an account
+  (BC-3), nothing with Bandcamp switched off; a page set by hand is never replaced. Server; the page shows it as any link. S-M.
+- **0.20.3, asked** (the owner, 2026-12-26: "Spike staan"): BC-8's web search through a service with an index of its own, chosen in
+  Settings, since the one on the server's host is refused as a robot by the engine BC-8 names. Tried first, on 30 records whose
+  page is known and 30 without: Staan (European; it falls back on a provider in the US at times); Mojeek beside it as the
+  strictest. Built only on what the trial shows.
+- **0.20.2, decided** (the owner, 2026-12-26, the proposal quoted back): a record not here with no link to Discogs has its tracklist
+  asked there by its names. Seen: an album opened from Discover, known by its MusicBrainz release group alone, said "No tracklist:
+  MusicBrainz didn't answer"; its Discogs link comes from MusicBrainz too, so Discogs was never asked; 49 records stood so. Wanted,
+  red first: where no reference gives a list, Discogs' masters are asked by artist and title, and the one whose artist, title and
+  year are all the record's is shown, "found by name" beside its source; two that match, or a year that differs, show none. It
+  amends VR8 for what a page shows and for a request (the owner, asked whether that is too risky for a download, then "Yes" to
+  this): Soulseek's search may use such a list where the record has no other, but what it finds is never certain: it says
+  "Tracklist found by name" beside its tick and waits for it, then every check after the fetch stands as ever. It is no reference
+  of the record, counts in no completeness, names no artist's id, and gives way once a link gives a list. Server, a word on the
+  page. M.
+- **0.20.2, decided** (the owner, 2026-12-26: "pasting discogs url should open like bandcamp"): a Discogs link pasted in the search
+  field opens its record, as a Bandcamp album's does since 0.19.7: a master's or a release's, in every form Discogs writes them (a
+  language before it, the title behind its number, no scheme), the words gone with it. Its record is made at open from that
+  reference (`POST /api/records/open`), its names Discogs' own; one already here opens as it is. One Discogs doesn't have, or can't
+  give now, says so and opens nothing. This is the way to an unofficial record too: the search itself keeps to Discogs' masters (the
+  owner, the same day, asked whether to add the rest: "No"). Page, and the server where it needs the names. S-M.
+- **0.20.2, decided** (the owner, 2026-12-26, from a screenshot, the fix and the whole list below asked in talk: "All now"): an artist
+  whose own record names them at a source is linked to it. Seen: an artist's page without members, though two records of theirs,
+  opened minutes before, carry Discogs' credit with their id; the artist was here since November by name alone, and MusicBrainz,
+  the only one asked who a name is, was busy. Counted on production: 5,731 artists, 4,072 with neither id; 301 of them are named
+  with a Discogs id by a credit of a record of their own, 120 with a MusicBrainz id. Wanted, red first: a record's credit read
+  with its artist's id at the source gives that id to the artist it is credited to here, where the name is theirs, the artist has
+  none at that source and no other artist holds it; where records of theirs name two ids, none is given and both stand as they are
+  (two artists of one name). Those here already are looked at once, from what is kept, nothing asked. Then the artist's own reads
+  go by the id (members, aliases, links). Server. S-M.
+- **0.20.2 holds the whole of this list** (the owner, 2026-12-26, asked whether to ship Discogs and Discover first and the rest as
+  0.20.3: "All now").
+- **0.20.2, decided** (the owner, 2026-12-26, by question; a Keep stopped at a damaged file): a damaged track when a record is
+  added. The record waits in Incoming whole while a good copy of that track is looked for (the single-track fetch, for a record in
+  Incoming too), its card saying which track and that a copy is looked for; found and heard good, it takes the damaged one's place
+  and everything is added in one go. Never a record in Music with that track missing. The wish can be taken back. M.
+- **0.20.2, decided** (the owner, 2026-12-26, by question: "If the 10s is silence we know what to do best"): a copy whose length
+  differs from the edition it is held to is judged by its sound, not by the seconds. Up to 10 seconds
+  ([as far as MusicBrainz trusts a track time](https://wiki.musicbrainz.org/whatDefinesAUniqueRelease)): a shorter copy passes where
+  its sound fades or falls into silence by itself, a longer one where what it has more is silence; one that breaks off at full
+  level is refused, as now, and so is any difference beyond. Every other check stays (AcoustID, damage, the encoder's wall). Seen:
+  two tracks of a double LP's printed times, 7 to 10 s longer than the copies of three people, both of which end in digital
+  silence. The pure rule in the rules crate, its vectors from such ends. After it, a pair of its own (the owner, the same day, by
+  question): the search leaves such copies out before they are heard (the pairing's 2 s). A folder with a track 2 to 10 s off is
+  offered too, after every folder that fits, says so beside its tick ("Track 4 is 7 s shorter") and is never certain, so it is
+  fetched only when ticked, then judged by its sound as above. The pairing's 2 s stay for all else that reads them. S-M.
+  And the copies that wait for a word already, refused by their length alone, are judged again by it once, at 0.20.2's first start
+  (the owner, the same day: "Sound analysis for .2. Longer and shorter can be checked both"): tried on the ten held copies of one
+  such record, eight of them 4 to 6 s off, seven pass; the one refused holds 2.4 s more sound than its list. A file of nothing but
+  zeros (eight were delivered so for that record) is said as empty, not by the decoder's own words.
 - **0.20.1, decided** (the owner, 2026-12-25; found by reading that day, while checking the decisions against the code; neither was
   tried on a device), each red first:
   - *Previous or Next held does nothing on a Kodi.* The page sends a hold as `wind`, and Kodi's driver drops it (kodi.rs's

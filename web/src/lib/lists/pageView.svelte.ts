@@ -45,7 +45,7 @@ export const PLAYLIST_LAYOUTS = [
 ];
 
 // The playlists' orders and their order (lib/lists/playlistOrder, pure for the tests).
-export { LIST_ORDERS, PLAYLIST_ORDERS, playlistBy } from './playlistOrder';
+export { LIST_ORDERS, orderPlaylists, PLAYLIST_ORDERS } from './playlistOrder';
 
 /** The crates' orders: the Crates page's own first (As made), then a crate list's. */
 export const CRATE_ORDERS: OrderField<CrateOrderKey>[] = placeOrdersOf<CrateOrderKey>('crates');

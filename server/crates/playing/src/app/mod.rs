@@ -15,6 +15,8 @@ pub mod library;
 pub mod playing_catalogue;
 pub mod playing_data;
 pub mod queue_requests;
+#[cfg(test)]
+mod queue_cases;
 pub mod radio;
 pub mod similar;
 pub mod together;

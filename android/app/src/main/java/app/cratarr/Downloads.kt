@@ -12,12 +12,14 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheWriter
@@ -32,6 +34,7 @@ import androidx.media3.exoplayer.scheduler.Requirements
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.net.NoRouteToHostException
 import java.util.concurrent.Executors
 
 /** A download as the page is told it. Finished with its bytes gone from the store, a card taken out or the folder emptied, it is no copy
@@ -85,6 +88,12 @@ object Downloads {
             .setReadTimeoutMs(60_000)
             .setAllowCrossProtocolRedirects(true)
         return ResolvingDataSource.Factory(http) { spec ->
+            // Mobile data set to None: as with no network, so the player holds, and plays on once there is Wi-Fi (Patience).
+            if (Net.mobileOff(app)) {
+                throw HttpDataSource.HttpDataSourceException(
+                    NoRouteToHostException(Net.MOBILE_OFF), spec, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, HttpDataSource.HttpDataSourceException.TYPE_OPEN,
+                )
+            }
             // A server's track (decision 0098): its stand-in address made its stream here, with the kept sign-in, and
             // nothing of Cratarr's with it.
             Servers.resolve(app, spec.uri)?.let { return@Factory spec.withUri(it) }
@@ -124,9 +133,9 @@ object Downloads {
         }
     }
 
-    /** Over Wi-Fi only, unless the owner allows mobile data. */
+    /** Over Wi-Fi only, unless Mobile data is All. */
     fun requirements(prefs: Prefs) = Requirements(
-        (if (prefs.downloadOverMobile) Requirements.NETWORK else Requirements.NETWORK_UNMETERED) or
+        (if (MobileData.downloads(prefs.mobileData)) Requirements.NETWORK else Requirements.NETWORK_UNMETERED) or
             (if (prefs.syncOnlyCharging) Requirements.DEVICE_CHARGING else 0),
     )
 

@@ -13,6 +13,7 @@
   // From a queue row (`queue`) it is about that place in the queue: Play now and Play next (moving it there on this
   // device; again, as a copy, on the server's player, which takes no reorder) as the large actions, and Remove from
   // queue last (this device, as the row's swipe).
+  import { clockText, sizeText } from '../core/amounts';
   import { addToServerPlaylist, isServerSource, serverStar, serverTrackMenuState } from '../core/serverMode.svelte';
   import { openRadio } from '../playing/radioAsk.svelte';
   import { can, findsTracks } from '../core/capabilities.svelte';
@@ -25,9 +26,9 @@
 import { setTrackFavorite, setTrackMember, trackState } from '../playing/calls';
 import { trackFile } from '../library/calls';
 import { albumCoverUrl, coverUrl } from '../listening/calls';
-import { getTrackVersions, lineEntity, openLabelByRef, queueTrack, trackEntity } from './calls';
+import { getTrackVersions, lineEntity, queueTrack, trackEntity } from './calls';
   import { recordOf } from '../core/cache.svelte';
-  import { labelOpenLink, labelSubject } from './labelPage';
+  import { openLabelLink } from './openLabelLink';
   import { playCollection } from '../playing/play.svelte';
   import MenuCards from '../ui/MenuCards.svelte';
   import MenuGroup from '../ui/MenuGroup.svelte';
@@ -54,7 +55,8 @@ import { getTrackVersions, lineEntity, openLabelByRef, queueTrack, trackEntity }
   import PlaylistToggles from './PlaylistToggles.svelte';
   import MenuSheet from '../ui/MenuSheet.svelte';
   import { shownCover, favorite, favoriteUnread, pending, playing, toggleFavorite } from '../playing/remote.svelte';
-  import { enqueue, jump as localJump, moveUpcoming, removeUpcoming, tapQueue } from '../playing/localPlayer.svelte';
+  import { takeOut } from '../playing/fillAsk.svelte';
+  import { enqueue, jump as localJump, moveUpcoming, tapQueue } from '../playing/localPlayer.svelte';
   import { playUpcoming } from '../playing/remote.svelte';
   import { setPlayingMember, shownPlaylists } from '../playing/output.svelte';
   import { setFavorite } from '../core/hearts.svelte';
@@ -358,12 +360,7 @@ import { getTrackVersions, lineEntity, openLabelByRef, queueTrack, trackEntity }
   function goToLabel(l: { href: string; title: string }) {
     onclose();
     leavePlayer();
-    const byRef = labelOpenLink(l);
-    if (!byRef) return void viewOver(l.href);
-    openLabelByRef(byRef).then(
-      ({ id }) => viewOver(labelSubject(id)),
-      (e) => toast.fail(e, "It couldn't be opened"),
-    );
+    if (!openLabelLink(l)) viewOver(l.href);
   }
   function goToGenre(name: string) {
     onclose();
@@ -381,7 +378,6 @@ import { getTrackVersions, lineEntity, openLabelByRef, queueTrack, trackEntity }
     grabCrate([chip]);
   }
   const plays = $derived(forPlaying ? (np?.info?.play_count ?? null) : (other?.info?.play_count ?? null));
-  const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   const day = (s: number) => new Date(s * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
   function facts(file: TrackFile): [string, string][] {
     const d = (t && withHeard(file, heardOf(t.source, t.id))) || file;
@@ -395,9 +391,9 @@ import { getTrackVersions, lineEntity, openLabelByRef, queueTrack, trackEntity }
     ].filter(Boolean);
     const out: [string, string][] = [];
     if (audio.length) out.push(['Audio', audio.join(' · ')]);
-    if (d.duration_ms) out.push(['Length', clock(d.duration_ms / 1000)]);
+    if (d.duration_ms) out.push(['Length', clockText(d.duration_ms / 1000)]);
     if (d.bpm) out.push(['Tempo', `${d.bpm} BPM`]);
-    if (d.size) out.push(['Size', `${(d.size / 1e6).toFixed(1)} MB`]);
+    if (d.size) out.push(['Size', sizeText(d.size)]);
     if (plays !== null) out.push(['Plays', String(plays)]);
     if (d.added) out.push(['Added', day(d.added)]);
     // A Bandcamp preview has no file of Cratarr's: its page there (decision 0071).
@@ -457,7 +453,7 @@ import { getTrackVersions, lineEntity, openLabelByRef, queueTrack, trackEntity }
     const at = place;
     if (!at || !here || at.list !== 'upcoming') return;
     onclose();
-    removeUpcoming(at.at);
+    takeOut(at.at);
   }
   const movesHere = $derived(!!place && here && place.list === 'upcoming');
 

@@ -35,7 +35,7 @@ test('ready with something to export and a combined playlist named', () => {
 test("the button's words: how many tracks and about how large; what missing stays out under it; playlist files counted", () => {
   const r = exportRequest(tracks, blankExport());
   assert.equal(exportLabel({ tracks: 312, missing: 3, bytes: 9.4e9, estimate: true }, r), 'Download 312 tracks · about 9.4 GB');
-  assert.equal(exportLabel({ tracks: 1, missing: 1, bytes: 8_400_000, estimate: false }, r), 'Download 1 track · about 8 MB');
+  assert.equal(exportLabel({ tracks: 1, missing: 1, bytes: 8_400_000, estimate: false }, r), 'Download 1 track · about 8.4 MB');
   assert.equal(exportLabel(null, r), 'Download', 'not known yet');
   assert.equal(exportLeftOut({ tracks: 312, missing: 3, bytes: 9.4e9, estimate: true }), '3 missing are left out');
   assert.equal(exportLeftOut({ tracks: 1, missing: 1, bytes: 1, estimate: false }), '1 missing is left out');

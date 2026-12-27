@@ -4,6 +4,7 @@
 // albums, artists and tracks, built here from the tracks the app lists, and switches the mode (the sidebar's switcher,
 // lib/shell/ModeSwitcher). Nothing of it reaches Cratarr's server: no hearts, playlists, crates, radio or Insights.
 
+import { arranged } from '../wasm/order';
 import type { AlbumView, ArtistView, ListedAlbum, PlaylistRow } from './api';
 import { appInfo, inApp, onApp, toApp } from './app.svelte';
 import type { LocalTrack } from './localTrack';
@@ -106,9 +107,8 @@ function mostOf(names: (string | null)[]): string | null {
 export const deviceArtists = (): { name: string; albums: number; tracks: number }[] => {
   const by = new Map<string, DeviceTrack[]>();
   for (const t of device.tracks ?? []) if (t.artist) by.set(t.artist, [...(by.get(t.artist) ?? []), t]);
-  return [...by]
-    .map(([name, ts]) => ({ name, albums: new Set(ts.map((t) => t.album_id)).size, tracks: ts.length }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  const artists = [...by].map(([name, ts]) => ({ name, albums: new Set(ts.map((t) => t.album_id)).size, tracks: ts.length }));
+  return arranged(artists, 'title', false, (a) => ({ title: a.name }));
 };
 
 /** A device track as the panel's rows show tracks. */

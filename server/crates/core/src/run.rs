@@ -12,6 +12,7 @@ use tokio::task::JoinHandle;
 
 pub mod builds;
 pub mod clock;
+pub mod held;
 pub mod job;
 pub mod join;
 pub mod whole;
@@ -45,6 +46,8 @@ pub fn spawn<T: Send + 'static>(fut: impl Future<Output = T> + Send + 'static) -
 pub fn spawn_blocking<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> JoinHandle<R> {
     // The request's cost (S0), if this is a request's work: its wait for a thread and its run counted.
     let (cost, asked) = (cost::current(), std::time::Instant::now());
+    // What it holds is its work's too, a request's or a job's.
+    let held = held::current();
     // A test may ask where its work ran (S4.3, `on_pool`).
     #[cfg(any(test, feature = "test-utils"))]
     let f = move || {
@@ -58,10 +61,10 @@ pub fn spawn_blocking<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static)
         let live = scope::Live::of(&s);
         return tokio::task::spawn_blocking(Box::new(move || {
             let _live = live;
-            cost::pooled(cost, asked, || scope::within_blocking(s, f))
+            held::on(held, || cost::pooled(cost, asked, || scope::within_blocking(s, f)))
         }) as Box<dyn FnOnce() -> R + Send>);
     }
-    tokio::task::spawn_blocking(Box::new(move || cost::pooled(cost, asked, f)) as Box<dyn FnOnce() -> R + Send>)
+    tokio::task::spawn_blocking(Box::new(move || held::on(held, || cost::pooled(cost, asked, f))) as Box<dyn FnOnce() -> R + Send>)
 }
 
 #[cfg(any(test, feature = "test-utils"))]

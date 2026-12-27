@@ -244,7 +244,7 @@ object Reach {
             val held = Net.refused(context, local)
             // Both at once: away, the local one's silence and the public one's answer take no longer than the first.
             val l = asks.submit<Health> { kept(context, local, LOCAL_MS, session = false) }
-            // The proxy's refusal is an answer too: there, the page asks for the sign-in.
+            // The proxy's refusal is an answer too: there, the page says Cratarr is out of reach.
             val r = asks.submit<Boolean> {
                 val h = kept(context, public, PUBLIC_MS)
                 // Over https the public address is the app's own Cratarr: its id is the one to know.

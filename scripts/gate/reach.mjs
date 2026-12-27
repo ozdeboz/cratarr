@@ -5,7 +5,7 @@
 // (REACHED) alone. A path the map does not know reaches every test step: a new folder is never proven by less.
 
 /** The quick checks of the whole repository, run whatever changed. */
-export const ALWAYS = ['versions', 'privacy', 'plan', 'complexity', 'warnings', 'knip', 'clones', 'callers', 'asserts'];
+export const ALWAYS = ['versions', 'secrets', 'commits', 'privacy', 'plan', 'complexity', 'warnings', 'knip', 'clones', 'callers', 'asserts'];
 
 /** The test steps a diff can reach, in the gate's order. */
 export const REACHED = ['deny', 'generated', 'page', 'desktop', 'android', 'pure', 'server-tests', 'image', 'browser', 'edits', 'mutants'];

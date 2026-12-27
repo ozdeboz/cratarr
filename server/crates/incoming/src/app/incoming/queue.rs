@@ -6,6 +6,10 @@
 //! puts the originals in the trash and the converted files in their place; then the action runs, its event carrying
 //! what was converted, so Undo puts the originals back. A failure puts them back at once.
 //!
+//! A damaged file stops it before anything is moved (INC-3). For a Keep a good copy of that track is then looked for (the owner,
+//! 2026-12-26: "Look first, then add everything"): the job waits, the record whole in Incoming, until the copy lies in the damaged
+//! one's place (`good_copy`), and begins again; so everything goes in at once, or nothing does. Cancelled, nothing is looked for.
+//!
 //! Safe to interrupt: the jobs are kept in the data folder; a restart finishes each where it was (a converted file is
 //! not converted again, the swap repeats safely, an intended action is finished or forgotten by the journal).
 
@@ -23,7 +27,7 @@ use cratarr_base::moves::Step;
 pub use cratarr_base::app::incoming_base::{Action, JobView, State};
 use crate::app::incoming_catalogue::IncomingCatalogue;
 use cratarr_base::turn::Turn;
-use cratarr_catalogue::catalogue_ext::{CatalogueChanges, CatalogueFolders, CatalogueScan, CatalogueFiles};
+use cratarr_catalogue::catalogue_ext::{CatalogueChanges, CatalogueFolders, CatalogueScan, CatalogueFiles, CatalogueTags};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
 
 /// How long a finished job is kept, for the page to say how it went.
@@ -72,6 +76,9 @@ pub struct Job {
     /// Waiting for its library's layout to be learnt (PL1): passed over until it is known (`wake_queue`), its words in `why`.
     #[serde(default)]
     pub learning: bool,
+    /// Waiting for a good copy of this damaged track, in the page's words (`good_copy`): passed over until one lies in its place.
+    #[serde(default)]
+    pub mending: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -116,6 +123,17 @@ fn conversions(dir: &str, files: &[String], stamp: i64) -> Vec<Converted> {
             converted: format!("{dir}/{}", flac_name(rel)),
         })
         .collect()
+}
+
+/// A damaged file (`rel` in its album) in a person's words, by the track its tags say it is; by its name where they name none, as
+/// every surface names a track (`track_title`): what " is damaged" follows.
+fn damaged_track(rel: &str, tags: &cratarr_domain::naming::Tags) -> String {
+    let title = cratarr_rules::names::track_title(tags.first("title"), rel);
+    let track = match tags.first("tracknumber").and_then(cratarr_index::serve::library::leading_number) {
+        Some(n) => format!("Track {n}, \"{title}\","),
+        None => format!("\"{title}\""),
+    };
+    track
 }
 
 /// The swap as moves: every original out first (a converted file may take its name), then the converted files in.
@@ -251,7 +269,7 @@ impl Queue {
     /// The next job to work on: one cut short first, else the oldest waiting.
     pub(super) fn next(&self) -> Option<u64> {
         let jobs = self.lock();
-        let open = |s: State| jobs.list.iter().filter(move |j| j.state == s && !j.learning).map(|j| j.id).min();
+        let open = |s: State| jobs.list.iter().filter(move |j| j.state == s && !j.learning && j.mending.is_none()).map(|j| j.id).min();
         open(State::Converting).or_else(|| open(State::Waiting))
     }
 
@@ -292,6 +310,8 @@ pub enum Outcome {
     Failed(String),
     /// Cancelled while converting: the job is gone already.
     Cancelled,
+    /// A good copy of this damaged track (in the page's words) is looked for: it waits.
+    Mending(String),
 }
 
 impl IncomingService {
@@ -331,6 +351,7 @@ impl IncomingService {
                 by: (acting).account().map(ToString::to_string),
                 library,
                 learning: false,
+                mending: None,
             });
         });
         self.queue.wake.notify_one();
@@ -391,6 +412,8 @@ impl IncomingService {
         if job.swap.is_some() || !matches!(job.state, State::Waiting | State::Converting) {
             return Err(super::ToggleError::Refused(format!("{} is already going into {}", job.album.title, self.library_name(&job.source, FolderKey::of_row(job.target)))));
         }
+        // Its good copy first: stopped in between, the Keep is still there and says so, never a copy looked for with no Keep.
+        self.let_go_copy(&job).await;
         self.queue.change(|jobs| jobs.list.retain(|j| j.id != id));
         if job.state == State::Waiting
             && let Some(root) = self.lib.catalogue().folders().get(job.folder).cloned()
@@ -401,10 +424,57 @@ impl IncomingService {
         Ok(())
     }
 
+    /// No good copy is looked for any more for `job`, where it waits for one.
+    async fn let_go_copy(&self, job: &Job) {
+        if let (Some(_), Some(copies)) = (&job.mending, self.good_copies.get().cloned()) {
+            let id = job.id;
+            let _ = cratarr_core::run::spawn_blocking(move || copies.let_go(id)).await;
+        }
+    }
+
+    /// At the start: each Keep that waited for a good copy begins again on the record as it lies, as a stop may have come between the
+    /// copy put in place and the Keep told. Where the track is still damaged, the copy looked for already goes on (`look_for`).
+    async fn begin_waiting_again(&self) {
+        let waited: Vec<u64> = self.queue.lock().list.iter().filter(|j| j.mending.is_some()).map(|j| j.id).collect();
+        for id in waited {
+            self.good_copy(id, Ok(())).await;
+        }
+    }
+
+    /// What became of the good copy the Keep `id` waits for: it lies in the damaged one's place, so the Keep begins again on the
+    /// record as it is now; or none could be put there (why), so the Keep ends as one over a damaged track does.
+    pub async fn good_copy(&self, id: u64, put: Result<(), String>) {
+        let Some(job) = self.queue.get(id).filter(|j| j.mending.is_some()) else { return };
+        let files = self.still_to_convert(&job).await;
+        self.queue.update(id, |j| {
+            let track = j.mending.take().unwrap_or_default();
+            match &put {
+                Ok(()) => (j.files, j.done, j.part, j.why) = (files, 0, 0.0, None),
+                Err(why) => (j.state, j.finished, j.why) = (State::Failed, Some(epoch_now()), Some(format!("{track} is damaged, and no good copy could take its place: {}. Nothing was moved.", why.trim_end_matches('.')))),
+            }
+        });
+        self.queue.wake.notify_one();
+    }
+
+    /// The files of a queued album that need converting as it lies now, under the limit it was queued with.
+    async fn still_to_convert(&self, job: &Job) -> Vec<String> {
+        let Some(root) = self.lib.catalogue().folders().get(job.folder).cloned() else { return job.files.clone() };
+        let (dir, limit) = (job.dir.clone(), job.limit);
+        cratarr_core::run::spawn_blocking(move || {
+            let rels: Vec<String> = cratarr_file_changes::moves::files_under(&root.join(&dir)).into_iter().filter(|f| cratarr_catalogue::walk::is_audio(f)).collect();
+            super::to_convert(&root, &dir, &rels, limit)
+        })
+        .await
+        .unwrap_or_default()
+    }
+
     /// Work through the queue, one job at a time, for as long as Cratarr runs.
     pub fn work(self: &std::sync::Arc<Self>) {
         let me = std::sync::Arc::downgrade(self);
         cratarr_core::run::spawn(async move {
+            if let Some(svc) = me.upgrade() {
+                svc.begin_waiting_again().await;
+            }
             loop {
                 let Some(svc) = me.upgrade() else { return };
                 match svc.queue.next() {
@@ -429,6 +499,13 @@ impl IncomingService {
             Outcome::Done(undo) => (State::Done, undo, None),
             Outcome::Failed(why) => (State::Failed, None, Some(why)),
             Outcome::Cancelled => return,
+            // It waits, the record whole in Incoming: begun again by `good_copy`, unless that has come already.
+            Outcome::Mending(track) => return self.queue.update(id, |j| {
+                if j.mending.is_some() {
+                    j.why = Some(format!("{track} is damaged. A good copy is looked for on Soulseek; the whole record is added once it is there."));
+                    (j.state, j.done, j.part) = (State::Waiting, 0, 0.0);
+                }
+            }),
         };
         if let Some(w) = &why {
             tracing::warn!("conversion job {id}: {w}");
@@ -491,7 +568,7 @@ impl IncomingService {
                     if let Err(e) = converted {
                         let (r, d) = (root.clone(), job.dir.clone());
                         let _ = cratarr_core::run::spawn_blocking(move || clear_staging(&r, &d)).await;
-                        return Outcome::Failed(format!("{rel} could not be converted: {e:#}"));
+                        return self.not_converted(&job, rel, &e).await;
                     }
                     self.queue.update(job.id, |j| {
                         j.done = i + 1;
@@ -552,10 +629,52 @@ impl IncomingService {
             }
         };
         drop(turn);
+        // As after one not queued (`keep_now`).
+        self.let_old_files_go(acting).await;
         let (r, d) = (root, job.dir.clone());
         let _ = cratarr_core::run::spawn_blocking(move || clear_staging(&r, &d)).await;
         self.lib.catalogue().poke();
         outcome
+    }
+
+    /// What comes of `rel` of `job`'s album not converted (`e`), as the page says it (INC-3): a damaged file by its track, in a person's
+    /// words, what the decoder said going to the log; for a Keep a good copy of it looked for where one can be. Anything else (no
+    /// room, a folder out of reach) as it came.
+    async fn not_converted(&self, job: &Job, rel: &str, e: &anyhow::Error) -> Outcome {
+        if !cratarr_media::convert::damaged(e) {
+            return Outcome::Failed(format!("{rel} could not be converted: {e:#}"));
+        }
+        let file = format!("{}/{rel}", job.dir);
+        tracing::warn!("conversion job {}: {file} is damaged: {e:#}", job.id);
+        let (cat, folder, dir) = (self.lib.catalogue(), job.folder, job.dir.clone());
+        let read = cratarr_core::run::spawn_blocking(move || cat.album_tags(folder, &dir)).await.ok().and_then(Result::ok).unwrap_or_default();
+        let tags = read.into_iter().find(|(r, _)| *r == file).map(|(_, t)| t).unwrap_or_default();
+        let track = damaged_track(rel, &cratarr_domain::naming::Tags(tags));
+        let damaged = cratarr_base::app::good_copies::Damaged { job: job.id, album: job.album.id.clone(), file: (job.folder.number(), format!("{}/{rel}", job.dir)), by: job.by.clone() };
+        // A Replace has a copy in Music already: it says so and stops, as before.
+        let looked = match self.good_copies.get().cloned().filter(|_| job.action == Action::Keep) {
+            Some(copies) => {
+                // It waits before anything is looked for, so an answer that comes at once finds it waiting.
+                self.queue.update(job.id, |j| j.mending = Some(track.clone()));
+                cratarr_core::run::spawn_blocking(move || copies.look_for(&damaged)).await.unwrap_or_else(|e| Err(e.to_string()))
+            }
+            None => Err(String::new()),
+        };
+        match looked {
+            // Cancelled just now: what was begun for it is let go too.
+            Ok(()) if self.queue.get(job.id).is_none() => {
+                self.let_go_copy(&Job { mending: Some(track), ..job.clone() }).await;
+                Outcome::Cancelled
+            }
+            Ok(()) => Outcome::Mending(track),
+            Err(why) => {
+                self.queue.update(job.id, |j| j.mending = None);
+                if !why.is_empty() {
+                    tracing::info!("conversion job {}: no good copy looked for: {why}", job.id);
+                }
+                Outcome::Failed(format!("{track} is damaged: its file can't be read to the end. Nothing was moved."))
+            }
+        }
     }
 
     /// A conversion's swap (`steps`: the originals into the trash, the converted files in their place), in the one turn over the
@@ -633,9 +752,8 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
     }
 
-    /// Converting the Incoming copy must not block a Delete of the kept one beside it.
-    #[test]
-    fn a_job_keeps_only_its_own_copy_busy() {
+    /// A Keep of `al-1`'s copy at `dir` in the Incoming folder `folder`, its `files` to convert, as it is queued.
+    fn keep_waiting(folder: i64, dir: &str, files: &[&str]) -> Job {
         let album = cratarr_core::source::Album {
             id: "al-1".into(),
             title: "A".into(),
@@ -654,21 +772,21 @@ mod tests {
             editions: None,
             release: Default::default(),
         };
-        let job = Job {
+        Job {
             id: 1,
             source: "cratarr".into(),
             album,
-            folder: FolderKey::of_row(2),
-            dir: "A/Album".into(),
+            folder: FolderKey::of_row(folder),
+            dir: dir.into(),
             release_group: None,
             action: Action::Keep,
             year: None,
-            files: vec!["1.flac".into()],
+            files: files.iter().map(|f| (*f).to_string()).collect(),
             limit: cd(),
             done: 0,
             part: 0.0,
             state: State::Waiting,
-            to: "A/Album".into(),
+            to: dir.into(),
             target: 0,
             swap: None,
             event: None,
@@ -678,13 +796,114 @@ mod tests {
             by: None,
             library: None,
             learning: false,
-        };
+            mending: None,
+        }
+    }
+
+    /// Converting the Incoming copy must not block a Delete of the kept one beside it.
+    #[test]
+    fn a_job_keeps_only_its_own_copy_busy() {
+        let job = keep_waiting(2, "A/Album", &["1.flac"]);
         let queue = Queue::open(None);
         queue.change(|jobs| jobs.list.push(job));
         assert!(queue.busy("al-1", FolderKey::of_row(2)));
         assert!(!queue.busy("al-1", FolderKey::of_row(0)), "the record's copy in Music");
         assert!(!queue.busy("al-2", FolderKey::of_row(2)));
         assert_eq!(queue.views()[0].place, (2, "A/Album".to_string()), "the page's job says which copy");
+    }
+
+    /// A Keep of two files above CD quality, the second cut short: its server, the two folders, the Keep as queued, and the whole file.
+    async fn over_a_damaged_track(name: &str) -> (std::sync::Arc<IncomingService>, [PathBuf; 2], Job, Vec<u8>) {
+        use cratarr_media::convert::testing::{sine, write_wav24};
+        let (music, inc) = (folder(&format!("{name}-music")), folder(&format!("{name}-inc")));
+        let svc = std::sync::Arc::new(super::super::tests::on_disk(&music, &inc).await);
+        std::fs::create_dir_all(inc.join("X/A")).unwrap();
+        let (tone, one) = (inc.join("X/A/tone.wav"), inc.join("X/A/01.flac"));
+        write_wav24(&tone, 96_000, &sine(96_000, 1000.0, 0.5, 1.0, 2));
+        cratarr_media::convert::to_flac_told(&tone, &one, cratarr_domain::convert::Limit { bits: 24, rate: 96_000 }, |_| {}).unwrap();
+        std::fs::remove_file(&tone).unwrap();
+        let whole = read(&inc, "X/A/01.flac");
+        put(&inc, "X/A/02.flac", &whole[..whole.len() / 2]);
+        let cat = svc.lib.catalogue();
+        cat.walk_all();
+        cat.tag_for_tests(FolderKey::of_row(1), "X/A/02.flac", &[("title", "Low Tide"), ("tracknumber", "2/9")]);
+        let job = keep_waiting(1, "X/A", &["01.flac", "02.flac"]);
+        svc.queue.change(|jobs| jobs.list.push(job.clone()));
+        (svc, [music, inc], job, whole)
+    }
+
+    /// Who fetches good copies, as a test has it: what it does when asked, and what it was told, in order.
+    struct Copies {
+        asked: Box<dyn Fn(u64) + Send + Sync>,
+        told: std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>,
+    }
+
+    impl cratarr_base::app::good_copies::GoodCopies for Copies {
+        fn look_for(&self, damaged: &cratarr_base::app::good_copies::Damaged) -> Result<(), String> {
+            (self.asked)(damaged.job);
+            self.told.lock().unwrap().push("look");
+            Ok(())
+        }
+
+        fn let_go(&self, _: u64) {
+            self.told.lock().unwrap().push("let go");
+        }
+    }
+
+    /// The good copy lies in place before the Keep has begun to wait: it begins again all the same. So does one a stop came to between
+    /// the copy put in place and the Keep told, at the next start.
+    #[tokio::test]
+    async fn a_good_copy_told_at_once_or_before_a_stop_is_not_missed() {
+        let (svc, [music, inc], _, whole) = over_a_damaged_track("mended-at-once").await;
+        let (weak, runtime, to) = (std::sync::Arc::downgrade(&svc), tokio::runtime::Handle::current(), inc.join("X/A/02.flac"));
+        let asked = move |id: u64| {
+            std::fs::write(&to, &whole).unwrap();
+            runtime.block_on(weak.upgrade().unwrap().good_copy(id, Ok(())));
+        };
+        svc.hear_good_copies(std::sync::Arc::new(Copies { asked: Box::new(asked), told: Default::default() }));
+        svc.run(1).await;
+        let job = svc.queue.get(1).unwrap();
+        assert_eq!((svc.queue.next(), job.mending, job.why), (Some(1), None, None), "begun again");
+        svc.queue.update(1, |j| (j.state, j.mending) = (State::Waiting, Some("Track 2".into())));
+        assert_eq!(svc.queue.next(), None, "it waits");
+        svc.begin_waiting_again().await;
+        assert_eq!(svc.queue.next(), Some(1), "at the next start it begins again");
+        for d in [music, inc] {
+            std::fs::remove_dir_all(d).ok();
+        }
+    }
+
+    /// Cancelled in the moment its good copy begins to be looked for: that is let go last, so nothing is put in place for it.
+    #[tokio::test]
+    async fn a_keep_cancelled_as_its_good_copy_is_asked_for_leaves_none_looked_for() {
+        let (svc, [music, inc], _, _) = over_a_damaged_track("mended-cancelled").await;
+        let (weak, runtime, told) = (std::sync::Arc::downgrade(&svc), tokio::runtime::Handle::current(), std::sync::Arc::<std::sync::Mutex<Vec<&'static str>>>::default());
+        let asked = move |id: u64| runtime.block_on(weak.upgrade().unwrap().cancel(id)).unwrap_or_else(|_| panic!("cancelled"));
+        svc.hear_good_copies(std::sync::Arc::new(Copies { asked: Box::new(asked), told: told.clone() }));
+        svc.run(1).await;
+        assert!(svc.queue.get(1).is_none(), "off the queue");
+        assert_eq!(*told.lock().unwrap(), ["let go", "look", "let go"]);
+        for d in [music, inc] {
+            std::fs::remove_dir_all(d).ok();
+        }
+    }
+
+    /// INC-3: a Keep over a damaged file with nobody to look for a good copy stops before anything is moved, and says which track it is
+    /// in a person's words; what the decoder said is the log's.
+    #[tokio::test]
+    async fn a_keep_names_the_damaged_track_and_moves_nothing() {
+        let (svc, [music, inc], job, whole) = over_a_damaged_track("damaged").await;
+        let why = match svc.run_job(job, &cratarr_domain::serve::who::Acting::Cratarr).await {
+            Outcome::Failed(why) => why,
+            Outcome::Done(_) => "done".into(),
+            Outcome::Cancelled => "cancelled".into(),
+            Outcome::Mending(track) => format!("mending: {track}"),
+        };
+        assert_eq!(why, "Track 2, \"Low Tide\", is damaged: its file can't be read to the end. Nothing was moved.");
+        assert_eq!((read(&inc, "X/A/01.flac").len(), read(&inc, "X/A/02.flac").len()), (whole.len(), whole.len() / 2), "both as they were");
+        for d in [music, inc] {
+            std::fs::remove_dir_all(d).ok();
+        }
     }
 
     fn read(root: &Path, rel: &str) -> Vec<u8> {
@@ -878,6 +1097,7 @@ mod tests {
             by: None,
             library: None,
             learning: false,
+            mending: None,
         };
         {
             let q = Queue::open(Some(file.clone()));

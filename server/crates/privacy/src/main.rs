@@ -1,12 +1,14 @@
 //! `cratarr-privacy <range>`: the privacy check over a range of commits (`base..tip`), as a landing brings it. It reads git
 //! and the two files `git config` names, hands each commit to the pure check, and prints the findings, one a line, never
-//! the name found. `cratarr-privacy --staged`: the staged change's added lines before its commit (the pre-commit hook).
+//! the name found. `cratarr-privacy --commits <range>`: the commit rules over a range (a message's form, the test that comes
+//! with a change, the release note), which read nothing private. `cratarr-privacy --staged`: the staged change's added lines before its commit (the pre-commit hook).
 //! `cratarr-privacy --message <file>`: one message before its commit is made (the commit-msg hook), its
 //! comments stripped as git strips them. `cratarr-privacy --file <file>`: one file's text before it goes out (an issue's
 //! report), every line through the name list, a `#` heading too. `cratarr-privacy --pre-push <remote>`: what a push
 //! publishes (the pre-push hook, git's lines on its standard input): each ref's commits no ref of the remote reaches, the
-//! public line by names only (`push`). Exit 0: none; 1: findings; 2: no check could be made (unconfigured, a list read wrong, git failing), so
-//! a caller never takes an unchecked range for a clean one.
+//! public line by names only (`push`), any other by the commit rules too. Exit 0: none; 1: findings; 2: no check could be made (a list read wrong or named without its mailmap, git
+//! failing), so a caller never takes an unchecked range for a clean one; 3: the check is not this machine's to make, no list of
+//! names being configured. The hooks' calls answer 0 there once what needs no list is checked, and say that names were not.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -26,16 +28,25 @@ const NOTES_BASELINE: &str = "scripts/notes-baseline";
 /// The shape and range findings the repository keeps, by commit ([`check::known`]): where the file is missing, none.
 const KNOWN: &str = "scripts/privacy-known";
 
+/// The exit where no list of names is configured, so names and identities are another machine's to check.
+const NOT_HERE: u8 = 3;
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let done = match args.as_slice() {
+        [range] if !range.starts_with('-') && load().is_ok_and(|l| l.is_none()) => {
+            not_here();
+            return ExitCode::from(NOT_HERE);
+        }
         [flag, file] if flag == "--message" => run_message(file),
         [flag, file] if flag == "--file" => run_file(file),
         [flag] if flag == "--staged" => run_staged(),
         [flag, remote] if flag == "--pre-push" => run_pre_push(remote),
+        [flag, range] if flag == "--commits" && !range.starts_with('-') => run_commits(std::slice::from_ref(range), false),
+        [flag, ours, range] if flag == "--commits" && ours == "--ours" => run_commits(std::slice::from_ref(range), true),
         [range] if !range.starts_with('-') => run(std::slice::from_ref(range), false),
         _ => {
-            eprintln!("usage: cratarr-privacy <base>..<tip> | --message <file> | --file <file> | --staged | --pre-push <remote>");
+            eprintln!("usage: cratarr-privacy <base>..<tip> | --commits [--ours] <base>..<tip> | --message <file> | --file <file> | --staged | --pre-push <remote>");
             return ExitCode::from(2);
         }
     };
@@ -49,9 +60,17 @@ fn main() -> ExitCode {
     }
 }
 
-/// The settings, the name list and the mailmap, each read or the reason no check can be made.
-fn load() -> Result<(check::Settings, NameList, Mailmap), String> {
-    let settings = check::settings(&|key| config(key))?;
+/// What the private check reads: the settings, the name list and the mailmap.
+type Loaded = (check::Settings, NameList, Mailmap);
+
+/// Says that a machine with no list of names left them unchecked.
+fn not_here() {
+    eprintln!("privacy: names were not checked: this machine holds no list of them");
+}
+
+/// The settings, the name list and the mailmap, each read or the reason no check can be made; none where this machine has no list.
+fn load() -> Result<Option<Loaded>, String> {
+    let Some(settings) = check::settings(&|key| config(key))? else { return Ok(None) };
     // The files' paths stay unprinted: a path can hold a name too.
     let list_text = std::fs::read_to_string(&settings.list).map_err(|_| "the privacy list could not be read".to_string())?;
     let list = NameList::parse(&list_text).map_err(|e| match e {
@@ -61,7 +80,21 @@ fn load() -> Result<(check::Settings, NameList, Mailmap), String> {
     })?;
     let mailmap_text = std::fs::read_to_string(&settings.mailmap).map_err(|_| "the privacy mailmap could not be read".to_string())?;
     let mailmap = Mailmap::parse(&mailmap_text);
-    Ok((settings, list, mailmap))
+    Ok(Some((settings, list, mailmap)))
+}
+
+/// `check`'s findings printed by what this machine holds, their count; none, and said so, where it holds no list.
+fn private(check: impl FnOnce(&Rules<'_>) -> Vec<cratarr_privacy::finding::Finding>) -> Result<usize, String> {
+    let Some(loaded) = load()? else {
+        not_here();
+        return Ok(0);
+    };
+    Ok(shown(&check(&rules(&loaded))))
+}
+
+/// What the check reads its rules from, as loaded.
+fn rules((settings, list, mailmap): &Loaded) -> Rules<'_> {
+    Rules { list, mailmap, by_hand: &settings.by_hand, outside: &settings.outside }
 }
 
 /// Findings printed, one a line; their count.
@@ -74,29 +107,24 @@ fn shown(found: &[cratarr_privacy::finding::Finding]) -> usize {
 
 /// One message's findings printed; their count.
 fn run_message(file: &str) -> Result<usize, String> {
-    let (settings, list, mailmap) = load()?;
     let raw = std::fs::read_to_string(file).map_err(|_| "the message could not be read".to_string())?;
     let message = git(&["stripspace", "--strip-comments"], Some(&raw))?;
     let trailers = commit::parse_trailers(&git(&["interpret-trailers", "--parse"], Some(&message))?);
     let author = commit::parse_ident(&git(&["var", "GIT_AUTHOR_IDENT"], None)?);
-    let rules = Rules { list: &list, mailmap: &mailmap, by_hand: &settings.by_hand };
-    Ok(shown(&check::message_check(&message, &trailers, &author, &rules)))
+    let names = private(|rules| check::message_check(&message, &trailers, &author, rules))?;
+    Ok(names + shown(&check::message_form(&message)))
 }
 
 /// One file's findings printed (its lines' names); their count.
 fn run_file(file: &str) -> Result<usize, String> {
-    let (settings, list, mailmap) = load()?;
     let text = std::fs::read_to_string(file).map_err(|_| "the file could not be read".to_string())?;
-    let rules = Rules { list: &list, mailmap: &mailmap, by_hand: &settings.by_hand };
-    Ok(shown(&check::file_check(&text, &rules)))
+    private(|rules| check::file_check(&text, rules))
 }
 
 /// The staged change's findings printed (its added lines' names); their count.
 fn run_staged() -> Result<usize, String> {
-    let (settings, list, mailmap) = load()?;
     let patch = git(&["-c", "core.quotePath=false", "diff", "--cached", "-p", "-U0", "--no-color", "--no-ext-diff"], None)?;
-    let rules = Rules { list: &list, mailmap: &mailmap, by_hand: &settings.by_hand };
-    Ok(shown(&check::staged_check(&patch, &rules)))
+    private(|rules| check::staged_check(&patch, rules))
 }
 
 /// What a push publishes, checked ref by ref (`push::push_checks`): each refused ref named; the findings' count.
@@ -115,7 +143,7 @@ fn run_pre_push(remote: &str) -> Result<usize, String> {
     });
     let mut found = 0;
     for c in push::push_checks(&pushed, on_remote.as_deref(), &baseline) {
-        let n = run(&c.revs, c.names_only)?;
+        let n = run(&c.revs, c.names_only)? + if c.names_only { 0 } else { run_commits(&c.revs, false)? };
         if n > 0 {
             eprintln!("privacy: {} refused by the findings above", c.remote_ref);
         }
@@ -124,9 +152,31 @@ fn run_pre_push(remote: &str) -> Result<usize, String> {
     Ok(found)
 }
 
-/// The commits of `revs` (as `git log` takes them) checked, by names only where `names_only`; the findings printed, their count.
+/// The commits of `revs` (as `git log` takes them) checked for what is private, by names only where `names_only`; the findings
+/// printed, their count.
 fn run(revs: &[String], names_only: bool) -> Result<usize, String> {
-    let (settings, list, mailmap) = load()?;
+    let reads = reads(revs, names_only)?;
+    private(|rules| {
+        let found = check::check(&reads, rules);
+        eprintln!("privacy: {} commits checked, {} findings", reads.len(), found.len());
+        found
+    })
+}
+
+/// The commits of `revs` held to the commit rules; the findings printed, their count. The release note is asked where the
+/// machine is the project's, which holds a list of names or is `said` to be (the gate's stage, which holds none), and elsewhere
+/// that it wasn't is said.
+fn run_commits(revs: &[String], said: bool) -> Result<usize, String> {
+    let ours = said || check::settings(&|key| config(key))?.is_some();
+    let reads = reads(revs, false)?;
+    let found = shown(&check::commits(&reads, ours));
+    eprintln!("commits: {} commits read, {found} findings{}", reads.len(), if ours { "" } else { "; not asked: a release note, which is written when a proposal is taken in" });
+    Ok(found)
+}
+
+/// The commits of `revs` (as `git log` takes them), oldest first, each as the checks read it; where `names_only`, none after a
+/// baseline.
+fn reads(revs: &[String], names_only: bool) -> Result<Vec<Read>, String> {
     let format = format!("--format={}", commit::LOG_FORMAT);
     let mut args = vec!["log", "--reverse", "--topo-order", format.as_str()];
     args.extend(revs.iter().map(String::as_str));
@@ -144,20 +194,19 @@ fn run(revs: &[String], names_only: bool) -> Result<usize, String> {
         let kept = known.get(&c.id).cloned().unwrap_or_default();
         reads.push(Read { commit: c, trailers, patch, shaped: is_shaped, noted: is_noted, kept });
     }
-    let rules = Rules { list: &list, mailmap: &mailmap, by_hand: &settings.by_hand };
-    let found = shown(&check::check(&reads, &rules));
-    eprintln!("privacy: {} commits checked, {found} findings", reads.len());
-    Ok(found)
+    Ok(reads)
 }
 
-/// The commits of `revs` after the commit `file` names; none where the file is missing (the shape rules then read every
-/// commit, the bug register's none).
+/// The commits of `revs` after the commit `file` names, all of them where that commit is not held here (a public clone); none where
+/// the file is missing (the shape rules then read every commit, the bug register's none).
 fn after(revs: &[String], file: &str) -> Result<Option<HashSet<String>>, String> {
     let Some(base) = baseline(file)? else { return Ok(None) };
     let not_base = format!("^{base}");
     let mut args = vec!["rev-list"];
     args.extend(revs.iter().map(String::as_str));
-    args.push(&not_base);
+    if git(&["cat-file", "-e", &format!("{base}^{{commit}}")], None).is_ok() {
+        args.push(&not_base);
+    }
     let ids = git(&args, None)?;
     Ok(Some(ids.lines().map(str::to_string).collect()))
 }

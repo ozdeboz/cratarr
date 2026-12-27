@@ -33,7 +33,7 @@ pub struct Copies {
     pub albums: Vec<cratarr_core::source::Album>,
 }
 
-/// An Incoming conversion that failed (its queue's job), as Health's item names it: the album it is of, and why.
+/// An Incoming conversion that failed (its queue's job) or a move given up, as Health's item names it: the album it is of, and why.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Failed {
     pub source: String,
@@ -60,10 +60,13 @@ pub trait HealthHost: cratarr_base::app::base_host::BaseHost + Send + Sync + 'st
     fn commands(&self) -> &Arc<cratarr_base::app::commands::Commands>;
     /// The outside services Cratarr calls out to, their turns' holds (`App::outside`).
     fn outside(&self) -> &Arc<cratarr_outside::app::outside::Outside>;
-    /// Incoming's albums, each server's, with the copies they stand against (the Library's one list, `App::albums`).
-    fn incoming_copies<'a>(&'a self, acting: &'a cratarr_domain::serve::who::Acting) -> Asked<'a, Vec<Copies>>;
+    /// Incoming's albums, each server's, with the copies they stand against (the Library's one list, `App::albums`); `only`, a server
+    /// and an album of it: that album alone.
+    fn incoming_copies<'a>(&'a self, only: Option<(&'a str, &'a str)>, acting: &'a cratarr_domain::serve::who::Acting) -> Asked<'a, Vec<Copies>>;
     /// Incoming's conversions that failed (its queue's jobs).
     fn conversions_failed(&self) -> Vec<Failed>;
+    /// The moves a stop cut short that could not begin again (Incoming's, CPY-8).
+    fn moves_given_up(&self) -> Asked<'_, anyhow::Result<Vec<Failed>>>;
     /// The conversion queues set aside (each its name and when) and whether the queue is not kept (Incoming's, server outside 7).
     fn conversion_queue_aside(&self) -> (Vec<(String, Option<i64>)>, bool);
     /// Lidarr's settings and client, as Incoming holds them.
@@ -80,10 +83,11 @@ pub trait HealthHost: cratarr_base::app::base_host::BaseHost + Send + Sync + 'st
     fn request_marks<'a>(&'a self, library: &'a cratarr_index::serve::library::Library, catalogue: &'a Arc<cratarr_store::catalogue::Catalogue>, userdata: &'a Arc<cratarr_store::userdata::UserData>) -> Asked<'a, anyhow::Result<Arc<cratarr_base::app::requests_base::Marks>>>;
     /// The Wants' hand-overs (DW6, DW17): Lidarr's refusals on its row, the Wants nothing fetches (`requests::handover_findings`).
     fn handover_findings<'a>(&'a self, library: &'a cratarr_index::serve::library::Library, catalogue: &'a Arc<cratarr_store::catalogue::Catalogue>, userdata: &'a Arc<cratarr_store::userdata::UserData>) -> Asked<'a, anyhow::Result<Vec<Finding>>>;
-    /// The records arrived in Incoming and waiting to be added (the intake cards' list).
-    fn arrived(&self) -> Asked<'_, Vec<Arrived>>;
-    /// The records found missing tracks whose rows still fit them (A3.4), each with its row, by id (OWN-1 health row 9).
-    fn records_still_short<'a>(&'a self, library: &'a Arc<cratarr_index::serve::library::Library>, userdata: &'a Arc<cratarr_store::userdata::UserData>) -> Asked<'a, anyhow::Result<RecordsShort>>;
-    /// The records an administrator held complete, by id (Incoming's `album_complete`; OWN-1 health row 10).
-    fn records_held_complete<'a>(&'a self, userdata: &'a Arc<cratarr_store::userdata::UserData>) -> Asked<'a, anyhow::Result<HashSet<String>>>;
+    /// The records arrived in Incoming and waiting to be added (the intake cards' list), or that album alone.
+    fn arrived<'a>(&'a self, only: Option<&'a str>) -> Asked<'a, Vec<Arrived>>;
+    /// The records found missing tracks whose rows still fit them (A3.4), each with its row, by id (OWN-1 health row 9); `only`: that
+    /// record's alone.
+    fn records_still_short<'a>(&'a self, library: &'a Arc<cratarr_index::serve::library::Library>, userdata: &'a Arc<cratarr_store::userdata::UserData>, only: Option<&'a str>) -> Asked<'a, anyhow::Result<RecordsShort>>;
+    /// The records an administrator held complete, by id (Incoming's `album_complete`; OWN-1 health row 10); `only`: that record's alone.
+    fn records_held_complete<'a>(&'a self, userdata: &'a Arc<cratarr_store::userdata::UserData>, only: Option<&'a str>) -> Asked<'a, anyhow::Result<HashSet<String>>>;
 }

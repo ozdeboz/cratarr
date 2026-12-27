@@ -1,13 +1,14 @@
 // The composers (lib/library/composers): by their sort name, and in the order chosen.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import './harness/orderRules.ts';
 
-const { byComposer, composersInOrder } = await import('../src/lib/library/composers.ts');
+const { composersInOrder } = await import('../src/lib/library/composers.ts');
 
 test('composers by their sort name, accents and case aside', () => {
   const c = (name: string, sort_name?: string) => ({ key: name, name, sort_name, records: 1 });
   const list = [c('Johann Sebastian Bach', 'Bach, Johann Sebastian'), c('Béla Bartók', 'Bartók, Béla'), c('Arvo Pärt', 'Pärt, Arvo'), c('anonymous')];
-  assert.deepEqual([...list].sort(byComposer).map((x) => x.name), ['anonymous', 'Johann Sebastian Bach', 'Béla Bartók', 'Arvo Pärt']);
+  assert.deepEqual(composersInOrder(list, 'name', false).map((x) => x.name), ['anonymous', 'Johann Sebastian Bach', 'Béla Bartók', 'Arvo Pärt']);
 });
 
 test('the composers in the order chosen: by name, or by how many records, as many by name; turned round', () => {

@@ -12,7 +12,7 @@ use cratarr_rules::radio::{Mode as RadioMode, RadioBy};
 
 use cratarr_core::app::error::ToggleError;
 use super::along_base::FollowTarget;
-use super::queue_base::{PlayedOn, Repeat};
+use super::queue_base::{PlayedOn, Repeat, Then};
 use cratarr_domain::app::radio_base::{AutoMode, AutoplayMode, Within};
 
 /// A track as players hold it: the page's own description (`LocalTrack` in web/src/lib/playing/localPlayer.svelte.ts).
@@ -391,12 +391,17 @@ pub enum Command {
         on: bool,
     },
     /// The tracks after the playing one, out; the playing track plays on. Answered with its Undo (`restore`). A player is
-    /// told the upcoming tracks (none).
-    Clear,
+    /// told the upcoming tracks (none). `then`: whether repeat or Autoplay fills the queue again (MORE-9).
+    Clear {
+        #[serde(default, skip_serializing_if = "Then::goes_on")]
+        #[cfg_attr(test, ts(optional, as = "Option<Then>"))]
+        then: Then,
+    },
     /// Undo of a shuffle or a clear: the tracks that were to come, back (less those played since), in place of what is
     /// to come now (Autoplay's, meanwhile). A player is told the upcoming tracks.
     Restore { tracks: Vec<QueueTrack> },
-    /// Repeat off, one (the playing track) or all (the album or playlist), decision 0033 amended.
+    /// Repeat off, or all: the queue goes round, its next round waiting one ahead (decision 0033, amended 2026-12-21; MORE-8). On
+    /// turns Autoplay off.
     Repeat { mode: Repeat },
     /// Radio on or off (decision 0036, amended): while on, the player inserts `count` tracks like each own track
     /// (`by` the track, its artist or its era) right after it; off, or another `by` or `count` while on, takes the
@@ -449,7 +454,8 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         end_of_track: bool,
     },
-    /// Entry `entry` (or the one at place `index`) out.
+    /// Entry `entry` (or the one at place `index`) out. `then`, for the last track to come: whether repeat or Autoplay fills the
+    /// queue again (MORE-9).
     Remove {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(test, ts(optional))]
@@ -457,6 +463,9 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(test, ts(optional))]
         entry: Option<String>,
+        #[serde(default, skip_serializing_if = "Then::goes_on")]
+        #[cfg_attr(test, ts(optional, as = "Option<Then>"))]
+        then: Then,
     },
     /// To entry `entry` (or the one at place `index`), from its start.
     Jump {
@@ -811,6 +820,8 @@ pub struct QueueItem {
 pub trait Players: Send + Sync {
     fn get(&self, name: &str, acting: &cratarr_domain::serve::who::Acting) -> Option<PlayerView>;
     fn followed(&self, acting: &cratarr_domain::serve::who::Acting) -> Option<PlayerView>;
+    /// Every player online, with its queue.
+    fn online(&self, acting: &cratarr_domain::serve::who::Acting) -> Vec<PlayerView>;
     fn summary(&self, acting: &cratarr_domain::serve::who::Acting) -> String;
     fn command<'a>(&'a self, name: &'a str, command: Command, acting: &'a cratarr_domain::serve::who::Acting) -> Pin<Box<dyn Future<Output = Result<(), ToggleError>> + Send + 'a>>;
 }

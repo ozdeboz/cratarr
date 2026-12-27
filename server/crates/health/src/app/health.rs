@@ -23,7 +23,7 @@ use cratarr_domain::{
     app::health_findings::finding, app::health_findings::ITEMS, app::health_findings::n, count::thousands,
 };
 use cratarr_domain::app::health_findings::queue_set_aside;
-use super::health_host::{Arrived, LibraryNamed};
+use super::health_host::{Arrived, Failed, LibraryNamed};
 
 /// At most this many files an item names.
 const FILES: usize = 30;
@@ -265,6 +265,19 @@ pub fn incoming(upgrades: u64, duplicates: u64, failed: u64) -> Vec<Finding> {
         out.push(finding("incoming", "incoming:failed", Level::Warning, failed, n(failed, "conversion failed", "conversions failed")));
     }
     out
+}
+
+/// The records whose move was given up after a stop (CPY-8), each with why. Pure.
+pub fn not_moved(given_up: &[Failed]) -> Option<Finding> {
+    let count = given_up.len() as u64;
+    let mut f = finding("incoming", "incoming:not-moved", Level::Warning, count, n(count, "record was not moved", "records were not moved"));
+    f.items = failed_items(given_up);
+    (count > 0).then_some(f)
+}
+
+/// Each with its record and why.
+fn failed_items(failed: &[Failed]) -> Vec<Item> {
+    failed.iter().map(|j| Item { title: j.title.clone(), line: j.why.clone(), album: Some((j.source.clone(), j.album.clone())), ..Item::default() }).collect()
 }
 
 /// The conversion queue as the start left it (the audit of 2026-12-10, server outside 7; as Soulseek's, P7): the queues set aside
@@ -668,7 +681,7 @@ impl Checks<'_> {
         let (files, playlists, incoming, analysis, servers, library) = tokio::join!(
             self.check_files(),
             self.check_playlists(acting),
-            self.check_incoming(acting),
+            self.check_incoming(None, acting),
             self.check_analysis(),
             self.check_servers(acting),
             self.check_library()
@@ -728,7 +741,8 @@ impl Checks<'_> {
     /// A record's own problems (0.14, the owner, 2026-11-02: on its page and in its menu): its issues by the one rule (IS.10, the
     /// same reader and rule as Health's: `record_findings`), the checks that name records as the report runs them, and its tracks'
     /// files as the catalogue read them. Not the report's other domains, and not through `ordered`: what the report found first
-    /// stays its own.
+    /// stays its own. Its own rows alone are read, of the copies waiting and of its issues (0.20.2: ten records asked about at once held
+    /// ten whole libraries, 150 MB on 36,900 songs).
     pub async fn record_health(&self, source: &str, album: &str, acting: &cratarr_domain::serve::who::Acting) -> anyhow::Result<RecordHealth> {
         let library = self.0.index().cloned().filter(|_| source == cratarr_core::source::cratarr::KIND.id);
         let catalogue = self.0.cat().cloned().filter(|_| source == cratarr_core::source::cratarr::KIND.id);
@@ -739,7 +753,9 @@ impl Checks<'_> {
                 None => Ok(Vec::new()),
             }
         };
-        let (short, incoming, issues) = tokio::join!(self.check_short(), self.check_incoming(acting), issues);
+        // A file is Cratarr's own library's alone, so another server's album has none that sounds short.
+        let short = async { if library.is_some() { self.check_short(Some(album)).await } else { Ok(Vec::new()) } };
+        let (short, incoming, issues) = tokio::join!(short, self.check_incoming(Some((source, album)), acting), issues);
         let found = [short?, incoming?, issues?].concat();
         let mut wrong = Vec::new();
         // Its files' problems: only the own library's records have files Cratarr read.
@@ -779,7 +795,7 @@ impl Checks<'_> {
         let c = self.0.library().catalogue();
         let status = cratarr_core::run::spawn_blocking(move || c.status()).await??;
         let mut out = files(&status.issues);
-        out.extend(self.check_short().await?);
+        out.extend(self.check_short(None).await?);
         Ok(out)
     }
 
@@ -791,12 +807,21 @@ impl Checks<'_> {
     ///   or play it to its end);
     /// - **breaking off**: any other (a FLAC's damaged frames, decoding stopped): replace it, or play it to where it
     ///   breaks off.
-    async fn check_short(&self) -> anyhow::Result<Vec<Finding>> {
+    ///
+    /// `only`: the files of that album of Cratarr's own, of every copy.
+    async fn check_short(&self, only: Option<&str>) -> anyhow::Result<Vec<Finding>> {
         let c = self.0.library().catalogue();
-        let library = self.0.index().cloned();
+        let (library, only) = (self.0.index().cloned(), only.map(str::to_string));
         let found = cratarr_core::run::spawn_blocking(move || -> anyhow::Result<Vec<(&'static str, Item, i64)>> {
             let mut out = Vec::new();
-            for (folder, rel, path, given, heard) in c.shorter_than_heard(SHORT_SLACK_MS)? {
+            let short = match only {
+                Some(album) => {
+                    let files = library.as_ref().map(|library| library.files_of_record(&album)).transpose()?.unwrap_or_default();
+                    files.iter().map(|(_, folder, rel, _)| c.shorter_than_heard(SHORT_SLACK_MS, Some((*folder, rel)))).collect::<anyhow::Result<Vec<_>>>()?.concat()
+                }
+                None => c.shorter_than_heard(SHORT_SLACK_MS, None)?,
+            };
+            for (folder, rel, path, given, heard) in short {
                 let cause = short_cause(&path, heard);
                 let song = library.as_ref().and_then(|library| library.song_at(cratarr_domain::ids::FolderKey::of_row(folder), &rel).ok().flatten());
                 let (dir, file) = rel.rsplit_once('/').unwrap_or(("", rel.as_str()));
@@ -890,7 +915,7 @@ impl Checks<'_> {
     /// stores), a finding per kind with every record it names, none cut (T-HS01-6); `only`: one record's. An open request's mark on
     /// a record missing tracks rides along.
     async fn record_findings(&self, library: &std::sync::Arc<cratarr_index::serve::library::Library>, catalogue: &std::sync::Arc<cratarr_store::catalogue::Catalogue>, userdata: &std::sync::Arc<cratarr_store::userdata::UserData>, only: Option<&str>) -> anyhow::Result<Vec<Finding>> {
-        let (short, held) = (self.0.records_still_short(library, userdata).await?, self.0.records_held_complete(userdata).await?);
+        let (short, held) = (self.0.records_still_short(library, userdata, only).await?, self.0.records_held_complete(userdata, only).await?);
         let (library2, catalogue2, userdata2, only) = (library.clone(), catalogue.clone(), userdata.clone(), only.map(str::to_string));
         let issued = cratarr_core::run::spawn_blocking(move || super::record_issues::of(&library2, &catalogue2, &userdata2, only.as_deref(), &short, &held)).await??;
         let marks = if issued.iter().any(|i| i.issue.key == "library:incomplete") { self.0.request_marks(library, catalogue, userdata).await.ok() } else { None };
@@ -919,8 +944,10 @@ impl Checks<'_> {
         Ok(vec![f])
     }
 
-    async fn check_incoming(&self, acting: &cratarr_domain::serve::who::Acting) -> anyhow::Result<Vec<Finding>> {
-        let copies = self.0.incoming_copies(acting).await;
+    /// Incoming's own findings: its copies that stand against a kept one (`only`, a server and its album: that one's), its conversions
+    /// failed, its moves given up and its arrivals.
+    async fn check_incoming(&self, only: Option<(&str, &str)>, acting: &cratarr_domain::serve::who::Acting) -> anyhow::Result<Vec<Finding>> {
+        let copies = self.0.incoming_copies(only, acting).await;
         // Every copy waiting stood against the library's, off the async workers (SCENARIOS-S3 (d)).
         let (mut better, mut twice) = cratarr_core::run::spawn_blocking(move || {
             cratarr_core::run::noted("health standing");
@@ -934,16 +961,12 @@ impl Checks<'_> {
             match f.key.as_str() {
                 "incoming:upgrades" => f.items = std::mem::take(&mut better),
                 "incoming:duplicates" => f.items = std::mem::take(&mut twice),
-                "incoming:failed" => {
-                    f.items = jobs
-                        .iter()
-                        .map(|j| Item { title: j.title.clone(), line: j.why.clone(), album: Some((j.source.clone(), j.album.clone())), ..Item::default() })
-                        .collect();
-                }
+                "incoming:failed" => f.items = failed_items(&jobs),
                 _ => {}
             }
         }
-        out.extend(arrived(&self.0.arrived().await));
+        out.extend(not_moved(&self.0.moves_given_up().await?));
+        out.extend(arrived(&self.0.arrived(only.map(|(_, album)| album)).await));
         // The conversion queue set aside or not kept (server outside 7), from its folder: said after a restart too.
         let (aside, frozen) = self.0.conversion_queue_aside();
         out.extend(conversion_queue(&aside, frozen));
@@ -1386,13 +1409,13 @@ mod tests {
     /// O5: the background reading paused by an administrator is said on Health.
     #[test]
     fn background_reading_paused_shows_on_health() {
-        let _one = cratarr_store::app::switches::TEST_STATE.blocking_write();
+        let one = cratarr_store::app::switches::TEST_STATE.blocking_write();
         let shown = || check_connections(&cratarr_outside::app::outside::Outside::for_tests(), &[], cratarr_core::app::moment::now_secs()).into_iter().find(|f| f.key == "connections:background-paused");
-        let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BACKGROUND, false);
+        let was = cratarr_store::app::switches::set_for_tests(&one, cratarr_store::app::switches::BACKGROUND, false);
         let paused = shown();
-        cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BACKGROUND, true);
+        cratarr_store::app::switches::set_for_tests(&one, cratarr_store::app::switches::BACKGROUND, true);
         let on = shown();
-        cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BACKGROUND, was);
+        cratarr_store::app::switches::set_for_tests(&one, cratarr_store::app::switches::BACKGROUND, was);
         assert!(on.is_none());
         assert_eq!(paused.expect("shown").open, Some(Open { page: "connections", switch: None, thing: None }), "G9: opens Settings' Connections list");
     }
@@ -1554,6 +1577,18 @@ mod tests {
         ordered(vec![f("b", Level::Critical)], 300);
         let back = ordered(vec![f("a", Level::Info)], 400);
         assert_eq!(back[0].since, 400);
+    }
+
+    #[test]
+    fn a_record_not_moved_is_said_with_why() {
+        assert_eq!(not_moved(&[]), None);
+        let one = Failed { source: "cratarr".into(), album: "al-1".into(), title: "Zebra".into(), why: Some("no room".into()) };
+        let found = not_moved(std::slice::from_ref(&one));
+        assert!(found.is_some(), "one is said");
+        let f = found.unwrap();
+        assert_eq!((f.title.as_str(), f.level, f.count, f.name.as_str()), ("1 record was not moved", Level::Warning, 1, "Records not moved"));
+        assert_eq!(f.items, [Item { title: "Zebra".into(), line: Some("no room".into()), album: Some(("cratarr".into(), "al-1".into())), ..Item::default() }]);
+        assert_eq!(not_moved(&[one.clone(), one]).unwrap().title, "2 records were not moved");
     }
 
     #[test]

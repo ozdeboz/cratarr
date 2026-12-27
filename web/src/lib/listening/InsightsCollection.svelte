@@ -4,6 +4,8 @@
   // one series each in the accent, labelled directly; the playlists' figures as tiles and the tracks in the most
   // playlists as a list. Five views, chosen in the tabs' pill: Overview (the figures, quality and decades), Genres and
   // Artists (all of them), Tracks (those in playlists), Discovery (what Discover found, the owner 2026-10-25).
+  import { arranged } from '../wasm/order';
+  import { sizeText } from '../core/amounts';
   import { matchesSearch, searchNone } from '../lists/pageView.svelte';
   import { hrefOf, viewOn } from '../core/addresses';
   import { type Count, type DiscoverView, type Insights, type Layered } from '../core/api';
@@ -19,7 +21,6 @@ import { getDiscover, getDiscoverExcluded, getDiscoverMissing } from './calls';
   let { data }: { data: Insights } = $props();
 
   const num = (n: number) => n.toLocaleString();
-  const size = (bytes: number) => (bytes >= 1e12 ? `${(bytes / 1e12).toFixed(1)} TB` : `${Math.round(bytes / 1e9)} GB`);
   const share = (part: number, whole: number) => (whole ? part / whole : 0);
   const pct = (s: number) => `${Math.round(100 * s)}%`;
   const widest = (rows: Count[]) => Math.max(1, ...rows.map((r) => r.n));
@@ -48,7 +49,7 @@ import { getDiscover, getDiscoverExcluded, getDiscoverMissing } from './calls';
     { value: num(l.artists), label: 'artists' },
     { value: num(p.playlists), label: 'playlists' },
     { value: num(Math.round(l.duration_ms / 3_600_000)), label: 'hours' },
-    { value: size(l.bytes), label: 'on disk' },
+    { value: sizeText(l.bytes), label: 'on disk' },
     // From Tracks' old tiles, what is worth a look (the owner, 2026-10-23): tracks a playlist names but no file has.
     ...(p.missing ? [{ value: num(p.missing), label: 'missing from playlists' }] : []),
     ...(o?.incoming_albums
@@ -111,7 +112,7 @@ import { getDiscover, getDiscoverExcluded, getDiscoverMissing } from './calls';
   const counted = (names: string[]): Count[] => {
     const n = new Map<string, number>();
     for (const x of names) n.set(x, (n.get(x) ?? 0) + 1);
-    return [...n.entries()].map(([name, c]) => ({ name, n: c })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+    return arranged([...n].map(([name, c]) => ({ name, n: c })), 'value', false, (c) => ({ value: -c.n, title: c.name }));
   };
   const found = $derived(disc?.found?.albums ?? []);
   const asked = $derived(Object.values(disc?.requests ?? {}).filter((r) => r.status !== 'cancelled' && r.status !== 'declined'));
@@ -143,7 +144,7 @@ import { getDiscover, getDiscoverExcluded, getDiscoverMissing } from './calls';
   const discKinds = $derived(counted(found.map((a) => a.kind ?? 'Unknown')));
   const discDecades = $derived.by(() => {
     const d = counted(found.flatMap((a) => (a.year ? [`${Math.floor(a.year / 10) * 10}s`] : [])));
-    return d.sort((a, b) => a.name.localeCompare(b.name));
+    return arranged(d, 'title', false, (c) => ({ title: c.name }));
   });
   const discTallest = $derived(widest(discDecades));
 </script>
@@ -163,8 +164,8 @@ import { getDiscover, getDiscoverExcluded, getDiscoverMissing } from './calls';
 {#snippet bars(title: string, all: Layered[])}
   {@const listed = prefs.insightsCount === 'listed'}
   <!-- Every one comes (the server ranks none away): each order is the top of the whole set; the first SHOWN of it. -->
-  {@const counted = listed ? all.filter((r) => r.listed > 0).sort((x, y) => y.listed - x.listed || x.name.localeCompare(y.name)) : all}
-  {@const rows = (prefs.insightsSort === 'az' ? [...counted].sort((x, y) => x.name.localeCompare(y.name)) : counted).filter((r) => matchesSearch(r.name)).slice(0, SHOWN)}
+  {@const counted = listed ? arranged(all.filter((r) => r.listed > 0), 'value', false, (r) => ({ value: -r.listed, title: r.name })) : all}
+  {@const rows = (prefs.insightsSort === 'az' ? arranged(counted, 'title', false, (r) => ({ title: r.name })) : counted).filter((r) => matchesSearch(r.name)).slice(0, SHOWN)}
   {@const value = (r: Layered) => (listed ? r.listed : r.n)}
   {@const most = Math.max(1, ...rows.map(value))}
   {#if rows.length}

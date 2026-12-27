@@ -16,3 +16,8 @@ export const queuedHere = (mine: readonly Queued[], j: Queued) =>
 export function toldOf<J extends Queued & { by?: string | null }>(ended: readonly J[], admin: boolean, mine: readonly Queued[]): J[] {
   return admin ? [...ended] : ended.filter((j) => !!j.by || queuedHere(mine, j));
 }
+
+/** What a queued record is at, for its row: what it waits for where that is its own (a good copy of a damaged track, a library's layout
+ *  still being learnt), else its conversion. */
+export const atWork = (j: { state: string; why?: string | null; done: number; total: number }) =>
+  j.state === 'waiting' ? (j.why ?? 'Waiting to convert') : `Converting ${j.done} of ${j.total}`;

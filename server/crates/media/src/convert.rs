@@ -187,6 +187,31 @@ pub fn needs_conversion(path: &Path, limit: Limit) -> Result<Option<SourceFormat
     Ok(limit.exceeded_by(f.sample_rate, f.bits_per_sample).then_some(f))
 }
 
+/// A FLAC that decoded to its end with less sound than it says it holds.
+#[derive(Debug)]
+struct SoundMissing {
+    samples: u64,
+}
+
+impl std::fmt::Display for SoundMissing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} samples of its sound are missing", self.samples)
+    }
+}
+
+impl std::error::Error for SoundMissing {}
+
+/// Whether a conversion's failure says its file is damaged: cut short, sound missing, or not decodable. Not one that could not
+/// be reached, nor a copy that could not be written.
+pub fn damaged(e: &anyhow::Error) -> bool {
+    use symphonia::core::errors::Error;
+    e.is::<SoundMissing>() || e.chain().any(|c| match c.downcast_ref::<Error>() {
+        Some(Error::DecodeError(_)) => true,
+        Some(Error::IoError(io)) => io.kind() == std::io::ErrorKind::UnexpectedEof,
+        _ => false,
+    })
+}
+
 /// Convert a lossless file to FLAC at `limit` (the source's rate or bit depth where lower), with all its tags and
 /// pictures. The output appears whole or not at all: it is written to a temporary file next to it, then renamed.
 /// `output` may be `input` itself. It gets the input's permissions, as a copy would (a new file's own were 644 where
@@ -269,6 +294,11 @@ fn convert_to(input: &Path, out: &Path, limit: Limit, raw: Option<&Path>, title:
         rate,
         &mut tee,
     )?;
+    // The decoder steps over a stretch gone bad without a word; the copy replaces the original, so it never has a gap.
+    let samples = crate::analysis::missing(format.container == Container::Flac, format.frames, read);
+    if samples > 0 {
+        return Err(SoundMissing { samples }.into());
+    }
     if let Some(mut w) = raw_out {
         w.flush()?;
     }
@@ -403,7 +433,7 @@ impl Source {
             _ => return Ok(None),
         };
         let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
-        let mss = MediaSourceStream::new(Box::new(file), Default::default());
+        let mss = MediaSourceStream::new(Box::new(crate::span::Span::new(file, 0)?), Default::default());
         let reader = symphonia::default::get_probe()
             .probe(&Hint::new(), mss, FormatOptions::default(), MetadataOptions::default())
             .with_context(|| format!("reading {}", path.display()))?;
@@ -880,6 +910,90 @@ mod tests {
         assert!(told.len() > 10, "{told:?}");
         assert!(told.windows(2).all(|w| w[0] < w[1]), "{told:?}");
         assert_eq!(told.last(), Some(&1.0));
+    }
+
+    /// A file cut short is damaged; one that is not there, or a copy with nowhere to go, is not.
+    #[test]
+    fn a_file_cut_short_is_told_from_one_out_of_reach() {
+        let d = temp_dir();
+        let (src, cut, out) = (d.join("whole.flac"), d.join("cut.flac"), d.join("out.flac"));
+        write_flac(&src, 96_000, 24, &sine(96_000, 1000.0, 0.5, 3.0, 2));
+        let bytes = std::fs::read(&src).unwrap();
+        std::fs::write(&cut, &bytes[..bytes.len() / 2]).unwrap();
+        let e = to_cd_flac(&cut, &out).expect_err("no copy of a damaged file");
+        assert!(damaged(&e), "{e:#}");
+        assert!(!out.exists(), "nothing left of it");
+        for (from, to) in [(d.join("gone.flac"), out), (src, d.join("no-folder/out.flac"))] {
+            let e = to_cd_flac(&from, &to).unwrap_err();
+            assert!(!damaged(&e), "{e:#}");
+        }
+    }
+
+    /// A FLAC with something behind its last frame is heard and converted to its last sample, as one with nothing behind it, whatever
+    /// its last block's length: a tag, a cover's worth of bytes, or what a longer file left where this one was written over it, whole
+    /// frames among it that fit in themselves.
+    #[test]
+    fn a_flac_with_bytes_behind_it_keeps_its_last_block() {
+        let d = temp_dir();
+        let (src, out) = (d.join("in.flac"), d.join("out.flac"));
+        let mut noise = 1u32;
+        let mut next = || {
+            noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            noise
+        };
+        let id3v1 = [&b"TAG"[..], &[b' '; 125]].concat();
+        let bytes: Vec<u8> = (0..300_000).map(|_| (next() >> 24) as u8).collect();
+        for last in [4096, 3807, 340, 5] {
+            let n = 4096 * 20 + last;
+            let sound: Vec<f64> = (0..n).map(|i| 0.3 * (i as f64 * 0.05).sin() + f64::from(next() >> 8) / 1e9).collect();
+            write_flac(&src, 44_100, 16, &[sound, vec![0.1; n]]);
+            let whole = std::fs::read(&src).unwrap();
+            let mut frames = Vec::new();
+            let mut opened = crate::analysis::open(&src).unwrap();
+            while let Some(p) = opened.reader.next_packet().unwrap() {
+                frames.push(p.data.to_vec());
+            }
+            let again = frames[frames.len() - 3..].concat();
+            let torn = [&frames[4][1000..], &again[..]].concat();
+            let tails: [(&str, &[u8]); 7] = [
+                ("its last three frames again", &again),
+                ("a torn frame and them", &torn),
+                ("nothing", &[]),
+                ("zeros", &[0; 100]),
+                ("an ID3v1 tag", &id3v1),
+                ("an APE tag's end", b"APETAGEX\xd0\x07\0\0 \0\0\0"),
+                ("300 kB", &bytes),
+            ];
+            for (what, tail) in tails {
+                std::fs::write(&src, [&whole[..], tail].concat()).unwrap();
+                let heard = crate::analysis::walk(&src, |_, _, _| {}).unwrap();
+                assert_eq!((heard.frames, heard.damaged), (n as u64, 0), "{what} behind a last block of {last}: heard");
+                assert_eq!(to_cd_flac(&src, &out).unwrap().frames, n as u64, "{what} behind a last block of {last}: converted");
+            }
+        }
+    }
+
+    /// A FLAC says how much sound it holds: one cut short, or with a stretch gone bad that the decoder steps over, has less, so it is
+    /// damaged where it is heard (AID-2) and where it is converted (INC-3). A whole one is neither.
+    #[test]
+    fn a_flac_with_sound_missing_is_damaged() {
+        let d = temp_dir();
+        let (src, bad, out) = (d.join("whole.flac"), d.join("bad.flac"), d.join("out.flac"));
+        write_flac(&src, 96_000, 24, &sine(96_000, 1000.0, 0.5, 3.0, 2));
+        let heard = |file: &Path| crate::analysis::walk(file, |_, _, _| {}).unwrap().damaged;
+        assert_eq!(heard(&src), 0, "a whole file");
+        to_cd_flac(&src, &out).unwrap();
+        std::fs::remove_file(&out).unwrap();
+        let whole = std::fs::read(&src).unwrap();
+        let half = whole.len() / 2;
+        let holed = [&whole[..half], &[0x55; 4000], &whole[half + 4000..]].concat();
+        for (what, bytes) in [("cut short", &whole[..half]), ("a stretch gone bad", &holed[..])] {
+            std::fs::write(&bad, bytes).unwrap();
+            assert!(heard(&bad) > 0, "{what}: heard as damaged");
+            let e = to_cd_flac(&bad, &out).map(|r| r.frames).expect_err(what);
+            assert!(damaged(&e), "{what}: {e:#}");
+            assert!(!out.exists(), "{what}: no copy of it");
+        }
     }
 
     #[test]

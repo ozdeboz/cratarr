@@ -4,6 +4,7 @@
   // tag splitting (OQ-GEN-22: its own, a page of its own, `tags:<server>:<library>`) and dot (decision 0034); Music's names,
   // how long deleted records are kept, the disk floor (AL03), the catalogue and the tag splitting new libraries and own
   // music start from (its own page, `tags`). Saved as they change (the owner, 2026-11-02: no Unsaved changes bar).
+  import { sizeText } from '../core/amounts';
   import ChoiceRow from '../ui/ChoiceRow.svelte';
   import { loadRuntime, runtime, saveRuntime } from './serverRuntime.svelte';
   import { KIND_NAMES, readWords, words } from '../library/words.svelte';
@@ -122,11 +123,10 @@ import { folderStatus, getCatalogue, getUsers } from './calls';
     }
   });
 
-  const size = (b: number) => (b >= 1e12 ? `${(b / 1e12).toFixed(1)} TB` : `${Math.round(b / 1e9)} GB`);
   const tracksOf = (n: number | null) => (n ? `${count(n)} ${n === 1 ? 'track' : 'tracks'}` : null);
   /** A folder's line: its tracks, its disk's free space, and read only where that matters. */
   const statusLine = (st: FolderStatus, use: string) =>
-    [tracksOf(st.tracks), st.free !== null ? `${size(st.free)} free` : null, !st.writable && use !== 'unused' ? 'read only' : null].filter(Boolean).join(' · ');
+    [tracksOf(st.tracks), st.free !== null ? `${sizeText(st.free)} free` : null, !st.writable && use !== 'unused' ? 'read only' : null].filter(Boolean).join(' · ');
   /** Another server's library: its path as the server sees it, and where that is in Cratarr's folders. */
   const mapping = (l: { paths: string[]; folders: string[] }) =>
     l.paths.length && l.paths.join(', ') !== l.folders.join(', ') ? `${l.paths.join(', ')} → ${l.folders.join(', ')}` : l.folders.join(', ');

@@ -695,13 +695,14 @@ impl cratarr_discography::serve::services::HeardRead for HeardOfRecords {
     }
 }
 
-/// An arrival heard, begun by an administrator's open of it (LK.B1, OQ-LK-3 (a): the record's open from the Incoming place): a
-/// Cratarr job (no account's) keyed by the record, one running followed, never a second; none where its copy is heard already. Each
+/// An arrival's copy (`at`, `arrival_copy`'s) heard, begun by an administrator's open of its record (AID-2, LK.B1): a
+/// Cratarr job (no account's) keyed by the record, one running followed, never a second; none where that copy is heard already. Each
 /// track decoded whole (kind `intake`, its memory declared) and its recordings asked of AcoustID through the door, kept under that
 /// copy. Its task, where one runs or ran within its hour.
-pub async fn hear_at_open(reader: &cratarr_records::app::reader::RecordReader, album: &str, at: Option<(i64, String)>) -> Option<cratarr_runner::Task> {
-    let (ud, a, folder) = (reader.userdata.clone(), album.to_string(), at.as_ref().map(|p| FolderKey::of_row(p.0)));
-    let heard = cratarr_core::run::spawn_blocking(move || ud.intake_heard(&a, folder)).await.ok()?.ok()?.is_some();
+pub async fn hear_at_open(reader: &cratarr_records::app::reader::RecordReader, album: &str, at: (i64, String)) -> Option<cratarr_runner::Task> {
+    let folder = FolderKey::of_row(at.0);
+    let (ud, a) = (reader.userdata.clone(), album.to_string());
+    let heard = cratarr_core::run::spawn_blocking(move || ud.intake_heard(&a, Some(folder))).await.ok()?.ok()?.is_some();
     if heard {
         return None;
     }
@@ -717,14 +718,13 @@ pub async fn hear_at_open(reader: &cratarr_records::app::reader::RecordReader, a
     let reader = reader.clone();
     cratarr_runner::jobs::run(Arc::new(handle), move |h| async move {
         let (tracks, ..) = cratarr_core::run::spawn_blocking({
-            let (library, catalogue, a, at) = (reader.library.clone(), reader.catalogue.clone(), album.clone(), at.clone());
-            move || tracks_of(&library, &catalogue, &a, at.as_ref())
+            let (library, catalogue, a, at) = (reader.library.clone(), reader.catalogue.clone(), album.clone(), at);
+            move || tracks_of(&library, &catalogue, &a, Some(&at))
         })
         .await??;
         let heard = hearing(door.as_ref(), &tracks, key.is_some(), cratarr_outside::app::outside::By::job(&reader.outside, h.job()), |i, total| h.step("Hearing the record's tracks", i, Some(total))).await?;
         let (ud, json, a) = (reader.userdata.clone(), serde_json::to_string(&heard)?, album.clone());
-        let folder = at.map(|p| FolderKey::of_row(p.0));
-        cratarr_core::run::spawn_blocking(move || ud.file().write_blocking(|ud_tx| ud.set_intake_heard(ud_tx, &a, folder, cratarr_core::app::moment::now_secs(), &json))).await??;
+        cratarr_core::run::spawn_blocking(move || ud.file().write_blocking(|ud_tx| ud.set_intake_heard(ud_tx, &a, Some(folder), cratarr_core::app::moment::now_secs(), &json))).await??;
         // The open section reads it again by the change log (LV1).
         if let Some(record) = cratarr_domain::ids::served::record_number(&album) {
             let cat = reader.catalogue.clone();

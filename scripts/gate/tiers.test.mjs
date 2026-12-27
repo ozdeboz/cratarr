@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { ALWAYS, REACHED, TRIGGERED } from './reach.mjs';
-import { SCHEDULED, STEPS, TIERS, carried, ranInLastProof, required, results, unproven } from './tiers.mjs';
+import { SCHEDULED, STEPS, TIERS, carried, ranInLastProof, required, results, unproven, READS_PROSE, waitsFor } from './tiers.mjs';
 
 test('check is the quick checks and what the diff reaches', () => {
   assert.deepEqual(required('check', ['docs/plans.md']), ALWAYS);
@@ -134,4 +134,23 @@ test("gate.sh: a proof runs the browser and routes even when green, and proven a
   assert.match(gate, /landing \| release\) wanted="\$wanted browser routes"/, 'a proof runs both whatever the note holds');
   const tiers = readFileSync(new URL('./tiers.mjs', import.meta.url), 'utf8');
   assert.match(tiers, /ranInLastProof\(note, \['browser', 'routes'\]\)/, "unproven's answer for landing and release");
+});
+
+// Secrets, the commits' form and what is private, a step each (the owner, 2026-12-26): the first two answer on any machine, the third
+// where the list of names is. A step that isn't this machine's says so and is no result.
+test('secrets, the commit rules and privacy are three quick checks, each reading prose too', () => {
+  for (const step of ['secrets', 'commits', 'privacy']) {
+    assert.ok(ALWAYS.includes(step), step);
+    assert.ok(READS_PROSE.includes(step), step);
+  }
+});
+
+test("a step that isn't this machine's is no green: a check goes on without it, a landing and a release never", () => {
+  const latest = results('secrets 0 9s\ncommits 0 4s\nprivacy not here: this machine holds no list of names\nplan 0 40s');
+  assert.deepEqual([...latest.keys()], ['secrets', 'commits', 'plan']);
+  const left = unproven(['secrets', 'commits', 'privacy', 'plan'], latest);
+  assert.deepEqual(left, ['privacy']);
+  assert.deepEqual(waitsFor('check', left, ['privacy']), []);
+  assert.deepEqual(waitsFor('check', ['privacy', 'page'], ['privacy']), ['page']);
+  for (const tier of ['landing', 'release']) assert.deepEqual(waitsFor(tier, left, ['privacy']), ['privacy'], tier);
 });

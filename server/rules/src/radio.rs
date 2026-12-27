@@ -669,7 +669,7 @@ pub fn radio_place(lanes: &[Lane], playing: usize) -> Option<usize> {
     (lanes.get(at) != Some(&Lane::Radio)).then_some(at)
 }
 
-/// A track of a queue, as repeat all reads it.
+/// A track of a queue, as Repeat reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Queued {
     /// Who it is: `source/id`.
@@ -677,35 +677,6 @@ pub struct Queued {
     /// Its place in the album or playlist as it was played; none where the queue was played before places were kept.
     pub place: Option<u32>,
     pub lane: Lane,
-}
-
-/// The next round of repeat all (decision 0033, amended), as places in `queue`, or none while the track at `playing` is not the last:
-/// the album's or playlist's own tracks by their place, the last time each played, those added by hand not again; without places, its
-/// own tracks once each in their order. Shuffled anew where it plays shuffled, and never opening on the track that just played.
-pub fn next_round(queue: &[Queued], playing: usize, shuffled: bool, rng: &mut Rng) -> Vec<usize> {
-    if queue.is_empty() || playing != queue.len() - 1 {
-        return Vec::new();
-    }
-    let own = |t: &Queued| t.lane == Lane::Own;
-    let mut by_place: BTreeMap<u32, usize> = BTreeMap::new();
-    for (i, t) in queue.iter().enumerate().filter(|(_, t)| own(t)) {
-        if let Some(place) = t.place {
-            by_place.insert(place, i);
-        }
-    }
-    let mut round: Vec<usize> = if by_place.is_empty() {
-        let mut seen = HashSet::new();
-        (0..queue.len()).filter(|&i| own(&queue[i]) && seen.insert(queue[i].key.as_str())).collect()
-    } else {
-        by_place.into_values().collect()
-    };
-    if shuffled {
-        rng.shuffle(&mut round);
-        if round.len() > 1 && queue[round[0]].key == queue[playing].key {
-            round.rotate_left(1);
-        }
-    }
-    round
 }
 
 /// A track kept on a device, for a pick with nothing of the library to go by.
@@ -878,43 +849,6 @@ mod tests {
         assert_eq!(radio_place(&[Radio, Own], 0), None, "only the queue's own get inserts");
         assert_eq!(radio_place(&[Next, Own], 0), None);
         assert_eq!(radio_place(&[Own], 3), None, "no such place");
-    }
-
-    fn queued(key: &str, place: Option<u32>, lane: Lane) -> Queued {
-        Queued { key: key.into(), place, lane }
-    }
-
-    #[test]
-    fn the_next_round_is_the_albums_own_by_place_those_added_by_hand_not_again() {
-        let queue = [queued("c", Some(2), Lane::Own), queued("n", Some(9), Lane::Next), queued("a", Some(0), Lane::Own), queued("r", None, Lane::Radio), queued("b", Some(1), Lane::Own)];
-        assert_eq!(next_round(&queue, 4, false, &mut Rng::seeded(1)), [2, 4, 0]);
-        assert!(next_round(&queue, 3, false, &mut Rng::seeded(1)).is_empty(), "only while the last plays");
-        assert!(next_round(&[], 0, false, &mut Rng::seeded(1)).is_empty());
-    }
-
-    #[test]
-    fn a_round_again_takes_the_last_time_each_place_played() {
-        let queue = [queued("a", Some(0), Lane::Own), queued("b", Some(1), Lane::Own), queued("a", Some(0), Lane::Own)];
-        assert_eq!(next_round(&queue, 2, false, &mut Rng::seeded(1)), [2, 1]);
-    }
-
-    #[test]
-    fn a_queue_without_places_goes_round_its_own_once_each() {
-        let queue = [queued("a", None, Lane::Own), queued("b", None, Lane::Own), queued("a", None, Lane::Own), queued("n", None, Lane::Next)];
-        assert_eq!(next_round(&queue, 3, false, &mut Rng::seeded(1)), [0, 1]);
-    }
-
-    #[test]
-    fn a_shuffled_round_never_opens_on_the_track_that_just_played() {
-        let queue: Vec<Queued> = (0..6).map(|n| queued(&format!("t{n}"), Some(n), Lane::Own)).collect();
-        let mut first = HashSet::new();
-        for n in 0..60 {
-            let round = next_round(&queue, 5, true, &mut Rng::seeded(n));
-            assert_eq!(round.iter().copied().collect::<HashSet<_>>().len(), 6, "every track once");
-            assert_ne!(round[0], 5);
-            first.insert(round[0]);
-        }
-        assert!(first.len() > 2, "shuffled anew: {first:?}");
     }
 
     #[test]

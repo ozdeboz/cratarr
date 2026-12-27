@@ -3,7 +3,8 @@
 //! 1. the album's release from MusicBrainz, each of its tracks with the file that holds it, or none (`release`);
 //! 2. one slskd search for one of them, from MusicBrainz's artist, title and length (`search`); the admin picks a file;
 //! 3. the file fetched into its own folder under slskd's, moved out to Cratarr's staging at once, and gated (`fetch`):
-//!    decoded whole without a damaged frame, within [`cratarr_assign::LENGTH_SLACK_MS`] of the recording, its sound
+//!    decoded whole without a damaged frame, within [`cratarr_assign::LENGTH_SLACK_MS`] of the recording or, further off,
+//!    of its length by its sound (`cratarr_rules::length`), its sound
 //!    without flaws (`analysis::flaws`, 0.10: lossless or of its bitrate by where its highs stop, no clicks, no pop at
 //!    the end, not clipped), and named that recording by AcoustID at [`cratarr_outside::acoustid::SURE`] or more;
 //! 4. "Add to album" (`add`): tagged from MusicBrainz and the album's own tags, named as its neighbours are, the cover

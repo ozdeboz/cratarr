@@ -25,7 +25,8 @@
   import { prefs, SEEK_STEP, type CoverTouch, type SwipeDown, type SwipeSide, type SwipeUp } from '../core/prefs.svelte';
   import { playerPrefs } from './playerPrefs';
   import { placeNow } from './trackPlace.svelte';
-  import { art, clockText, coverComing, coverFailed, coverLate, coverSrc, shownCover, duration, favorite, paused, pending, playing, shownPlaying, position, seekTo, send, toggleFavorite, playPause, rampBusy, rampInert, shownPaused, wind, windTouch, hasNext, waveStill, playingKey } from './remote.svelte';
+  import { clockText } from '../core/amounts';
+  import { art, coverComing, coverFailed, coverLate, coverSrc, shownCover, duration, favorite, paused, pending, playing, shownPlaying, position, seekTo, send, toggleFavorite, playPause, rampBusy, rampInert, shownPaused, wind, windTouch, hasNext, waveStill, playingKey } from './remote.svelte';
   import SeekWave from './SeekWave.svelte';
   import CoverWait from '../ui/CoverWait.svelte';
   import { Seek } from './seekState.svelte';
@@ -182,11 +183,15 @@ import { artistFavorite } from './calls';
   // The track's playlists (the top bar's button says it to a screen reader) and its place in the queue (the bottom row's
   // one label).
   const inPlaylists = $derived(memberCount === 0 ? 'In no playlist' : `In ${memberCount} ${memberCount === 1 ? 'playlist' : 'playlists'}`);
+  /** What goes on where the queue ends, by its icon: Repeat, or Autoplay. */
+  const atTheEnd = $derived(local.repeat === 'all' ? 'repeat' : local.autoplay ? 'infinity' : null);
   const queuePlace = $derived.by(() => {
     const q = port().queue();
-    if (q) return q.index < 0 ? '' : `${q.index + 1} of ${q.tracks.length}`;
+    // Without repeat's round ahead (MORE-8): the queue keeps its own length.
+    const count = (tracks: readonly { lane?: string | null }[]) => tracks.filter((t) => t.lane !== 'repeat').length;
+    if (q) return q.index < 0 ? '' : `${q.index + 1} of ${count(q.tracks)}`;
     const np = playing();
-    return np ? `1 of ${np.upcoming.length + 1}` : '';
+    return np ? `1 of ${count(np.upcoming) + 1}` : '';
   });
   // Closing: over the page the chevron, Esc and a swipe down close it; beside the page they fold it to the
   // mini-player until that is tapped (not remembered). Maximise puts it over the page, the sidebar button back beside
@@ -639,7 +644,7 @@ import { artistFavorite } from './calls';
             >
             <!-- Dimmed where nothing can follow (no next track, no Autoplay, Radio or repeat to make one). -->
             <button aria-label="Next track" disabled={!hasNext()} onclick={() => send('next')} use:holdWind={hasNext() ? windHold('forward') : null}><Icon name="next" size={24} /></button>
-            <!-- Repeat is in the queue's sheet (a long press on Queue; the owner, 2026-10-26, 0.9.8): its place kept, so
+            <!-- Repeat is one of More music's choices (MORE-8): its place kept, so
                  play stays in the middle. -->
             {#if port().radio}<span class="spot" aria-hidden="true"></span>{/if}
           </div>
@@ -678,14 +683,14 @@ import { artistFavorite } from './calls';
           {#if port().radio && !localMode() && (!serverMode() || mixes[np.source] === true)}
             <button
               class="act radio more"
-              class:on={local.radio || local.autoplay !== null}
+              class:on={local.radio || atTheEnd !== null}
               aria-label="More music"
               aria-haspopup="dialog"
-              aria-pressed={local.radio || local.autoplay !== null}
+              aria-pressed={local.radio || atTheEnd !== null}
               onclick={() => (moreOpen = true)}
-              ><Icon name={local.autoplay !== null && !local.radio ? 'infinity' : 'radio'} size={24} />{#if local.radio && local.autoplay !== null}<span
+              ><Icon name={local.radio ? 'radio' : (atTheEnd ?? 'radio')} size={24} />{#if local.radio && atTheEnd}<span
                   class="also"
-                  aria-hidden="true"><Icon name="infinity" size={12} /></span
+                  aria-hidden="true"><Icon name={atTheEnd} size={12} /></span
                 >{/if}</button
             >
           {/if}
@@ -1268,7 +1273,7 @@ import { artistFavorite } from './calls';
     transition: clip-path 400ms ease-out;
   }
 
-  /* Repeat's place, kept empty (it is in the queue's sheet): a button's width. */
+  /* Repeat's place, kept empty (it is one of More music's choices): a button's width. */
   .transport span.spot {
     width: 48px;
     height: 48px;

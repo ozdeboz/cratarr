@@ -10,4 +10,8 @@ import type { NoList } from "./NoList";
  * Beyond's answer for the words (C57): its albums and its artists; where what is here could not be read (A1.3.2), `known` false
  * and no row says had or not, nor names a record, a request or an artist here; the sources that failed (`no_list`, A1.3).
  */
-export type BeyondFound = { q: string, albums: Array<BeyondAlbum>, artists: Array<BeyondArtist>, known?: boolean, no_list?: Array<NoList>, };
+export type BeyondFound = { q: string, albums: Array<BeyondAlbum>, artists: Array<BeyondArtist>, known?: boolean, no_list?: Array<NoList>, 
+/**
+ * The sources still asked while its job runs, their rows to come; none once every one answered or failed.
+ */
+asking?: Array<string>, };

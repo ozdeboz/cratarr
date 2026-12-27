@@ -6,6 +6,7 @@
 // `browser`). Each says what it holds; the shelf follows it: a track it no longer holds goes. What a download says of a
 // track (its name, artist, album) is kept at once; the rest (year, length, genres, its number on the album) comes from
 // its album's view the next time Cratarr answers, one album at a time, and again after REFILL_MS.
+import { arranged } from '../wasm/order';
 import { matches, words } from '../core/search';
 
 export type ShelfWhere = 'app' | 'browser';
@@ -188,14 +189,8 @@ export type ShelfOrder = 'added' | 'title' | 'artist' | 'year';
 
 /** Albums in an order: the newest download first, or by title, artist (then year) or year (the newest first). */
 export function orderAlbums(albums: readonly ShelfAlbum[], by: ShelfOrder): ShelfAlbum[] {
-  const t = (s: string | null) => (s ?? '').toLocaleLowerCase();
-  const cmp: Record<ShelfOrder, (a: ShelfAlbum, b: ShelfAlbum) => number> = {
-    added: (a, b) => b.added - a.added,
-    title: (a, b) => t(a.title).localeCompare(t(b.title)),
-    artist: (a, b) => t(a.artist).localeCompare(t(b.artist)) || (a.year ?? 0) - (b.year ?? 0) || t(a.title).localeCompare(t(b.title)),
-    year: (a, b) => (b.year ?? -1) - (a.year ?? -1) || t(a.title).localeCompare(t(b.title)),
-  };
-  return [...albums].sort(cmp[by]);
+  const newest = by === 'added' || by === 'year';
+  return arranged(albums, newest ? 'value' : by, newest, (a) => ({ value: by === 'added' ? a.added : a.year, artist: a.artist, title: a.title, year: a.year, id: a.album_id }));
 }
 
 /** The cover's longest side kept on the shelf (px): a row's cover, a few KB. */

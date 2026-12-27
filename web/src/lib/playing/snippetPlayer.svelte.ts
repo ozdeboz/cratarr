@@ -8,7 +8,7 @@ import { BANDCAMP } from './bandcampPreview';
 import { inApp, onAppSnippet, toApp } from '../core/app.svelte';
 import { local, pageVolume, setSnippetDuck } from './localPlayer.svelte';
 import { playsHere } from './output.svelte';
-import { clockText } from './remote.svelte';
+import { clockText } from '../core/amounts';
 import { reach } from '../core/reach.svelte';
 import { DUCK, FADE_MS, SNIPPET_S, duckGain, snippetAsk, snippetGain, snippetOf, snippetStream, type Stretch } from './snippet';
 import { decode } from './beats';

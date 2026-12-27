@@ -13,7 +13,7 @@
   import PageLoading from './lib/ui/PageLoading.svelte';
   import { DOWNLOADS, downloadsOf, panel, viewPlaylist } from './lib/core/panel.svelte';
   import { usePageAction } from './lib/lists/pageView.svelte';
-  import { downloadedSize } from './lib/settings/editor.svelte';
+  import { sizeText } from './lib/core/amounts';
   import BrowserDownloads from './lib/downloads/BrowserDownloads.svelte';
 
   // The app's; the installed page's own are in this browser (lib/offline).
@@ -33,7 +33,7 @@
       const failed = downloads.tracks.filter((t) => t.download.state === 'failed').length;
       return [
         count(downloads.tracks.length, 'track', 'tracks'),
-        kept.budget ? `${downloadedSize(used)} of ${downloadedSize(kept.budget)}` : downloadedSize(used),
+        kept.budget ? `${sizeText(used)} of ${sizeText(kept.budget)}` : sizeText(used),
         kept.waiting ? WAITS[kept.waiting] : null,
         failed ? `${failed} failed` : null,
       ]

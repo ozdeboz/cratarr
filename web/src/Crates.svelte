@@ -2,6 +2,7 @@
   // Crates (decision 0024): the second step after Incoming. Dynamic cross-sections of the library (the built-in ones,
   // Unlisted and Home's New for you, Sounds like your week and Grave digging, 0.9.3; and one's own), each a big card (lib/crates/CrateCard, decided 2026-10-16) with its picture and what it holds;
   // a tap views it in the panel (decision 0023), where it plays and is sorted like a playlist, and can be saved as one.
+  import { arranged } from './lib/wasm/order';
   import { panelBeside } from './lib/ui/glass.svelte';
   import { prefs } from './lib/core/prefs.svelte';
   import { cratePrefs } from './lib/crates/cratePrefs';
@@ -33,9 +34,8 @@
   // New crate: the panel's builder, empty (0.13; the owner, 2026-10-31: "one place where to show contents or building of
   // a crate, and that is in the panel"): its sentence first, an example in its field, the caret there.
   usePageAction(() => ({ icon: 'plus', label: 'New crate', run: () => startCrate('') }));
-  // The list's order (its header): as made, by name, or by what its cards show (decision 0060); either way round. A
-  // crate whose card is not known yet (favourites not read) comes first, as made.
-  const byName = (a: Crate, b: Crate) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true });
+  // The list's order (its header): as made, by name, or by what its cards show (decision 0060; lib/wasm/order); either way round. A
+  // crate whose card is not known yet (favourites not read) comes last.
   const stat: Partial<Record<CrateOrderKey, (c: Crate) => number | null | undefined>> = {
     tracks: (c) => c.stats?.tracks,
     length: (c) => c.stats?.seconds,
@@ -50,9 +50,8 @@
     const noBuiltIn = switchOn('crates', 'no-built-in');
     const list = (crates.list ?? []).filter((c) => (matchesSearch(c.name) || !!deepOf(c.id)) && !(noBuiltIn && c.permanent));
     const of = stat[cratePrefs.crateOrder];
-    if (cratePrefs.crateOrder === 'name') list.sort(byName);
-    else if (of) list.sort((a, b) => (of(a) ?? -1) - (of(b) ?? -1) || byName(a, b));
-    return cratePrefs.crateDown ? list.reverse() : list;
+    if (!of && cratePrefs.crateOrder !== 'name') return cratePrefs.crateDown ? list.reverse() : list;
+    return arranged(list, of ? 'value' : 'title', cratePrefs.crateDown, (c) => ({ value: of?.(c), title: c.name, id: c.id }));
   });
   // A crate's menu (its card's long-press or right-click, decision 0058).
   let menuFor = $state<string | null>(null);

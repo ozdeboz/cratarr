@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { arranged } from '../wasm/order';
   import { route } from '../core/route';
 import ChoiceMark from '../ui/ChoiceMark.svelte';
   import PlayingDots from '../ui/PlayingDots.svelte';
@@ -41,10 +42,10 @@ import ChoiceMark from '../ui/ChoiceMark.svelte';
     type PlaylistRow,
     type RecordFinding,
   } from '../core/api';
-import { albumResume, favoriteLabel, getAlbumDiscogs, getArtistAbout, openAlbumView, queueTrack } from '../records/calls';
+import { albumResume, favoriteLabel, getAlbumDiscogs, getArtistAbout, openAlbumView, openRecordById, queueTrack } from '../records/calls';
 import { artistFavorite, previewBandcamp, setTrackFavorite } from '../playing/calls';
 import { wantAlbum } from '../requests/calls';
-import { appendTracks, artistPicks, crateToPlaylist, createPlaylist, editPlaylist, openRecordById, playlistCovers, playlistOps, tasteFits } from './calls';
+import { appendTracks, artistPicks, crateToPlaylist, createPlaylist, editPlaylist, playlistCovers, playlistOps, tasteFits } from './calls';
 import { albumCoverUrl, coverUrl } from '../listening/calls';
 import { setAlbumFavorite } from '../library/calls';
 import { getRecordHealth } from '../health/calls';
@@ -95,7 +96,7 @@ import { filterList, likeCurve, type LikeCurveData } from '../lists/calls';
   import { givenOf, handedOn } from '../records/handedOn';
   import { panelFilterList } from './panelFilterList';
   import { bandcampWant, sayNotFetching, sayWantFailed } from '../requests/bandcampWant.svelte';
-  import { albumRowSub, emptyPlace, isNotHad, keptRows, listCount, lookAgainAfter, opensOnView } from '../records/recordPage';
+  import { albumRowSub, emptyPlace, isNotHad, keptRows, listCount, lookAgainAfter, opensOnce } from '../records/recordPage';
   import type { BandcampCandidate } from '../generated/BandcampCandidate';
   import { recordOf } from '../core/cache.svelte';
   import { artistLine } from '../core/recordTypeRules';
@@ -227,7 +228,8 @@ import { filterList, likeCurve, type LikeCurveData } from '../lists/calls';
   import { lastOf } from '../core/lastChange.svelte';
   import { explainHidden, matchesSearch, pageView, searchLines, searchNone, trackOrders, type TrackOrderKey } from '../lists/pageView.svelte';
   import { matches, words } from '../core/search';
-  import { clockText, paused, playing } from '../playing/remote.svelte';
+  import { clockText } from '../core/amounts';
+  import { paused, playing } from '../playing/remote.svelte';
   import { on } from '../core/events.svelte';
   import { swipe } from '../ui/swipe';
   import SwipeBehind from '../ui/SwipeBehind.svelte';
@@ -283,11 +285,10 @@ import { filterList, likeCurve, type LikeCurveData } from '../lists/calls';
   // Viewing a record's page is its open (0.18.4; RV12, RN2.2): what is due of it begins on the server as jobs (a library album's
   // Discogs link too, which only the scheduled pass read before); once per view of it. What its read learns reaches the page by
   // `changed`; where it answers its read's task, the page reads the record again when that ends.
-  let openedOnView = '';
+  const opens = opensOnce();
   $effect(() => {
     const a = album;
-    if (!a || !opensOnView(a.source, a.id) || openedOnView === a.id) return;
-    openedOnView = a.id;
+    if (!a || !opens(a.source, a.id)) return;
     openRecordById(a.id).then(
       async (r) => {
         if (!r.task) return;
@@ -351,7 +352,7 @@ import { filterList, likeCurve, type LikeCurveData } from '../lists/calls';
   /** What the album's tracks say of it: its name, artist and year; its files' format and weakest bitrate. */
   // The record's libraries, as dots before its details (0.9.3): where it lies, beside its year.
   const albumDots = $derived(album ? libraryDots(album.source, { id: album.id }) : []);
-  let albumHead = $state<Pick<AlbumView, 'title' | 'artist' | 'year' | 'format' | 'added' | 'played' | 'plays' | 'released' | 'label' | 'about' | 'credits' | 'tags' | 'links' | 'listeners' | 'bandcamp_credit' | 'words' | 'labels' | 'artists' | 'bandcamp' | 'looking' | 'no_list' | 'reading' | 'not_had'> & { kbps: number | null } | null>(null);
+  let albumHead = $state<Pick<AlbumView, 'title' | 'artist' | 'year' | 'format' | 'added' | 'played' | 'plays' | 'released' | 'label' | 'about' | 'credits' | 'tags' | 'links' | 'listeners' | 'bandcamp_credit' | 'words' | 'labels' | 'artists' | 'list_by_name' | 'bandcamp' | 'looking' | 'no_list' | 'reading' | 'not_had'> & { kbps: number | null } | null>(null);
   /** The record's one entity (RV9): the page's head and its sheet read one cache entry, from the place the page was opened from
    *  (its sheet's own place: `from: 'page'`, its opener, the libraries switched off). None for another server's album or the
    *  device's. */
@@ -691,7 +692,7 @@ import { filterList, likeCurve, type LikeCurveData } from '../lists/calls';
             if (want === id && r.id !== a.id) albumMoved(a.source, a.id, r.id);
             if (want === id) filesState = r.files_state ?? null;
             if (want === id)
-              albumHead = { title: r.title, artist: r.artist, year: r.year, format: r.format ?? null, kbps: r.bitrate_kbps ?? null, added: r.added, played: r.played, plays: r.plays, released: r.released, label: r.label, about: r.about, credits: r.credits, tags: r.tags, links: r.links, listeners: r.listeners, bandcamp_credit: r.bandcamp_credit, words: r.words, labels: r.labels, artists: r.artists, bandcamp: r.bandcamp, looking: r.looking, no_list: r.no_list, reading: r.reading, not_had: r.not_had };
+              albumHead = { title: r.title, artist: r.artist, year: r.year, format: r.format ?? null, kbps: r.bitrate_kbps ?? null, added: r.added, played: r.played, plays: r.plays, released: r.released, label: r.label, about: r.about, credits: r.credits, tags: r.tags, links: r.links, listeners: r.listeners, bandcamp_credit: r.bandcamp_credit, words: r.words, list_by_name: r.list_by_name, labels: r.labels, artists: r.artists, bandcamp: r.bandcamp, looking: r.looking, no_list: r.no_list, reading: r.reading, not_had: r.not_had };
             // A record not had whose list is being read (C54, F1): asked again a little later, until the server has read it (only a
             // record not had's list is read so).
             if (want === id) lookAgain(want, !!r.looking);
@@ -1127,7 +1128,6 @@ ${r.album_artist ?? r.artist ?? ''}`;
   );
   const pass = passing(() => kind, () => filterOn);
   const keeps = (r: PlaylistRow) => !pass.keys || pass.keys.has(r.entry);
-  const ordered = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
   // Best match on a list the page orders itself (a playlist's, a record's, an artist's; decision 0094 #3): the
   // account's fit for each of its tracks, asked of the server (POST /api/me/taste/fits); a track whose fit is not known
   // after the rest, either way round. Until they are in, the list waits (the one loading rule).
@@ -1151,20 +1151,17 @@ ${r.album_artist ?? r.artist ?? ''}`;
     // The page's search narrows what its panel shows too (the owner, 2026-10-25: the page finds, the panel shows the
     // item narrowed to the same words): a track whose title, artist or album holds every word.
     const list = rows.map((r, i) => ({ r, i })).filter((x) => keeps(x.r) && matchesSearch(x.r.name ?? x.r.file, x.r.artist, x.r.album));
-    const text = (r: PlaylistRow) =>
-      sortKey === 'title' ? (r.name ?? r.file) : sortKey === 'artist' ? (r.artist ?? '') : sortKey === 'albumArtist' ? (r.album_artist ?? '') : (r.album ?? '');
-    // A number to order by; none (a value the file or the plays do not have) comes first, in the playlist's order.
-    const num = (r: PlaylistRow): number | null =>
-      sortKey === 'length' ? (r.duration_secs ?? null)
+    // The value to order by, where it is neither the artist nor the title; none (what the file or the plays do not have) comes last.
+    const value = (r: PlaylistRow): string | number | null =>
+      sortKey === 'albumArtist' ? (r.album_artist ?? null)
+      : sortKey === 'album' ? (r.album ?? null)
+      : sortKey === 'length' ? (r.duration_secs ?? null)
       : sortKey === 'tempo' ? (r.bpm ?? null)
       : sortKey === 'year' ? (r.year ?? null)
       : sortKey === 'track' ? (r.track == null ? null : (r.disc ?? 1) * 10_000 + r.track)
       : sortKey === 'plays' ? (r.play_count ?? 0)
       : sortKey === 'lastPlayed' ? (r.last_played ?? null)
       : (r.added ?? null);
-    const byNumber = (x: number | null, y: number | null) => (x === y ? 0 : x === null ? -1 : y === null ? 1 : x - y);
-    // Turned round, equals keep the subject's order (an artist's most played: as their All tracks show them).
-    const way = sortDown ? -1 : 1;
     if (crate) {
       // As the server ordered them.
     } else if (sortKey === 'own') {
@@ -1174,10 +1171,13 @@ ${r.album_artist ?? r.artist ?? ''}`;
       const fit = (r: PlaylistRow) => (r.id ? f[r.id] : undefined);
       list.sort((a, b) => {
         const [x, y] = [fit(a.r), fit(b.r)];
-        return x === undefined || y === undefined ? (x === undefined ? 1 : 0) - (y === undefined ? 1 : 0) : way * (y - x);
+        return x === undefined || y === undefined ? (x === undefined ? 1 : 0) - (y === undefined ? 1 : 0) : sortDown ? x - y : y - x;
       });
-    } else if (['length', 'tempo', 'year', 'track', 'plays', 'lastPlayed', 'added'].includes(sortKey)) list.sort((a, b) => way * byNumber(num(a.r), num(b.r)));
-    else list.sort((a, b) => way * ordered(text(a.r), text(b.r)));
+    } else {
+      // The one order (lib/wasm/order), as the server orders a crate.
+      const by = sortKey === 'artist' || sortKey === 'title' ? sortKey : 'value';
+      return arranged(list, by, sortDown, ({ r }) => ({ value: by === 'value' ? value(r) : null, artist: r.artist, title: r.name ?? r.file, year: r.year, id: r.id ?? r.entry }));
+    }
     return list;
   });
   const shownRows = $derived(shown ? shown.map((x) => x.r) : []);
@@ -3164,7 +3164,7 @@ ${r.album_artist ?? r.artist ?? ''}`;
         bind:value={() => sortKey, (v) => setSort(v, sortDown)}
         bind:down={() => sortDown, (d) => setSort(sortKey, d)}
         bind:open={sortOpen}
-        count={crate ? plural(total, 'track') : listCount({ notHad, shown: shownRows.length, playable: shownPlayable.length })}
+        count={crate ? plural(total, 'track') : listCount({ notHad, shown: shownRows.length, playable: shownPlayable.length, byName: !!albumHead?.list_by_name })}
         oncount={crate && !crateEditing ? () => crate && setCrateView(crate, 'records') : null}
         countLabel="Show as records"
         selecting={!!selecting}

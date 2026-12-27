@@ -22,6 +22,7 @@ import { type ShelfSource } from './lib/library/calls';
   import { libraryPrefs } from './lib/library/libraryPrefs';
   import { toast } from './lib/core/toast.svelte';
   import { jobs } from './lib/incoming/jobs.svelte';
+  import { atWork } from './lib/requests/jobsTold';
   import { on, stream } from './lib/core/events.svelte';
   import { pageView, usePageWidths } from './lib/lists/pageView.svelte';
   import { libraryLayout } from './lib/lists/layouts';
@@ -228,7 +229,7 @@ import { type ShelfSource } from './lib/library/calls';
         {#if jobs.of(s.id, a.id)}
           {@const job = jobs.of(s.id, a.id)!}
           <Meter
-            label={job.state === 'waiting' ? 'Waiting to convert' : `Converting ${job.done} of ${job.total}`}
+            label={atWork(job)}
             value={(job.done + job.part) / Math.max(job.total, 1)}
           />
         {:else if me.admin && standOf(a)}

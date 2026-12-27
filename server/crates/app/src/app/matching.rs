@@ -46,14 +46,14 @@ mod tests {
                 anyhow::Ok(None::<Found>)
             })
         }
-        let _one = TEST_STATE.write().await;
+        let one = TEST_STATE.write().await;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         *AT.lock().unwrap() = format!("http://{}/ws/2/release", listener.local_addr().unwrap());
         cratarr_core::run::spawn(async move { axum::serve(listener, axum::Router::new().route("/ws/2/release", axum::routing::get(|| async { "{}" }))).await.unwrap() });
         let serve = cratarr_served::serve::Serve::open_on(None, &|_| None, std::sync::Arc::new(cratarr_store::catalogue::Catalogue::open(None).unwrap())).unwrap();
         const ACCOUNT: &str = "matching-while-paused";
         let who = cratarr_domain::serve::who::Who { user: ACCOUNT.into(), admin: true, scope: cratarr_domain::serve::who::Scope::Full, home: true };
-        let (musicbrainz, background) = (set_for_tests(MUSICBRAINZ, true), set_for_tests(BACKGROUND, false));
+        let (musicbrainz, background) = (set_for_tests(&one, MUSICBRAINZ, true), set_for_tests(&one, BACKGROUND, false));
         let kept = kept_or_find_by(&crate::app::app_served::record_reader(&serve), vec!["al-1".to_string()], asking, &cratarr_domain::serve::who::Acting::of(&who)).await;
         for _ in 0..500 {
             if !running(ACCOUNT) {
@@ -62,8 +62,8 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         let matched = serve.userdata.album_matches(&["al-1".to_string()]).unwrap();
-        set_for_tests(BACKGROUND, background);
-        set_for_tests(MUSICBRAINZ, musicbrainz);
+        set_for_tests(&one, BACKGROUND, background);
+        set_for_tests(&one, MUSICBRAINZ, musicbrainz);
         assert!(kept.unwrap().is_empty(), "none kept before");
         assert_eq!(WENT.load(std::sync::atomic::Ordering::SeqCst), 1, "its question went while paused");
         assert!(matched.contains_key("al-1"), "what it found kept");
@@ -87,14 +87,14 @@ mod tests {
                 anyhow::Ok(None::<Found>)
             })
         }
-        let _one = TEST_STATE.write().await;
+        let one = TEST_STATE.write().await;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         *AT.lock().unwrap() = format!("http://{}/ws/2/release", listener.local_addr().unwrap());
         cratarr_core::run::spawn(async move { axum::serve(listener, axum::Router::new().route("/ws/2/release", axum::routing::get(|| async { "{}" }))).await.unwrap() });
         let serve = cratarr_served::serve::Serve::open_on(None, &|_| None, std::sync::Arc::new(cratarr_store::catalogue::Catalogue::open(None).unwrap())).unwrap();
         const ACCOUNT: &str = "a-findings-matching-while-paused";
         let who = cratarr_domain::serve::who::Who { user: ACCOUNT.into(), admin: true, scope: cratarr_domain::serve::who::Scope::Full, home: true };
-        let (musicbrainz, background) = (set_for_tests(MUSICBRAINZ, true), set_for_tests(BACKGROUND, false));
+        let (musicbrainz, background) = (set_for_tests(&one, MUSICBRAINZ, true), set_for_tests(&one, BACKGROUND, false));
         let albums = vec!["al-1".to_string(), "al-2".to_string(), "al-3".to_string()];
         let kept = kept_or_find_by(&crate::app::app_served::record_reader(&serve), albums.clone(), asking, &cratarr_domain::serve::who::Acting::of(&who)).await;
         for _ in 0..500 {
@@ -104,8 +104,8 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         let matched = serve.userdata.album_matches(&albums).unwrap();
-        set_for_tests(BACKGROUND, background);
-        set_for_tests(MUSICBRAINZ, musicbrainz);
+        set_for_tests(&one, BACKGROUND, background);
+        set_for_tests(&one, MUSICBRAINZ, musicbrainz);
         assert!(kept.unwrap().is_empty());
         assert_eq!(WENT.load(std::sync::atomic::Ordering::SeqCst), 0, "no question went while paused");
         assert!(matched.is_empty(), "nothing kept");
@@ -130,7 +130,7 @@ mod tests {
                 anyhow::Ok(None::<Found>)
             })
         }
-        let _one = TEST_STATE.write().await;
+        let one = TEST_STATE.write().await;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         *AT.lock().unwrap() = format!("http://{}/ws/2/release", listener.local_addr().unwrap());
         cratarr_core::run::spawn(async move { axum::serve(listener, axum::Router::new().route("/ws/2/release", axum::routing::get(|| async { "{}" }))).await.unwrap() });
@@ -141,7 +141,7 @@ mod tests {
         for a in &albums[..2] {
             serve.userdata.file().write_blocking(|ud_tx| serve.userdata.set_album_match(ud_tx, a, None, cratarr_core::app::moment::now_secs())).unwrap();
         }
-        let (musicbrainz, background) = (set_for_tests(MUSICBRAINZ, true), set_for_tests(BACKGROUND, false));
+        let (musicbrainz, background) = (set_for_tests(&one, MUSICBRAINZ, true), set_for_tests(&one, BACKGROUND, false));
         let kept = kept_or_find_by(&crate::app::app_served::record_reader(&serve), albums.clone(), asking, &cratarr_domain::serve::who::Acting::of(&who)).await;
         for _ in 0..500 {
             if !running(ACCOUNT) {
@@ -150,8 +150,8 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         let matched = serve.userdata.album_matches(&albums).unwrap();
-        set_for_tests(BACKGROUND, background);
-        set_for_tests(MUSICBRAINZ, musicbrainz);
+        set_for_tests(&one, BACKGROUND, background);
+        set_for_tests(&one, MUSICBRAINZ, musicbrainz);
         assert!(kept.unwrap().is_empty(), "none kept with a release");
         assert_eq!(WENT.load(std::sync::atomic::Ordering::SeqCst), 0, "the last album's question did not go while paused");
         assert!(!matched.contains_key("al-3"), "nothing kept of it");

@@ -213,6 +213,12 @@ impl Whole {
         format!("{}={token}", cratarr_accounts::serve::signin::COOKIE)
     }
 
+    /// The directory's user `name`, let in and signed in: the cookie a browser sends.
+    pub(crate) fn user(&self, name: &str) -> String {
+        self.served.accounts.users.from_directory(name, false, None).unwrap();
+        self.session(name)
+    }
+
     /// An API key of `user`'s, as the `authorization` header a client sends.
     pub(crate) fn key(&self, user: &str, scope: &str) -> String {
         let (key, _) = self.served.accounts.sessions.new_key("a client", Some(user), scope, None, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64).unwrap();
@@ -247,6 +253,34 @@ impl Whole {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
         panic!("task {id} never finished");
+    }
+
+    /// An MCP tool called with that key, as a client calls one (a session begun, then the tool): its answer's JSON, else the error told.
+    pub(crate) async fn mcp(&self, key: &str, tool: &str, arguments: serde_json::Value) -> serde_json::Value {
+        let begin = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": { "name": "a client", "version": "1" } } });
+        let (session, begun) = self.mcp_said(key, None, begin).await;
+        let session = session.unwrap_or_else(|| panic!("a session: {begun}"));
+        self.mcp_said(key, Some(&session), serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })).await;
+        let call = serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": tool, "arguments": arguments } });
+        let (_, said) = self.mcp_said(key, Some(&session), call).await;
+        match said["result"]["content"][0]["text"].as_str() {
+            Some(text) => serde_json::from_str(text).unwrap(),
+            None => said["error"].clone(),
+        }
+    }
+
+    /// One message to `/mcp`: the session answered, and the JSON its stream gave.
+    async fn mcp_said(&self, key: &str, session: Option<&str>, message: serde_json::Value) -> (Option<String>, serde_json::Value) {
+        let mut req = Request::post("/mcp").header("host", "cratarr.example").header("authorization", key).header("accept", "application/json, text/event-stream").header("content-type", "application/json");
+        if let Some(s) = session {
+            req = req.header("mcp-session-id", s);
+        }
+        let r = self.router.clone().oneshot(req.body(Body::from(message.to_string())).unwrap()).await.unwrap();
+        let session = r.headers().get("mcp-session-id").and_then(|s| s.to_str().ok()).map(str::to_string);
+        let read = axum::body::to_bytes(r.into_body(), 1 << 24);
+        let text = String::from_utf8(tokio::time::timeout(std::time::Duration::from_secs(90), read).await.expect("the stream ends with its answer").unwrap().to_vec()).unwrap();
+        let said = text.lines().filter_map(|l| serde_json::from_str(l.strip_prefix("data:").unwrap_or(l).trim()).ok()).next_back();
+        (session, said.unwrap_or(serde_json::Value::String(text)))
     }
 
     /// `path` asked that way, with `body`: the answer as `ask` gives it.

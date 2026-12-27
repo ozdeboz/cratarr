@@ -253,7 +253,10 @@ mod meets_requests {
         let (music, inc, own) = (folder("al01-undo-music"), folder("al01-undo-inc"), folder("al01-undo-bob"));
         let svc = told(on_disk(&music, &inc).await);
         // Every copy said to share its original's blocks, as on the NAS's btrfs (AL01's rooms).
-        let svc = svc.with_files_for_tests(cratarr_file_changes::ports::CopiedBy::on_disk(|turn, files, plan| files.copy_all(turn, plan).map(|copied| vec![true; copied.len()])));
+        let svc = svc.with_files_for_tests(Arc::new(cratarr_file_changes::ports::DiskWith {
+            copy_all: Box::new(|turn, plan| cratarr_file_changes::moves::copy(turn, plan).map(|copied| vec![true; copied.len()])),
+            ..Default::default()
+        }));
         let c = svc.lib_for_tests().catalogue();
         c.file().write_blocking(|cat_tx| c.set_folders(cat_tx, vec![music.clone(), inc.clone(), own.clone()])).unwrap();
         std::fs::create_dir_all(music.join("A/Album")).unwrap();

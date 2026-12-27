@@ -66,9 +66,6 @@ pub const KIND: &str = "discover";
 pub const FRESH_SECS: i64 = 86_400;
 /// A new artist's albums read at a tap (SCENARIOS-LOOKUPS LK.D5): one Cratarr-owned job an artist, keyed by its MusicBrainz id.
 pub const ALBUMS_KIND: &str = "discover:albums";
-/// How many suggestions are kept: everything the sources bring, as far as is sensible (the owner, 2026-10-24: "are
-/// you 100% sure that we have all the recommendations that come to us?"; it was 60).
-const MOST: usize = 500;
 /// How many of ListenBrainz's Weekly Explorations are read, the newest first (the owner: two, it was one).
 const EXPLORATIONS: usize = 2;
 const LB_API: &str = "https://api.listenbrainz.org/1";
@@ -164,6 +161,10 @@ pub struct Suggestion {
     pub length_secs: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub track_count: Option<u32>,
+    /// MusicBrainz has not answered for it yet (LOOK-1): what its card says of its tracks, its length and its pages is what an
+    /// earlier look learnt, if anything, and it is asked again (`owed`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub owed: bool,
     /// How many listen to it: ListenBrainz's listeners of its release group (LF.7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listeners: Option<u64>,
@@ -191,30 +192,18 @@ pub struct Suggestion {
     pub score: f64,
 }
 
-/// Discover's modes (the owner, 2026-10-29): each suggestion shows once, in the mode whose reason
-/// fits it best ("by how well it fits", not a fixed order). Fresh: anyone's records out in the last three months that
-/// fit; Alike: records of any age that fit; Gaps: missing from the library's artists' albums; Artists: artists new to
-/// the library, with their records.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(any(test, feature = "test-utils"), derive(ts_rs::TS))]
-#[serde(rename_all = "lowercase")]
-pub enum Mode {
-    Fresh,
-    Gaps,
-    Artists,
-    Alike,
-}
+/// Discover's modes, its pages.
+pub use cratarr_domain::discover_rooms::Mode;
+use cratarr_domain::discover_rooms::Card;
 
-impl Mode {
-    /// The reason a source gives: the discographies a gap; Last.fm's and the related artists an artist like the
-    /// account's; ListenBrainz's fresh releases a new record; its recommendations and Weekly Exploration, a record alike.
-    fn of_source(source: &str) -> Self {
-        match source {
-            "discography" => Self::Gaps,
-            "lastfm" | "related" => Self::Artists,
-            "fresh" => Self::Fresh,
-            _ => Self::Alike,
-        }
+/// The reason a source gives: the discographies a gap; Last.fm's and the related artists an artist like the
+/// account's; ListenBrainz's fresh releases a new record; its recommendations and Weekly Exploration, a record alike.
+fn mode_of_source(source: &str) -> Mode {
+    match source {
+        "discography" => Mode::Gaps,
+        "lastfm" | "related" => Mode::Artists,
+        "fresh" => Mode::Fresh,
+        _ => Mode::Alike,
     }
 }
 
@@ -296,9 +285,30 @@ pub struct Found {
     pub at: i64,
     pub albums: Vec<Suggestion>,
     pub notes: Vec<String>,
+    /// The notes with a day. Apart from `notes`, which 0.20.1 reads as words: gone back to, it still reads the cards.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dated: Vec<DatedNote>,
+    /// How many nights in a row Cratarr has made it by itself (LOOK-5): none where somebody did, or has opened Discover since.
+    #[serde(default, skip_serializing_if = "none")]
+    #[cfg_attr(any(test, feature = "test-utils"), ts(skip))]
+    pub nights: u32,
     /// The Artists mode's artists, worked out as it is read (`modes`); never kept.
     #[serde(default, skip_deserializing, skip_serializing_if = "Vec::is_empty")]
     pub artists: Vec<NewArtist>,
+}
+
+/// No nights: kept without the field, as a look before 0.20.2 was.
+fn none(nights: &u32) -> bool {
+    *nights == 0
+}
+
+/// A line the page says of a source's last picks, and the day (epoch s) they are from, said after it (LOOK-2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "test-utils"), derive(ts_rs::TS))]
+#[cfg_attr(any(test, feature = "test-utils"), ts(rename = "DiscoverNote"))]
+pub struct DatedNote {
+    pub text: String,
+    pub from: i64,
 }
 
 /// Whose services: the ListenBrainz user, the Last.fm user and how to ask Last.fm; and the server's own Last.fm key,
@@ -323,8 +333,9 @@ pub struct Credited {
     pub name: Option<String>,
 }
 
-/// An album a source named, before the library and the answers are looked at.
-#[derive(Debug, Clone, Default, PartialEq)]
+/// An album a source named, before the library and the answers are looked at. ListenBrainz's are kept so too (LOOK-2).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Candidate {
     pub album: String,
     pub artist: String,
@@ -346,6 +357,7 @@ pub struct Candidate {
     /// Its credited artists by their MusicBrainz ids, in the credit's order (CI.1): the fresh releases' `artist_mbids`.
     pub credited: Vec<Credited>,
     /// Which source, for the extra rank of more than one.
+    #[serde(skip)]
     pub source: &'static str,
     pub why: String,
     /// 0..=1 within its source.
@@ -501,35 +513,27 @@ fn genres_of(tags: &serde_json::Value) -> Vec<String> {
     out
 }
 
-/// ListenBrainz's suggestions for `user`, and a note when it has none yet.
-async fn from_listenbrainz(user: &str, progress: &Progress, by: cratarr_outside::app::outside::By) -> Result<(Vec<Candidate>, Vec<String>)> {
+/// The albums ListenBrainz recommends for `user`; none while it has made no recommendations.
+pub(super) async fn from_recommended(user: &str, progress: &Progress, by: cratarr_outside::app::outside::By) -> Result<Vec<Candidate>> {
     progress("Asking ListenBrainz", 0, None);
     let recs = lb_recommended(user, by.clone()).await?;
-    let exploring = lb_exploration(user, by.clone()).await.unwrap_or_default();
-    let mut notes = Vec::new();
-    if recs.is_empty() {
-        notes.push("ListenBrainz has made no recommendations for you yet.".to_string());
-    }
-    let all: Vec<String> = recs.iter().map(|r| r.0.clone()).chain(exploring.iter().cloned()).collect::<HashSet<_>>().into_iter().collect();
-    let named = lb_albums(&all, progress, by).await?;
+    let named = lb_albums(&recs.iter().map(|r| r.0.clone()).collect::<Vec<_>>(), progress, by).await?;
     let most = recs.iter().map(|r| r.1).fold(0.0f64, f64::max).max(f64::EPSILON);
-    let mut out = Vec::new();
-    for (rec, score) in &recs {
-        if let Some(c) = named.get(rec) {
-            out.push(Candidate { source: "listenbrainz", why: "Recommended by ListenBrainz".into(), score: score / most, ..c.clone() });
-        }
-    }
-    for rec in &exploring {
-        if let Some(c) = named.get(rec) {
-            out.push(Candidate { source: "exploration", why: "In your Weekly Exploration".into(), score: 0.6, ..c.clone() });
-        }
-    }
-    Ok((out, notes))
+    let pick = |(rec, score): &(String, f64)| Some(Candidate { source: "listenbrainz", why: "Recommended by ListenBrainz".into(), score: score / most, ..named.get(rec)?.clone() });
+    Ok(recs.iter().filter_map(pick).collect())
+}
+
+/// The albums of the Weekly Exploration ListenBrainz made for `user`.
+pub(super) async fn from_exploration(user: &str, progress: &Progress, by: cratarr_outside::app::outside::By) -> Result<Vec<Candidate>> {
+    let exploring = lb_exploration(user, by.clone()).await?;
+    let named = lb_albums(&exploring, progress, by).await?;
+    let pick = |rec: &String| Some(Candidate { source: "exploration", why: "In your Weekly Exploration".into(), score: 0.6, ..named.get(rec)?.clone() });
+    Ok(exploring.iter().filter_map(pick).collect())
 }
 
 /// Discover's note of a Last.fm failure (SCENARIOS-LF LF.3): none for its refusal of a key without Pro, which Health says once.
 pub fn lastfm_note(e: &anyhow::Error) -> Option<String> {
-    e.downcast_ref::<cratarr_outside::app::lastfm::ProRequired>().is_none().then(|| format!("Last.fm could not be asked: {e:#}"))
+    e.downcast_ref::<cratarr_outside::app::lastfm::ProRequired>().is_none().then(|| format!("Last.fm could not be asked: {}", cratarr_outside::app::turn::said(e)))
 }
 
 /// A number Last.fm may send as a string.
@@ -653,22 +657,10 @@ async fn related_discography(userdata: &Arc<cratarr_store::userdata::UserData>, 
     if let Some(groups) = kept.filter(|(at, _)| now - at <= RELATED_DISCOGRAPHY_SECS).and_then(|(_, json)| serde_json::from_str::<Vec<Group>>(&json).ok()) {
         return groups;
     }
-    let groups = match mb_discography(mbid, today, by).await {
-        Ok(groups) => {
-            if let Ok(json) = serde_json::to_string(&groups) {
-                let (ud, key) = (userdata.clone(), mbid.to_string());
-                if let Ok(Err(e)) = cratarr_core::run::spawn_blocking(move || ud.file().write_blocking(|ud_tx| ud.set_discography(ud_tx, &key, now, &json))).await {
-                    tracing::warn!("discover: a related artist's albums not kept: {e:#}");
-                }
-            }
-            groups
-        }
-        Err(e) => {
-            tracing::info!("discover: a related artist's albums ({mbid}) could not be read from MusicBrainz: {e:#}");
-            Vec::new()
-        }
-    };
-    groups
+    read_discography(Some(userdata), mbid, today, by).await.unwrap_or_else(|e| {
+        tracing::info!("discover: a related artist's albums ({mbid}) could not be read from MusicBrainz: {e:#}");
+        Vec::new()
+    })
 }
 
 /// A release group as MusicBrainz's browse gives it (S13).
@@ -750,20 +742,35 @@ async fn mb_discography(artist: &str, today: &str, by: cratarr_outside::app::out
     Ok(groups)
 }
 
+/// An artist's albums and EPs read from MusicBrainz now (`mb_discography`), and kept for Discover whoever they are read for (LOOK-6):
+/// a look, the artist's page or the monthly reread. With no user data (no server), kept nowhere.
+async fn read_discography(userdata: Option<&Arc<cratarr_store::userdata::UserData>>, mbid: &str, today: &str, by: cratarr_outside::app::outside::By) -> Result<Vec<Group>> {
+    let groups = mb_discography(mbid, today, by).await?;
+    if let Some(ud) = userdata.cloned() {
+        let (key, json, now) = (mbid.to_string(), serde_json::to_string(&groups)?, cratarr_core::app::moment::now_secs());
+        let kept = cratarr_core::run::spawn_blocking(move || ud.file().write_blocking(|ud_tx| ud.set_discography(ud_tx, &key, now, &json))).await?;
+        if let Err(e) = kept {
+            tracing::warn!(target: "discover", "an artist's albums not kept: {e:#}");
+        }
+    }
+    Ok(groups)
+}
+
 /// The artists a look may ask MusicBrainz about, in the order it takes them.
 fn askable(artists: &[OwnArtist]) -> Vec<&OwnArtist> {
     artists.iter().filter(|a| a.mbid.as_deref().is_some_and(cratarr_store::userdata::is_mbid)).collect()
 }
 
-/// Gaps in the library's artists' discographies (0069 amended, 0.9: "first"): each artist's albums and EPs, as
-/// MusicBrainz lists them, ranked by how much the account plays the artist (`artists`, the most played first); the
-/// library's own are left out later, as every source's are. MusicBrainz is asked for `DISCOGRAPHIES_PER_LOOK` artists a
-/// look, those never read first (the most played first), then those read longest ago; the rest are kept from before,
-/// so the list fills over a few days.
-async fn from_discographies(userdata: &Arc<cratarr_store::userdata::UserData>, artists: &[OwnArtist], progress: &Progress, by: cratarr_outside::app::outside::By) -> Result<Vec<Candidate>> {
+/// Artists' lists of albums as MusicBrainz gives them, by their ids: when each was read, and its albums and EPs.
+type Discographies = HashMap<String, (i64, Vec<Group>)>;
+
+/// The lists of these artists (the most played first) as kept, up to `most` of those due read first: those never read, then those
+/// read longest ago. It ends once its time is `over`, or where MusicBrainz answers none, the rest left for the next time. How many it
+/// read.
+pub(super) async fn discographies(userdata: &Arc<cratarr_store::userdata::UserData>, artists: &[OwnArtist], most: usize, over: &(dyn Fn() -> bool + Sync), progress: &Progress, by: &cratarr_outside::app::outside::By) -> Result<(Discographies, usize)> {
     let ids: Vec<String> = askable(artists).into_iter().filter_map(|a| a.mbid.clone()).collect();
     let ud = userdata.clone();
-    let mut kept: HashMap<String, (i64, Vec<Group>)> = cratarr_core::run::spawn_blocking(move || -> Result<_> {
+    let mut kept: Discographies = cratarr_core::run::spawn_blocking(move || -> Result<_> {
         let mut out = HashMap::new();
         for id in ids {
             if let Some((at, json)) = ud.discography(&id)? {
@@ -778,20 +785,43 @@ async fn from_discographies(userdata: &Arc<cratarr_store::userdata::UserData>, a
         askable(artists).into_iter().filter(|a| a.mbid.as_ref().is_some_and(|m| kept.get(m).is_none_or(|k| now - k.0 > DISCOGRAPHY_FRESH_SECS))).collect();
     // Never read before read long ago; the sort keeps the most played first among equals.
     due.sort_by_key(|a| a.mbid.as_ref().and_then(|m| kept.get(m)).map_or(i64::MIN, |k| k.0));
-    due.truncate(DISCOGRAPHIES_PER_LOOK);
+    due.truncate(most);
     let today = today();
+    let (mut read, mut unanswered) = (0, 0);
     for (i, a) in due.iter().enumerate() {
+        if over() {
+            break;
+        }
         progress("Reading your artists' albums", i as u64, Some(due.len() as u64));
         let Some(id) = a.mbid.clone() else { continue };
-        match mb_discography(&id, &today, by.clone()).await {
+        match read_discography(Some(userdata), &id, &today, by.clone()).await {
             Ok(groups) => {
-                let (ud, json, key) = (userdata.clone(), serde_json::to_string(&groups)?, id.clone());
-                cratarr_core::run::spawn_blocking(move || ud.file().write_blocking(|ud_tx| ud.set_discography(ud_tx, &key, now, &json))).await??;
                 kept.insert(id, (now, groups));
+                (read, unanswered) = (read + 1, 0);
             }
-            Err(e) => tracing::info!("discover: {}'s albums could not be read from MusicBrainz: {e:#}", a.name),
+            Err(e) => {
+                tracing::info!("discover: {}'s albums could not be read from MusicBrainz: {e:#}", a.name);
+                unanswered = if passing(&e) { unanswered + 1 } else { 0 };
+                if cratarr_domain::lookups::answers_nothing(unanswered) {
+                    break;
+                }
+            }
         }
     }
+    Ok((kept, read))
+}
+
+/// Whether a source did not answer for now (out of reach, busy, its turn held): another time it may.
+fn passing(e: &anyhow::Error) -> bool {
+    matches!(cratarr_outside::app::turn::class(e), cratarr_domain::failures::Failure::Away(_) | cratarr_domain::failures::Failure::Paused { .. })
+}
+
+/// Gaps in the library's artists' discographies (0069 amended, 0.9: "first"): each artist's albums and EPs, as
+/// MusicBrainz lists them, ranked by how much the account plays the artist (`artists`, the most played first); the
+/// library's own are left out later, as every source's are. MusicBrainz is asked for `most` artists at most, the rest kept from
+/// before: `DISCOGRAPHIES_PER_LOOK` a look, so the list fills over a few days, and none by night, which has read them (`night`).
+async fn from_discographies(userdata: &Arc<cratarr_store::userdata::UserData>, artists: &[OwnArtist], most: usize, progress: &Progress, by: cratarr_outside::app::outside::By) -> Result<Vec<Candidate>> {
+    let (kept, _) = discographies(userdata, artists, most, &|| false, progress, &by).await?;
     let most = artists.iter().map(|a| a.plays).max().unwrap_or(0).max(1) as f64;
     let mut out = Vec::new();
     for a in artists {
@@ -956,7 +986,7 @@ async fn lb_listeners(groups: &[String], by: cratarr_outside::app::outside::By) 
 
 /// ListenBrainz's fresh releases for `user` (0069 amended, 0.9): new albums and EPs (no singles, no compilations or
 /// remixes) by artists they listen to, of the last `FRESH_DAYS` days.
-async fn from_fresh(user: &str, by: cratarr_outside::app::outside::By) -> Result<Vec<Candidate>> {
+pub(super) async fn from_fresh(user: &str, by: cratarr_outside::app::outside::By) -> Result<Vec<Candidate>> {
     let body: serde_json::Value = cratarr_outside::app::outside::ask(cratarr_outside::app::outside::Source::ListenBrainz, by, |c| c
         .get(format!("{LB_API}/user/{user}/fresh_releases"))
         .query(&[("days", FRESH_DAYS), ("past", "true"), ("future", "false")]))
@@ -1137,7 +1167,7 @@ pub fn excluded_everywhere(s: &Suggestion, out: &Everywhere) -> bool {
 
 /// The candidates as one list: the library's albums and the ones answered left out (and every album of an artist said
 /// no to twice), the same album once with every reason, ranked by its sources' scores (a second source counting
-/// extra), the most `MOST`.
+/// extra). All of them: each page cuts its own (`in_rooms`).
 #[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 pub fn one_list(candidates: Vec<Candidate>, have: &dyn Fn(&Candidate) -> bool, artists_had: &HashSet<String>, answered: &HashSet<String>, no_artists: &HashSet<String>) -> Vec<Suggestion> {
     let mut by: HashMap<AlbumKey, (Suggestion, HashSet<&'static str>)> = HashMap::new();
@@ -1183,6 +1213,7 @@ pub fn one_list(candidates: Vec<Candidate>, have: &dyn Fn(&Candidate) -> bool, a
                     genres: c.genres.clone(),
                     length_secs: None,
                     track_count: None,
+                    owed: false,
                     listeners: None,
                     alike: Vec::new(),
                     released: c.released.clone(),
@@ -1230,7 +1261,7 @@ pub fn one_list(candidates: Vec<Candidate>, have: &dyn Fn(&Candidate) -> bool, a
         if s.released.is_none() {
             s.released = c.released.clone();
         }
-        s.fits.raise(Mode::of_source(c.source), c.score);
+        s.fits.raise(mode_of_source(c.source), c.score);
         // Each seed once, at its strongest; the most alike first.
         for a in &c.alike {
             match s.alike.iter_mut().find(|x| x.seed == a.seed) {
@@ -1244,7 +1275,6 @@ pub fn one_list(candidates: Vec<Candidate>, have: &dyn Fn(&Candidate) -> bool, a
     }
     let mut out: Vec<Suggestion> = order.into_iter().filter_map(|k| by.remove(&k).map(|e| e.0)).collect();
     out.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.artist.cmp(&b.artist)));
-    out.truncate(MOST);
     out
 }
 
@@ -1290,9 +1320,6 @@ fn weigh(albums: &mut [Suggestion], plays: &HashMap<String, u32>) {
 
 /// How many days back a record counts as fresh (the owner, 2026-10-29: "the last 3 months").
 const FRESH_MODE_DAYS: i64 = 90;
-/// How many of an artist's records the Artists mode lists.
-const ARTIST_RECORDS: usize = 6;
-
 /// Whether a record came out on or after `since` ("YYYY-MM-DD"): a date of only a year never does, a month's when it is
 /// the month after `since`'s or later.
 fn out_since(released: Option<&str>, since: &str) -> bool {
@@ -1320,30 +1347,46 @@ fn fits_of_old(s: &Suggestion) -> Fits {
     f
 }
 
-/// Each suggestion's mode and score (its mode's fit), and the Artists mode's artists, as of `since` (the first day
-/// still fresh): every reason it has is weighed by its fit, and one out since then also fits Fresh as well as it fits
-/// at all (anyone's new records that fit, the owner). The best fit wins; even, the narrower reason: Fresh, then Gaps,
-/// then Artists, then Alike.
+/// The page a suggestion is on and its fit there, as of `since` (the first day still fresh): every reason it has is weighed by its
+/// fit, and one out since then also fits Fresh as well as it fits at all (anyone's new records that fit, the owner). The best fit
+/// wins; even, the narrower reason: Fresh, then Gaps, then Artists, then Alike. Pure.
+fn page_of(s: &Suggestion, since: &str) -> (Mode, f64) {
+    let mut f = if s.fits.is_empty() { fits_of_old(s) } else { s.fits };
+    // New artists holds only artists the account has not (0.19.4): a had artist's "Like" fit counts for Alike.
+    if !s.new_artist
+        && let Some(a) = f.artists.take()
+    {
+        f.raise(Mode::Alike, a);
+    }
+    if out_since(s.released.as_deref(), since) {
+        let best = [f.fresh, f.alike, f.gaps, f.artists].into_iter().flatten().fold(0.0, f64::max);
+        f.raise(Mode::Fresh, best);
+    } else {
+        f.fresh = None;
+    }
+    let order = [Mode::Fresh, Mode::Gaps, Mode::Artists, Mode::Alike];
+    let fits = order.into_iter().filter_map(|m| (*f.slot(m)).map(|x| (m, x)));
+    fits.reduce(|best, next| if best.1 >= next.1 { best } else { next }).unwrap_or((Mode::Alike, 0.0))
+}
+
+/// The suggestions each page has room for (LOOK-3, `discover_rooms::kept`), as of `since`: judged by the page each is on, as the
+/// page is read (`modes`), before anything is cut. Pure.
+fn in_rooms(albums: Vec<Suggestion>, since: &str) -> Vec<Suggestion> {
+    let cards: Vec<Card> = albums
+        .iter()
+        .map(|s| {
+            let (mode, fit) = page_of(s, since);
+            Card { mode, artist: &s.artist_key, own: !s.new_artist, fit }
+        })
+        .collect();
+    let kept = cratarr_domain::discover_rooms::kept(&cards);
+    albums.into_iter().zip(kept).filter_map(|(s, kept)| kept.then_some(s)).collect()
+}
+
+/// Each suggestion's mode and score (its mode's fit), and the Artists mode's artists, as of `since` (`page_of`).
 pub fn modes(found: &mut Found, since: &str) {
     for s in &mut found.albums {
-        let mut f = if s.fits.is_empty() { fits_of_old(s) } else { s.fits };
-        // New artists holds only artists the account has not (0.19.4): a had artist's "Like" fit counts for Alike.
-        if !s.new_artist
-            && let Some(a) = f.artists.take()
-        {
-            f.raise(Mode::Alike, a);
-        }
-        if out_since(s.released.as_deref(), since) {
-            let best = [f.fresh, f.alike, f.gaps, f.artists].into_iter().flatten().fold(0.0, f64::max);
-            f.raise(Mode::Fresh, best);
-        } else {
-            f.fresh = None;
-        }
-        let order = [Mode::Fresh, Mode::Gaps, Mode::Artists, Mode::Alike];
-        let (mode, fit) = order.into_iter().filter_map(|m| (*f.slot(m)).map(|x| (m, x))).fold(None, |best: Option<(Mode, f64)>, (m, x)| match best {
-            Some((_, b)) if b >= x => best,
-            _ => Some((m, x)),
-        }).unwrap_or((Mode::Alike, 0.0));
+        let (mode, fit) = page_of(s, since);
         s.mode = Some(mode);
         s.score = fit;
     }
@@ -1371,7 +1414,7 @@ pub fn modes(found: &mut Found, since: &str) {
     let mut artists: Vec<NewArtist> = order.into_iter().filter_map(|k| by.remove(&k)).collect();
     for a in &mut artists {
         a.records.sort_by(|x, y| score.get(y.as_str()).copied().unwrap_or(0.0).total_cmp(&score.get(x.as_str()).copied().unwrap_or(0.0)));
-        a.records.truncate(ARTIST_RECORDS);
+        a.records.truncate(cratarr_domain::discover_rooms::ARTIST_RECORDS);
     }
     artists.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.name.cmp(&b.name)));
     found.artists = artists;
@@ -1403,21 +1446,26 @@ pub fn listen_links(urls: &[String], artist: &str, album: &str) -> Vec<Link> {
     links
 }
 
+/// Whether a card's link is one of `listen_links`'.
+pub(super) fn is_listen_link(l: &Link) -> bool {
+    matches!(l.name.as_str(), "Bandcamp" | "YouTube" | "Search YouTube")
+}
+
 /// What MusicBrainz keeps of a release group's releases (`mb_urls`).
-#[derive(Debug, Default)]
-struct MbAlbum {
+#[derive(Debug, Clone, Default)]
+pub(super) struct MbAlbum {
     /// Their pages ("url" relations).
-    urls: Vec<String>,
+    pub(super) urls: Vec<String>,
     /// The Bandcamp album page among them that is the group's record's (BC-7).
-    bandcamp: Option<String>,
+    pub(super) bandcamp: Option<String>,
     /// How many tracks one of them has (an official one first), and how long it is when every track's length is known.
-    tracks: Option<u32>,
-    length_secs: Option<u32>,
+    pub(super) tracks: Option<u32>,
+    pub(super) length_secs: Option<u32>,
 }
 
 /// The pages MusicBrainz keeps for a release group and its releases (their "url" relations), and one release's tracks and
 /// length, in the one call.
-async fn mb_urls(release_group: &str, by: cratarr_outside::app::outside::By) -> Result<MbAlbum> {
+pub(super) async fn mb_urls(release_group: &str, by: cratarr_outside::app::outside::By) -> Result<MbAlbum> {
     #[derive(Deserialize)]
     struct Track {
         length: Option<u64>,
@@ -1581,7 +1629,8 @@ async fn mb_release_group(artist: &str, album: &str, by: cratarr_outside::app::o
 /// TheAudioDB asked for a look's new artists a little over a second apart: outside its builder's, it has no turn of its own.
 const AUDIODB_PAUSE: Duration = Duration::from_millis(1100);
 
-/// Looks up the account's suggestions now (blocking parts apart) and keeps them.
+/// Looks up the account's suggestions now (blocking parts apart) and keeps them: for whoever waits for it, or by itself at `night`
+/// (LOOK-5), as the background's: then a source that does not answer ends it, the last look left as it is.
 #[expect(clippy::too_many_lines, clippy::too_many_arguments, reason = "over the limit when it was set (decision 0117)")]
 pub async fn look(
     library: &Arc<cratarr_index::serve::library::Library>, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, data_dir: &Option<std::path::PathBuf>,
@@ -1592,9 +1641,11 @@ pub async fn look(
     store: Option<Arc<cratarr_records::app::artists::ArtistInfo>>,
     progress: &Progress,
     job: cratarr_core::run::job::Job,
+    night: Option<super::night::Night<'_>>,
 ) -> Result<Found> {
-    // Its questions are its job's, for the person whose Discover it is (OS2).
-    let by = cratarr_outside::app::outside::By::job(records.outside(), &job);
+    // Its questions are its job's, for the person whose Discover it is (OS2); by night, for nobody who waits.
+    let by = if night.is_some() { cratarr_outside::app::outside::By::background(records.outside(), &job) } else { cratarr_outside::app::outside::By::job(records.outside(), &job) };
+    let nights = night.as_ref().map_or(0, |n| n.nights);
     // Its play history off (0.9.5, the owner): what Discover can find without its listening, nothing personalised: no
     // ListenBrainz or Last.fm picks from the account's listening (the server's Last.fm key still asks for nothing).
     let (ud, a) = (userdata.clone(), account.to_string());
@@ -1608,24 +1659,22 @@ pub async fn look(
     progress("Reading your library", 0, None);
     let (have, artists) = own(library, userdata, cat.clone(), account).await?;
     let mut candidates = Vec::new();
-    let mut notes = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
+    let mut dated: Vec<DatedNote> = Vec::new();
     // The library's artists' discographies first: they need no service (0069 amended, 0.9).
-    match from_discographies(userdata, &artists, progress, by.clone()).await {
+    let lists = if night.is_some() { 0 } else { DISCOGRAPHIES_PER_LOOK };
+    match from_discographies(userdata, &artists, lists, progress, by.clone()).await {
         Ok(c) => candidates.extend(c),
-        Err(e) => notes.push(format!("MusicBrainz could not be asked for your artists' albums: {e:#}")),
+        Err(e) => {
+            tracing::warn!(target: "discover", "the artists' albums could not be read: {e:#}");
+            notes.push("Your artists' albums could not be read.".into());
+        }
     }
     if let Some(user) = &who.listenbrainz {
-        match from_listenbrainz(user, progress, by.clone()).await {
-            Ok((c, n)) => {
-                candidates.extend(c);
-                notes.extend(n);
-            }
-            Err(e) => notes.push(format!("ListenBrainz could not be asked: {e:#}")),
-        }
-        match from_fresh(user, by.clone()).await {
-            Ok(c) => candidates.extend(c),
-            Err(e) => notes.push(format!("ListenBrainz's new releases could not be read: {e:#}")),
-        }
+        let picked = super::picks::picked(userdata, &AccountId::from_raw(account), user, cratarr_core::app::moment::now_secs(), progress, &by).await;
+        candidates.extend(picked.candidates);
+        notes.extend(picked.notes);
+        dated.extend(picked.dated);
     }
     // Last.fm with the account's own, else the server's key: the artists like the account's most played.
     let fm_auth = who.lastfm.as_ref().map(|l| l.1.clone()).or_else(|| who.server_lastfm.clone());
@@ -1634,6 +1683,7 @@ pub async fn look(
         if who.lastfm.is_some() || !own.is_empty() {
             match from_lastfm(who.lastfm.as_ref().map(|l| l.0.as_str()), auth, &own, &have.artists, progress, by.clone()).await {
                 Ok(c) => candidates.extend(c),
+                Err(e) if night.is_some() && passing(&e) => return Err(e.context("Last.fm")),
                 Err(e) => notes.extend(lastfm_note(&e)),
             }
         }
@@ -1651,9 +1701,15 @@ pub async fn look(
     // The masonry's artists are Around's own (0.9.7, `app::around`): the look waits on none of their seeds.
     // Albums named without their MusicBrainz id (Last.fm's mostly): looked up there.
     let unknown = candidates.iter().filter(|c| c.release_group.is_none()).count() as u64;
+    let mut unheard = 0;
     for (n, c) in (0..).zip(candidates.iter_mut().filter(|c| c.release_group.is_none())) {
+        if cratarr_domain::lookups::answers_nothing(unheard) {
+            break;
+        }
         progress("Finding albums on MusicBrainz", n, Some(unknown));
-        if let Ok(Some((g, year))) = mb_release_group(&c.artist, &c.album, by.clone()).await {
+        let found = mb_release_group(&c.artist, &c.album, by.clone()).await;
+        unheard = if found.is_err() { unheard + 1 } else { 0 };
+        if let Ok(Some((g, year))) = found {
             if c.cover.is_none() {
                 c.cover = Some(format!("/api/covers/release-group/{g}"));
             }
@@ -1684,6 +1740,7 @@ pub async fn look(
     let mut albums = one_list(candidates, &|c: &Candidate| have.has(c), &have.known, &answered, &no_artists);
     albums.retain(|s| !excluded_everywhere(s, &everywhere));
     weigh(&mut albums, &artists.iter().map(|a| (loose(&a.name), a.plays)).collect());
+    let mut albums = in_rooms(albums, &fresh_since());
     // What each is and its genres, from ListenBrainz in a few calls, so the cards show them from the first.
     progress("Reading what each album is", 0, None);
     let groups: Vec<String> = albums.iter().filter(|s| s.kind.is_none() || s.genres.is_empty()).filter_map(|s| s.release_group.clone()).collect();
@@ -1727,48 +1784,55 @@ pub async fn look(
         }
         Err(e) => tracing::info!("discover: ListenBrainz's listeners could not be read: {e:#}"),
     }
-    // Where the look before found each on Bandcamp, kept from the start and not looked up again (the owner, 2026-10-25:
-    // the pick of the day, which plays, went while a sync ran, until the pages were found again; and Bandcamp is asked
-    // less).
-    let (catalogue2, userdata2, acc) = (catalogue.clone(), userdata.clone(), account.to_string());
-    let before: HashMap<AlbumKey, String> = cratarr_core::run::spawn_blocking(move || kept(&catalogue2, &userdata2, &acc))
-        .await
-        .ok()
-        .and_then(|r| r.ok())
-        .flatten()
-        .map(|f| f.albums.into_iter().filter_map(|s| Some((s.key, s.bandcamp?))).collect())
-        .unwrap_or_default();
-    for s in albums.iter_mut().filter(|s| s.bandcamp.is_none()) {
-        s.bandcamp = before.get(&s.key).cloned();
+    // LOOK-1: what the look before learnt of each record, there from the start and until MusicBrainz answers for it again (the
+    // pick of the day, which plays, stays while a look runs).
+    let (ud, a) = (userdata.clone(), AccountId::from_raw(account));
+    let before = cratarr_core::run::spawn_blocking(move || super::owed::learnt(&ud, &a)).await?.unwrap_or_else(|e| {
+        tracing::warn!(target: "discover", "the look before could not be read: {e:#}");
+        HashMap::new()
+    });
+    for s in albums.iter_mut() {
+        super::owed::carried(s, before.get(&s.key));
     }
     // Shown the moment they are known (the owner, 2026-10-24, 0.9): kept now, so the page lists them while the rest is
     // looked up behind them, and kept again as it fills in (the page reads them again as this step moves on).
+    anyhow::ensure!(night.is_none() || !super::night::held(&by), "MusicBrainz does not answer now, or background reading is paused");
     let at = cratarr_core::app::moment::now_secs();
-    keep_found(userdata, account, &Found { at, albums: albums.clone(), notes: notes.clone(), ..Found::default() }).await?;
+    keep_found(userdata, account, &Found { at, albums: albums.clone(), notes: notes.clone(), dated: dated.clone(), nights, ..Found::default() }, night.as_ref().map(|n| n.over)).await?;
+    // From here on it is kept over itself.
+    let over = night.as_ref().map(|_| at);
     // Where to hear each: its Bandcamp and YouTube pages as MusicBrainz knows them, else a search there in the person's own
-    // browser; its album page on Bandcamp, to play it from (BC-5), through MusicBrainz's link alone (BC-2).
+    // browser; its album page on Bandcamp, to play it from (BC-5), through MusicBrainz's link alone (BC-2). One not answered
+    // stays owed, for the job that asks again (`owed`).
     let total = albums.len() as u64;
+    let mut unanswered = super::owed::Unanswered::default();
     for i in 0..albums.len() {
         if i > 0 && i % KEEP_EVERY == 0 {
-            keep_found(userdata, account, &Found { at, albums: albums.clone(), notes: notes.clone(), ..Found::default() }).await?;
+            keep_found(userdata, account, &Found { at, albums: albums.clone(), notes: notes.clone(), dated: dated.clone(), nights, ..Found::default() }, over).await?;
         }
         let s = &mut albums[i];
         progress(LISTEN_STEP, i as u64, Some(total));
-        let answer = match &s.release_group {
-            Some(g) => mb_urls(g, by.clone()).await,
-            None => Ok(MbAlbum::default()),
+        let Some(group) = s.release_group.clone() else { continue };
+        if night.as_ref().is_some_and(|night| night.over(&by)) {
+            break;
+        }
+        let answer = match &night {
+            Some(night) => night.asked(&group, &by).await,
+            None => super::owed::asked(&group, &by).await,
         };
-        // Its own page through MusicBrainz's link alone (BC-2): Bandcamp's search box is asked by no name.
-        if s.bandcamp.is_none() {
-            s.bandcamp = answer.as_ref().ok().and_then(|mb| mb.bandcamp.clone());
+        match answer {
+            Ok(mb) => {
+                super::owed::answered(s, mb);
+                unanswered.answered();
+            }
+            Err(e) => unanswered.heard(&e),
         }
-        let mut mb = answer.unwrap_or_default();
-        (s.track_count, s.length_secs) = (mb.tracks, mb.length_secs);
-        if let Some(p) = &s.bandcamp {
-            mb.urls.insert(0, p.clone());
+        // The rest are left owed, to the job that asks again (LOOK-1), as where a night is over.
+        if unanswered.nothing() {
+            break;
         }
-        s.links.extend(listen_links(&mb.urls, &s.artist, &s.album));
     }
+    unanswered.say(&albums);
     // The new artists' pictures and descriptions, with the sync (the owner, 2026-10-25: "It should be in the sync",
     // "as well as description if we can get it"): the first few new artists, as the artist store reads the library's,
     // kept there; a suggestion says whether its artist has a picture, the page only features one that has.
@@ -1789,26 +1853,40 @@ pub async fn look(
             let photo = cratarr_records::app::artists::get_or_read_named(&store, library, catalogue, records, name, job, by.clone()).await.is_some_and(|info| !info.picture.stand_in);
             // How many albums they have released: their MusicBrainz id by name (a sure match only), their albums; and
             // their own Bandcamp page, as MusicBrainz keeps it.
+            // What MusicBrainz does not answer stays as an earlier look learnt it (LOOK-1).
             let (mut released, mut own) = (None, None);
-            if let Ok(Some(mbid)) = mb_artist_by_name(name, by.clone()).await {
+            if !unanswered.nothing()
+                && let Ok(Some(mbid)) = mb_artist_by_name(name, by.clone()).await
+            {
                 released = studio_albums(&mbid, by.clone()).await.ok();
-                own = own_bandcamp(&mb_artist_urls(&mbid, by.clone()).await.unwrap_or_default());
+                own = mb_artist_urls(&mbid, by.clone()).await.ok().map(|urls| own_bandcamp(&urls));
             }
             for s in albums.iter_mut().filter(|s| &s.artist == name) {
-                (s.artist_photo, s.artist_albums, s.artist_bandcamp) = (photo, released, own.clone());
+                s.artist_photo = photo;
+                s.artist_albums = released.or(s.artist_albums);
+                if let Some(page) = &own {
+                    s.artist_bandcamp = page.clone();
+                }
             }
         }
     }
-    // Whether each new artist plays on Bandcamp at all: their own page, or any of their albums found there.
+    // LOOK-4: a card MusicBrainz links no page of, through its artist's linked account.
+    let told = BegunFor { userdata: userdata.clone(), records: records.clone() };
+    super::linked::paged(&mut albums, catalogue, Some(&told), progress, &by).await?;
+    on_bandcamp(&mut albums);
+    let found = Found { at, albums, notes, dated, nights, ..Found::default() };
+    keep_found(userdata, account, &found, over).await?;
+    // Its covers fetched ahead and kept (0.9.5), so the page shows them at once.
+    cratarr_records::app::cover_cache::warm(userdata.clone(), data_dir.clone(), records.outside().clone(), by.why(), found.albums.iter().filter_map(|s| s.cover.clone()).collect());
+    Ok(found)
+}
+
+/// Whether each new artist plays on Bandcamp at all: their own page, or any of their albums found there. Pure.
+pub(super) fn on_bandcamp(albums: &mut [Suggestion]) {
     let playing: HashSet<String> = albums.iter().filter(|s| s.new_artist && (s.bandcamp.is_some() || s.artist_bandcamp.is_some())).map(|s| s.artist_key.clone()).collect();
     for s in albums.iter_mut().filter(|s| s.new_artist) {
         s.artist_on_bandcamp = playing.contains(&s.artist_key);
     }
-    let found = Found { at, albums, notes, ..Found::default() };
-    keep_found(userdata, account, &found).await?;
-    // Its covers fetched ahead and kept (0.9.5), so the page shows them at once.
-    cratarr_records::app::cover_cache::warm(userdata.clone(), data_dir.clone(), records.outside().clone(), found.albums.iter().filter_map(|s| s.cover.clone()).collect());
-    Ok(found)
 }
 
 /// Each artist's plays as Discover weighs them: the account's own, none heard while following another (the owner,
@@ -1847,13 +1925,20 @@ const NEW_ARTIST_PICTURES: usize = 12;
 /// The step after which the list is kept and can be shown (lib's Discover reads it again from this step on).
 pub const LISTEN_STEP: &str = "Finding where to listen";
 /// Kept again after this many albums' links, so the page fills in as it goes.
-const KEEP_EVERY: usize = 10;
+pub(super) const KEEP_EVERY: usize = 10;
 
-/// What a look found, kept for the account (`kept` reads it).
-async fn keep_found(userdata: &Arc<cratarr_store::userdata::UserData>, account: &str, found: &Found) -> Result<()> {
-    let (ud, a, json, at) = (userdata.clone(), account.to_string(), serde_json::to_string(found)?, found.at);
-    cratarr_core::run::spawn_blocking(move || ud.file().write_blocking(|ud_tx| ud.set_discover_found(ud_tx, &AccountId::from_raw(a.clone()) /* I2: records next */, at, &json))).await??;
-    Ok(())
+/// What a look found, kept for the account (`kept` reads it); with `over`, in place of the look made then alone: never of one made
+/// since, nor where there is none any more (the account's history forgotten).
+pub(super) async fn keep_found(userdata: &Arc<cratarr_store::userdata::UserData>, account: &str, found: &Found, over: Option<i64>) -> Result<()> {
+    let (ud, a, json, at) = (userdata.clone(), AccountId::from_raw(account), serde_json::to_string(found)?, found.at);
+    cratarr_core::run::spawn_blocking(move || {
+        ud.file().write_blocking(|tx| {
+            let there = over.is_none() || ud.discover_found_in(tx, &a)?.map(|(at, _)| at) == over;
+            anyhow::ensure!(there, "another look was made since, or the history was forgotten");
+            ud.set_discover_found(tx, &a, at, &json)
+        })
+    })
+    .await?
 }
 
 /// The account's kept suggestion of an album on Bandcamp (by its page), where there is one: what Discover knows of it,
@@ -2103,9 +2188,9 @@ pub trait ArtistList: Send + Sync {
     }
 }
 
-/// MusicBrainz's list of an artist: their release groups, as a discography is read (`mb_discography`), by the id the files gave
-/// them, else MusicBrainz's sure match for their name.
-struct MusicBrainzList;
+/// MusicBrainz's list of an artist: their release groups, as a discography is read (`read_discography`: Discover's too), by the id the
+/// files gave them, else MusicBrainz's sure match for their name.
+struct MusicBrainzList(Option<Arc<cratarr_store::userdata::UserData>>);
 
 impl ArtistList for MusicBrainzList {
     fn source(&self) -> &'static str {
@@ -2125,7 +2210,7 @@ impl ArtistList for MusicBrainzList {
                     None => return Ok(None),
                 },
             };
-            let listings = group_listings(mb_discography(&mbid, &today(), by).await?);
+            let listings = group_listings(read_discography(self.0.as_ref(), &mbid, &today(), by).await?);
             Ok(Some((cratarr_catalogue::catalogue::identity::Ref::new("musicbrainz", "artist", &mbid), how, listings)))
         })
     }
@@ -2239,13 +2324,13 @@ pub struct BegunFor {
 
 /// The three sources an artist's records are read from (C53a).
 pub fn artist_sources(dc: &cratarr_records::app::discogs::Discogs) -> Vec<Arc<dyn ArtistList>> {
-    vec![Arc::new(MusicBrainzList), Arc::new(DiscogsList(Arc::new(dc.clone()))), Arc::new(BandcampList(cratarr_outside::bandcamp::Bandcamp::account_pages()))]
+    vec![Arc::new(MusicBrainzList(dc.0.clone())), Arc::new(DiscogsList(Arc::new(dc.clone()))), Arc::new(BandcampList(cratarr_outside::bandcamp::Bandcamp::account_pages()))]
 }
 
 /// The sources the paced re-read of the library's artists reads (RT01c, `retention`): MusicBrainz's and Discogs' lists. Bandcamp's
 /// is read only when a page is opened.
 pub fn reread_sources(dc: &cratarr_records::app::discogs::Discogs) -> Vec<Arc<dyn ArtistList>> {
-    vec![Arc::new(MusicBrainzList), Arc::new(DiscogsList(Arc::new(dc.clone())))]
+    vec![Arc::new(MusicBrainzList(dc.0.clone())), Arc::new(DiscogsList(Arc::new(dc.clone())))]
 }
 
 /// An artist's list at one source read again by the paced re-read (RT01c, `retention`), as a page's is (`read_lists`): in the
@@ -2347,11 +2432,44 @@ fn read_lists(
     now: i64,
     by: cratarr_outside::app::outside::By,
 ) -> bool {
-    if artist.listless() {
-        return false;
+    let (looking, due) = lists_due(cat, told, artist, read_at, sources, now);
+    if !due.is_empty() {
+        cratarr_core::run::spawn(read_due(cat.clone(), artist.clone(), due, by));
     }
+    looking
+}
+
+/// The artist's list at Bandcamp read now where it is due, as an open of them reads it (`lists_due`), by the page they are linked to
+/// alone, and waited for: what Discover's look asks (LOOK-4). `read_at`: when it was last read. Whether it was due.
+pub(super) async fn read_linked(cat: &Arc<cratarr_store::catalogue::Catalogue>, told: Option<&BegunFor>, artist: &Arc<ArtistAsked>, read_at: Option<i64>, by: cratarr_outside::app::outside::By) -> bool {
+    let sources: [Arc<dyn ArtistList>; 1] = [Arc::new(BandcampList(cratarr_outside::bandcamp::Bandcamp::account_pages()))];
+    let read_at = read_at.map(|at| ("bandcamp".to_string(), at)).into_iter().collect();
+    let (_, due) = lists_due(cat, told, artist, &read_at, &sources, cratarr_core::app::moment::now_secs());
+    let any = !due.is_empty();
+    if any {
+        read_due(cat.clone(), artist.clone(), due, by).await;
+    }
+    any
+}
+
+/// An artist's lists to read now, each with what its reading settles.
+type DueLists = Vec<(Settles, Arc<dyn ArtistList>)>;
+
+/// The artist's lists at `sources` to read now, each marked as being read: those old or never read, but one that failed within
+/// `LIST_RETRY_SECS` or is being read already; and whether any is being read, these among them.
+fn lists_due(
+    cat: &Arc<cratarr_store::catalogue::Catalogue>,
+    told: Option<&BegunFor>,
+    artist: &ArtistAsked,
+    read_at: &HashMap<String, i64>,
+    sources: &[Arc<dyn ArtistList>],
+    now: i64,
+) -> (bool, DueLists) {
     let mut looking = false;
-    let mut due: Vec<(Settles, Arc<dyn ArtistList>)> = Vec::new();
+    let mut due: DueLists = Vec::new();
+    if artist.listless() {
+        return (looking, due);
+    }
     for source in sources.iter().filter(|s| s.on()) {
         let key = (cat.id(), artist.id, source.source());
         {
@@ -2373,11 +2491,7 @@ fn read_lists(
         looking = true;
         due.push((Settles { key: Some(key), came_to: None, begun_for: told.cloned() }, source.clone()));
     }
-    if due.is_empty() {
-        return looking;
-    }
-    cratarr_core::run::spawn(read_due(cat.clone(), artist.clone(), due, by));
-    looking
+    (looking, due)
 }
 
 /// The artist's lists at these sources read now, in the job its open began (SCENARIOS-LOOKUPS LK.D4, SCENARIOS-DC3 ENT.14; never a
@@ -2392,7 +2506,7 @@ pub async fn read_lists_now(catalogue: &Arc<cratarr_store::catalogue::Catalogue>
         return Ok(false);
     }
     let begun_for = BegunFor { userdata: userdata.clone(), records: records.clone() };
-    let mut due: Vec<(Settles, Arc<dyn ArtistList>)> = Vec::new();
+    let mut due: DueLists = Vec::new();
     for source in artist_sources(&cratarr_records::app::discogs::Discogs::with(userdata.clone())).into_iter().filter(|s| s.on() && sources.iter().any(|n| n == s.source())) {
         let key = (cat.id(), artist.number(), source.source());
         {
@@ -2431,7 +2545,7 @@ pub fn list_state(cat: &Arc<cratarr_store::catalogue::Catalogue>, artist: Artist
 }
 
 /// The lists `due` read, each settled (`read_settled`), the whole of it awaited.
-async fn read_due(cat: Arc<cratarr_store::catalogue::Catalogue>, artist: Arc<ArtistAsked>, mut due: Vec<(Settles, Arc<dyn ArtistList>)>, by: cratarr_outside::app::outside::By) {
+async fn read_due(cat: Arc<cratarr_store::catalogue::Catalogue>, artist: Arc<ArtistAsked>, mut due: DueLists, by: cratarr_outside::app::outside::By) {
     // A2.2: an artist who holds no MusicBrainz id is first read there, which says who the name is: where its id is another artist's,
     // that artist's lists are this page's (`held_by`), and nothing is read or kept under this one at the other sources.
     let first = if artist.at("musicbrainz").is_none() { due.iter().position(|(_, s)| s.source() == "musicbrainz").map(|i| due.remove(i)) } else { None };
@@ -2992,33 +3106,37 @@ pub fn take_back(userdata: &cratarr_store::userdata::UserData, account: &Account
 /// How long a query's answer from MusicBrainz is kept (in memory): the page asks again as it is typed and opened.
 const MB_SEARCH_KEEP: i64 = 600;
 
+/// One of MusicBrainz's searches (`release-group`, `artist`) for the words, kept a few minutes in memory by itself: where the next
+/// question fails, this one is not asked again.
+async fn musicbrainz_search(kind: &'static str, text: &str, limit: usize, by: cratarr_outside::app::outside::By) -> Result<serde_json::Value> {
+    use std::sync::{Mutex, OnceLock};
+    static KEPT: OnceLock<Mutex<HashMap<String, (i64, serde_json::Value)>>> = OnceLock::new();
+    let kept = || KEPT.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
+    let (key, now) = (format!("{kind} {text}@{limit}"), cratarr_core::app::moment::now_secs());
+    if let Some((_, answer)) = kept().get(&key).filter(|(at, _)| now - at < MB_SEARCH_KEEP).cloned() {
+        return Ok(answer);
+    }
+    let mut url = reqwest::Url::parse(&format!("{}/{kind}", mb_ws(&by)))?;
+    url.query_pairs_mut().append_pair("query", text).append_pair("fmt", "json").append_pair("limit", &limit.to_string());
+    let answer: serde_json::Value = cratarr_outside::app::musicbrainz::get(url, by).await?.error_for_status()?.json().await?;
+    let mut all = kept();
+    all.retain(|_, (at, _)| now - *at < MB_SEARCH_KEEP);
+    all.insert(key, (now, answer.clone()));
+    Ok(answer)
+}
+
 /// MusicBrainz's release groups and artists for the words (0.9.3; C57's Beyond), its surest first, none marked: what is here is
-/// the caller's to say. Kept a few minutes per query, in memory: a cache, which makes nothing. Two MusicBrainz calls, a second
+/// the caller's to say. Each kept a few minutes per query, in memory: a cache, which makes nothing. Two MusicBrainz calls, a second
 /// apart.
 pub async fn musicbrainz_found(q: &str, limit: usize, by: cratarr_outside::app::outside::By) -> Result<(Vec<FoundAlbum>, Vec<FoundArtist>)> {
-    use std::sync::{Mutex, OnceLock};
-    type Kept = HashMap<String, (i64, Vec<FoundAlbum>, Vec<FoundArtist>)>;
-    static KEPT: OnceLock<Mutex<Kept>> = OnceLock::new();
-    let words = cratarr_domain::search::words(q);
+    let words = cratarr_domain::search::asked(q);
     if words.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
     let limit = limit.clamp(1, 50);
-    let query = format!("{}@{limit}", words.join(" "));
-    let now = cratarr_core::app::moment::now_secs();
-    let kept = KEPT.get_or_init(Default::default);
-    if let Some((at, albums, artists)) = kept.lock().unwrap_or_else(|p| p.into_inner()).get(&query).cloned()
-        && now - at < MB_SEARCH_KEEP
-    {
-        return Ok((albums, artists));
-    }
     let text = words.join(" ");
-    let mut url = reqwest::Url::parse(&format!("{}/release-group", mb_ws(&by)))?;
-    url.query_pairs_mut().append_pair("query", &text).append_pair("fmt", "json").append_pair("limit", &limit.to_string());
-    let rg: serde_json::Value = cratarr_outside::app::musicbrainz::get(url, by.clone()).await?.error_for_status()?.json().await?;
-    let mut url = reqwest::Url::parse(&format!("{}/artist", mb_ws(&by)))?;
-    url.query_pairs_mut().append_pair("query", &text).append_pair("fmt", "json").append_pair("limit", &limit.to_string());
-    let ar: serde_json::Value = cratarr_outside::app::musicbrainz::get(url, by).await?.error_for_status()?.json().await?;
+    let rg = musicbrainz_search("release-group", &text, limit, by.clone()).await?;
+    let ar = musicbrainz_search("artist", &text, limit, by).await?;
     let credit = |g: &serde_json::Value| {
         g["artist-credit"].as_array().map(|c| c.iter().map(|x| format!("{}{}", x["name"].as_str().unwrap_or_default(), x["joinphrase"].as_str().unwrap_or_default())).collect::<String>()).unwrap_or_default()
     };
@@ -3043,6 +3161,8 @@ pub async fn musicbrainz_found(q: &str, limit: usize, by: cratarr_outside::app::
         })
         .collect();
     albums.sort_by_key(|a| std::cmp::Reverse(a.0));
+    let (whole, first) = cratarr_domain::search::whole_among(albums.iter().map(|(_, a)| (a.artist.as_str(), a.title.as_str())), &cratarr_domain::search::words(q));
+    tracing::info!(target: "beyond", source = "MusicBrainz", rows = albums.len(), whole, first = first.unwrap_or(0), "a search's answer");
     let mut artists: Vec<(u64, FoundArtist)> = ar["artists"]
         .as_array()
         .into_iter()
@@ -3060,9 +3180,7 @@ pub async fn musicbrainz_found(q: &str, limit: usize, by: cratarr_outside::app::
         })
         .collect();
     artists.sort_by_key(|a| std::cmp::Reverse(a.0));
-    let (albums, artists): (Vec<FoundAlbum>, Vec<FoundArtist>) = (albums.into_iter().map(|x| x.1).collect(), artists.into_iter().map(|x| x.1).collect());
-    kept.lock().unwrap_or_else(|p| p.into_inner()).insert(query, (now, albums.clone(), artists.clone()));
-    Ok((albums, artists))
+    Ok((albums.into_iter().map(|x| x.1).collect(), artists.into_iter().map(|x| x.1).collect()))
 }
 
 /// Whether a card Discover answers (as `mark_cards` marked it) is left out by the switches on (`on`, Discover's, `door_switches`): the
@@ -3094,6 +3212,8 @@ pub fn kept(catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &cra
             *w = short.to_string();
         }
     }
+    let on = cratarr_store::app::switches::is_on(cratarr_store::app::switches::MUSICBRAINZ);
+    found.notes.extend(super::owed::follows(&found.albums, super::owed::looks_now(&AccountId::from_raw(account)), on));
     modes(&mut found, &fresh_since());
     // G1, CN4: its pages as every reader of the look shows them (Discover, search's Suggested, the radio).
     cratarr_outside::bandcamp::shown_all(&cratarr_discography::discography_catalogue::bandcamp_pages::Pages(catalogue.as_ref()), found.albums.iter_mut().map(|s| &mut s.bandcamp));
@@ -3149,7 +3269,28 @@ pub fn start<H: RecordsHost + ?Sized>(app: &Arc<H>, library: Arc<cratarr_index::
     cratarr_runner::spawn(KIND, account, false, move |h| async move {
         let job = *h.job();
         let progress = move |name: &str, done: u64, total: Option<u64>| h.step(name, done, total);
-        look(&library, &catalogue, &userdata, &data_dir, &records, cat, &a, &who, artists, &progress, job).await
+        look(&library, &catalogue, &userdata, &data_dir, &records, cat, &a, &who, artists, &progress, job, None).await
+    })
+}
+
+/// The Bandcamp pages a look by night left (LOOK-5, BC-1), read as the account opens Discover, as a task of a look's kind (`KIND`): its
+/// cards' artists' accounts, as any look reads them (LOOK-4), and nothing else asked. The look is theirs from then on. Its result: how
+/// many cards were given a page.
+pub fn start_pages<H: RecordsHost + ?Sized>(app: &Arc<H>, catalogue: Arc<cratarr_store::catalogue::Catalogue>, userdata: Arc<cratarr_store::userdata::UserData>, account: &str) -> Result<cratarr_runner::Task, String> {
+    let a = AccountId::from_raw(account);
+    let records = app.records().clone().ok_or_else(|| "Cratarr's own library is not open".to_string())?;
+    cratarr_runner::spawn(KIND, account, false, move |h| async move {
+        let by = cratarr_outside::app::outside::By::job(records.outside(), h.job());
+        let (ud, of) = (userdata.clone(), a.clone());
+        let Some((at, json)) = cratarr_core::run::spawn_blocking(move || ud.discover_found(&of)).await?? else { return Ok(0) };
+        let mut found: Found = serde_json::from_str(&json)?;
+        let told = BegunFor { userdata: userdata.clone(), records: records.clone() };
+        let progress = move |name: &str, done: u64, total: Option<u64>| h.step(name, done, total);
+        let gave = super::linked::paged(&mut found.albums, &catalogue, Some(&told), &progress, &by).await?;
+        on_bandcamp(&mut found.albums);
+        found.nights = 0;
+        keep_found(&userdata, a.as_str(), &found, Some(at)).await?;
+        Ok(gave)
     })
 }
 
@@ -3766,7 +3907,7 @@ mod missing_tests {
     #[tokio::test]
     async fn an_artists_missing_list_says_what_it_reads_and_what_failed() {
         use cratarr_store::{app::switches::DISCOGS, app::switches::set_for_tests};
-        let _state = cratarr_records::app::references::TestState::set().await;
+        let state = cratarr_records::app::references::TestState::set().await;
         let cat = Arc::new(Catalogue::open(None).unwrap());
         let artist = cat.file().write_blocking(|cat_tx| cat.artist_for(cat_tx, "Kite Theory")).unwrap();
         let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -3800,7 +3941,7 @@ mod missing_tests {
         ended_at(&cat, ArtistId::from_raw(artist), &sources, t + 60).await;
         assert_eq!(asked_now(), ["bandcamp", "bandcamp", "discogs", "musicbrainz", "musicbrainz"]);
         // Discogs switched off: said so, in its place, and not read.
-        set_for_tests(DISCOGS, false);
+        set_for_tests(state.held(), DISCOGS, false);
         let off = missing_reading_at(cat.clone(), ArtistId::from_raw(artist), &sources, t + 120, cratarr_outside::app::outside::By::for_tests()).await.unwrap();
         assert_eq!(
             serde_json::to_value(&off).unwrap()["no_list"],
@@ -3964,7 +4105,7 @@ mod discogs_own_tests {
     #[tokio::test]
     async fn a_discogs_master_is_their_own_once_its_main_release_says_so() {
         use cratarr_store::{app::switches::DISCOGS, app::switches::set_for_tests};
-        let _state = cratarr_records::app::references::TestState::set().await;
+        let state = cratarr_records::app::references::TestState::set().await;
         let cat = Arc::new(Catalogue::open(None).unwrap());
         let artist = cat.file().write_blocking(|cat_tx| cat.artist_for(cat_tx, "Kite Theory")).unwrap();
         let rows: Vec<_> = (101..=105).map(|n| listed(5000000 + n, true, &format!("Master {n}"), None)).collect();
@@ -3973,9 +4114,9 @@ mod discogs_own_tests {
         let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
         let read = formats(&asked);
         // A1.1.6: Discogs switched off: nothing typed, the rows wait.
-        set_for_tests(DISCOGS, false);
+        set_for_tests(state.held(), DISCOGS, false);
         let off = type_masters(&cat, read.clone(), t).await.unwrap();
-        set_for_tests(DISCOGS, true);
+        set_for_tests(state.held(), DISCOGS, true);
         assert_eq!(off, 0);
         assert!(asked.lock().unwrap().is_empty() && titles(&cat, artist).is_empty(), "off: nothing asked, nothing made");
         // A1.1.6: two passes at once (the monthly re-read and a page's read of one artist): each master read once.
@@ -4226,6 +4367,29 @@ mod links_tests {
         ended(&by, &cat, artist, &sources, t + LIST_RETRY_SECS + 60).await;
         assert_eq!(links_asked(), 2, "the link asked again after it");
         assert!(held(&cat, artist).contains(&("discogs:artist".into(), "700005".into(), "link".into())), "the link kept: {:?}", held(&cat, artist));
+    }
+
+    /// LOOK-6: an artist's list of albums read for their page, or by the monthly reread, is Discover's too: a look within the month asks
+    /// MusicBrainz for none it has, and shows the albums that read brought.
+    #[tokio::test]
+    async fn a_list_read_for_an_artists_page_is_discovers_too() {
+        let _state = cratarr_records::app::references::TestState::set().await;
+        let group = serde_json::json!({ "id": "00000000-0000-4000-8000-0000000000e1", "title": "Harbour Lights", "primary-type": "Album", "secondary-types": [], "first-release-date": "2012-05-01" });
+        let list = serde_json::json!({ "release-groups": [group], "release-group-count": 1, "release-group-offset": 0 });
+        let (by, fake) = fake_musicbrainz(&Arc::new(std::sync::Mutex::new(HashMap::from([("/ws/2/release-group".to_string(), (200, list))]))));
+        let ud = Arc::new(cratarr_store::userdata::UserData::open(None).unwrap());
+        let discogs = cratarr_records::app::discogs::Discogs::with(ud.clone());
+        for (n, sources) in [artist_sources(&discogs), reread_sources(&discogs)].into_iter().enumerate() {
+            let mbid = format!("00000000-0000-4000-8000-000000000c0{n}");
+            let asked = ArtistAsked { id: n as i64, name: "Glass Harbour".into(), refs: vec![Ref::new("musicbrainz", "artist", &mbid)], links: Links::Unasked };
+            let musicbrainz = sources.iter().find(|s| s.source() == "musicbrainz").expect("MusicBrainz, of the sources");
+            assert_eq!(musicbrainz.read(&asked, by.clone()).await.unwrap().map(|(_, _, records)| records.len()), Some(1));
+            fake.clear();
+            let artist = OwnArtist { name: "Glass Harbour".into(), mbid: Some(mbid.clone()), plays: 3 };
+            let (kept, read) = discographies(&ud, &[artist], DISCOGRAPHIES_PER_LOOK, &|| false, &|_, _, _| {}, &by).await.unwrap();
+            let titles: Vec<&str> = kept.get(&mbid).iter().flat_map(|(_, groups)| groups).map(|g| g.title.as_str()).collect();
+            assert_eq!((read, titles, fake.asked().len()), (0, vec!["Harbour Lights"], 0), "source list {n}");
+        }
     }
 
     /// F14.4: (a) an artist's three lists read at once ask MusicBrainz for their links once (20 rounds); (b) "Tide Tables Band", no
@@ -4605,6 +4769,16 @@ mod tests {
         assert_eq!(lastfm_note(&anyhow::anyhow!("Last.fm did not answer")).as_deref(), Some("Last.fm could not be asked: Last.fm did not answer"));
     }
 
+    /// LF.3, LOOK-2: the note of a question Last.fm never answered is its trouble in plain words, no address and no system's error.
+    #[tokio::test(start_paused = true)]
+    async fn a_last_fm_note_is_its_trouble_alone() {
+        let fake = cratarr_outside::app::fake::Fake::new(Arc::new(|_: &cratarr_core::app::reach::stand_ins::Asked| None));
+        fake.silence("lastfm");
+        let auth = Auth { key: ["0123456789abcdef"; 2].concat(), signed: None, source: cratarr_outside::app::outside::Source::LastFmAccount };
+        let e = fm(&auth, cratarr_outside::app::outside::By::faked_alone(&fake), "artist.getSimilar", &[]).await.unwrap_err();
+        assert_eq!(lastfm_note(&e).as_deref(), Some("Last.fm could not be asked: Last.fm did not answer in time"));
+    }
+
     /// SCENARIOS-LF LF.5: the artists like the account's come from ListenBrainz's similar artists (`from_related`, judged by id),
     /// seeded by the most played library artists by their MusicBrainz ids, then the ListenBrainz user's top artists not among them.
     #[test]
@@ -4826,6 +5000,25 @@ mod tests {
         let plain = c(album, "Tricky", Some(rg), "related", "Like Nightmares On Wax", 0.6);
         let reissue = c(album, "Tricky", Some(rg2), "related", "Like Massive Attack", 0.6);
         assert_eq!(listed(vec![plain, reissue, named]).len(), 3, "two releases of one name stay two; one by the name alone joins neither");
+    }
+
+    /// LOOK-3: a composer's 96 gaps and 600 other gaps, all fitting better, leave every new record of the library's artists on Fresh
+    /// and Alike its own, though new records known from the discographies alone fit no better than a gap does.
+    #[test]
+    fn no_page_takes_another_pages_places() {
+        let gap = |n: usize, artist: &str, released: &str, fit: f64| {
+            let of = format!("Missing from {artist}'s albums");
+            Candidate { released: Some(released.into()), ..c(&format!("{artist} {n}"), artist, Some(&format!("rg-{artist}-{n}")), "discography", &of, fit) }
+        };
+        let mut found: Vec<Candidate> = (0..96).map(|n| gap(n, "Composer", "1890", 0.9)).collect();
+        found.extend((0..600).map(|n| gap(0, &format!("Artist {n}"), "2001-05-01", 0.6)));
+        found.extend((0..51).map(|n| gap(0, &format!("Out now {n}"), "2026-09-15", 0.2)));
+        found.extend((0..30).map(|n| c(&format!("Alike {n}"), "Someone", Some(&format!("rg-alike-{n}")), "listenbrainz", "Recommended by ListenBrainz", 0.1)));
+        let mut look = Found { albums: in_rooms(listed(found), "2026-08-01"), ..Found::default() };
+        modes(&mut look, "2026-08-01");
+        let on = |m: Mode| look.albums.iter().filter(|s| s.mode == Some(m)).count();
+        assert_eq!((on(Mode::Fresh), on(Mode::Alike), on(Mode::Gaps)), (51, 30, 240));
+        assert_eq!(look.albums.iter().filter(|s| s.artist == "Composer").count(), 3, "a few of the composer's");
     }
 
     #[test]

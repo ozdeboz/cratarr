@@ -147,10 +147,10 @@ test('everything the source stage copies, changed, reaches the server tests and 
   }
 });
 
-// The privacy check knows the test a Red changed by the function git heads its hunk with (commit::tests_named), and git heads a
+// The commit rules know the test a Red changed by the function git heads its hunk with (commit::tests_named), and git heads a
 // Rust hunk so by .gitattributes' `*.rs diff=rust` alone, read in its work tree: the stage's /app. Without the file there an
 // indented test is headed `mod tests {`, and its Red reads as never followed, on one machine and not on another.
-test("the privacy stage heads a Rust hunk by its function, as a checkout does: it copies .gitattributes", () => {
-  assert.ok(copiedBy('privacy').includes('.gitattributes'), copiedBy('privacy').join(' '));
+test("the commit rules' stage heads a Rust hunk by its function, as a checkout does: it copies .gitattributes", () => {
+  assert.ok(copiedBy('commits').includes('.gitattributes'), copiedBy('commits').join(' '));
   assert.match(readFileSync(new URL('../../.gitattributes', import.meta.url), 'utf8'), /^\*\.rs diff=rust\r?$/m);
 });

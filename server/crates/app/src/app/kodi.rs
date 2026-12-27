@@ -30,92 +30,11 @@ use cratarr_base::{app::playon_base::Command, app::playon_base::QueueTrack};
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cratarr_playing::app::kodi::testing::t;
-    use axum::{Json, Router, routing::post};
-    use std::sync::Arc;
-    use std::sync::Mutex;
+    use cratarr_playing::app::kodi::testing::{FakeKodi, fake, t};
+    use std::sync::{Arc, Mutex};
     use cratarr_playing::app::kodi::Driver;
     use cratarr_playing::app::kodi::KodiConfig;
     use cratarr_playing::app::kodi::address;
-
-    /// A Kodi that writes down what it is asked and answers as Kodi does, playing what it was told to.
-    #[derive(Default)]
-    struct FakeKodi {
-        calls: Vec<(String, Value)>,
-        playlist: Vec<String>,
-        position: i64,
-        speed: f64,
-    }
-
-    async fn fake() -> (String, Arc<Mutex<FakeKodi>>) {
-        let k = Arc::new(Mutex::new(FakeKodi::default()));
-        let state = k.clone();
-        let app = Router::new().route(
-            "/jsonrpc",
-            post(move |Json(req): Json<Value>| {
-                let k = state.clone();
-                async move {
-                    let mut k = k.lock().unwrap();
-                    let (method, params) = (req["method"].as_str().unwrap_or_default().to_string(), req["params"].clone());
-                    k.calls.push((method.clone(), params.clone()));
-                    let result = match method.as_str() {
-                        "Playlist.Clear" => {
-                            k.playlist.clear();
-                            json!("OK")
-                        }
-                        "Playlist.Add" => {
-                            for i in params["item"].as_array().cloned().unwrap_or_default() {
-                                k.playlist.push(i["file"].as_str().unwrap().to_string());
-                            }
-                            json!("OK")
-                        }
-                        "Playlist.Insert" => {
-                            let at = params["position"].as_u64().unwrap() as usize;
-                            k.playlist.insert(at, params["item"]["file"].as_str().unwrap().to_string());
-                            json!("OK")
-                        }
-                        "Playlist.Remove" => {
-                            let at = params["position"].as_u64().unwrap() as usize;
-                            k.playlist.remove(at);
-                            json!("OK")
-                        }
-                        "Playlist.Swap" => {
-                            let (a, b) = (params["position1"].as_u64().unwrap() as usize, params["position2"].as_u64().unwrap() as usize);
-                            k.playlist.swap(a, b);
-                            json!("OK")
-                        }
-                        "Player.Open" => {
-                            k.position = params["item"]["position"].as_i64().unwrap_or(0);
-                            k.speed = 1.0;
-                            json!("OK")
-                        }
-                        "Player.PlayPause" => {
-                            k.speed = match &params["play"] {
-                                Value::Bool(b) => f64::from(u8::from(*b)),
-                                _ => 1.0 - k.speed,
-                            };
-                            json!({ "speed": k.speed })
-                        }
-                        "Player.GetActivePlayers" => json!([{ "playerid": 0, "type": "audio" }]),
-                        "Player.GetProperties" => json!({
-                            "position": k.position, "speed": k.speed, "repeat": "off",
-                            "time": { "hours": 0, "minutes": 1, "seconds": 2, "milliseconds": 500 },
-                            "totaltime": { "hours": 0, "minutes": 4, "seconds": 0, "milliseconds": 0 },
-                        }),
-                        "Player.GetItem" => json!({ "item": { "file": k.playlist.get(k.position as usize).cloned().unwrap_or_default() } }),
-                        "Playlist.GetItems" => json!({ "items": k.playlist.iter().map(|f| json!({ "file": f })).collect::<Vec<_>>() }),
-                        "Application.GetProperties" => json!({ "volume": 80 }),
-                        _ => json!("OK"),
-                    };
-                    Json(json!({ "jsonrpc": "2.0", "id": req["id"], "result": result }))
-                }
-            }),
-        );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        cratarr_core::run::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        (url, k)
-    }
 
     /// A Cratarr server of its own (nothing on disk): what signs the addresses a driver hands Kodi.
     fn server() -> Arc<cratarr_served::serve::Serve> {
@@ -153,7 +72,7 @@ mod tests {
         assert!(d.report().queue.is_some(), "told once after the play");
         let gone = || Some("e-gone".to_string());
         for c in [
-            Command::Remove { index: Some(1), entry: gone() },
+            Command::Remove { index: Some(1), entry: gone(), then: Default::default() },
             Command::Jump { index: Some(2), entry: gone() },
             Command::Move { from: Some(2), to: Some(1), entry: gone(), after: Some("e-tr-1".into()) },
             Command::Move { from: Some(2), to: Some(1), entry: Some("e-tr-3".into()), after: gone() },
@@ -189,7 +108,7 @@ mod tests {
         // Edits by entry: one after the playing track, the last to the front, the first out.
         d.run(Command::Add { from: Default::default(), tracks: vec![t("tr-9")], at: None, after: Some("e-tr-2".into()), how: None, now: false }).await.unwrap();
         d.run(Command::Move { from: None, to: None, entry: Some("e-tr-3".into()), after: Some(String::new()) }).await.unwrap();
-        d.run(Command::Remove { index: None, entry: Some("e-tr-1".into()) }).await.unwrap();
+        d.run(Command::Remove { index: None, entry: Some("e-tr-1".into()), then: Default::default() }).await.unwrap();
         let files: Vec<String> = kodi.lock().unwrap().playlist.iter().map(|f| unsigned(&served, f).rsplit('/').next().unwrap().to_string()).collect();
         assert_eq!(files, vec!["tr-3", "tr-2", "tr-9"]);
         assert_eq!(d.queue.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), vec!["tr-3", "tr-2", "tr-9"]);
@@ -213,6 +132,42 @@ mod tests {
         assert!(k.playlist.is_empty());
         let open = k.calls.iter().rev().find(|(m, _)| m == "Player.Open").unwrap();
         assert_eq!(unsigned(&served, open.1["item"]["file"].as_str().unwrap()), "http://192.168.1.5:8081/api/groups/Salon%20tablet/listen.wav?player=Bedroom");
+    }
+
+    /// Repeat on a Kodi is Cratarr's (MORE-8): the round waits on Kodi's own playlist one ahead, and once it plays, the one played goes
+    /// from it, so it never grows; Kodi's own repeat is off, and one set on Kodi itself (the wake-up music's) is taken as Cratarr's.
+    /// Off takes the round ahead out. Red first: Kodi's own repeat, which no queue shows.
+    #[tokio::test]
+    async fn repeat_on_a_kodi_goes_round_by_cratarrs_queue() {
+        use cratarr_base::app::queue_base::Repeat;
+        let (mut d, kodi, served) = bedroom().await;
+        let on_kodi = || kodi.lock().unwrap().playlist.iter().map(|f| unsigned(&served, f).rsplit('/').next().unwrap().to_string()).collect::<Vec<_>>().join(" ");
+        async fn read(d: &mut Driver) -> cratarr_playing::app::playon::Report {
+            d.now = d.read().await.unwrap();
+            d.keep_round().await.unwrap();
+            while d.filling() {
+                d.fill_step(usize::MAX).await.unwrap();
+            }
+            d.report()
+        }
+        d.run(Command::play(vec![t("tr-1"), t("tr-2")], 1, 0)).await.unwrap();
+        kodi.lock().unwrap().repeat = Some("all".into());
+        let r = read(&mut d).await;
+        assert_eq!((r.repeat, kodi.lock().unwrap().repeat.as_deref()), (Some(Repeat::All), Some("off")), "asked on Kodi, kept by Cratarr");
+        assert_eq!((on_kodi().as_str(), r.index), ("tr-1 tr-2 tr-1 tr-2", 1));
+        // The round begins, as Kodi goes on by itself: the one played makes way, and the next waits.
+        d.run(Command::Next).await.unwrap();
+        let r = read(&mut d).await;
+        let queue = r.queue.expect("told");
+        let waits = queue.iter().filter(|t| t.lane == Some(cratarr_rules::QueueLane::Repeat)).count();
+        assert_eq!((on_kodi().as_str(), r.index, queue.len(), waits), ("tr-1 tr-2 tr-1 tr-2", 0, 4, 2), "as long as it was");
+        // Previous on the first: the last (its track a minute in, so back to its start first).
+        d.now.position_ms = 1_000;
+        d.run(Command::Previous).await.unwrap();
+        assert_eq!(read(&mut d).await.index, 1);
+        d.run(Command::Repeat { mode: Repeat::Off }).await.unwrap();
+        let r = read(&mut d).await;
+        assert_eq!((on_kodi().as_str(), r.repeat), ("tr-1 tr-2", Some(Repeat::Off)));
     }
 
     /// Previous or Next held (decision 0074): nothing winds on a Kodi, so the press is the plain skip it would be, once, as a

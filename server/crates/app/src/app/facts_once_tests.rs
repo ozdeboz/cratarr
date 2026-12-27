@@ -118,6 +118,40 @@ fn a_record_its_new_genre_makes_classical_is_so_in_the_facts() {
     assert_eq!(versions(&c).last().map(|f| classical(f)), Some(vec![false, false]), "and no longer");
 }
 
+/// The facts' job asks for room only where it builds them. Facts that stand it noted as read, but not before it had waited for the
+/// whole of a build's room: up to 15 s, in five of the runs measured on 2026-12-25 and 26. What is built waits as before.
+#[test]
+fn facts_that_stand_wait_for_no_room() {
+    let c = two_copies("facts-room", true);
+    versions(&c);
+    retagged(&c, "Jazz");
+    let (cat, job, server) = (c.serve.catalogue(), Job::for_tests(), view(&c));
+    let (server, now) = (Arc::downgrade(&server), cratarr_core::app::moment::now_secs() + 3600);
+    // A minute of the job's work. What is to wait has it on a clock of its own, at once. What is to end has it in real time: the
+    // whole-library turn is the process's, and while a test beside this one holds it a paused clock would jump the minute.
+    let in_a_minute = |why, room: bool, waits: bool| {
+        cratarr_core::memwatch::FULL.set(!room);
+        let clock = tokio::runtime::Builder::new_current_thread().enable_all().start_paused(waits).build().unwrap();
+        let build = super::facts_job::own_build();
+        let ended = clock.block_on(async { tokio::time::timeout(std::time::Duration::from_secs(60), super::facts_job::built(cat, &server, &job, why, &build, || now)).await });
+        cratarr_core::memwatch::FULL.set(false);
+        ended.map(|done| done.unwrap()).is_ok()
+    };
+    let due = || {
+        c.serve.refresh(Builder::Job(job)).unwrap();
+        cat.facts_due(&server, now).unwrap()
+    };
+    let new_genre = due().expect("due for the files' new genre");
+    assert!(!in_a_minute(new_genre, false, true), "a build waits while there is no room");
+    assert!(in_a_minute(new_genre, true, false), "and is made once there is");
+    let given_back = due().expect("due for the genres the library had of it");
+    assert_eq!(given_back, cratarr_domain::facts_due::Why::Genres);
+    let kept = cat.crate_facts_kept().unwrap();
+    assert!(in_a_minute(given_back, false, false), "it waits for room, though there is nothing to build");
+    assert!(Arc::ptr_eq(&cat.crate_facts_kept().unwrap(), &kept), "the facts as they stood");
+    assert_eq!(due(), None, "and read with those genres");
+}
+
 /// What a service says of a record while the library is built for its genres is not taken for read with them: the facts are due for it
 /// at its own time, and have it then.
 #[test]

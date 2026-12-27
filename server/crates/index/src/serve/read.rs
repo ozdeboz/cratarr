@@ -970,20 +970,21 @@ impl Library {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Every album's numbering for Health (0.9.6): (album id, name, artist, each track's (disc, track)).
+    /// Every album's numbering for Health (0.9.6), or that of `only`: (album id, name, artist, each track's (disc, track)).
     #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
-    pub fn numbering(&self) -> Result<Vec<(String, String, String, Vec<(Option<u32>, Option<u32>)>)>> {
+    pub fn numbering(&self, only: Option<&str>) -> Result<Vec<(String, String, String, Vec<(Option<u32>, Option<u32>)>)>> {
         let db = self.reader()?;
         let mut albums: Vec<(String, String, String, Vec<(Option<u32>, Option<u32>)>)> = Vec::new();
         let mut at: HashMap<String, usize> = HashMap::new();
-        let mut st = db.prepare("SELECT id, name, artist FROM albums")?;
-        for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))? {
+        let of = |sql: &str, which: &str| if only.is_some() { format!("{sql} WHERE {which} = ?1") } else { sql.to_string() };
+        let mut st = db.prepare(&of("SELECT id, name, artist FROM albums", "id"))?;
+        for row in st.query_map(rusqlite::params_from_iter(only), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))? {
             let (id, name, artist) = row?;
             at.insert(id.clone(), albums.len());
             albums.push((id, name, artist, Vec::new()));
         }
-        let mut st = db.prepare("SELECT album_id, disc_no, track_no FROM songs")?;
-        for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, Option<i64>>(2)?)))? {
+        let mut st = db.prepare(&of("SELECT album_id, disc_no, track_no FROM songs", "album_id"))?;
+        for row in st.query_map(rusqlite::params_from_iter(only), |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, Option<i64>>(2)?)))? {
             let (album, disc, track) = row?;
             if let Some(i) = at.get(&album) {
                 albums[*i].3.push((disc.map(|d| d.max(0) as u32), track.map(|t| t.max(0) as u32)));
@@ -992,13 +993,13 @@ impl Library {
         Ok(albums)
     }
 
-    /// Every album's tagged totals (0.14, Health's missing tracks without a reference): by album id, the track count each
+    /// Every album's tagged totals, or those of `only` (0.14, Health's missing tracks without a reference): by album id, the track count each
     /// of its songs' tags says, where one says one.
-    pub fn track_totals(&self) -> Result<HashMap<String, Vec<u32>>> {
+    pub fn track_totals(&self, only: Option<&str>) -> Result<HashMap<String, Vec<u32>>> {
         let db = self.reader()?;
         let mut out: HashMap<String, Vec<u32>> = HashMap::new();
-        let mut st = db.prepare("SELECT album_id, track_total FROM songs WHERE track_total > 0")?;
-        for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+        let mut st = db.prepare(&format!("SELECT album_id, track_total FROM songs WHERE track_total > 0{}", if only.is_some() { " AND album_id = ?1" } else { "" }))?;
+        for row in st.query_map(rusqlite::params_from_iter(only), |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
             let (album, total) = row?;
             out.entry(album).or_default().push(total as u32);
         }
@@ -1042,11 +1043,11 @@ impl Library {
         Ok(out)
     }
 
-    /// Every album's tracks in the library now, by album id (A3.4: whether a row of its missing tracks still fits it).
-    pub fn song_counts(&self) -> Result<HashMap<String, usize>> {
+    /// Every album's tracks in the library now, or those of `only`, by album id (A3.4: whether a row of its missing tracks still fits it).
+    pub fn song_counts(&self, only: Option<&str>) -> Result<HashMap<String, usize>> {
         let db = self.reader()?;
-        let mut st = db.prepare_cached("SELECT album_id, count(*) FROM songs GROUP BY album_id")?;
-        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0) as usize)))?;
+        let mut st = db.prepare_cached(if only.is_some() { "SELECT album_id, count(*) FROM songs WHERE album_id = ?1 GROUP BY album_id" } else { "SELECT album_id, count(*) FROM songs GROUP BY album_id" })?;
+        let rows = st.query_map(rusqlite::params_from_iter(only), |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0) as usize)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 

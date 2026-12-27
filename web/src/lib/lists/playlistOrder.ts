@@ -4,6 +4,7 @@
 // among the others by name. Playing first left the page (the owner, 2026-10-31: it said nothing there); a menu keeps it
 // as Ticked first, those holding the item first.
 import type { PlaylistOrderKey } from '../generated/PlaylistOrderKey';
+import { arranged } from '../wasm/order';
 import { orderKeysReading, ordersOf, placeOrdersOf, type OrderField } from './lists';
 
 /** The Playlists page's orders: the playlist kind's in the one table (lib/lists/lists), Tracks most first. */
@@ -19,33 +20,22 @@ export const BY_FACTS = orderKeysReading<PlaylistOrderKey>('playlist', 'facts');
 /** What the facts say of a playlist (its stats), as far as an order needs them. */
 export type PlaylistFacts = { seconds: number; last_played: number | null };
 
-/** The playlists' order, either way round (`down`): by name, by size, by missing entries, those holding the item first
- *  (`holds`), or by a fact (`factsOf`), one without it last both ways; equals by name, turned round with the rest. */
-export function playlistBy<T extends { id: string; name: string; count: number; dead?: number }>(
+/** `list` in the playlists' order (lib/wasm/order), either way round (`down`): by name, by size, by missing entries, those holding the
+ *  item first (`holds`), or by a fact (`factsOf`), one without it last both ways; equals by name, turned round with the rest. */
+export function orderPlaylists<T extends { id: string; name: string; count: number; dead?: number }>(
+  list: readonly T[],
   order: PlaylistOrderKey,
   down: boolean,
-  holds: (p: T) => boolean,
+  holds: (p: T) => boolean = () => false,
   factsOf: (p: T) => PlaylistFacts | undefined = () => undefined,
-) {
-  const way = down ? -1 : 1;
-  const byName = (a: T, b: T) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true });
-  const fact =
-    order === 'length' ? (p: T) => factsOf(p)?.seconds || null
-    : order === 'lastPlayed' ? (p: T) => factsOf(p)?.last_played ?? null
-    : null;
-  return (a: T, b: T) => {
-    if (fact) {
-      const [x, y] = [fact(a), fact(b)];
-      if ((x === null) !== (y === null)) return x === null ? 1 : -1;
-      if (x !== null && y !== null && x !== y) return way * (x - y);
-      return way * byName(a, b);
-    }
-    return (
-      way *
-      (order === 'tracks' ? a.count - b.count || byName(a, b)
-      : order === 'missing' ? (a.dead ?? 0) - (b.dead ?? 0) || byName(a, b)
-      : order === 'playing' ? Number(holds(b)) - Number(holds(a)) || byName(a, b)
-      : byName(a, b))
-    );
+): T[] {
+  const value: Partial<Record<PlaylistOrderKey, (p: T) => number | null>> = {
+    tracks: (p) => p.count,
+    missing: (p) => p.dead ?? 0,
+    playing: (p) => (holds(p) ? 0 : 1),
+    length: (p) => factsOf(p)?.seconds || null,
+    lastPlayed: (p) => factsOf(p)?.last_played ?? null,
   };
+  const of = value[order];
+  return arranged(list, of ? 'value' : 'title', down, (p) => ({ value: of?.(p), title: p.name, id: p.id }));
 }

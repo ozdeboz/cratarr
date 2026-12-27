@@ -207,33 +207,31 @@ impl Gate {
         }
     }
 
-    /// The machine now for an item whose wait for memory is `waiting` (none: it decodes nothing, so it always has room), by the one
-    /// rule for every waiting job (issue #12), with its place where it has one.
-    fn machine(&self, waiting: Option<&mut crate::memwatch::Waiting>) -> Result<(Machine, Option<crate::memwatch::Place>), Never> {
-        let (room, place) = match waiting.map(crate::memwatch::Waiting::look) {
-            None => (true, None),
-            Some(Ok(place)) => (place.is_some(), place),
-            Some(Err(crate::memwatch::NeverFits)) => return Err(Never),
-        };
-        Ok((Machine { waiting_ms: crate::memwatch::oldest_request().map(|d| d.as_millis() as u64), room }, place))
-    }
-
-    /// The next item's start now, by the rule.
+    /// The next item's start now, by the rule, with its place in memory where it has one. Its room, by the one rule for every waiting
+    /// job (issue #12), is looked at once nothing else holds it, so its wait for memory is the memory's alone; `waiting` none: it
+    /// decodes nothing, so it always has room.
     fn go(&self, waiting: Option<&mut crate::memwatch::Waiting>) -> Result<(Go, Option<crate::memwatch::Place>), Never> {
-        let (machine, place) = self.machine(waiting)?;
         let last = *self.last.lock().unwrap_or_else(|e| e.into_inner());
         let (last, now_ms) = match last {
             Some((bytes, took, ended)) => (Some(Last { bytes, took_ms: took.as_millis() as u64, ended_ms: 0 }), ended.elapsed().as_millis() as u64),
             None => (None, 0),
         };
-        Ok((cratarr_domain::pace::next(&self.pace(), last.as_ref(), now_ms, &machine), place))
+        let waiting_ms = crate::memwatch::oldest_request().map(|d| d.as_millis() as u64);
+        let by_the_rule = |room| cratarr_domain::pace::next(&self.pace(), last.as_ref(), now_ms, &Machine { waiting_ms, room });
+        let go = by_the_rule(true);
+        let Some(waiting) = waiting.filter(|_| go == Go::Now) else { return Ok((go, None)) };
+        match waiting.look() {
+            Ok(Some(place)) => Ok((go, Some(place))),
+            Ok(None) => Ok((by_the_rule(false), None)),
+            Err(crate::memwatch::NeverFits) => Err(Never),
+        }
     }
 
     /// Waits until the pace lets the next background item start, and takes its turn: one item at a time, whoever reads. `held` hears
-    /// what holds it each time that changes (none: it goes on). The work's room is looked at with `need_mb` (none: it decodes
+    /// what holds it each time that changes (none: it goes on). The work's room is looked at with `need` (none: it decodes
     /// nothing). `Err(Never)`: its work never fits in this container, and nothing waits for it.
-    pub async fn turn(&'static self, need_mb: Option<u64>, held: &(dyn Fn(Option<Held>) + Sync)) -> Result<Item, Never> {
-        self.taken(need_mb, held, None).await
+    pub async fn turn(&'static self, need: Option<crate::memwatch::Need>, held: &(dyn Fn(Option<Held>) + Sync)) -> Result<Item, Never> {
+        self.taken(need, held, None).await
     }
 
     /// `turn`, seen in Activity as `kind`'s `what` while it waits and while it reads (no job of its own shows it).
@@ -246,17 +244,17 @@ impl Gate {
             }
             self.tell(id, None);
         };
-        let item = self.taken(need_mb, &tell, Some(id)).await;
+        let item = self.taken(need_mb.map(|mb| crate::memwatch::Need { job: what, mb }), &tell, Some(id)).await;
         if item.is_err() {
             self.unseen(id);
         }
         item
     }
 
-    async fn taken(&'static self, need_mb: Option<u64>, held: &(dyn Fn(Option<Held>) + Sync), seen: Option<u64>) -> Result<Item, Never> {
+    async fn taken(&'static self, need: Option<crate::memwatch::Need>, held: &(dyn Fn(Option<Held>) + Sync), seen: Option<u64>) -> Result<Item, Never> {
         let mut said: Option<Held> = None;
         // Its wait for memory begun with its first look, kept across them (issue #12: past its most it may go without the reserve).
-        let mut waiting = need_mb.map(crate::memwatch::Waiting::begun);
+        let mut waiting = need.map(crate::memwatch::Waiting::begun);
         loop {
             let turn = self.one.acquire().await.expect("the gate is never closed");
             match self.go(waiting.as_mut())? {
@@ -291,6 +289,9 @@ impl Gate {
 /// error where the thread could not be started or ended without one (a panic).
 pub async fn own_thread<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> anyhow::Result<R> {
     let (tx, rx) = tokio::sync::oneshot::channel();
+    // What it holds is its job's.
+    let held = super::held::current();
+    let f = move || super::held::on(held, f);
     #[cfg(any(test, feature = "test-utils"))]
     let scope = super::scope::current();
     std::thread::Builder::new().name("background read".into()).spawn(move || {
@@ -314,5 +315,30 @@ fn lower() {
     unsafe {
         let tid = libc::syscall(libc::SYS_gettid) as libc::id_t;
         libc::setpriority(libc::PRIO_PROCESS, tid, 19);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::memwatch::{FULL, Need, waited_in_all};
+
+    /// What the pace holds back waits for the pace: its room is not looked at until nothing else holds it, so no pause between two files
+    /// is told as a wait for room.
+    #[tokio::test(start_paused = true)]
+    async fn a_pause_of_the_pace_is_no_wait_for_room() {
+        let gate = Gate::leaked(cratarr_domain::pace::BACKGROUND);
+        let need = Some(Need { job: "a test's paced files", mb: 1 });
+        drop(gate.turn(need, &|_| {}).await.expect("the first"));
+        // No room while the pace holds the next one for its 2 s, and room again before they are over.
+        FULL.set(true);
+        let room_again = async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            FULL.set(false);
+        };
+        let (next, ()) = tokio::join!(gate.turn(need, &|_| {}), room_again);
+        drop(next.expect("the next"));
+        assert_eq!(gate.starts().len(), 2);
+        assert_eq!(crate::diagnostics::testing::logged_lines(|| waited_in_all("a test's paced files")), Vec::<String>::new());
     }
 }

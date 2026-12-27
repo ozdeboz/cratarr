@@ -281,7 +281,7 @@ async fn drain(cat: &Arc<Catalogue>, kept: &tokio::sync::Mutex<Kept>, first: Nex
                 let of = batch.len() as u64;
                 for (n, (folder, rel, path, size, mtime)) in batch.into_iter().enumerate() {
                     let length = length_of(cat, FolderKey::of_row(folder), &rel).await;
-                    let Ok(mut item) = dec.gate.turn(Some(need(Decoding::Analysis, length)), &tell).await else {
+                    let Ok(mut item) = dec.gate.turn(Some(room_wanted(Decoding::Analysis, length)), &tell).await else {
                         tracing::info!("analysis: {rel}: its analysis never fits in this container's memory: passed over");
                         mark_failed(cat, kept, Decoding::Analysis, (folder, rel, size, mtime)).await;
                         continue;
@@ -314,7 +314,7 @@ async fn drain(cat: &Arc<Catalogue>, kept: &tokio::sync::Mutex<Kept>, first: Nex
             }
             Next::Beats((folder, rel, path, size, mtime)) => {
                 let length = length_of(cat, FolderKey::of_row(folder), &rel).await;
-                match dec.gate.turn(Some(need(Decoding::BeatThis, length)), &tell).await {
+                match dec.gate.turn(Some(room_wanted(Decoding::BeatThis, length)), &tell).await {
                     Err(_) => {
                         tracing::info!("beats: {rel}: Beat this! never fits in this container's memory for it: passed over");
                         mark_failed(cat, kept, Decoding::BeatThis, (folder, rel, size, mtime)).await;
@@ -372,6 +372,11 @@ async fn drain(cat: &Arc<Catalogue>, kept: &tokio::sync::Mutex<Kept>, first: Nex
 fn need(work: Decoding, length: Option<(u64, u32)>) -> u64 {
     let (secs, rate) = length.unwrap_or((3_600, 44_100));
     cratarr_domain::pace::need_mb(work, secs, rate).unwrap_or(0)
+}
+
+/// [`need`], as the pass's job asks for it.
+fn room_wanted(work: Decoding, length: Option<(u64, u32)>) -> cratarr_core::memwatch::Need {
+    cratarr_core::memwatch::Need { job: KIND, mb: need(work, length) }
 }
 
 /// Whether `work` on the file `folder`/`rel` fits in memory now (AN1.1), by its own peak for that file.
@@ -453,7 +458,7 @@ async fn band_wave_item(
         Ok(Err(e)) => tracing::warn!("band waveform: {rel}: the one kept not copied: {e:#}"),
         Err(e) => tracing::warn!("band waveform: {rel}: the one kept not copied: {e}"),
     }
-    let need = need(Decoding::BandWave, length_of(cat, FolderKey::of_row(folder), &rel).await);
+    let need = room_wanted(Decoding::BandWave, length_of(cat, FolderKey::of_row(folder), &rel).await);
     // By the one rule for every waiting job (issue #12); its place held until its wave is kept.
     let mut waiting = cratarr_core::memwatch::Waiting::begun(need);
     let mut waited = false;

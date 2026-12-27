@@ -883,3 +883,42 @@ fn a_crate_as_records_pages_by_record_every_track_of_each() {
     assert_eq!(ids(&ask(&mut d, json!({ "ask": "rows", "id": "dub", "order": "own", "records": "tracks", "down": true, "offset": 0, "limit": 10, "now": NOW }))), [1, 2, 3, 6], "most tracks first");
     assert!(ask(&mut d, json!({ "ask": "rows", "id": "dub", "order": "own", "offset": 0, "limit": 1, "now": NOW })).get("records").is_none(), "as tracks: none said");
 }
+
+/// A crate's rows with Cratarr away stand as the server's do (LK5, the one order): a tempo not known last whichever way round, a
+/// leading "The" aside. The device put them first, last turned round, and "The Bellwether" under T.
+#[test]
+fn a_crates_rows_are_in_the_one_order() {
+    let row = |artist: &str, bpm: Option<u32>| Row { entry: artist.into(), artist: Some(artist.into()), bpm, ..Row::default() };
+    let rows = || vec![row("The Bellwether", Some(120)), row("Beckon", None), row("Carrel", Some(90))];
+    let names = |by, down| sorted(rows(), by, down).into_iter().map(|r| r.entry).collect::<Vec<_>>();
+    assert_eq!(names(TrackOrderKey::Tempo, false), ["Carrel", "The Bellwether", "Beckon"]);
+    assert_eq!(names(TrackOrderKey::Tempo, true), ["The Bellwether", "Carrel", "Beckon"]);
+    assert_eq!(names(TrackOrderKey::Artist, false), ["Beckon", "The Bellwether", "Carrel"]);
+}
+
+/// Each of the page's orders goes by its own value: of two rows that differ in it, the lower comes first, though its artist and its
+/// title stand last. A track by its disc before its number; an artist's rows by their year before their titles.
+#[test]
+fn each_order_goes_by_its_own_value() {
+    let of = |entry: &str, artist: &str, name: &str| Row { entry: entry.into(), artist: Some(artist.into()), name: Some(name.into()), ..Row::default() };
+    let (low, high) = (|| of("low", "Zeal", "z"), || of("high", "Ash", "a"));
+    let pairs = [
+        (TrackOrderKey::AlbumArtist, Row { album_artist: Some("Beck".into()), ..low() }, Row { album_artist: Some("Cole".into()), ..high() }),
+        (TrackOrderKey::Album, Row { album: Some("Dawn".into()), ..low() }, Row { album: Some("Ebb".into()), ..high() }),
+        (TrackOrderKey::Length, Row { duration_secs: Some(61.0), ..low() }, Row { duration_secs: Some(62.0), ..high() }),
+        (TrackOrderKey::Tempo, Row { bpm: Some(90), ..low() }, Row { bpm: Some(120), ..high() }),
+        (TrackOrderKey::Year, Row { year: Some(1990), ..low() }, Row { year: Some(1991), ..high() }),
+        (TrackOrderKey::Track, Row { track: Some(12), ..low() }, Row { disc: Some(2), track: Some(3), ..high() }),
+        (TrackOrderKey::Track, Row { disc: Some(1), track: Some(2), ..low() }, Row { track: Some(10), ..high() }),
+        (TrackOrderKey::Plays, low(), Row { play_count: Some(1), ..high() }),
+        (TrackOrderKey::LastPlayed, Row { last_played: Some(5), ..low() }, Row { last_played: Some(6), ..high() }),
+        (TrackOrderKey::Added, Row { added: Some(5), ..low() }, Row { added: Some(6), ..high() }),
+        (TrackOrderKey::Title, of("low", "Zeal", "a"), of("high", "Ash", "b")),
+        (TrackOrderKey::Title, Row { name: None, file: "a.flac".into(), ..low() }, of("high", "Ash", "b")),
+        (TrackOrderKey::Artist, Row { year: Some(1990), ..of("low", "Ash", "z") }, Row { year: Some(1991), ..of("high", "Ash", "a") }),
+    ];
+    for (by, a, b) in pairs {
+        let first = |down: bool| sorted(vec![b.clone(), a.clone()], by, down)[usize::from(down)].entry.clone();
+        assert_eq!([first(false), first(true)], ["low", "low"], "{:?}, {a:?}", serde_json::to_value(by).unwrap());
+    }
+}

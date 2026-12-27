@@ -100,7 +100,7 @@ mod turn {
         let journal = Arc::new(Journal::open(Some(&file)).unwrap());
         let (acoustid, bandcamp, musicbrainz) = made(&journal);
         assert_eq!([acoustid.paused_until(), bandcamp.paused_until(), musicbrainz.paused_until()], [Some(t0 + 900), Some(t0 + 86_400), None]);
-        assert_eq!(acoustid.take_within(false, Duration::from_secs(10)).await, Err(Paused { source: "acoustid", until: t0 + 900 }), "not asked before its deadline");
+        assert_eq!(acoustid.take_within(false, Duration::from_secs(10)).await, Err(Paused { source: "acoustid", until: t0 + 900, unreachable: false }), "not asked before its deadline");
         musicbrainz.turn().await;
         assert!(Instant::now() - start < Duration::from_secs(61), "MusicBrainz's hold is past: asked at once");
         acoustid.turn().await;

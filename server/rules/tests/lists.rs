@@ -114,11 +114,48 @@ fn one_order_rule_for_every_list() {
             assert_eq!((ids, titles), (asked.ids.iter().map(String::as_str).collect::<Vec<_>>(), asked.titles.iter().map(String::as_str).collect::<Vec<_>>()), "{} {} {}", case.name, asked.field, if asked.down { "down" } else { "up" });
         }
     }
+    // The page's items (its door to the same order) in every case alike.
+    use lists::{By, Item};
+    for case in &v.cases {
+        for asked in &case.orders {
+            let by = match asked.field.as_str() {
+                "artist" => By::Artist,
+                "title" | "name" => By::Title,
+                _ => By::Value,
+            };
+            let own = |f: &lists::Facts| serde_json::to_value(f).unwrap().get(match asked.field.as_str() { "albumArtist" => "album_artist", "lastPlayed" => "played", "newWeek" => "new_week", "track" => "number", other => other }).cloned();
+            let item = |f: &lists::Facts| Item {
+                text: own(f).and_then(|v| v.as_str().map(str::to_string)),
+                number: own(f).and_then(|v| v.as_f64()),
+                artist: f.artist.clone(),
+                year: f.year,
+                title: f.title.clone(),
+                id: Some(f.id.clone()),
+            };
+            let at = lists::order_items(by, asked.down, &case.items.iter().map(item).collect::<Vec<_>>());
+            assert_eq!(at.iter().map(|i| case.items[*i].id.as_str()).collect::<Vec<_>>(), asked.ids, "{} {} as the page asks it", case.name, asked.field);
+        }
+    }
     // Never two collations for one order: the order's text compare is the one `collate`.
     assert_eq!(lists::collate("The Bellwether", "bellwether"), std::cmp::Ordering::Equal);
     assert_eq!(lists::collate("Été", "ete"), std::cmp::Ordering::Equal);
     assert_eq!(lists::collate("2 Rivers", "10,000 Nights"), std::cmp::Ordering::Less);
     assert!(order("nonsense", false, &[]).is_none(), "an order no list has");
+}
+
+/// A list ordered by words of its own (an album's, an album artist's) puts an item without any last, whichever way round and wherever
+/// it stood; and one ordered by a number the same.
+#[test]
+fn an_item_without_the_lists_own_value_is_last_beside_a_text() {
+    use lists::{By, Item, order_items};
+    let text = |t: &str| Item { text: Some(t.into()), ..Item::default() };
+    let number = |n: f64| Item { number: Some(n), ..Item::default() };
+    for down in [false, true] {
+        assert_eq!(order_items(By::Value, down, &[Item::default(), text("Ebb")]), [1, 0], "down {down}");
+        assert_eq!(order_items(By::Value, down, &[text("Ebb"), Item::default()]), [0, 1], "down {down}");
+        assert_eq!(order_items(By::Value, down, &[Item::default(), number(3.0)]), [1, 0], "down {down}");
+    }
+    assert_eq!(order_items(By::Value, true, &[text("Ebb"), text("Flood"), Item::default()]), [1, 0, 2]);
 }
 
 #[derive(Deserialize)]

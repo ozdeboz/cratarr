@@ -21,7 +21,7 @@
     type ListedAlbum,
     type ReplacePreview,
   } from '../../core/api';
-import { COVER_MAX, actOn, albumResume, deleteAlbum, forgetAlbumResume, getAlbumCovers, lookAlbumCovers, moveAlbum, movePreview, openLabelByRef, replaceIncoming, replacePreview, resetAlbumCover, setAlbumCover, stopTask, uploadAlbumCover } from '../calls';
+import { COVER_MAX, actOn, albumResume, deleteAlbum, forgetAlbumResume, getAlbumCovers, lookAlbumCovers, moveAlbum, movePreview, replaceIncoming, replacePreview, resetAlbumCover, setAlbumCover, stopTask, uploadAlbumCover } from '../calls';
 import { wantAlbum } from '../../requests/calls';
 import { albumCoverUrl } from '../../listening/calls';
 import { setAlbumFavorite } from '../../library/calls';
@@ -30,7 +30,7 @@ import { setAlbumFavorite } from '../../library/calls';
   import { moveSentences, moveSheet, moveWords, replacedWords, replaceSheet, replaceShown } from '../../library/copiesRule';
   import { recordOf, records } from '../../core/cache.svelte';
   import { OWN } from '../../core/sources.svelte';
-  import { labelOpenLink, labelSubject } from '../labelPage';
+  import { openLabelLink } from '../openLabelLink';
   import { downloads, inApp, removeDownloads } from '../../core/app.svelte';
   import { albumOfDownload } from '../../library/albums.svelte';
   import { BANDCAMP, albumIdOf } from '../../playing/bandcampPreview';
@@ -80,7 +80,7 @@ import { setAlbumFavorite } from '../../library/calls';
   const ReplaceTrackSheet = slot('ReplaceTrackSheet');
   import Seg from '../../ui/Seg.svelte';
   import SettingRow from '../../lists/SettingRow.svelte';
-  import { askAt, deviceItems, headChips, playRow, Runs, sectionsOf, stateLine, versionLines, type Item } from './record';
+  import { askAt, deviceItems, headChips, playRow, Runs, saveFirst, sectionsOf, stateLine, versionLines, type Item } from './record';
   import { pendingLines } from '../pendingReads';
   import { when } from '../../ui/when';
   import { errorWords } from '../../core/said';
@@ -124,7 +124,8 @@ import { setAlbumFavorite } from '../../library/calls';
   /** A record's artist's name, as its entity names it (the hand credit sheet's title). */
   const artistNamed = (id: string) => e?.properties.artists.value?.find((n) => n.id === id)?.name ?? id;
   type Ask = 'confirm' | 'move' | 'replace' | 'cover' | 'cover-url';
-  let ask = $state<false | Ask>(false);
+  // Opened at Save (Approve on a request, WNT-4), it asks from the start: what it saves comes with the record.
+  let ask = $state<false | Ask>(untrack(() => start) === 'save' ? 'move' : false);
   let asked = $state<ActionView | null>(null);
   /** Which of the asked action's yeses is shown (RS25): its server's steps, in order. */
   let askStep = $state(0);
@@ -346,9 +347,7 @@ import { setAlbumFavorite } from '../../library/calls';
     if (l.name !== 'view') leavePlayer();
     if (like) return grabCrate([likeChip('album', like[1], title)]);
     // A label the record's facts name by a reference alone (LBL.4): found or made by it first, then its page.
-    const byRef = labelOpenLink(l);
-    if (byRef) return void openLabelByRef(byRef).then(({ id }) => viewOver(labelSubject(id)), (e) => toast.fail(e, "It couldn't be opened"));
-    viewOver(href);
+    if (!openLabelLink(l)) viewOver(href);
   }
 
   // On this device (RS8): the device's own holding picks from what the server sent.
@@ -516,6 +515,16 @@ import { setAlbumFavorite } from '../../library/calls';
   });
   $effect(() => {
     if (untrack(() => start) === 'cover') untrack(askCover);
+  });
+  // Opened at Save: its question asked as from its entry, once, as soon as the record and the libraries are read; the sheet itself
+  // where the record offers no such save (another administrator answered meanwhile) or could not be read.
+  let saving = untrack(() => start) === 'save';
+  $effect(() => {
+    const failed = rec.look === 'gone' || rec.look === 'error';
+    if (!saving || !(failed || (e && rec.look === 'entity' && library.view))) return;
+    saving = false;
+    const a = failed || !e ? null : saveFirst(e, libs);
+    untrack(() => (a ? run(a) : (ask = false)));
   });
   async function askCover() {
     ask = 'cover';

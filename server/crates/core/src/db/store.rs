@@ -100,11 +100,21 @@ pub fn refuse_reads_for_tests(on: bool) {
     READS_REFUSED.with(|r| r.set(on));
 }
 
+/// What every connection's trace is told of (tests): a statement beginning, and one ended.
+#[cfg(any(test, feature = "test-utils"))]
+const TRACED: rusqlite::trace::TraceEventCodes = rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT.union(rusqlite::trace::TraceEventCodes::SQLITE_TRACE_PROFILE);
+
 /// Every connection's trace (tests): a statement beginning counts as a run of its store's fence (K3), and, for the fault hook, one
 /// that writes counts, the one asked for marked to be interrupted at its first step. A trigger's statements come as
-/// "-- TRIGGER …" and count for neither.
+/// "-- TRIGGER …" and count for neither. One that ended is said to the fence with the rows it stepped through of a table read whole.
 #[cfg(any(test, feature = "test-utils"))]
 fn traced(e: rusqlite::trace::TraceEvent<'_>) {
+    if let rusqlite::trace::TraceEvent::Profile(statement, _) = &e {
+        let rows = usize::try_from(statement.get_status(rusqlite::StatementStatus::FullscanStep)).unwrap_or(0);
+        if rows > 0 {
+            super::fence::scanned(&statement.sql(), rows);
+        }
+    }
     if let rusqlite::trace::TraceEvent::Stmt(_, sql) = e {
         if sql.trim_start().starts_with("--") {
             return;
@@ -255,7 +265,7 @@ impl Store {
         #[cfg(any(test, feature = "test-utils"))]
         {
             super::owned::check(&mut writer, name, fence.clone())?;
-            writer.trace_v2(rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT, Some(traced))?;
+            writer.trace_v2(TRACED, Some(traced))?;
         }
         // SE1b: the receipts of the steps written here (`write_step`), every store's.
         writer.execute_batch(RECEIPTS)?;
@@ -460,7 +470,7 @@ impl Store {
         #[cfg(any(test, feature = "test-utils"))]
         {
             super::owned::check(&mut conn, self.name, self.fence.clone())?;
-            conn.trace_v2(rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT, Some(traced))?;
+            conn.trace_v2(TRACED, Some(traced))?;
         }
         if let Some(setup) = self.reader_setup {
             setup(&conn)?;
@@ -665,7 +675,7 @@ impl Store {
         let mut w = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
         match n {
             Some(_) => {
-                w.trace_v2(rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT, Some(traced)).expect("the fault hook's trace");
+                w.trace_v2(TRACED, Some(traced)).expect("the fault hook's trace");
                 w.progress_handler(1, Some(|| FAILING.with(|f| f.replace(false)))).expect("the fault hook's progress handler");
             }
             None => {

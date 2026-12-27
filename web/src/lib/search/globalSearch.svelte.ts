@@ -20,6 +20,10 @@ import { beyondFound, beyondKey, beyondSubject, knownOf } from './beyondRows';
 import { untrack } from 'svelte';
 import { TERM_KINDS, answerOfTerms, conditionsOf, crateOfLine, modesFrom, readLine, type Chip, type Found as Finds, type Modes } from '../lists/quickCrate';
 import { errorWords } from '../core/said';
+import { names, sourceName, why } from '../records/recordPage';
+import { when } from '../ui/when';
+import type { BeyondFound } from '../generated/BeyondFound';
+import type { NoList } from '../generated/NoList';
 
 /** A result: a track's own id in `track`; an artist's id for life in `id` (W10: their page), their number where the server gives it. */
 export type Found = SearchResult & { track?: string; id?: string; number?: number };
@@ -67,12 +71,13 @@ export const globalSearch = $state({
   /** Asked again after something changed what it finds (an exclusion taken back). */
   again: 0,
   /** Beyond (decision 0076): what MusicBrainz (and Discogs, 0.9.13's server) find for the settled words, its artists and its
-   *  records as far as its pages have come (`done`: no more). Find more music's own since 0.19's fold: no page of its own. */
-  beyond: null as { q: string; albums: BeyondAlbum[]; artists: BeyondArtist[]; done: boolean } | null,
+   *  records as far as its pages have come (`done`: no more), the sources it still asks (`asking`) and those that failed
+   *  (`missing`), and where each source's next page begins (`next`). Find more music's own since 0.19's fold: no page of its own. */
+  beyond: null as { q: string; albums: BeyondAlbum[]; artists: BeyondArtist[]; done: boolean; asking: string[]; missing: NoList[]; next: number } | null,
   /** Beyond's heading opened: shown whole in place, its artists and all its records, more as it scrolls (0.19's fold). New words
    *  close it. */
   beyondOpen: false,
-  /** Beyond's next page failed for these words: said with Try again, the list not ended there (SB29). */
+  /** Beyond's next page failed for these words, or its search whole: said with Try again, the list not ended there (SB29). */
   beyondFailed: null as string | null,
   /** Show all (decision 0076): the one kind shown whole, as far as it has come. */
   all: null as string | null,
@@ -107,6 +112,41 @@ const BEYOND_MS = 500;
 const beyondKept = new Map<string, NonNullable<typeof globalSearch.beyond>>();
 /** How many records a page of Beyond brings. */
 const BEYOND_PAGE = 20;
+/** Beyond asked for the words, each source's rows as it answers (LK.D8: the search is a job), the whole answer at its end: kept for
+ *  the words only where no source failed. `wanted`: whether they are still the words. */
+async function askBeyond(q: string, wanted: () => boolean) {
+  const shown = (r: BeyondFound, done: boolean) => ({
+    q,
+    albums: r.albums,
+    artists: r.artists,
+    done,
+    asking: r.asking ?? [],
+    // One switched off is a choice, not a failure.
+    missing: (r.no_list ?? []).filter((x) => x.said !== 'off'),
+    next: BEYOND_PAGE,
+  });
+  try {
+    const r = await searchBeyond(q, BEYOND_PAGE, 0, (so) => void (wanted() && (globalSearch.beyond = shown(so, false))));
+    const found = shown(r, r.albums.length < BEYOND_PAGE);
+    if (!found.missing.length) beyondKept.set(q.toLowerCase(), found);
+    if (wanted()) globalSearch.beyond = found;
+  } catch (e) {
+    if (wanted()) globalSearch.beyondFailed = errorWords(e, 'The search could not be asked');
+  }
+}
+/** Beyond asked again for the words as they are (Try again). */
+export function beyondTry() {
+  const q = pageView.query.trim();
+  globalSearch.beyondFailed = null;
+  void askBeyond(q, () => pageView.query.trim() === q);
+}
+/** What Beyond says of its sources for the words, beside its rows: whom it still asks, or what failed, with Try again. */
+export function beyondSaid(): { asking: string } | { missing: string } | null {
+  const b = globalSearch.beyond?.q === pageView.query.trim() ? globalSearch.beyond : null;
+  if (!b) return globalSearch.beyondFailed ? { missing: globalSearch.beyondFailed } : null;
+  if (b.asking.length) return { asking: `Still asking ${names(b.asking.map(sourceName))}` };
+  return b.missing.length ? { missing: `${why(b.missing, when)}: what ${b.missing.length > 1 ? 'they have' : 'it has'} is missing here` } : null;
+}
 /** The server's answers kept by their words, and Show all's as far as it came (0.10; the owner, 2026-10-30: back to
  *  a search, everywhere's results came back only after a while): back shows them at once, asked again behind them. */
 const foundKept = new Map<string, SearchAnswer>();
@@ -204,17 +244,7 @@ $effect.root(() => {
     const kept = beyondKept.get(q.toLowerCase());
     if (kept) return void (globalSearch.beyond = kept);
     let gone = false;
-    const t = setTimeout(() => {
-      // Each source's rows as it answers (LK.D8: the search is a job), the whole answer at its end.
-      searchBeyond(q, BEYOND_PAGE, 0, ({ albums, artists }) => !gone && (globalSearch.beyond = { q, albums, artists, done: false })).then(
-        ({ albums, artists }) => {
-          const found = { q, albums, artists, done: albums.length < BEYOND_PAGE };
-          beyondKept.set(q.toLowerCase(), found);
-          if (!gone) globalSearch.beyond = found;
-        },
-        () => {},
-      );
-    }, BEYOND_MS);
+    const t = setTimeout(() => void askBeyond(q, () => !gone), BEYOND_MS);
     return () => {
       gone = true;
       clearTimeout(t);
@@ -269,18 +299,20 @@ let beyondAsking = false;
 /** Beyond's next page, as its end comes into sight: each record once (by its record or group, lib/search/beyondRows). */
 export async function moreBeyond() {
   const b = globalSearch.beyond;
-  if (!b || b.done || beyondAsking || globalSearch.beyondFailed) return;
+  // Its first page whole first: a source still asked adds rows to it.
+  if (!b || b.done || b.asking.length || beyondAsking || globalSearch.beyondFailed) return;
   beyondAsking = true;
   const { q } = b;
   const have = b.albums.length;
   try {
-    const r = await searchBeyond(q, BEYOND_PAGE, have);
+    // From where each source's last page ended: the rows shown are both sources' together, and would skip a page of each.
+    const r = await searchBeyond(q, BEYOND_PAGE, b.next);
     const now = globalSearch.beyond;
     if (!now || now.q !== q || now.albums.length !== have) return;
     const seen = new Set(now.albums.map(beyondKey));
     const fresh = r.albums.filter((a) => !seen.has(beyondKey(a)));
-    const found = { q, albums: [...now.albums, ...fresh], artists: now.artists, done: !fresh.length || r.albums.length < BEYOND_PAGE };
-    beyondKept.set(q.toLowerCase(), found);
+    const found = { ...now, albums: [...now.albums, ...fresh], done: !fresh.length || r.albums.length < BEYOND_PAGE, next: b.next + BEYOND_PAGE };
+    if (!found.missing.length) beyondKept.set(q.toLowerCase(), found);
     globalSearch.beyond = found;
   } catch (e) {
     if (globalSearch.beyond?.q === q) globalSearch.beyondFailed = errorWords(e, 'The search could not be asked');
@@ -352,7 +384,8 @@ export function globalGroups(): FoundGroup[] {
       bandcamp: null,
       request: a.request ?? null,
       score: 0,
-      matched: [],
+      // Found by a track on it (DSC-3): its line names the track.
+      matched: a.track ? [{ on: 'track', text: a.track }] : [],
     }));
   const rest = [...ranked([...server(LIBRARY), ...here]), ...ranked(server(ELSEWHERE))];
   // Whole where its heading was opened, or where nothing else was found (0.19's fold: Find more music's rows at once, no button).

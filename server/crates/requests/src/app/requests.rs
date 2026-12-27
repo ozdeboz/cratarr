@@ -67,6 +67,7 @@ pub fn request_state(r: &Request, held: Holding, lidarr: Option<&Progress>, soul
         _ if r.status != APPROVED => RequestState::WaitingForApproval,
         _ if waits_for_room(r) => RequestState::WaitingForRoom { used: 0, room: 0 },
         _ if waits_for_space(r) => RequestState::WaitingForSpace,
+        _ if waits_for_admin(r) => RequestState::WaitingForApproval,
         Holding::Done => RequestState::Done,
         Holding::Partly { has, of } => RequestState::PartlyThere { has, of },
         Holding::None | Holding::Elsewhere => {
@@ -77,6 +78,8 @@ pub fn request_state(r: &Request, held: Holding, lidarr: Option<&Progress>, soul
                 Progress::Fetched { .. } => Some(Fetching::Fetching { done: 1.0 }),
                 Progress::Stuck { .. } => Some(Fetching::Stuck),
                 Progress::NotWanted | Progress::Unknown => None,
+                // Said of what it took alone: it was asked of the others too.
+                Progress::Away => super::handover::lidarr_at_it(r.fetched.as_deref()).then_some(Fetching::NotAnswering),
             });
             RequestState::Wanted { lidarr, soulseek: soulseek.cloned() }
         }
@@ -92,6 +95,7 @@ fn album_state_of(s: &RequestState) -> Album {
         RequestState::PartlyThere { has, of } => Album::PartlyThere { tracks: *has, of: *of },
         RequestState::Wanted { lidarr: Some(Fetching::Fetching { done }), .. } => Album::Fetching { done: *done },
         RequestState::Wanted { soulseek: Some(Word::Fetching { percent }), .. } => Album::Fetching { done: (*percent / 100.0) as f32 },
+        RequestState::Wanted { soulseek: Some(Word::Checking), .. } => Album::Fetching { done: 1.0 },
         RequestState::Wanted { lidarr: Some(Fetching::Looking), .. } | RequestState::Wanted { soulseek: Some(Word::Searching | Word::Found), .. } => Album::Looking,
         RequestState::Wanted { lidarr: None, soulseek: None } => Album::Unknown,
         RequestState::Wanted { .. }
@@ -135,19 +139,16 @@ pub struct Listing {
 pub struct Totals {
     /// All of the account's requests.
     pub mine: usize,
-    /// The account's requests still waiting for an answer.
+    /// The account's requests that wait for an answer, an administrator's among them (WNT-4).
     pub mine_waiting: usize,
     /// Everyone's requests waiting for an answer; none for an account that answers none (as `Listing::waiting`).
     pub waiting: Option<usize>,
 }
 
-/// The totals for `account`, everyone's waiting with them where it answers requests (`manages`).
-pub fn totals(ud: &cratarr_store::userdata::UserData, account: &AccountId, manages: bool) -> Result<Totals> {
-    Ok(Totals {
-        mine: ud.request_count(Some(account), None)?,
-        mine_waiting: ud.request_count(Some(account), Some(PENDING))?,
-        waiting: if manages { Some(ud.request_count(None, Some(PENDING))?) } else { None },
-    })
+/// The totals for `account`, of everyone's waiting requests (`waits`, as `waiting_listed` reads them): its own among them, and all of
+/// them where it answers requests (`manages`).
+pub fn totals(ud: &cratarr_store::userdata::UserData, account: &AccountId, manages: bool, waits: &[Request]) -> Result<Totals> {
+    Ok(Totals { mine: ud.request_count(Some(account), None)?, mine_waiting: waits.iter().filter(|r| &r.user == account).count(), waiting: manages.then_some(waits.len()) })
 }
 
 /// Which of the Requests page's lists reads on (`more`).
@@ -169,7 +170,11 @@ pub async fn more(app: &dyn RequestsHost, stores: &OwnStores, account: &str, whi
             let account = AccountId::from_raw(account.to_owned());
             stores.userdata.blocking(move |ud| ud.requests_before(Some(&account), None, LIST, Some(before))).await?
         }
-        Which::Waiting if may.manage_requests => stores.userdata.blocking(move |ud| ud.requests_before(None, Some(PENDING), LIST, Some(before))).await?,
+        Which::Waiting if may.manage_requests => {
+            let waits = waiting_listed(stores).await?;
+            let from = waits.iter().position(|r| r.id == before).map_or(waits.len(), |at| at + 1);
+            waits.into_iter().skip(from).take(LIST).collect()
+        }
         Which::Waiting => bail!("Answering requests is not yours to do"),
     };
     let f = fetcher(app);
@@ -346,15 +351,14 @@ use cratarr_discography::discography_catalogue::records::record_of_album_paged;
 pub async fn record_of_album_in(catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, release_group: Option<String>, artist: &str, album: &str, year: Option<i32>, cover: Option<String>, page: Option<String>) -> Result<i64> {
     let (cat, ud) = (catalogue.clone(), userdata.clone());
     let group = release_group.filter(|g| !g.is_empty());
-    // Its page by a link alone (SCENARIOS-LOOKUPS LK.P3; SCENARIOS-DC3 ENT.16): one Discover's search found by a name (its memory) is a
-    // guess, never a record's reference nor read for it, whether the card or the body sends it; Discover's memory is never read to
-    // find a record's page.
+    // Its page by a link alone (SCENARIOS-LOOKUPS LK.P3; SCENARIOS-DC3 ENT.16): one Discover found by a name or a title (its memory) is
+    // a guess, never a record's reference nor read for it here, whether the card or the body sends it.
     let page = {
-        let ud = ud.clone();
+        let (ud, named) = (ud.clone(), group.is_some());
         let page = page.filter(|p| !p.is_empty()).and_then(|p| cratarr_outside::bandcamp_ids::album_page(&p));
         cratarr_core::run::spawn_blocking(move || -> Result<Option<String>> {
             Ok(match page {
-                Some(p) if ud.bandcamp_found_page(&p)? => None,
+                Some(p) if ud.bandcamp_guessed(&p, named)? => None,
                 page => page,
             })
         })
@@ -433,6 +437,17 @@ pub const WAITS_FOR_SPACE: &str = "Waits for space";
 /// Whether an approved request waits for space (AL03): its line the floor's word.
 pub fn waits_for_space(r: &Request) -> bool {
     r.status == APPROVED && matches!(super::handover::wait_of(r.fetched.as_deref()), Some((cratarr_domain::request::Wait::Space, _)))
+}
+
+/// What a request says, on its line, while its record is whole only in someone else's own music and its asker gets no copy of it
+/// (WNT-4): they have no own music, or the one who holds it switched theirs off. No fetcher is asked, and nothing is copied: an
+/// administrator who saves that copy into a main library answers it, and the requests' round delivers it then. Every round looks at it
+/// again (`copy_for_askers`).
+pub const WAITS_FOR_ADMIN: &str = "Waits for an administrator";
+
+/// Whether an approved request waits for an administrator (WNT-4): its line that word.
+pub fn waits_for_admin(r: &Request) -> bool {
+    r.status == APPROVED && super::handover::for_admin(r.fetched.as_deref())
 }
 
 /// A Want goes ahead (AL02, the owner's "No approval per request": room is a brake, not an approval): its asker over their room,
@@ -906,7 +921,7 @@ async fn hand_with(h: &Hands<'_>, library: &cratarr_index::serve::library::Libra
 /// What a Want says once its asker's copy was looked at (T5): made, "Copied into your music" (whose music it came from is not said:
 /// the owner's OQ-I); not made, why, in the log (`requests`) and on its line, never "Already in the library"; not made below the floor
 /// as it would not share its blocks, waiting for space (AL03.1); no copy known whole, handed to the fetchers past a had record's
-/// shortcut, said in the log; nothing to do, as [`hand_to`].
+/// shortcut, said in the log; nothing to do, as [`hand_to`] (whole only in someone else's own music, it waits for an administrator).
 pub async fn hand_after(lidarr: Option<&dyn Fetcher>, soulseek: bool, library: &cratarr_index::serve::library::Library, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &Arc<cratarr_store::userdata::UserData>, r: &Request, copied: WantCopy) -> String {
     let record = r.record.map_or_else(|| "none".to_string(), |n| n.to_string());
     let said = match copied {
@@ -929,7 +944,8 @@ pub async fn hand_after(lidarr: Option<&dyn Fetcher>, soulseek: bool, library: &
 }
 
 use cratarr_base::app::albums_base::WantCopy;
-use crate::app::requests_data::{RequestsData, UserDataRequests, UserDataBandcampFound};
+use crate::app::requests_data::{RequestsData, UserDataRequests};
+use cratarr_discover::bandcamp_found::UserDataBandcampFound;
 use cratarr_domain::app::requests::APPROVED;
 use cratarr_domain::app::requests::PENDING;
 use cratarr_discography::discography_catalogue::{CatalogueReferences, CatalogueHoldings, CatalogueRecordRows};
@@ -967,9 +983,11 @@ async fn hand_to_as(lidarr: Option<&dyn Fetcher>, soulseek: bool, library: &crat
     let r = shown(r.clone(), of.as_ref());
     // Its record had (W3, F4): no fetcher's to fetch, so neither is asked (Lidarr would fetch it again where its own folder no
     // longer holds it, and Soulseek takes no item of it, R26). It reads as had; C52 makes the asker's copy of it (OQ3).
-    if had && of.as_ref().is_some_and(RecordOf::had) {
-        keep_fetched(userdata, r.id, ALREADY_HAD, "what the fetchers were not told").await;
-        return ALREADY_HAD.to_string();
+    // Had in someone else's own music alone, with no copy made for its asker: an administrator's to answer (WNT-4).
+    if had && let Some(of) = of.as_ref().filter(|o| o.had()) {
+        let said = if of.holding == Holding::Elsewhere { WAITS_FOR_ADMIN } else { ALREADY_HAD };
+        keep_fetched(userdata, r.id, said, "what the fetchers were not told").await;
+        return said.to_string();
     }
     // An album not out yet waits for its release, for both fetchers (X1): Lidarr is asked once it is out (`start`'s round), and
     // Soulseek's turn comes then too (`soulseek::first_search`).
@@ -1154,7 +1172,8 @@ async fn round(app: &dyn RequestsHost, stores: &OwnStores, asked_at: &mut i64) -
 ///   first (`hand_waiting`);
 /// - below the floor, a user's request Lidarr only looks for is told to stop, and waits for space (`pause_for_space`, AL03.2);
 /// - a request held whole only in another's own music has its asker's copy made, room and space permitting (`copy_for_askers`, I05:
-///   the second asker's copy once the first adds);
+///   the second asker's copy once the first adds), or waits for an administrator where none can be theirs;
+/// - one that waits so whose only copy went is cancelled (`cancel_gone`, WNT-4);
 /// - an album now out handed to Lidarr, Soulseek's turn coming with it;
 /// - the requests a Delete left while Lidarr was away handed to it now it answers (`ask_lidarr_again`, RF3);
 /// - the first arrival stops the other fetcher, and the stops not told yet are told;
@@ -1176,6 +1195,7 @@ pub async fn round_with(h: &Hands<'_>, stores: &OwnStores, now: i64, acting: &cr
         pause_for_space(h, stores).await?;
     }
     copy_for_askers(h, stores, short, acting).await?;
+    cancel_gone(stores, now).await?;
     hand_released(h, stores, now, acting).await?;
     ask_lidarr_again(h.lidarr, h.soulseek, &stores.library, &stores.catalogue, &stores.userdata).await?;
     stop_arrived(h.lidarr, &stores.library, &stores.catalogue, &stores.userdata).await;
@@ -1305,7 +1325,7 @@ async fn pause_for_space(h: &Hands<'_>, stores: &OwnStores) -> Result<Vec<i64>> 
 }
 
 /// Whether a request's line says the house's copy for its asker was looked at already (C52, T5, AL02): copied, not copied (why),
-/// nothing to copy into, or waiting for room or for space. One that says none of these, held whole only in another's own music, is
+/// or waiting for room or for space. One that says none of these, held whole only in another's own music, is
 /// still to have its asker's copy (`copy_for_askers`).
 fn house_said(r: &Request) -> bool {
     super::handover::house_looked(r.fetched.as_deref())
@@ -1315,7 +1335,8 @@ fn house_said(r: &Request) -> bool {
 /// each approved request whose record is held whole only in another's own music (the first asker added it there), not looked at for
 /// its asker's copy yet (`house_said`): its asker over room, it waits, saying so; else their copy is made through C52's path
 /// (`App::copy_for`, named by folder: T5), and its request reads done once it is there; a user's while the server is short of space
-/// (`short`) only where it shares its blocks, else it waits for space (AL03.1). Never handed to a fetcher from here: a record held whole
+/// (`short`) only where it shares its blocks, else it waits for space (AL03.1). Where no copy can be theirs, it waits for an
+/// administrator (WNT-4), and is looked at again here. Never handed to a fetcher from here: a record held whole
 /// is had. Their ids.
 pub(crate) async fn copy_for_askers(h: &Hands<'_>, stores: &OwnStores, short: bool, acting: &cratarr_domain::serve::who::Acting) -> Result<Vec<i64>> {
     // One with no line yet is being asked for right now: its asking hands it (`ask_for`).
@@ -1330,9 +1351,16 @@ pub(crate) async fn copy_for_askers(h: &Hands<'_>, stores: &OwnStores, short: bo
     let mut done = Vec::new();
     for (r, holder) in asking {
         if full(stores, r.user.as_str()).await {
-            wait_for_room(&stores.userdata, &r);
+            // One that waits for an administrator waits for no room: a copy in a main library takes none of its asker's (WNT-4).
+            if !waits_for_admin(&r) {
+                wait_for_room(&stores.userdata, &r);
+            }
         } else {
             let copied = h.house.copy_into_own(r.user.as_str(), holder, short && is_user(&stores.accounts, r.user.as_str()), &for_asker(&stores.accounts, acting, r.user.as_str())).await;
+            // Still no copy to be made for them: it waits as it said.
+            if copied == WantCopy::Nothing && waits_for_admin(&r) {
+                continue;
+            }
             let copied = match copied {
                 // The served holding says the holder's copy is whole, the copy finds none: the served library isn't rebuilt yet
                 // (PL2). Passing, until its first rebuild after this was first met: the request waits, saying why, and is tried
@@ -1357,6 +1385,41 @@ pub(crate) async fn copy_for_askers(h: &Hands<'_>, stores: &OwnStores, short: bo
         done.push(r.id);
     }
     Ok(done)
+}
+
+/// Why a request that waited for an administrator is cancelled by itself (WNT-4), as its reason says.
+pub const ONLY_COPY_GONE: &str = "Its only copy here is gone";
+
+/// The requests that wait for an administrator whose record's only copy went for good (`went_for_good`), cancelled by no one, each
+/// saying why (WNT-4): nothing is left to answer. Their ids.
+async fn cancel_gone(stores: &OwnStores, now: i64) -> Result<Vec<i64>> {
+    let waiting: Vec<Request> = stores.userdata.blocking(move |ud| ud.requests(None, Some(APPROVED), OPEN)).await?.into_iter().filter(waits_for_admin).collect();
+    if waiting.is_empty() {
+        return Ok(Vec::new());
+    }
+    let of = named(&stores.library, &stores.catalogue, &waiting).await;
+    let unheld: Vec<(i64, i64)> = waiting.iter().zip(of).filter_map(|(r, o)| o.filter(|o| o.holding == Holding::None).map(|o| (r.id, o.record))).collect();
+    let (cat, records) = (stores.catalogue.clone(), unheld.iter().map(|(_, record)| *record).collect::<Vec<_>>());
+    let went = cratarr_core::run::spawn_blocking(move || cat.went_of(&records)).await??;
+    let mut cancelled = Vec::new();
+    for (id, record) in unheld {
+        if !went.get(&record).is_some_and(|files| went_for_good(files, now)) {
+            continue;
+        }
+        if stores.userdata.blocking(move |ud| ud.file().write_blocking(|ud_tx| ud.set_request_status(ud_tx, id, APPROVED, CANCELLED, Some(ONLY_COPY_GONE), None))).await? {
+            tracing::info!(target: "requests", request = id, record, "cancelled: it waited for an administrator, and its record's only copy is gone");
+            cancelled.push(id);
+        }
+    }
+    Ok(cancelled)
+}
+
+/// Whether a record holding no copy lost its last one for good, its files as `Catalogue::went_of` reads them: each in a trash, or gone
+/// the day a file may come back in (a folder renamed outside Cratarr is read again under its new name). Never one with a file there
+/// still, in a library out of use. Pure.
+pub fn went_for_good(files: &[cratarr_discography::discography_catalogue::records::Went], now: i64) -> bool {
+    let gone = |f: &cratarr_discography::discography_catalogue::records::Went| f.trashed.is_some() || f.gone.is_some_and(|at| now - at >= cratarr_store::catalogue::parts::identify::GONE_KEEP_SECS);
+    !files.is_empty() && files.iter().all(gone)
 }
 
 /// What a request whose asker's copy met a passing failure says while it waits to be tried again (PL2).
@@ -1637,7 +1700,8 @@ pub async fn list(app: &dyn RequestsHost, stores: &OwnStores, account: &str, act
     let sk = app.soulseek();
     let may = rights(&stores.accounts, acting);
     let mine = stores.userdata.blocking({ let account = Some(AccountId::from_raw(account.to_owned()) /* I2: requests next */); move |ud| ud.requests(account.as_ref(), None, LIST) }).await?;
-    let waiting = if may.manage_requests { Some(stores.userdata.blocking(move |ud| ud.requests(None, Some(PENDING), LIST)).await?) } else { None };
+    let waits = waiting_listed(stores).await?;
+    let waiting = may.manage_requests.then(|| waits.iter().take(LIST).cloned().collect::<Vec<_>>());
     let f = fetcher(app);
     let mine = views(sk, stores, f.as_deref(), mine).await;
     let waiting = match waiting {
@@ -1646,7 +1710,7 @@ pub async fn list(app: &dyn RequestsHost, stores: &OwnStores, account: &str, act
     };
     let fetchers = connected(sk, f.is_some()).await;
     let administering = cratarr_accounts::serve::access::administering(Some(&*stores.accounts), acting);
-    let totals = stores.userdata.blocking({ let account = AccountId::from_raw(account.to_owned()); let manages = may.manage_requests; move |ud| totals(ud, &account, manages) }).await?;
+    let totals = stores.userdata.blocking({ let account = AccountId::from_raw(account.to_owned()); let manages = may.manage_requests; move |ud| totals(ud, &account, manages, &waits) }).await?;
     Ok(Listing { mine: shown_to(mine, administering), waiting: waiting.map(|w| shown_to(w, administering)), may, fetchers, totals })
 }
 
@@ -1833,6 +1897,8 @@ pub enum Step {
     WaitsForRelease,
     /// Told to stop: its album arrived (X1: the first arrival stops the other).
     Stopped,
+    /// Asked how far it is, it didn't answer.
+    NotAnswering,
 }
 
 /// A request's story for `account` (RQ01): its asker's and the administrators' (OQ-RQ2 (a): "Manage requests" reads one's own alone);
@@ -1860,10 +1926,7 @@ pub async fn story_with(sk: &super::soulseek::Soulseek, stores: &OwnStores, f: O
     // Lidarr asked once, for its part and for the state (W5: what the Requests page asks it, read as the page reads it).
     let (for_state, for_part) = (asks_lidarr(&shown, held), open && handed_to_lidarr(&shown));
     let progress = match (f, shown.release_group.clone()) {
-        (Some(f), Some(group)) if for_state || for_part => f.statuses(std::slice::from_ref(&group)).await.ok().and_then(|mut p| {
-            let p = p.remove(&group)?;
-            Some((group, p))
-        }),
+        (Some(f), Some(group)) if for_state || for_part => progress_of(f, std::slice::from_ref(&group)).await.remove(&group).map(|p| (group, p)),
         _ => None,
     };
     let lidarr = f.filter(|_| open).and_then(|_| lidarr_part(&shown, progress.as_ref().filter(|_| for_part).map(|(_, p)| p)));
@@ -1985,6 +2048,7 @@ fn lidarr_part(r: &Request, progress: Option<&Progress>) -> Option<LidarrPart> {
         Some(Progress::Stuck { said }) => (Step::Stuck, None, said.clone()),
         // It knows the album no longer, or no longer wants it, and was never told to stop: it is not at it.
         Some(Progress::Unknown | Progress::NotWanted) => (Step::NotHanded, None, None),
+        Some(Progress::Away) => (Step::NotAnswering, None, None),
     };
     Some(LidarrPart { step, done, said: said.or(line), day: None })
 }
@@ -2379,17 +2443,26 @@ pub fn shown(mut r: Request, of: Option<&RecordOf>) -> Request {
     r
 }
 
-/// The requests waiting for an answer (Health, for those who answer them, W5): pending ones whose state says so, each as the pages
-/// show it; one whose album the library has meanwhile waits for no one.
+/// The requests waiting for an answer (Health and the Requests page, for those who answer them, W5): pending ones, and those that wait for an
+/// administrator (WNT-4), whose state says so, each as the pages show it; one whose album the library has meanwhile waits for no one.
 pub fn waiting(library: &cratarr_index::serve::library::Library, catalogue: &Arc<cratarr_store::catalogue::Catalogue>, userdata: &cratarr_store::userdata::UserData) -> Result<Vec<Request>> {
-    let pending = userdata.requests(None, Some(PENDING), OPEN)?;
-    let of = records_held(catalogue, &pending, &library.kinds())?;
-    Ok(pending
+    let mut asked = userdata.requests(None, Some(PENDING), OPEN)?;
+    asked.extend(userdata.requests(None, Some(APPROVED), OPEN)?.into_iter().filter(waits_for_admin));
+    let of = records_held(catalogue, &asked, &library.kinds())?;
+    Ok(asked
         .into_iter()
         .zip(of)
         .filter(|(r, o)| request_state(r, o.as_ref().map_or(Holding::None, |o| o.holding), None, None) == RequestState::WaitingForApproval)
         .map(|(r, o)| shown(r, o.as_ref()))
         .collect())
+}
+
+/// Everyone's requests waiting for an answer ([`waiting`]) in the Requests page's order: the newest first.
+async fn waiting_listed(stores: &OwnStores) -> Result<Vec<Request>> {
+    let (library, catalogue, userdata) = (stores.library.clone(), stores.catalogue.clone(), stores.userdata.clone());
+    let mut waits = cratarr_core::run::spawn_blocking(move || waiting(&library, &catalogue, &userdata)).await??;
+    waits.sort_by_key(|r| std::cmp::Reverse((r.at, r.id)));
+    Ok(waits)
 }
 
 /// Requests as the pages show them, with their albums' states (C49b): each by its record (`shown`), in the library where its
@@ -2406,15 +2479,24 @@ pub async fn views_of(sk: &super::soulseek::Soulseek, f: Option<&dyn Fetcher>, r
     let rs: Vec<(Request, Holding)> = rs.into_iter().zip(of).map(|(r, o)| (shown(r, o.as_ref()), o.as_ref().map_or(Holding::None, |o| o.holding))).collect();
     let asked: Vec<String> = rs.iter().filter(|(r, held)| asks_lidarr(r, *held)).filter_map(|(r, _)| r.release_group.clone()).collect();
     let progress = match f {
-        Some(f) if !asked.is_empty() => f.statuses(&asked).await.ok(),
+        Some(f) if !asked.is_empty() => Some(progress_of(f, &asked).await),
         _ => None,
     };
     views_read(sk, rs, progress.as_ref(), on_now(sk, f).await)
 }
 
-/// Whether a view asks Lidarr how far it is with a request (W5): approved, not had, and waiting neither for room nor for space.
+/// How far Lidarr is with these groups, asked once for them all. Where it doesn't answer, each says so (`Progress::Away`): a request
+/// it took never reads as looked for on its last word.
+async fn progress_of(f: &dyn Fetcher, groups: &[String]) -> HashMap<String, Progress> {
+    f.statuses(groups).await.unwrap_or_else(|e| {
+        tracing::debug!(target: "requests", reason = %format!("{e:#}"), "Lidarr didn't say how far it is");
+        groups.iter().map(|g| (g.clone(), Progress::Away)).collect()
+    })
+}
+
+/// Whether a view asks Lidarr how far it is with a request (W5): approved, not had, and waiting for no room, space or administrator.
 fn asks_lidarr(r: &Request, held: Holding) -> bool {
-    !matches!(held, Holding::Arrived | Holding::Done | Holding::Elsewhere) && r.status == APPROVED && !waits_for_room(r) && !waits_for_space(r)
+    !matches!(held, Holding::Arrived | Holding::Done | Holding::Elsewhere) && r.status == APPROVED && !waits_for_room(r) && !waits_for_space(r) && !waits_for_admin(r)
 }
 
 /// `views_of`'s views, each request as shown with how its record is held, Lidarr's word of each group as it was read (`progress`),
@@ -2424,7 +2506,8 @@ pub fn views_read(sk: &super::soulseek::Soulseek, rs: Vec<(Request, Holding)>, p
     rs.into_iter()
         .map(|(r, held)| {
             let lidarr = r.release_group.as_deref().and_then(|g| progress?.get(g));
-            let state = request_state(&r, held, lidarr, soulseek.get(&r.id));
+            // Switched off, nothing of its item moves: its last word is not said, and the line says that it is off.
+            let state = request_state(&r, held, lidarr, soulseek.get(&r.id).filter(|_| on.soulseek));
             let wanted = matches!(state, RequestState::Wanted { .. });
             // The hand-over as its one reader reads the stored line (DW1'): what fetches, the line shown, whether Lidarr may be asked
             // again. A line that waits, or that no rule wrote, is shown as stored.
@@ -2766,9 +2849,9 @@ mod tests {
             add(r("ann", n, if n % 2 == 0 { PENDING } else { APPROVED }));
         }
         add(r("bob", 0, PENDING));
-        let ann = AccountId::from_raw("ann");
-        assert_eq!(totals(&ud, &ann, true).unwrap(), Totals { mine: LIST + 5, mine_waiting: (LIST + 5).div_ceil(2), waiting: Some((LIST + 5).div_ceil(2) + 1) });
-        assert_eq!(totals(&ud, &ann, false).unwrap().waiting, None, "one who answers none: no everyone's");
+        let (ann, waits) = (AccountId::from_raw("ann"), ud.requests(None, Some(PENDING), OPEN).unwrap());
+        assert_eq!(totals(&ud, &ann, true, &waits).unwrap(), Totals { mine: LIST + 5, mine_waiting: (LIST + 5).div_ceil(2), waiting: Some((LIST + 5).div_ceil(2) + 1) });
+        assert_eq!(totals(&ud, &ann, false, &waits).unwrap().waiting, None, "one who answers none: no everyone's");
     }
 
     #[test]

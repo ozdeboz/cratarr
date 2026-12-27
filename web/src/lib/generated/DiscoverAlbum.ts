@@ -81,6 +81,11 @@ genres?: Array<string>,
  */
 length_secs?: number | null, track_count?: number | null, 
 /**
+ * MusicBrainz has not answered for it yet (LOOK-1): what its card says of its tracks, its length and its pages is what an
+ * earlier look learnt, if anything, and it is asked again (`owed`).
+ */
+owed?: boolean, 
+/**
  * How many listen to it: ListenBrainz's listeners of its release group (LF.7).
  */
 listeners?: number | null, 

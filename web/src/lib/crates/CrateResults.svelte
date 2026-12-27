@@ -17,7 +17,7 @@ import { coverUrl } from '../listening/calls';
   import { playCollection } from '../playing/play.svelte';
   import { prefs } from '../core/prefs.svelte';
   import { cratePrefs } from './cratePrefs';
-  import { clockText } from '../playing/remote.svelte';
+  import { clockText } from '../core/amounts';
   import Row from '../lists/Row.svelte';
   import SectionHead from '../ui/SectionHead.svelte';
   import Seg from '../ui/Seg.svelte';

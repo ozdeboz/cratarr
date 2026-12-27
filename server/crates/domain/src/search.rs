@@ -18,6 +18,67 @@ pub fn words(q: &str) -> Vec<String> {
     matcher::words(q)
 }
 
+/// The words an outside source is asked for: as [`words`] reads them, but initials written with points are the one word a source keeps
+/// them as ("R.E.M." is "rem"), where letter by letter they find anything.
+pub fn asked(q: &str) -> Vec<String> {
+    let initials = |w: &str| {
+        let bare = w.trim_matches(|c: char| !c.is_alphanumeric());
+        let parts: Vec<&str> = bare.split('.').collect();
+        parts.iter().all(|p| p.chars().count() == 1 && p.chars().all(char::is_alphabetic)).then(|| parts.concat())
+    };
+    q.split_whitespace().flat_map(|w| words(&initials(w).unwrap_or_else(|| w.to_string()))).collect()
+}
+
+/// How an album an outside source found stands for a query's words, by its artist and title together, the higher the better: one that
+/// holds every word (1 and up, the closer the higher, as [`rank`] has it, its artist or its title first), else the part of the words it
+/// holds. One that holds none is a source's match inside what its answer doesn't show (a catalogue number, a credit).
+pub fn standing(artist: &str, title: &str, words: &[String]) -> f32 {
+    let ways = [format!("{artist} {title}"), format!("{title} {artist}")];
+    if let Some(whole) = ways.iter().filter(|w| typos(w, words).is_some()).map(|w| rank(w, words, 0, 1)).reduce(f32::max) {
+        return 1.0 + whole;
+    }
+    let have = self::words(&ways[0]);
+    words.iter().filter(|w| have.iter().any(|h| matcher::meet(w, h).is_some())).count() as f32 / words.len().max(1) as f32
+}
+
+/// How many of a query's words an album's artist and title hold together: every one where [`standing`] has it so.
+pub fn words_held(artist: &str, title: &str, words: &[String]) -> usize {
+    (standing(artist, title, words).min(1.0) * words.len() as f32).round() as usize
+}
+
+/// The query with the points inside its words left out ("r.e.m. live" is "rem live"), where it has any: a source that keeps the points
+/// apart reads another word in each letter.
+pub fn run_together(q: &str) -> Option<String> {
+    let bare = |w: &str| w.trim_matches('.').replace('.', "");
+    let pointed = |w: &&str| w.trim_matches('.').contains('.') && bare(w).chars().all(char::is_alphabetic);
+    q.split_whitespace().any(|w| pointed(&w)).then(|| q.split_whitespace().map(|w| if pointed(&w) { bare(w) } else { w.to_string() }).collect::<Vec<_>>().join(" "))
+}
+
+/// How a query's words may be split between an artist and a title, the likeliest first: one word of artist before the title, one after
+/// it, two before, two after; four ways at most, and none for a word alone.
+pub fn splits(words: &[String]) -> Vec<(String, String)> {
+    let parts = |artist: &[String], title: &[String]| (artist.join(" "), title.join(" "));
+    (1..words.len()).flat_map(|n| [parts(&words[..n], &words[n..]), parts(&words[words.len() - n..], &words[..words.len() - n])]).take(4).collect()
+}
+
+/// How many of a source's rows (each its artist and title) hold every word of a query, and the place of the first that does, from 1 in
+/// the source's own order: what the log says of a search, which never says its words.
+pub fn whole_among<'a>(rows: impl Iterator<Item = (&'a str, &'a str)>, words: &[String]) -> (usize, Option<usize>) {
+    let at: Vec<usize> = rows.enumerate().filter(|(_, (artist, title))| standing(artist, title, words) >= 1.0).map(|(i, _)| i + 1).collect();
+    (at.len(), at.first().copied())
+}
+
+/// `rows` with the best for a query first ([`standing`], each row's artist and title by `names`), those that stand alike as they came.
+pub fn best_first<T>(rows: Vec<T>, words: &[String], names: impl Fn(&T) -> (&str, &str)) -> Vec<T> {
+    let stand = |r: &T| {
+        let (artist, title) = names(r);
+        standing(artist, title, words)
+    };
+    let mut all: Vec<(f32, T)> = rows.into_iter().map(|r| (stand(&r), r)).collect();
+    all.sort_by(|(a, _), (b, _)| b.total_cmp(a));
+    all.into_iter().map(|(_, r)| r).collect()
+}
+
 /// Whether a text holds every word, each as a word or a word's start, or with the typos it may have (0.9.7, `typos`),
 /// read as the query is (for what the FTS tables do not hold: playlists' and crates' names, genres); or (0.12: one
 /// matcher, the owner 2026-10-30) whether the rules crate's matcher finds it at all: separators don't count ("hiphop"
@@ -333,5 +394,72 @@ mod tests {
         assert!(matches("Radiohead", &x));
         let r = rank("Radiohead", &x, 0, 1);
         assert!(r > 0.5 && r < 1.0 && r < rank("Radiohead", &words("radiohed"), 0, 1) && r > rank("Thom Yorke", &x, 0, 1), "{r}");
+    }
+
+    /// What an outside source is asked for: initials written with points as the one word it keeps them as, anything else as it stands.
+    #[test]
+    fn initials_with_points_are_one_word_for_a_source() {
+        for (q, asks) in [
+            ("R.E.M.", "rem"),
+            ("(R.E.M.) live", "rem live"),
+            ("m.o.r. nlp", "mor nlp"),
+            ("U.K", "uk"),
+            ("a", "a"),
+            ("R.2.D.2", "r 2 d 2"),
+            ("St. Vincent", "st vincent"),
+            ("No.1", "no 1"),
+            ("Hip-Hop", "hip hop"),
+            ("...", ""),
+        ] {
+            assert_eq!(asked(q).join(" "), asks, "{q}");
+        }
+    }
+
+    /// An album found outside stands by the words its artist and title hold: every one, by the search's own order from 1 up; a part of
+    /// them, that part; none, nothing.
+    #[test]
+    fn an_album_stands_by_the_words_it_holds() {
+        let of = |q: &str| standing("Kanka", "Speakers Speak", &words(q));
+        for q in ["kanka", "kanka speakers", "speakers speak", "speakers speak kanka"] {
+            let whole = rank("Kanka Speakers Speak", &words(q), 0, 1).max(rank("Speakers Speak Kanka", &words(q), 0, 1));
+            assert_eq!(of(q), 1.0 + whole, "{q}");
+            assert!(of(q) > 1.0, "{q}");
+        }
+        assert_eq!([of("kanka live berlin vol"), of("rowan fell")], [0.25, 0.0]);
+        let held = |q: &str| words_held("Kanka", "Speakers Speak", &words(q));
+        assert_eq!([held("kanka speakers"), held("kanka speak berlin"), held("kanka live berlin"), held("rowan fell")], [2, 2, 1, 0]);
+    }
+
+    #[test]
+    fn points_inside_a_word_are_left_out() {
+        for (q, then) in [
+            ("r.e.m. live", Some("rem live")),
+            ("live r.e.m", Some("live rem")),
+            ("m.o.r. vol.2", Some("mor vol.2")),
+            ("live", None),
+            ("Dr. Dre", None),
+            ("vol.2", None),
+            ("...", None),
+        ] {
+            assert_eq!(run_together(q).as_deref(), then, "{q}");
+        }
+    }
+
+    #[test]
+    fn a_querys_words_are_split_between_artist_and_title() {
+        let of = |q: &str| splits(&words(q)).into_iter().map(|(artist, title)| format!("{artist}|{title}")).collect::<Vec<_>>().join(", ");
+        assert_eq!(of("a"), "");
+        assert_eq!(of("a b"), "a|b, b|a");
+        assert_eq!(of("a b c"), "a|b c, c|a b, a b|c, b c|a");
+        assert_eq!(of("a b c d"), "a|b c d, d|a b c, a b|c d, c d|a b", "four at most");
+    }
+
+    /// The rows that hold every word, counted and the first one's place, from 1; and the best first, those alike as they came.
+    #[test]
+    fn the_rows_that_hold_a_query_are_counted_and_put_first() {
+        let rows = [("Rowan Fell", "Quiet Lanes"), ("Kanka", "Speakers"), ("Kanka", "Live"), ("Rowan Fell", "Neap")];
+        let whole = |q: &str| whole_among(rows.iter().copied(), &words(q));
+        assert_eq!([whole("kanka"), whole("rowan"), whole("neap"), whole("mina orr")], [(2, Some(2)), (2, Some(1)), (1, Some(4)), (0, None)]);
+        assert_eq!(best_first(rows.to_vec(), &words("kanka live"), |r| *r), [rows[2], rows[1], rows[0], rows[3]]);
     }
 }

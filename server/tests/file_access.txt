@@ -61,6 +61,8 @@ crates/crates/src/crates.rs | fs::write( | 1 | state: the crates file
 crates/file-changes/src/app/file_runs.rs | fs::copy( | 2 | music write: a file run, the file kept first and given back
 crates/file-changes/src/app/file_runs.rs | fs::remove_file( | 1 | music write: a file run, the file kept first and given back
 crates/file-changes/src/app/track_fetch.rs | fs::read( | 1 | state: a placement's Undo record
+crates/file-changes/src/beside.rs | fs::hard_link( | 1 | music write: the gate's new files first, a second name of the old file
+crates/file-changes/src/beside.rs | fs::remove_file( | 5 | music write: the gate's new files first, a hidden name or an old file removed
 crates/file-changes/src/covers_inside.rs | OpenOptions::new( | 1 | music write: the gate, a cover file written into a record's folder
 crates/file-changes/src/covers_inside.rs | fs::read( | 1 | music read: cover, the folder's cover file put inside the tracks
 crates/file-changes/src/covers_inside.rs | fs::remove_file( | 1 | music write: the gate, a cover file replaced
@@ -70,7 +72,7 @@ crates/file-changes/src/moves.rs | fs::copy( | 2 | music write: the gate's moves
 crates/file-changes/src/moves.rs | fs::hard_link( | 1 | music write: the gate's moves (copy, link, rename, remove)
 crates/file-changes/src/moves.rs | fs::remove_file( | 9 | music write: the gate's moves (copy, link, rename, remove)
 crates/file-changes/src/moves.rs | fs::rename( | 1 | music write: the gate's moves (copy, link, rename, remove)
-crates/file-changes/src/moves.rs | fs::write( | 1 | music write: a 64 KB test file made and removed at once in a library folder (shares)
+crates/file-changes/src/moves.rs | fs::write( | 1 | music write: a 64 KB test file made and removed at once in a library folder (probed)
 crates/file-changes/src/retag.rs | ::read_from( | 2 | music read: the gate, a copy's tags read before writing
 crates/file-changes/src/retag.rs | File::open( | 3 | music read: the gate, a copy opened for its tags
 crates/file-changes/src/retag.rs | OpenOptions::new( | 1 | music write: the gate, a retag's copy flushed to the disk before it takes the track's place
@@ -162,6 +164,7 @@ crates/requests/src/app/soulseek/held.rs | fs::rename( | 1 | music write: Soulse
 crates/requests/src/app/soulseek_list.rs | fs::read( | 1 | state: Soulseek's queue (soulseek.json)
 crates/requests/src/app/soulseek_list.rs | fs::rename( | 1 | state: Soulseek's queue (soulseek.json)
 crates/requests/src/app/soulseek_list.rs | fs::write( | 1 | state: Soulseek's queue (soulseek.json)
+crates/requests/src/app/track_fetch.rs | File::open( | 1 | music read: a fetched track that would not decode, looked at for anything but zeros
 crates/requests/src/app/track_fetch.rs | Probe::open( | 1 | music read: a fetched track's tags checked
 crates/requests/src/app/track_fetch.rs | fs::copy( | 4 | music write: a fetched track placed, set aside with a note (<name>.why.txt), or taken back; its Undo record
 crates/requests/src/app/track_fetch.rs | fs::remove_file( | 3 | music write: a fetched track placed, set aside with a note (<name>.why.txt), or taken back; its Undo record

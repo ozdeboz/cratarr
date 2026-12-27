@@ -756,9 +756,9 @@ mod tests {
         assert_eq!(lines(), three, "(c) the release's row replaced: three");
         assert_eq!(cat.lists_kept(answered).unwrap().iter().filter(|l| l.reference == mb).count(), 1, "(c) one row a reference");
         let one = cratarr_store::app::switches::TEST_STATE.blocking_write();
-        let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, false);
+        let was = cratarr_store::app::switches::set_for_tests(&one, cratarr_store::app::switches::DISCOGS, false);
         let lines_off = lines();
-        cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, was);
+        cratarr_store::app::switches::set_for_tests(&one, cratarr_store::app::switches::DISCOGS, was);
         drop(one);
         assert_eq!(lines_off, three, "(d) switched off: Discogs' list still a version");
         assert_eq!(cat.lists_kept(answered).unwrap().iter().find(|l| l.reference == dc).map(|l| l.at), Some(3), "(d) kept with its at");

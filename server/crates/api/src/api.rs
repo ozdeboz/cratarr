@@ -1,7 +1,7 @@
 //! HTTP API.
 
 mod records;
-mod library;
+pub(crate) mod library;
 mod playing;
 // Its editor's definition is the crate entity's (serve::views::sheets, its generated type).
 pub(crate) mod crates;
@@ -89,19 +89,14 @@ mod tests {
     }
 
     /// SCENARIOS-DC2 SD3 (SB1; DEL's server half): no approval words. A Want goes ahead with no one's yes since 0.17 (AL02), so no route
-    /// answers requests yes or no (`/api/requests/decide` goes), and the one wording table (C.5, C.6) has no "Approved" and no "Queue"
-    /// for any standing. The page's half (its fallbacks to "Approved", the empty list's "Requests you approve come here") is the page
-    /// lane's. Red first: the route is there.
+    /// answers requests yes or no (`/api/requests/decide` goes). The words are the page's (`requestState.ts`, its tests). Red first: the
+    /// route is there.
     #[test]
     fn no_approval_words_remain() {
         let code = cratarr_test_utils::code::module(concat!(env!("CARGO_MANIFEST_DIR"), "/src/api.rs")).unwrap().leak();
         let routes: Vec<&str> = code.lines().filter(|l| l.trim_start().starts_with(".route(\"")).filter_map(|l| l.split('"').nth(1)).collect();
         assert!(routes.len() > 100, "the table was not read: {}", routes.len());
         assert!(!routes.contains(&"/api/requests/decide"), "no one's yes answers a request: /api/requests/decide goes");
-        for (key, words) in cratarr_domain::wording::WORDS {
-            let said = format!("{key} {words}").to_lowercase();
-            assert!(!said.contains("approv") && !said.contains("queue"), "an approval word in the wording table: {key}: {words}");
-        }
     }
 
     #[test]

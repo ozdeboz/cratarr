@@ -11,3 +11,5 @@ abab0bbc62497c0cdc72f15af7c0a3c81f16a1d0:server/src/credits_dc3c.rs:generic-api-
 abab0bbc62497c0cdc72f15af7c0a3c81f16a1d0:server/src/credits_dc3c.rs:generic-api-key:224
 abab0bbc62497c0cdc72f15af7c0a3c81f16a1d0:server/src/labels_dc3b.rs:generic-api-key:93
 abab0bbc62497c0cdc72f15af7c0a3c81f16a1d0:server/src/labels_dc3b.rs:generic-api-key:94
+# The same invented key as the first, in the test of ListenBrainz's picks; its line since made of two halves.
+565c9ab9641d79769b2e373d3d39d68e2a55d2dc:server/crates/discover/src/app/discover.rs:generic-api-key:4660

@@ -46,10 +46,12 @@ import androidx.media3.session.SessionResult
 import app.cratarr.rules.jumpPlace
 import app.cratarr.rules.playQueued
 import app.cratarr.rules.playReplace
+import app.cratarr.rules.shuffleOrder
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import org.json.JSONException
 import org.json.JSONObject
+import kotlin.random.Random
 
 @OptIn(UnstableApi::class)
 class PlayerService : MediaSessionService() {
@@ -115,6 +117,7 @@ class PlayerService : MediaSessionService() {
                 Ready.ensure(this, "stay ready changed")
             }
             Prefs.SESSION_MARK -> link?.reconnect("session changed")
+            Prefs.MOBILE_DATA -> link?.reconnect("mobile data changed")
         }
         // An address set: which of the two answers.
         if (key == Prefs.SERVER_URL || key == Prefs.LOCAL_URL || key == Prefs.PREFER_LOCAL || key == Prefs.SESSION_MARK) Reach.checkSoon(this)
@@ -126,6 +129,11 @@ class PlayerService : MediaSessionService() {
         if (key == Prefs.SLEEP) {
             keepSleep()
             link?.sleepChanged()
+        }
+        // Repeat set (here, by the page, by Cratarr or a controller): Cratarr and the session's controllers are told.
+        if (key == Prefs.REPEAT) {
+            link?.sleepChanged()
+            for (l in sessionListeners) l.onRepeatModeChanged(sessionPlayer.repeatMode)
         }
         // Radio or Autoplay set (here, by the page or by Cratarr): Cratarr is told; the playing track gets its inserts,
         // the queue its next ones when it runs low.
@@ -172,12 +180,11 @@ class PlayerService : MediaSessionService() {
         player.addListener(Course(player))
         sync.attach(player)
         sync.onChange = { main.post(::groupChanged) }
-        Repeat.apply(this, player)
         prefs.migrate()
         // A sleep timer from before: its music is gone.
         Sleep.clear(this)
-        // Previous from the lock screen, the notification and the page goes through here too: under repeat all, the
-        // first track's previous is the last one.
+        // Previous from the lock screen, the notification and the page goes through here too: under Repeat, the first
+        // track's previous is the queue's last own one.
         // Shuffle is once (decision 0059: a queue always has an order, shuffle is an action, not a state): a car's, a
         // headset's or the system's shuffle shuffles what is to come once, and the player never plays shuffled, so it
         // says it is not. Cratarr's queue is shuffled by Cratarr (Play On's `shuffle`, which sends the new order back);
@@ -272,6 +279,11 @@ class PlayerService : MediaSessionService() {
             }
 
             override fun getShuffleModeEnabled() = false
+
+            // Media3's own repeat stays off (MORE-8): a car's or a controller's, of one track or of all, is Cratarr's Repeat.
+            override fun setRepeatMode(repeatMode: Int) = Repeat.set(this@PlayerService, player, if (repeatMode == Player.REPEAT_MODE_OFF) Repeat.OFF else Repeat.ALL, ::located)
+
+            override fun getRepeatMode() = if (Repeat.mode(this@PlayerService) == Repeat.ALL) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
         }
         commands = PlayerCommands(this, player, sessionPlayer, prefs, startStop) { link }
         snippets = Snippets(this, prefs) { link?.applyVolume() }
@@ -472,9 +484,9 @@ class PlayerService : MediaSessionService() {
         } catch (e: JSONException) {
             JSONObject()
         }
-        prefs.repeat = s.optString("repeat", Repeat.OFF)
+        prefs.repeat = Repeat.named(s.optString("repeat"))
         prefs.shuffled = s.optBoolean("shuffled")
-        Repeat.apply(this, player)
+        Repeat.taken()
         val items = mediaItems(s.optJSONArray("tracks")).map(::located)
         if (items.isEmpty()) {
             player.stop()
@@ -642,18 +654,33 @@ class PlayerService : MediaSessionService() {
         }
 
         /**
-         * The track being heard (decision 0064): which (as the page describes it), since when, how far it got (ms), how
+         * The track being heard (decision 0064): which (as the page describes it), since when, what was listened of it, how
          * long it is, and whether it was told as counted, this time it plays. The device's own music is not told
          * (decision 0052).
          */
         private inner class Hearing(val track: JSONObject, val atMs: Long, val who: String) {
-            var heardMs = 0L
-            /** What winding passed over (decision 0074: no wind counts as listening): the place less this is heard. */
-            var offsetMs = 0L
+            val listened = Listened()
+            /** What was listened of it, as its play is told (ms). */
+            val heardMs get() = listened.ms.toLong()
             var lengthMs = 0L
             var counted = false
         }
         private var hearing: Hearing? = null
+
+        /** [h]'s track played on to [positionMs]: told as played once what was listened of it counts (LH-2). */
+        private fun played(h: Hearing, positionMs: Long) {
+            h.listened.playedTo(positionMs, SystemClock.elapsedRealtime())
+            if (h.counted || !h.listened.counts(h.lengthMs)) return
+            h.counted = true
+            Plays.heard(this@PlayerService, h.who, h.track, h.atMs, "finished", true, h.heardMs, h.lengthMs)
+        }
+
+        /** A seek, a wind's landing or the next track: listened up to where it was left, and on from where it went (WIND-4). */
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            val h = hearing ?: return
+            played(h, oldPosition.positionMs)
+            h.listened.goesOnFrom(newPosition.positionMs, SystemClock.elapsedRealtime())
+        }
 
         /** Tells the track left, unless it was told as counted or heard for less than a second; one cut for a track
          *  played now as played ([cutForNow]). */
@@ -689,18 +716,8 @@ class PlayerService : MediaSessionService() {
                 val h = hearing
                 val d = player.duration
                 if (h != null) {
-                    // A wind landed: heard carries on from what was heard, not from where it landed.
-                    StartStop.landed?.let { at ->
-                        StartStop.landed = null
-                        h.offsetMs = at - h.heardMs
-                    }
-                    val heard = player.currentPosition - h.offsetMs
-                    h.heardMs = maxOf(h.heardMs, heard)
                     if (d > 0) h.lengthMs = d
-                    if (!h.counted && d > 0 && heard >= d * Plays.PLAYED_AT) {
-                        h.counted = true
-                        Plays.heard(this@PlayerService, h.who, h.track, h.atMs, "finished", true, h.heardMs, h.lengthMs)
-                    }
+                    played(h, player.currentPosition)
                 }
                 if (player.isPlaying) {
                     keepPlace()
@@ -714,13 +731,16 @@ class PlayerService : MediaSessionService() {
                 // Changes close together (a queue being built) as one.
                 main.removeCallbacks(keep)
                 main.postDelayed(keep, 1_000)
-                // At most PLAYED_MOST played tracks behind the playing one: Repeat all and Autoplay only ever add.
-                dropPlayed(player)
-                // Repeat all: the last track plays, the next round goes after it.
-                Repeat.extend(this@PlayerService, player, ::located)
+                // At most PLAYED_MOST played tracks behind the playing one, as Autoplay only ever adds. A queue that repeats keeps its
+                // length by itself, and its next round needs each of its tracks.
+                if (Repeat.mode(this@PlayerService) == Repeat.OFF) dropPlayed(player)
+                // Repeat's round ahead (MORE-8): made, made again after an edit, and the queue's own once it plays.
+                Repeat.round(this@PlayerService, player, startStop.winds, ::located)
                 // Radio: the playing own track's inserts; Autoplay: fewer than three ahead, the next ones (decision 0036).
                 Radio.insert(this@PlayerService, player, prefs.serverUrl, ::located)
                 Autoplay.fill(this@PlayerService, player, prefs.serverUrl, ::located)
+            } else if (Repeat.owed && !startStop.winds) {
+                Repeat.round(this@PlayerService, player, false, ::located)
             }
             if (events.containsAny(
                     Player.EVENT_TIMELINE_CHANGED,
@@ -776,14 +796,14 @@ class PlayerService : MediaSessionService() {
             val cause = error.cause
             val status = (cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
             // Cratarr out of reach (the owner, 2026-11-06: Patience's minute of asking over, or no network): held where it got
-            // to, as what follows could not be had either and the queue would run out. Refused (sign in again): every track
-            // would be, so it waits for the sign-in (Net tells the owner). Otherwise, as a player does: what cannot play is
-            // skipped, unless it was the last.
+            // to, as what follows could not be had either and the queue would run out; so too where a proxy turns the device
+            // away, but asked no more then until Cratarr answers. Refused (sign in again): every track would be, so it waits for
+            // the sign-in (Net tells the owner). Otherwise, as a player does: what cannot play is skipped, unless it was the last.
             val action = when {
                 // The device's music, no longer allowed: every track would fail.
                 player.currentMediaItem?.let(DeviceMusic::owns) == true && !DeviceMusic.granted(this@PlayerService) -> "stop"
                 Patience.refused(cause) -> "wait for sign-in"
-                Patience.outOfReach(cause) -> "hold"
+                Patience.turnedAway(cause) || Patience.outOfReach(cause) -> "hold"
                 player.hasNextMediaItem() -> "skip"
                 else -> "stop"
             }
@@ -799,7 +819,7 @@ class PlayerService : MediaSessionService() {
             }
             if (action != "hold") holding.ended()
             when (action) {
-                "hold" -> holding.begin()
+                "hold" -> holding.begin(asks = !Patience.turnedAway(cause))
                 "skip" -> {
                     player.seekToNextMediaItem()
                     player.prepare()
@@ -1023,12 +1043,18 @@ class PlayerService : MediaSessionService() {
         return out
     }
 
-    /** Local mode's shuffle, once: what is to come after the playing track, mixed. */
+    /** Local mode's shuffle, once: the queue's own tracks after the playing one, mixed; those added by hand stay in front. */
     private fun shuffleUpcoming(p: Player) {
-        val from = p.currentMediaItemIndex + 1
-        if (p.mediaItemCount - from < 2) return
-        val upcoming = (from until p.mediaItemCount).map(p::getMediaItemAt).shuffled()
-        p.replaceMediaItems(from, p.mediaItemCount, upcoming)
+        val playing = p.currentMediaItemIndex
+        val lanes = (0 until p.mediaItemCount).map { laneOf(trackOf(p.getMediaItemAt(it))) }
+        val order = try {
+            shuffleOrder(lanes, playing.toUInt(), Random.nextLong(Long.MAX_VALUE shr 11).toULong())
+        } catch (e: LinkageError) {
+            null
+        } ?: return
+        arrange(p, (0..playing) + order.map { it.toInt() }, emptyList())
+        // Repeat's round ahead is mixed by itself (MORE-8), so not made again from the new order.
+        Repeat.taken()
     }
 
     companion object {

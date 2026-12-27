@@ -138,8 +138,8 @@ async fn activity_shows_what_waits_and_why() {
     static TURN: Turn = Turn::new(MUSICBRAINZ);
     static ONE: Resource = Resource::new("decode", "decode", 1);
     const HOUR: Duration = Duration::from_secs(3600);
-    let _one = TEST_STATE.write().await;
-    let was = set_for_tests(BACKGROUND, true);
+    let locked = TEST_STATE.write().await;
+    let was = set_for_tests(&locked, BACKGROUND, true);
     let r = fresh();
     let soon = Duration::from_secs(1);
     let quick = |(), _| async { Ok(()) };
@@ -165,7 +165,7 @@ async fn activity_shows_what_waits_and_why() {
         tokio::task::yield_now().await;
     }
     // Background reading paused after the artists' first round.
-    set_for_tests(BACKGROUND, false);
+    set_for_tests(&locked, BACKGROUND, false);
     let pass = Arc::new(r.begin_keyed("analysis", "analysis", None).unwrap());
     pass.step("Band waves", 1_204, Some(3_580));
     let held = ONE.take(Priority::Background).await;
@@ -199,7 +199,7 @@ async fn activity_shows_what_waits_and_why() {
     let _ = go.send(());
     drop(held);
     decode.await.unwrap();
-    set_for_tests(BACKGROUND, was);
+    set_for_tests(&locked, BACKGROUND, was);
     drop((reads, pass));
 }
 

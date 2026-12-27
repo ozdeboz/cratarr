@@ -378,7 +378,7 @@ fn roles(answer: &Value) -> Vec<String> {
 /// route reads on its GET and sits in the administrators' block (api.rs:335, :377).
 #[tokio::test]
 async fn discogs_credits_show_to_all_and_ask_at_any_accounts_open() {
-    let _state = cratarr_records::app::references::TestState::set().await;
+    let state = cratarr_records::app::references::TestState::set().await;
     let w = Whole::open("cred-11").await;
     let a = accounts(&w);
     let (bob, dave) = (w.session("bob"), w.session("dave"));
@@ -424,7 +424,7 @@ async fn discogs_credits_show_to_all_and_ask_at_any_accounts_open() {
     let kept = w.served.userdata.discogs_facts(&subject).unwrap().expect("ALL's Discogs facts kept");
     let old = cratarr_core::app::moment::now_secs() - 31 * 86_400;
     w.served.userdata.file().write_blocking(|ud_tx| w.served.userdata.set_discogs_facts(ud_tx, &subject, kept.1.as_deref(), old)).unwrap();
-    cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, false);
+    cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::DISCOGS, false);
     let (status, _) = ask(&w, ("cookie", &bob), Method::POST, "/api/records/open", open.clone()).await;
     assert_eq!(status, StatusCode::OK);
     until("bob's open settled", || idle()).await;
@@ -433,7 +433,7 @@ async fn discogs_credits_show_to_all_and_ask_at_any_accounts_open() {
     let (_, answer) = ask(&w, ("cookie", &bob), Method::GET, &path, Value::Null).await;
     assert!(roles(&answer).contains(&"Artwork".to_string()), "(h) the stored credits stay and show");
     // (i) On again: carol's open asks once; the route's GET asks nothing and answers what is stored, to alice too.
-    cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, true);
+    cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::DISCOGS, true);
     let (status, _) = ask(&w, ("cookie", &a.carol), Method::POST, "/api/records/open", open.clone()).await;
     assert_eq!(status, StatusCode::OK);
     until("carol's read", || asked_path(&stand_ins, "discogs", &master) == 2 && idle()).await;

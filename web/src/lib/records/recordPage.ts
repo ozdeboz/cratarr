@@ -18,6 +18,15 @@ export const asksDiscogs = (source: string): boolean => source === 'cratarr';
 /** Whether viewing an album's page opens its record (0.18.4; RV12, RN2.2): a record of Cratarr's by its id, had or not, so the
  *  server begins what is due of it (its facts, its group's, Discogs' by its link) as jobs. */
 export const opensOnView = (source: string, id: string): boolean => source === 'cratarr' && /^al-\d+$/.test(id);
+/** A view's own say of when to post its record's open: once as the record shows in it, however often the view reads again. */
+export const opensOnce = () => {
+  let last = '';
+  return (source: string, id: string): boolean => {
+    if (last === id || !opensOnView(source, id)) return false;
+    last = id;
+    return true;
+  };
+};
 /** A record's About's Genres and Styles: what its header does not show (0.18.5, the owner 2026-12-02: "Only what's not
  *  above"). A record with words (decision 0097's one store) has them in its header: none here; another server's album or a
  *  Bandcamp page, the list's genres. Discogs' styles follow, each once, none shown already, compared by the key. */
@@ -37,11 +46,11 @@ export function aboutWords(words: RecordWords | null | undefined, listGenres: re
   return { genres, styles };
 }
 /** "A", "A and B", "A, B and C". */
-const names = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+export const names = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 
 /** Why a list is not there (F1's words, one way for a record's tracklist and a section's list): its sources switched off,
  *  held back until when, unanswered, then with none, each part's sources in the order given. */
-function why(list: readonly { source: string; said: string; until?: number }[], said: (t: number) => string): string {
+export function why(list: readonly { source: string; said: string; until?: number }[], said: (t: number) => string): string {
   const saying = (s: string) => list.filter((x) => x.said === s);
   const part = (s: string, one: string, more: string) => {
     const xs = saying(s).map((x) => sourceName(x.source));
@@ -102,8 +111,10 @@ export const TRACKLIST = 'Tracklist';
 const tracksText = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'track' : 'tracks'}`;
 
 /** A list head's count of tracks (F17): a record not had counts the rows it shows (its page's words narrowing them too), none where
- *  it shows none, never "0 tracks" beside a list or a loader; anything else its playable rows, as before. */
-export const listCount = (v: { notHad: boolean; shown: number; playable: number }): string => (v.notHad ? (v.shown ? tracksText(v.shown) : '') : tracksText(v.playable));
+ *  it shows none, never "0 tracks" beside a list or a loader; anything else its playable rows, as before. Tracks Discogs has under the
+ *  record's very names, no reference giving any (DSC-4), are said to be so. */
+export const listCount = (v: { notHad: boolean; shown: number; playable: number; byName?: boolean }): string =>
+  v.notHad ? (v.shown ? `${tracksText(v.shown)}${v.byName ? ' · found by name' : ''}` : '') : tracksText(v.playable);
 
 
 type Ids = readonly { id: string }[] | null | undefined;

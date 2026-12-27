@@ -7,7 +7,7 @@
  *   drops those not yet played. (Its Restart, the queue's own tracks again, is no more: the owner, 2026-10-24.)
  * Cratarr's scorer chooses (`POST /api/radio/next`); without a connection this device answers for itself, by the same rules, among
  * what plays here ([DeviceAnswers]), with no notice of what cannot. With nothing kept to answer from, its downloads. When to ask and
- * where what comes goes are the rules crate's too: Kotlin holds no decisions. Autoplay and repeat all exclude each other; radio lives
+ * where what comes goes are the rules crate's too: Kotlin holds no decisions. Autoplay and Repeat exclude each other; Radio lives
  * with both.
  */
 package app.cratarr
@@ -35,6 +35,7 @@ internal fun laneOf(track: JSONObject?): QueueLane = when (track?.optString("lan
     "last" -> QueueLane.LAST
     "radio" -> QueueLane.RADIO
     "autoplay" -> QueueLane.AUTOPLAY
+    "repeat" -> QueueLane.REPEAT
     else -> QueueLane.OWN
 }
 
@@ -244,7 +245,7 @@ object Autoplay {
 
     fun get(context: Context): State? = Prefs(context).autoplay
 
-    /** On, as `state`, or off (null: its tracks to come go). On turns repeat all off. */
+    /** On, as `state`, or off (null: its tracks to come go). On turns Repeat off. */
     fun set(context: Context, player: Player, state: State?) {
         Prefs(context).autoplay = state
         turn.forget()

@@ -19,7 +19,7 @@ use cratarr_index::serve::listener::Listener;
 use cratarr_index::change_log::{ChangeKind, Op, item_id};
 use cratarr_app::app::core::credit_hand::ByHand;
 use super::common::{Alike, ApiError, Applied, Change, Favorite, Follow, Kept, LastWins, Membership, NamedCopy, SIMILAR_LISTS, applied, artist_pictures, bandcamp_failed, discoverer, idempotency_key, is_older, kept_search_answer, own_album, refused_as_said, replay_gain_of, request_marks, search_page, served_song, started, switches_of, want_read, without_of, words_refused};
-use cratarr_requests::app::requests_data::UserDataBandcampFound;
+use cratarr_discover::bandcamp_found::UserDataBandcampFound;
 use cratarr_discography::discography_data::UserDataOverrides;
 use cratarr_analyses::analyses_catalogue::AnalysesCatalogue;
 use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueLinks, CatalogueTracks, CatalogueCrateFacts};
@@ -1757,24 +1757,26 @@ async fn discover(ctx: Ctx, RawQuery(q): RawQuery) -> Result<Json<DiscoverView>,
 }
 
 /// `POST /api/discover/open` (LK.D5), sent by Discover's page as it opens: the look begun when the last is over a day old and none
-/// runs (`lookups::look_due`, today's GET condition moved; every account looks: the library's discographies need no service, 0069
-/// amended), Around's group made where none is, else its next looked up ahead (the account's own jobs). What is kept, at once, with
-/// the look's task where one began; its switches on (`switch`) as the GET's.
+/// runs (`lookups::open_begins`; every account looks: the library's discographies need no service, 0069 amended), after a look by night
+/// the pages it left read instead (LOOK-5), Around's group made where none is, else its next looked up ahead (the account's own jobs).
+/// What is kept, at once, with the look's task where one began; its switches on (`switch`) as the GET's.
 async fn discover_open(ctx: Ctx, RawQuery(q): RawQuery) -> Result<Json<DiscoverOpened>, ApiError> {
     let on = switches_of(q.as_deref(), "discover")?;
     let app = ctx.app.clone();
     let (serve, account) = discoverer(&ctx)?;
     let (s, a) = (serve.clone(), account.clone());
-    let (last, who) = cratarr_core::run::spawn_blocking(move || -> anyhow::Result<_> { Ok((s.userdata.discover_found(&a)?.map(|(at, _)| at), cratarr_discover::app::discover::who(&s.userdata, a.as_str())?)) })
+    let (last, who) = cratarr_core::run::spawn_blocking(move || -> anyhow::Result<_> { Ok((s.userdata.discover_looked(&a)?, cratarr_discover::app::discover::who(&s.userdata, a.as_str())?)) })
         .await
         .map_err(|e| ToggleError::Refused(format!("{e:#}")))?
         .map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
     let running = cratarr_runner::runner().of(account.as_str()).iter().any(|t| t.kind == cratarr_discover::app::discover::KIND && t.finished.is_none());
-    let task = if cratarr_domain::lookups::look_due(last, running, cratarr_core::app::moment::now_secs(), cratarr_discover::app::discover::FRESH_SECS) {
-        cratarr_discover::app::discover::start(&app, serve.library.clone(), serve.catalogue.clone(), serve.userdata.clone(), serve.data_dir.clone(), account.as_str(), who).inspect_err(|e| tracing::info!("discover: no look begun: {e}")).ok()
-    } else {
-        None
+    use cratarr_domain::lookups::Begins;
+    let task = match cratarr_domain::lookups::open_begins(last, running, cratarr_core::app::moment::now_secs(), cratarr_discover::app::discover::FRESH_SECS) {
+        Begins::Look => Some(cratarr_discover::app::discover::start(&app, serve.library.clone(), serve.catalogue.clone(), serve.userdata.clone(), serve.data_dir.clone(), account.as_str(), who)),
+        Begins::Pages => Some(cratarr_discover::app::discover::start_pages(&app, serve.catalogue.clone(), serve.userdata.clone(), account.as_str())),
+        Begins::Nothing => None,
     };
+    let task = task.and_then(|begun| begun.inspect_err(|e| tracing::info!("discover: no look begun: {e}")).ok());
     if let Err(e) = cratarr_discover::app::around::open(&serve.library, &serve.catalogue, &serve.userdata, &serve.outside, &serve.data_dir, account.as_str()).await {
         tracing::info!("discover: around artists not begun: {e:#}");
     }
@@ -2083,35 +2085,34 @@ async fn label_favorite(ctx: Ctx, at: ChangeAt, Path(id): Path<String>, Query(f)
 }
 
 /// What `POST /api/records/open` answers (SCENARIOS-S3 T1: a named answer, from which its TypeScript is generated): the record
-/// opened, and the read it follows, where one is running.
+/// opened, and the read it follows, where one is running. No record yet for a Discogs link nothing here holds: its task asks Discogs,
+/// and its result names the record made (`{ record }`).
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[cfg_attr(test, ts(export))]
 struct OpenRecordAnswer {
-    record: String,
+    record: Option<String>,
     task: Option<cratarr_runner::Task>,
 }
 
 /// A list's row opened (C56, Q33: "kept at open"; C57's Beyond too): `{ record: "al-<n>" }`, the record that holds its reference,
 /// as merged now, else one made now with it. Never by its names alone: a row with no reference is refused.
 async fn open_record(ctx: Ctx, Json(body): Json<serde_json::Value>) -> Result<Json<OpenRecordAnswer>, ApiError> {
-    // The place it opens from (LK.B1: `from: "incoming"`, the Arrival section's open), beside what the record is opened by.
-    let from = body.get("from").and_then(serde_json::Value::as_str).map(str::to_string);
     let mut b: cratarr_records::app::labels::Opened = serde_json::from_value(body).map_err(|e| ToggleError::Refused(format!("{e}")))?;
-    // SRC-5, LK.P3: the page the card showed goes along, but one Discover's search guessed by a name is never a record's reference
-    // (BC-8); unsure, left out.
+    // SRC-5, LK.P3: the page the card showed goes along, but one Discover found by a name or a title is a guess, never a record's
+    // reference as it is (BC-2); unsure, left out.
     if let Some(page) = b.bandcamp.take().and_then(|p| cratarr_outside::bandcamp_ids::album_page(&p)) {
         let guessed = match ctx.serve() {
             Ok(served) => {
                 let (ud, p) = (served.userdata.clone(), page.clone());
-                cratarr_core::run::spawn_blocking(move || ud.bandcamp_found_page(&p)).await.ok().and_then(Result::ok).unwrap_or(true)
+                cratarr_core::run::spawn_blocking(move || ud.bandcamp_guessed(&p, true)).await.ok().and_then(Result::ok).unwrap_or(true)
             }
             Err(_) => true,
         };
         b.bandcamp = (!guessed).then_some(page);
     }
     let cat = ctx.app.library.catalogue();
-    let by_id = b.record.is_some();
+    let (by_id, link) = (b.record.is_some(), b.by_link());
     let c = cat.clone();
     let record = cratarr_core::run::spawn_blocking(move || cratarr_records::app::labels::open_record(&c, &b))
         .await
@@ -2120,7 +2121,7 @@ async fn open_record(ctx: Ctx, Json(body): Json<serde_json::Value>) -> Result<Js
     let record = match record {
         Some(r) => r,
         None if by_id => return Err(ToggleError::NotFound(cratarr_domain::words::GONE.into()).into()),
-        None => return Err(ToggleError::Refused("An album is opened by what MusicBrainz or Discogs knows it by, and its title.".into()).into()),
+        None => return open_link(&ctx, link),
     };
     // RV12: the record's read begins at its open, as a job (never on its GET): a record not had's sources read, what they say learnt;
     // a had record's references read for its References (the owner: every lookup a job begun by an open or a schedule).
@@ -2131,6 +2132,7 @@ async fn open_record(ctx: Ctx, Json(body): Json<serde_json::Value>) -> Result<Js
             // facts, types and works, and its Discogs read (CRED.11: once while its facts are fresh, the one due marker; only while
             // Discogs is on; by MusicBrainz's link or a reference that counts, T-CRED-13); never a GET.
             let _ = cratarr_records::app::references::event_reads(ctx.record_reader()?, record, cratarr_domain::event_reads::Event::Open).await;
+            super::common::look_for_page(ctx.record_reader()?, ctx.records()?, record).await;
         }
         Err(_) => {
             let outside = ctx.app.outside();
@@ -2143,21 +2145,32 @@ async fn open_record(ctx: Ctx, Json(body): Json<serde_json::Value>) -> Result<Js
     // account's: one read of a record whoever opens it), followed by this account by its id (N8: `GET /api/tasks` lists it, its
     // patches reach this account's pages); none where no read was begun. What it learns reaches the page by `changed`.
     let task = ctx.account().and_then(|a| cratarr_runner::runner().follow(cratarr_records::app::references::READ_KIND, &cratarr_domain::ids::served::record(record), a.as_str()));
-    // LK.B1 (OQ-LK-3 (a)): an administrator's open of an arrival, from the Incoming place, begins its hearing (AcoustID, a Cratarr job
-    // keyed by the record; one running followed); a user's begins none, and a GET never does. Its task beside the record.
+    // AID-2, LK.B1: an administrator's open of a record with a copy waiting in Incoming, from any place, begins that copy's hearing
+    // (a Cratarr job keyed by the record; one running followed); a user's begins none, and a GET never does. Its task beside the record.
     let album = cratarr_domain::ids::served::record(record);
-    if from.as_deref() == Some("incoming")
-        && cratarr_accounts::serve::access::administering(ctx.served.as_deref().map(|s| &*s.accounts), &ctx.acting)
+    if cratarr_accounts::serve::access::administering(ctx.served.as_deref().map(|s| &*s.accounts), &ctx.acting)
         && let Ok(served) = ctx.serve()
     {
         let (s, a) = (served.clone(), album.clone());
         let at = cratarr_core::run::spawn_blocking(move || cratarr_incoming::app::intake_card::arrival_copy(&s.library, &a)).await.ok().and_then(Result::ok).flatten();
-        if cratarr_incoming::app::intake_card::hear_at_open(ctx.record_reader()?, &album, at).await.is_some() {
+        if let Some(at) = at
+            && cratarr_incoming::app::intake_card::hear_at_open(ctx.record_reader()?, &album, at).await.is_some()
+        {
             let hearing = ctx.account().and_then(|a| cratarr_runner::runner().follow(cratarr_incoming::app::intake_card::KIND, &album, a.as_str()));
-            return Ok(Json(OpenRecordAnswer { record: album, task: hearing }));
+            return Ok(Json(OpenRecordAnswer { record: Some(album), task: hearing }));
         }
     }
-    Ok(Json(OpenRecordAnswer { record: album, task }))
+    Ok(Json(OpenRecordAnswer { record: Some(album), task }))
+}
+
+/// An open no record here answers: a Discogs link's (`link`) begins the job that asks Discogs and makes its record
+/// (`cratarr_records::app::open_link`), followed by the account; any other names too little to open.
+fn open_link(ctx: &Ctx, link: Option<cratarr_catalogue::catalogue::identity::Ref>) -> Result<Json<OpenRecordAnswer>, ApiError> {
+    let link = link.ok_or_else(|| ToggleError::Refused("An album is opened by what MusicBrainz or Discogs knows it by, and its title.".into()))?;
+    let (served, account) = (ctx.serve()?, ctx.account());
+    let task = cratarr_records::app::open_link::begin(served.catalogue.clone(), served.userdata.clone(), served.outside.clone(), link, account.as_ref().map_or("", |a| a.as_str()))
+        .map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
+    Ok(Json(OpenRecordAnswer { record: None, task: Some(task) }))
 }
 
 /// What `POST /api/albums/{source}/{album}/open` answers (BCA.6): the lookup of its artist it follows for the account, `null`

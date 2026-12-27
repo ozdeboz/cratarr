@@ -1,0 +1,38 @@
+[
+  { "what": "one composer's many gaps leave room for others", "records": [
+    { "page": "gaps", "artists": 1, "count": 96, "fit": 0.9, "kept": 3, "own": true },
+    { "page": "gaps", "artists": 5, "count": 2, "fit": 0.5, "kept": 10, "own": true }
+  ] },
+  { "what": "every page is full, none takes from another", "records": [
+    { "page": "gaps", "artists": 300, "count": 3, "fit": 0.9, "kept": 240, "own": true },
+    { "page": "alike", "artists": 150, "count": 1, "fit": 0.3, "kept": 100 },
+    { "page": "artists", "artists": 90, "count": 1, "fit": 0.4, "kept": 80 },
+    { "page": "fresh", "artists": 90, "count": 1, "fit": 0.2, "kept": 80 }
+  ] },
+  { "what": "every new record of the library's artists, however many and however well it fits", "records": [
+    { "page": "fresh", "artists": 120, "count": 1, "fit": 0.2, "kept": 120, "own": true },
+    { "page": "fresh", "artists": 50, "count": 1, "fit": 0.9, "kept": 0 }
+  ] },
+  { "what": "others' new records in what is left", "records": [
+    { "page": "fresh", "artists": 60, "count": 1, "fit": 0.9, "kept": 60 },
+    { "page": "fresh", "artists": 30, "count": 1, "fit": 0.8, "kept": 0 },
+    { "page": "fresh", "artists": 20, "count": 1, "fit": 0.2, "kept": 20, "own": true }
+  ] },
+  { "what": "a page's places not needed stay empty", "records": [
+    { "page": "alike", "artists": 120, "count": 1, "fit": 0.9, "kept": 100 },
+    { "page": "gaps", "artists": 2, "count": 1, "fit": 0.2, "kept": 2, "own": true }
+  ] },
+  { "what": "the best fit first, wherever it stands", "records": [
+    { "page": "gaps", "artists": 80, "count": 3, "fit": 0.4, "kept": 237, "own": true },
+    { "page": "gaps", "artists": 1, "count": 3, "fit": 0.8, "kept": 3, "own": true }
+  ] },
+  { "what": "even: the one given first", "records": [
+    { "page": "alike", "artists": 60, "count": 1, "fit": 0.5, "kept": 60 },
+    { "page": "alike", "artists": 60, "count": 1, "fit": 0.5, "kept": 40 }
+  ] },
+  { "what": "a new artist as many as their row shows", "records": [
+    { "page": "artists", "artists": 3, "count": 9, "fit": 0.5, "kept": 18 }
+  ] },
+  { "what": "nothing found", "records": [
+  ] }
+]

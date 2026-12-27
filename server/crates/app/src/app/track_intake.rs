@@ -165,6 +165,12 @@ pub mod testing {
             async move { Ok(cratarr_requests::app::track_fetch::search_through(&sk, &album, track.context("That recording is not on the album's release")?, slskd, &cratarr_domain::serve::who::Acting::Cratarr)) }
         }
 
+        fn search_for(&self, wanted: cratarr_requests::app::track_fetch::Wanted) -> impl Future<Output = Result<String>> + Send {
+            self.started.lock().unwrap().push((wanted.track.recording.clone(), self.bulk.soulseek().now()));
+            let (slskd, sk) = (self.slskd.clone(), self.bulk.soulseek().clone());
+            async move { Ok(cratarr_requests::app::track_fetch::search_through(&sk, &wanted.album, wanted.track, slskd, &cratarr_domain::serve::who::Acting::Cratarr)) }
+        }
+
         fn fetch(&self, search: String, candidate: usize) -> impl Future<Output = Result<String>> + Send {
             let (slskd, folder, staging, gate, sk) = (self.slskd.clone(), self.folder.clone(), self.staging.clone(), self.gate(), self.bulk.soulseek().clone());
             async move { cratarr_requests::app::track_fetch::fetch_through(&sk, &search, candidate, slskd, folder, staging, gate, &cratarr_domain::serve::who::Acting::Cratarr).await }

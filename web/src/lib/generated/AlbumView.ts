@@ -81,6 +81,10 @@ record?: string, release_group?: string,
  */
 not_had?: boolean, 
 /**
+ * Its rows are Discogs' of the record's very names, no reference of it giving a list (DSC-4): the page says so.
+ */
+list_by_name?: boolean, 
+/**
  * Its list is being read (C54): none kept yet, so its rows come when the page asks again.
  */
 looking?: boolean, 

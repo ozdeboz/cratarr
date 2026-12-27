@@ -8,6 +8,7 @@
   // `start`: a missing track to go straight to (its row in Health's panel). `through` (0.13, Health's Work through; the
   // owner, 2026-10-31): its stops one after another, each album's missing tracks (or each damaged file) in turn, the
   // sheet moving on by itself after Add to album or Skip; each one still its own choice (decision 0080).
+  import { clockText, sizeText } from '../core/amounts';
   import { untrack } from 'svelte';
   import type { ReplaceTrackSheetProps } from '../ui/slots';
   import { whenWritten } from '../files/fileRuns.svelte';
@@ -132,8 +133,7 @@
   }
   const missing = $derived(release?.tracks.filter((t) => !t.have) ?? []);
   const there = $derived(release?.tracks.filter((t) => t.have) ?? []);
-  const clock = (ms: number | null) => (ms ? `${Math.floor(ms / 60000)}:${String(Math.round((ms / 1000) % 60)).padStart(2, '0')}` : '');
-  const mb = (n: number) => `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB`;
+  const clock = (ms: number | null) => (ms ? clockText(ms / 1000) : '');
 
   // Asked again every 1.5 s while it runs (the fetch's live event too, where the server sends it).
   async function poll<T extends { state: string }>(get: () => Promise<T>, set: (v: T) => void, done: (v: T) => boolean, alive: () => boolean) {
@@ -357,7 +357,7 @@
             <MenuEntry
               icon="intoBox"
               label={f.title ? `${f.trackNo ? `${f.trackNo}. ` : ''}${f.title}` : f.name}
-              sub={[f.artist, f.album, f.durationSecs ? clock(f.durationSecs * 1000) : null, mb(f.bytes)].filter(Boolean).join(' · ')}
+              sub={[f.artist, f.album, f.durationSecs ? clock(f.durationSecs * 1000) : null, sizeText(f.bytes)].filter(Boolean).join(' · ')}
               onclick={() => void take(f)}
             />
           {:else}

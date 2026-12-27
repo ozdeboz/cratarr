@@ -10,6 +10,7 @@ import { type TrackPlace, trackQuery } from '../ui/subjectSheet';
 import type { Applied } from '../generated/Applied';
 import type { ArtistAboutAnswer } from '../generated/ArtistAboutAnswer';
 import type { OpenAlbumAnswer } from '../generated/OpenAlbumAnswer';
+import type { OpenRecordAnswer } from '../generated/OpenRecordAnswer';
 import type { BandcampFoundBy } from '../generated/BandcampFoundBy';
 import { albumIdOf } from '../playing/bandcampPreview';
 import { artistAsk } from './artistIds';
@@ -163,6 +164,9 @@ export const uploadAlbumCover = (source: string, album: string, file: Blob) =>
 export const bandcampFound = (mbid: string) => quietly<BandcampFoundBy[]>(withQuery(route('/api/artists/bandcamp-found'), `?mbid=${encodeURIComponent(mbid)}`));
 /** One of a Bandcamp album's candidates picked for its credit, for every account (BCA.8). */
 export const pickCredit = (page: string, mbid: string) => post<void>(route('/api/albums/{source}/{album}/credit', 'bandcamp', albumIdOf(page)), { mbid });
+/** A record's page viewed is its open (0.18.4, RV12): what is due of it begins as jobs; its read's task where one runs. */
+export const openRecordById = (record: string) =>
+  post<OpenRecordAnswer>(route('/api/records/open'), { record });
 /** A Bandcamp album view's open, beside its GET (BCA.6): its artist's lookup begun where needed, given the artists the card that
  *  opened it named by id (BCA.9); the job it follows, if any. */
 export const openAlbumView = (source: string, album: string, artists: ({ id: string } | { mbid: string })[]) =>

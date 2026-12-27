@@ -5,7 +5,8 @@
 //!
 //! Written again from the cases below with `CRATARR_RULES_WRITE=1 cargo test -p cratarr-rules -- --ignored write`: only
 //! when a rule changes on purpose (then every other build must change with it). The pairing's and the holding's cases
-//! (`assign.json`, `holding.json`) are the scenarios' rows, each answer its Then, written by hand and never by `write`.
+//! (`assign.json`, `holding.json`) are the scenarios' rows, each answer its Then, written by hand and never by `write`; so are a
+//! length's by its sound (`length_by_sound.json`).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -1577,4 +1578,68 @@ fn the_device_and_the_server_say_one_holding() {
         }
     }
     assert!(cases.iter().any(|c| c.guessed && c.holding == Holding::Unknown), "rule 6's rows (M5)");
+}
+
+// --- A length judged by the sound (the owner, 2026-12-26): what may differ from the list's time, and what may not ---
+
+const LENGTH_BY_SOUND: &str = include_str!("vectors/length_by_sound.json");
+
+/// A copy held to a track of `list_ms`: its sound as stretches, each `[seconds, dBFS where it begins, dBFS where it ends]`.
+#[derive(Debug, Deserialize)]
+struct LengthCase {
+    about: String,
+    list_ms: i64,
+    copy_ms: i64,
+    sound: Vec<(u32, f32, f32)>,
+    same: bool,
+}
+
+/// The rule's borders, each case a window, a millisecond or a level to one side of the next: what the table below, in whole seconds,
+/// can't hold.
+#[test]
+fn a_length_by_its_sound_at_the_rules_borders() {
+    use cratarr_rules::length::{FURTHEST_MS, NOTHING_DB, by_its_sound};
+    const LOUD: f32 = -10.0;
+    // A copy as runs of one level: how many windows of 100 ms, how loud.
+    let of = |runs: &[(usize, f32)]| runs.iter().flat_map(|&(n, db)| std::iter::repeat_n(db, n)).collect::<Vec<f32>>();
+    for (list, copy, runs, same, what) in [
+        (10_000, 10_000 + FURTHEST_MS, &[(100, LOUD), (100, NOTHING_DB)][..], true, "ten seconds more, all silence"),
+        (10_000, 10_001 + FURTHEST_MS, &[(100, LOUD), (100, NOTHING_DB)], false, "a millisecond further off"),
+        (0, 1_000, &[(10, LOUD)], true, "a track of no length"),
+        (1_000, 0, &[(1, LOUD)], true, "a copy of no length"),
+        (-1, 1_000, &[(10, LOUD)], false, "no length a track has"),
+        (1_000, -1, &[(10, LOUD)], false, "no length a copy has"),
+        (10_000, 13_000, &[(120, LOUD), (10, NOTHING_DB)], true, "its sound longer by all the slack"),
+        (10_000, 13_000, &[(121, LOUD), (9, NOTHING_DB)], false, "a window longer"),
+        (10_000, 13_000, &[(100, LOUD), (30, -55.0)], true, "what is as loud as silence may be is silence"),
+        (10_000, 13_000, &[(100, LOUD), (30, -54.9)], false, "just louder is sound"),
+        (10_000, 13_000, &[(100, -30.0), (30, -60.0)], false, "in a quiet recording silence is quieter"),
+        (10_000, 7_500, &[(68, LOUD), (1, -40.1), (1, -50.0), (5, NOTHING_DB)], true, "it fell before its end"),
+        (10_000, 7_500, &[(68, LOUD), (1, -40.0), (1, -50.0), (5, NOTHING_DB)], false, "it had not fallen so far"),
+        (10_000, 7_000, &[(68, LOUD), (1, -45.0), (1, -50.0)], false, "no silence behind it"),
+        (10_000, 7_100, &[(70, LOUD), (1, NOTHING_DB)], false, "one window of silence says nothing"),
+        (10_000, 7_400, &[(70, LOUD), (4, -89.9)], true, "its own room behind it"),
+        (10_000, 7_400, &[(70, LOUD), (4, -90.0)], false, "silence someone put there"),
+        (10_000, 2_100, &[(1, LOUD), (20, NOTHING_DB)], false, "one window of sound"),
+    ] {
+        assert_eq!(by_its_sound(list, copy, 2_000, &of(runs)), same, "{what}");
+    }
+}
+
+#[test]
+fn a_length_that_differs_is_judged_by_the_sound() {
+    use cratarr_rules::length::{WINDOW_MS, by_its_sound};
+    let cases: Vec<LengthCase> = serde_json::from_str(LENGTH_BY_SOUND).unwrap();
+    assert!(cases.len() >= 20, "every end the rule knows");
+    for c in &cases {
+        let levels: Vec<f32> = c
+            .sound
+            .iter()
+            .flat_map(|&(secs, from, to)| {
+                let n = secs * 1_000 / WINDOW_MS as u32;
+                (0..n).map(move |i| from + (to - from) * i as f32 / n as f32)
+            })
+            .collect();
+        assert_eq!(by_its_sound(c.list_ms, c.copy_ms, cratarr_assign::LENGTH_SLACK_MS, &levels), c.same, "{}", c.about);
+    }
 }

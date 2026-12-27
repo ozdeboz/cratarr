@@ -1169,12 +1169,12 @@ mod incomplete {
         for album in [&whole, &short] {
             serve.userdata.file().write_blocking(|ud_tx| serve.userdata.set_album_complete(ud_tx, album, Some(&serde_json::to_string(&row).unwrap()), Some(1), t)).unwrap();
         }
-        let read: Vec<String> = still_short(&serve.library, &serve.userdata).unwrap().into_iter().map(|(a, _)| a).collect();
+        let read: Vec<String> = still_short(&serve.library, &serve.userdata, None).unwrap().into_iter().map(|(a, _)| a).collect();
         assert_eq!(read, [short.clone()], "the row that no longer fits is read by nothing; the one that fits as today");
         let due: Vec<String> = due_albums(&serve.library, &serve.catalogue, &serve.userdata, t + 60).unwrap().into_iter().map(|(a, _)| a).collect();
         assert_eq!(due, [whole.clone()], "the album whose row no longer fits taken at once; the other waits its 60 days");
         for (file, src) in [("app_health.rs", cratarr_test_utils::code::production(include_str!("../../../app/src/app/app_health.rs"))), ("track_fetch.rs", cratarr_test_utils::code::production(concat!(include_str!("../../../file-changes/src/app/track_fetch.rs"), include_str!("../../../requests/src/app/track_fetch.rs"))))] {
-            assert!(src.contains("cratarr_discography::facts::still_short(") && !src.contains("albums_incomplete()"), "{file} reads the rows that fit alone");
+            assert!(src.contains("cratarr_discography::facts::still_short(") && !src.contains("albums_incomplete("), "{file} reads the rows that fit alone");
         }
         std::fs::remove_dir_all(&root).ok();
     }

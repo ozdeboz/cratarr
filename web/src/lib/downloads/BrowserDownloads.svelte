@@ -14,7 +14,7 @@
   import Item from '../ui/Item.svelte';
   import { toast } from '../core/toast.svelte';
   import Row from '../lists/Row.svelte';
-  import { downloadedSize } from '../settings/editor.svelte';
+  import { sizeText } from '../core/amounts';
   import { matchesSearch, searchNone } from '../lists/pageView.svelte';
   import { shelf, shelfCover } from './shelfStore.svelte';
 
@@ -70,7 +70,7 @@
   <ul>
     {#each shown as g (g.key)}
       <li>
-        <Row size="large" title={g.title} sub={[g.artist, plural(g.tracks.length, 'track'), downloadedSize(g.bytes)].filter(Boolean).join(' · ')} label={`Play ${g.title}`} onclick={() => play(g)}>
+        <Row size="large" title={g.title} sub={[g.artist, plural(g.tracks.length, 'track'), sizeText(g.bytes)].filter(Boolean).join(' · ')} label={`Play ${g.title}`} onclick={() => play(g)}>
           {#snippet front()}<span class="cover"><Cover src={shelfCover(g.source, g.album) ?? (g.album ? albumCoverUrl(g.source, g.album) : null)} /></span>{/snippet}
           {#snippet action()}<button class="icon" aria-label={`Remove ${g.title} from this browser`} title="Remove from this browser" onclick={() => void forgetOffline(g.tracks)}
               ><Icon name="trash" size={22} /></button

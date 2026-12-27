@@ -22,3 +22,8 @@ test("GitHub's run names steps the gate has, none that needs what a public clone
   assert.deepEqual(steps.filter((s) => !STEPS.includes(s)), [], 'steps the gate has');
   assert.deepEqual(steps.filter((s) => s in NEEDS_THE_HOUSE), [], "left to the landing and the pre-push hook, on the project's own machines");
 });
+
+test("GitHub's run asks what needs no list: no secret in the commits, and their form", () => {
+  const steps = stepsOf(readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n'));
+  assert.deepEqual(['secrets', 'commits'].filter((s) => !steps.includes(s)), []);
+});

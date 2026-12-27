@@ -13,11 +13,12 @@ class Holding(
 ) {
     private val ask = Runnable { if (now) again() }
 
-    /** A track could not be had, Cratarr out of reach: held, or held on, and tried again in a while. */
-    fun begin() {
+    /** A track could not be had, Cratarr out of reach: held, or held on, and tried again in a while; with [asks] false only once
+     *  Cratarr answers. */
+    fun begin(asks: Boolean = true) {
         now = true
         cancel(ask)
-        post(ask, AGAIN_MS)
+        if (asks) post(ask, AGAIN_MS)
     }
 
     /** Cratarr answers: at once, not at the next try. */

@@ -7,7 +7,7 @@
   // line open it.
   import { albumView, type PlaylistRow, type Reference, type References, type ReferenceSource } from '../core/api';
 import { getReferences, setReferences } from './calls';
-  import { clockText } from '../playing/remote.svelte';
+  import { clockText } from '../core/amounts';
   import { changedHere } from '../core/dataChanges';
   import { me } from '../core/me.svelte';
   import { TRACKLIST } from './recordPage';

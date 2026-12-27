@@ -1,5 +1,5 @@
 import { route, valuesOf, withQuery } from '../core/route';
-import { json, quietly, request, type CatalogueKind, type WordsCatalogue, type WordSource, type WordsOfKind, type WordAliases, type AlbumsSource, type AlbumsView, read, follow, type WorkView, later, type AlbumUse, type TrackFile, trackPath, post, withWaiting } from '../core/api';
+import { ApiError, json, quietly, request, type CatalogueKind, type WordsCatalogue, type WordSource, type WordsOfKind, type WordAliases, type AlbumsSource, type AlbumsView, read, follow, type WorkView, later, type AlbumUse, type TrackFile, trackPath, post, withWaiting } from '../core/api';
 import { deviceAlbums } from '../core/deviceIndex.svelte';
 import type { Applied } from '../generated/Applied';
 import type { AlbumFavoriteAnswer } from '../generated/AlbumFavoriteAnswer';
@@ -68,8 +68,18 @@ export const setAlbumRating = (source: string, album: string, stars: number) =>
 export const trackFile = (source: string, id: string, from?: string) =>
   quietly<TrackFile>(withQuery(route('/api/track/{source}/{id}/details', source, id), from ? `?from=${encodeURIComponent(from)}` : ''));
 /** A row no record holds yet opened (C56, C57; Q33: kept at open): the record made of what its sources know it by, or the one
- *  that already holds it (lib/library/openRecord). */
-export const openRecord = (b: import('./openRecord').RecordOpenBody) => post<OpenRecordAnswer>(route('/api/records/open'), b);
+ *  that already holds it (lib/library/openRecord): its id. A Discogs link's nothing here holds is asked of Discogs in a job, whose
+ *  end names the record; `asked` is told so. */
+export async function openRecord(b: import('./openRecord').RecordOpenBody, asked?: () => void): Promise<string> {
+  const { record, task } = await post<OpenRecordAnswer>(route('/api/records/open'), b);
+  if (record) return record;
+  if (task && task.finished === null) asked?.();
+  const { tasks } = await import('../core/tasks.svelte');
+  const ended = task && (await tasks.ended(task));
+  const made = (ended?.result as { record?: unknown } | null)?.record;
+  if (typeof made !== 'string') throw new ApiError(ended?.error ?? "It couldn't be opened");
+  return made;
+}
 /** An artist Beyond listed opened (C57, Z8): Cratarr's artist who holds their MusicBrainz id, made now where none does. Refused
  *  (403) to one who is no administrator for an artist Beyond did not list within the day. */
 /** The open (W10; SCENARIOS-LOOKUPS LK.P1): the name's one artist at once, and, where MusicBrainz' question is still to ask,

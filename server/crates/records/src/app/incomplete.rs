@@ -114,9 +114,9 @@ pub async fn anything_due(library: &std::sync::Arc<cratarr_index::serve::library
 pub fn due_albums(library: &cratarr_index::serve::library::Library, catalogue: &cratarr_store::catalogue::Catalogue, userdata: &cratarr_store::userdata::UserData, now: i64) -> Result<Vec<(String, String)>> {
     // Those looked at by an older rule count as never looked at (0.13: their discs are kept now).
     let checked = userdata.album_complete_now()?;
-    let counts = library.song_counts()?;
+    let counts = library.song_counts(None)?;
     let stale: HashSet<String> = userdata
-        .albums_incomplete()?
+        .albums_incomplete(None)?
         .into_iter()
         .filter(|(album, json)| serde_json::from_str::<Incomplete>(json).is_ok_and(|i| !i.fits(counts.get(album).copied().unwrap_or(0))))
         .map(|(album, _)| album)

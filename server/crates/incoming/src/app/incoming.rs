@@ -20,9 +20,11 @@ use cratarr_store::{journal::Entry, journal::Event, journal::EventId, journal::J
 use cratarr_base::{ports::Acquisition, ports::Files, turn::Turn};
 pub use cratarr_base::app::incoming_base::{CopySheet, DeleteResult, IncomingSourceView, IncomingView, KeepPreview, KeepRefused, KeepResult};
 
+mod begin_again;
 mod carry_on;
 #[cfg(test)]
 mod layout_tests;
+mod old_files;
 mod port;
 pub mod queue;
 pub mod replace;
@@ -204,6 +206,13 @@ use cratarr_catalogue::catalogue_ext::{CatalogueChanges, CatalogueFolders, Catal
 use cratarr_discography::discography_data::UserDataOverrides;
 use cratarr_discography::discography_catalogue::{CatalogueReferences, CataloguePlacing};
 use cratarr_catalogue::catalogue_in_use::CatalogueInUse;
+
+/// How a plan's new files come to their places: what room they take goes by it (`IncomingService::fits`).
+#[derive(Clone, Copy)]
+enum PutBy {
+    Moves,
+    Copies,
+}
 
 /// The used library of a server whose files lie in a catalogue folder (its id), if any.
 fn library_in(a: &Active, folder: &std::path::Path) -> Option<String> {
@@ -390,6 +399,8 @@ pub struct IncomingService {
     running: Running,
     /// See `IncomingService::alone`.
     replacing: Replacing,
+    /// The old files that wait for whoever plays them.
+    old_files: old_files::OldFiles,
     /// Saved with the sources.
     trash_days: std::sync::atomic::AtomicU32,
     /// Albums waiting for their hi-res files to be converted before Keep or Replace (survives restarts).
@@ -404,6 +415,8 @@ pub struct IncomingService {
     requesters: std::sync::OnceLock<Arc<dyn cratarr_base::app::requests_base::Requesters>>,
     /// Requests, told of arrivals, handed in at the top (`hear_arrivals`): none told where nothing was handed.
     arrivals: std::sync::OnceLock<Arc<dyn cratarr_base::app::arrivals_base::Arrivals>>,
+    /// Who fetches a good copy of a damaged track, handed in at the top (`hear_good_copies`): none looked for where nothing was handed.
+    good_copies: std::sync::OnceLock<Arc<dyn cratarr_base::app::good_copies::GoodCopies>>,
 }
 
 impl IncomingService {
@@ -430,6 +443,7 @@ impl IncomingService {
         shelves: Arc<Shelves>,
         turns: cratarr_base::turn::Turns,
     ) -> Self {
+        let old_files = old_files::OldFiles::taken_up(&journal, &lib, &files);
         Self {
             lib,
             users,
@@ -444,6 +458,7 @@ impl IncomingService {
             turns,
             running: Default::default(),
             replacing: Default::default(),
+            old_files,
             trash_days: std::sync::atomic::AtomicU32::new(trash_days),
             queue: queue::Queue::open(data_dir.map(|d| std::path::PathBuf::from(d).join("convert-queue.json"))),
             lists_changed: tokio::sync::broadcast::channel(16).0,
@@ -451,6 +466,7 @@ impl IncomingService {
             queues: Default::default(),
             requesters: Default::default(),
             arrivals: Default::default(),
+            good_copies: Default::default(),
         }
     }
 
@@ -462,6 +478,11 @@ impl IncomingService {
     /// Requests, to tell of arrivals (OWN-1 base tier row 18, a notice), handed in once it is made.
     pub fn hear_arrivals(&self, arrivals: Arc<dyn cratarr_base::app::arrivals_base::Arrivals>) {
         let _ = self.arrivals.set(arrivals);
+    }
+
+    /// Who fetches a good copy of a damaged track (a port), handed in once it is made, before the queue is worked through (`work`).
+    pub fn hear_good_copies(&self, copies: Arc<dyn cratarr_base::app::good_copies::GoodCopies>) {
+        let _ = self.good_copies.set(copies);
     }
 
     /// Requests' answer to who asked for what (OWN-1 base tier, a port), handed in once it is made.
@@ -553,6 +574,11 @@ impl IncomingService {
     /// asked: the list works whether or not Cratarr can see the files.
     /// The kept lists, read from the server only when there is none yet (the background refresh keeps them fresh).
     pub async fn list(&self, want: Option<&str>) -> IncomingView {
+        self.list_of(want, None).await
+    }
+
+    /// `list`, with the entries of `album` alone where one is asked for, and what it lacks read of it alone.
+    pub async fn list_of(&self, want: Option<&str>, album: Option<&str>) -> IncomingView {
         let mut sources = Vec::new();
         for (a, s, libraries) in self.incoming_sources() {
             if want.is_some_and(|w| w != a.cfg.id) {
@@ -564,20 +590,23 @@ impl IncomingService {
         }
         let hidden = self.hidden.lock().await.clone();
         for view in &mut sources {
-            view.albums.retain(|a| !hidden.contains(&hidden_key(a)));
+            view.albums.retain(|a| album.is_none_or(|id| a.id == id) && !hidden.contains(&hidden_key(a)));
         }
         // What each album lacks, where it is Cratarr's own (its ids are the library's).
         let lacking: std::collections::HashMap<String, Vec<&'static str>> = match self.lib.index() {
             Some(library) => {
-                let cat = self.lib.catalogue();
-                cratarr_core::run::spawn_blocking(move || library.lacking(&cat.sourced_records(None)?))
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|l| (l.id.clone(), crate::serve::library::words(&l)))
-                    .collect()
+                let (cat, album) = (self.lib.catalogue(), album.map(str::to_string));
+                cratarr_core::run::spawn_blocking(move || match album {
+                    Some(id) => Ok(library.lacks_of(&id, &cat.sourced_records(Some(&id))?)?.into_iter().collect()),
+                    None => library.lacking(&cat.sourced_records(None)?),
+                })
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|l| (l.id.clone(), crate::serve::library::words(&l)))
+                .collect()
             }
             None => Default::default(),
         };
@@ -787,6 +816,7 @@ impl IncomingService {
         }
         let underway = self.intend(now, &event, acting.account())?;
         let id = underway.id();
+        self.old_files_go_too(&turn, dir.folder, &dir.dir).await;
         let (f, rel, files, held, t) = (folder.clone(), dir.dir.clone(), self.files.clone(), underway.clone(), turn.clone());
         let trashed = cratarr_core::run::spawn_blocking(move || {
             let _held = held;
@@ -847,7 +877,7 @@ impl IncomingService {
 
     /// Actions the journal intended but does not know to have happened (a crash in between, or a request dropped): what
     /// the disk shows decides. Done → finish the bookkeeping and mark it applied (the handlers then run); not done → forget
-    /// it. This runs every minute, so an action going on now is passed over (`Underway`): a Keep caught before its first
+    /// it, but for a move, which begins again (`begin_again`). This runs every minute, so an action going on now is passed over (`Underway`): a Keep caught before its first
     /// file arrives would lose its event, and with it its Undo, Lidarr's word and its play data.
     pub(super) async fn reconcile(&self, turn: &Turn, acting: &cratarr_domain::serve::who::Acting) {
         let intents = {
@@ -892,6 +922,11 @@ impl IncomingService {
                     root.is_some_and(|r| cratarr_file_changes::trash::holds(&r, token))
                 }
             };
+            let begun = !happened && begin_again::begins(&entry.event);
+            if begun && !self.begin_again(turn, &entry).await {
+                continue;
+            }
+            let happened = happened || begun;
             let (title, _) = entry.event.album();
             if happened
                 && matches!(entry.event, Event::AlbumCopied { .. })
@@ -918,22 +953,17 @@ impl IncomingService {
             }
             if happened && matches!(entry.event, Event::AlbumAdopted { .. } | Event::AlbumReplaced { .. }) {
                 let moving = self.lib.catalogue().copies_moving();
-                if let Some(steps) = self.steps(&entry.event) {
-                    let (files, held, t) = (self.files.clone(), moving.clone(), turn.clone());
-                    let done = cratarr_core::run::spawn_blocking(move || {
-                        let _held = held;
-                        files.move_all(&t, &steps)
-                    })
-                    .await
-                    .map_err(|e| anyhow::anyhow!("{e}"));
-                    if let Err(e) = done.and_then(|r| r) {
-                        tracing::warn!("could not finish keeping {title}: {e:#}");
+                let stood = match self.finish_moves(turn, &entry, moving.clone()).await {
+                    Ok(stood) => stood,
+                    Err(e) => {
+                        self.not_finished(turn, &entry, begun, &e).await;
                         continue;
                     }
-                }
-                self.finish_adopt(&entry.event, false, false).await;
+                };
+                self.finish_adopt(&entry.event, false, stood.waits).await;
                 self.finish_replace(&entry.event, false, false).await;
             }
+            self.old_files.followed(&entry.event);
             let result = if happened {
                 self.finish_reject(&entry.event).await;
                 tracing::info!("finished an interrupted action on {title}");
@@ -949,6 +979,9 @@ impl IncomingService {
             };
             if let Err(e) = result {
                 tracing::warn!("journal: {e:#}");
+            }
+            if happened && let Event::AlbumAdopted { album_id, .. } = &entry.event {
+                self.deliver_requests(entry.id, album_id).await;
             }
         }
         // Undos of copies cut short (RF9).
@@ -1118,7 +1151,13 @@ impl IncomingService {
         let entry = applied()?.ok_or_else(gone)?;
         match &entry.event {
             Event::AlbumRejected { .. } => self.undo_delete(&turn, key, acting).await,
-            Event::AlbumAdopted { .. } => self.undo_keep(&turn, &entry, acting).await,
+            Event::AlbumAdopted { .. } => {
+                let title = self.undo_keep(&turn, &entry, acting).await?;
+                drop(turn);
+                // Those nobody plays go now, not at the next round. Every player is asked, not this account's alone.
+                self.let_old_files_go(&cratarr_domain::serve::who::Acting::Cratarr).await;
+                Ok(title)
+            }
             Event::AlbumReplaced { .. } => self.undo_replace(&turn, &entry, acting).await,
             Event::AlbumCopied { .. } => self.undo_copy(&turn, &entry, held.as_ref().ok_or_else(gone)?, acting).await,
             Event::AlbumReplacedFromCopy { .. } => self.undo_from_copy(&turn, &entry, held.as_ref().ok_or_else(gone)?, acting).await,
@@ -1358,10 +1397,10 @@ impl IncomingService {
     }
 
     /// The copy the gate places at `dir` in catalogue folder `target` told to the catalogue as its record's (`Catalogue::place_copy`;
-    /// COU.17 (c), (d), T-COU-16): the record the copy at `at` is. Never stops the move: what could not be told is logged, and the
+    /// COU.17 (c), (d), T-COU-16): the record `id` is, else the one of the files under `from`. Never stops the move: what could not be told is logged, and the
     /// copy is gathered as before.
-    async fn place(&self, at: &Located, target: i64, dir: &str) {
-        let (c, from, to, id) = (self.lib.catalogue(), (at.dir.folder, at.dir.dir.clone()), dir.to_string(), at.album.id.clone());
+    async fn place(&self, id: &str, from: (FolderKey, String), target: i64, dir: &str) {
+        let (c, to, id) = (self.lib.catalogue(), dir.to_string(), id.to_string());
         let placed = cratarr_core::run::spawn_blocking(move || -> Result<()> {
             let record = match cratarr_domain::ids::served::record_number(&id) {
                 Some(r) => Some(r),
@@ -1673,6 +1712,8 @@ impl IncomingService {
             to_dir: (target, plan.folder.clone()),
             copies,
         };
+        let steps = self.steps(&event).ok_or_else(|| ToggleError::Refused("the folders are not in use any more".into()))?;
+        self.fits(&steps, PutBy::Copies, &root).await?;
         let underway = self.intend(epoch_now(), &event, acting.account())?;
         let id = underway.id();
         // Its progress where long work shows it (the owner's light rule for 0.17: `app::tasks`), as its account's: its files to
@@ -1810,7 +1851,11 @@ impl IncomingService {
     #[allow(clippy::await_holding_invalid_type, reason = "0092's one turn over the libraries' files: one change at a time by design")]
     async fn keep_now(&self, asked: MoveAsked<'_>, acting: &cratarr_domain::serve::who::Acting) -> Result<KeepResult, ToggleError> {
         let turn = self.turn().await;
-        self.keep_in_turn(&turn, asked, acting).await
+        let done = self.keep_in_turn(&turn, asked, acting).await;
+        drop(turn);
+        // Those nobody plays go now, not at the next round. Every player is asked, not this account's alone.
+        self.let_old_files_go(&cratarr_domain::serve::who::Acting::Cratarr).await;
+        done
     }
 
     /// Keep in the turn (`turn`: a conversion's swap hands its own), told on Health's list of changes to files as it goes
@@ -1870,14 +1915,14 @@ impl IncomingService {
             .map_err(anyhow::Error::from)?
     }
 
-    /// Before anything moves: what users did with the old server items (the server forgets them after). Cratarr's own item
-    /// is the track, which stays.
-    async fn play_before_keep(&self, at: &Located, moves: &[TrackMove]) -> Vec<PlayData> {
+    /// Before anything moves out of catalogue folder `folder`: what users did with the old server items (the server forgets them
+    /// after). Cratarr's own item is the track, which stays.
+    async fn play_before_keep(&self, folder: FolderKey, moves: &[TrackMove]) -> Vec<PlayData> {
         let c = self.lib.catalogue();
         let mut play: Vec<PlayData> = Vec::new();
         for (source, s) in self.lib.connected_sources().into_iter().filter(|(source, _)| source != cratarr_core::source::cratarr::KIND.id) {
             let rels: Vec<String> = moves.iter().map(|m| m.from.1.clone()).collect();
-            let items = c.blocking({ let (source, folder) = (source.clone(), at.dir.folder); move |cat| cat.track_ids(&source, folder, &rels) }).await.unwrap_or_default();
+            let items = c.blocking({ let source = source.clone(); move |cat| cat.track_ids(&source, folder, &rels) }).await.unwrap_or_default();
             for (m, item) in moves.iter().zip(items) {
                 let (Some(track), Some(item)) = (m.track, item) else { continue };
                 match s.user_data(&item).await {
@@ -1896,6 +1941,20 @@ impl IncomingService {
         play
     }
 
+    /// Refused where the disk `into` is on has no room for the plan's new files (CPY-8), before the move is written down or a file
+    /// touched: what plays from the record plays on. Said in MB at least, as a few bytes short is no size to free.
+    async fn fits(&self, steps: &[cratarr_base::moves::Step], by: PutBy, into: &std::path::Path) -> Result<(), ToggleError> {
+        let (files, plan) = (self.files.clone(), steps.to_vec());
+        let ask = move || match by {
+            PutBy::Moves => files.missing(&plan),
+            PutBy::Copies => files.missing_for_copies(&plan),
+        };
+        let short = cratarr_core::run::spawn_blocking(ask).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+        let Some(short) = short else { return Ok(()) };
+        let short = cratarr_domain::sizes::size_text(short.max(1_000_000));
+        Err(ToggleError::Refused(format!("{short} more room is needed in {}", into.display())))
+    }
+
     /// Keep's moving (`converted`: what conversion did just before). `job`: the queued job doing it, told the event's
     /// id as soon as it is intended.
     async fn keep_moving(&self, turn: &Turn, asked: MoveAsked<'_>, acting: &cratarr_domain::serve::who::Acting) -> Result<KeepResult, ToggleError> {
@@ -1908,7 +1967,7 @@ impl IncomingService {
         self.writes_in(&root).await?;
         let c = self.lib.catalogue();
         let moves = self.track_moves(at, target, &plan.moves).await?;
-        let play = self.play_before_keep(at, &moves).await;
+        let play = self.play_before_keep(at.dir.folder, &moves).await;
         let event = Event::AlbumAdopted {
             source: at.source.clone(),
             album_id: at.album.id.clone(),
@@ -1921,6 +1980,8 @@ impl IncomingService {
             release_group: if self.lib.is_kept(at.dir.folder) { None } else { at.dir.release_group.clone() },
             converted,
         };
+        let steps = self.steps(&event).ok_or_else(|| ToggleError::Refused("the folders are not in use any more".into()))?;
+        self.fits(&steps, PutBy::Moves, &root).await?;
         let now = epoch_now();
         let underway = self.intend(now, &event, by)?;
         let id = underway.id();
@@ -1928,31 +1989,34 @@ impl IncomingService {
             self.queue.intended(job, id);
         }
         self.keep_play_plan(id, now, &play).await?;
-        // Playing from this album: carried on with its new copy after the move (the old items go).
-        let (order, leaving): (Vec<i64>, Vec<(i64, String)>) = match &event {
-            Event::AlbumAdopted { moves, .. } => moves.iter().filter_map(|m| Some((m.track?, m.from.clone()))).unzip(),
-            _ => Default::default(),
+        // Files converted on the way in: what plays is another file by now, so its player is stopped, and carried on with the new ones.
+        let mut playing = match &event {
+            Event::AlbumAdopted { moves, converted, .. } if !converted.is_empty() => {
+                let (order, leaving): (Vec<i64>, Vec<(i64, String)>) = moves.iter().filter_map(|m| Some((m.track?, m.from.clone()))).unzip();
+                self.playing_among(&order, &order.iter().map(|t| (*t, *t)).collect::<Vec<_>>(), &leaving, acting).await
+            }
+            _ => None,
         };
-        let mut playing = self.playing_among(&order, &order.iter().map(|t| (*t, *t)).collect::<Vec<_>>(), &leaving, acting).await;
         if let Some(p) = playing.as_mut() {
             self.hold(p, acting).await;
         }
-        let steps = self.steps(&event).ok_or_else(|| ToggleError::Refused("the folders are not in use any more".into()))?;
         // The copy it places told to the catalogue before its files appear there (COU.17 (c), T-COU-16): gathered by its record and
         // its folder, never by the tag hash.
-        self.place(at, target, &plan.folder).await;
-        let (files, held, t) = (self.files.clone(), underway.clone(), turn.clone());
-        let moved = cratarr_core::run::spawn_blocking(move || {
-            let _held = held;
-            files.move_all(&t, &steps)
-        })
-        .await
-        .map_err(|e| anyhow::anyhow!("{e}"));
-        if let Err(e) = moved.and_then(|r| r) {
-            self.journal.write_blocking(|tx| self.journal.forget(tx, id))?;
-            return Err(ToggleError::Refused(format!("{e:#}")));
-        }
-        self.finish_adopt(&event, false, playing.is_some()).await;
+        self.place(&at.album.id, (at.dir.folder, at.dir.dir.clone()), target, &plan.folder).await;
+        // Else the new files first (CPY-8): both stand, and each old one waits for whoever plays it (`let_old_files_go`).
+        let stood = match playing.is_some() {
+            true => self.move_at_once(turn, steps, underway.clone()).await,
+            false => self.stand(turn, id, steps, underway.clone()).await,
+        };
+        let stood = match stood {
+            Ok(stood) => stood,
+            Err(e) => {
+                self.journal.write_blocking(|tx| self.journal.forget(tx, id))?;
+                return Err(ToggleError::Refused(format!("{e:#}")));
+            }
+        };
+        self.finish_adopt(&event, false, playing.is_some() || stood.waits).await;
+        drop(stood);
         self.journal.write_blocking(|tx| self.journal.applied(tx, id))?;
         self.deliver_requests(id, &at.album.id).await;
         self.hidden.lock().await.insert(hidden_key(&at.album));
@@ -2069,6 +2133,7 @@ impl IncomingService {
         if let Err(e) = moved {
             tracing::warn!("catalogue: could not follow the files of {title}: {e:#}");
         }
+        self.old_files_follow(&pairs).await;
         tell_moved(&self.lib, title, &pairs, if hold_gone { Told::Came } else { Told::Both }).await;
     }
 
@@ -2081,15 +2146,9 @@ impl IncomingService {
         }
         let steps = self.undo_steps(&entry.event).ok_or_else(|| ToggleError::Refused("the folders are not in use any more".into()))?;
         let moving = self.lib.catalogue().copies_moving();
-        let (files, held, t) = (self.files.clone(), moving.clone(), turn.clone());
-        cratarr_core::run::spawn_blocking(move || {
-            let _held = held;
-            files.move_all(&t, &steps)
-        })
-        .await
-        .map_err(|e| anyhow::anyhow!("{e}"))?
-        .map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
-        self.finish_adopt(&entry.event, true, false).await;
+        // The other way round, the same (CPY-8's table 6): the library goes back at once, what plays from the new files plays on.
+        let stood = self.stand(turn, entry.id, steps, moving.clone()).await.map_err(|e| ToggleError::Refused(format!("{e:#}")))?;
+        self.finish_adopt(&entry.event, true, stood.waits).await;
         self.unconvert_rows(&entry.event).await;
         self.undeliver_requests(entry.id).await;
         self.journal.write_blocking(|tx| self.journal.mark_undone(tx, entry.id, epoch_now(), acting.account()))?;
@@ -2238,6 +2297,7 @@ impl IncomingService {
     pub async fn catch_up(&self) {
         // A start's catch-up: Cratarr's own work, no request's.
         self.reconcile_in_turn(&cratarr_domain::serve::who::Acting::Cratarr).await;
+        self.let_old_files_go(&cratarr_domain::serve::who::Acting::Cratarr).await;
         let since = epoch_now() - i64::from(self.trash_days()) * 86_400;
         let mut entries = Vec::new();
         for handler in [ACQUISITION, PLAYDATA] {
@@ -2534,6 +2594,7 @@ mod tests {
     use super::*;
     pub(super) use super::testing::{copy_at, folder, in_both, lying, on_disk};
     use super::testing::{RY01_DIR, TITLES, bobs_copy, ry01_file, with_three_own};
+    use cratarr_file_changes::ports::DiskWith;
     use crate::app::incoming_catalogue::IncomingCatalogue;
     use cratarr_catalogue::catalogue_ext::{CatalogueFolders, CatalogueScan, CatalogueLinks, CatalogueFiles, CatalogueMoves, CatalogueTracks};
     use cratarr_catalogue::serve::served_catalogue::ServedCatalogue;
@@ -2632,9 +2693,7 @@ mod tests {
                 async { Json(serde_json::json!({})) }
             }),
         );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        cratarr_core::run::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let url = cratarr_outside::app::turn::fakes::serve(app).await;
         let (music, inc) = (folder("kept-music"), folder("kept-inc"));
         let svc = on_disk(&music, &inc).await;
         svc.apply_settings(lidarr_pair(Some(settings::LidarrConfig { url, api_key: "key".into(), enabled: true, ..Default::default() })), cratarr_store::settings::DEFAULT_KEEP_DAYS);
@@ -2715,7 +2774,8 @@ mod tests {
         // Nothing holds it now: what the recurring pass is for.
         drop(held);
         svc.catch_up().await;
-        assert!(svc.journal.get(id).unwrap().is_none(), "nothing arrived: it never happened");
+        assert!(svc.journal.get(id).unwrap().is_some_and(|e| e.applied), "nothing had arrived: it begins again");
+        assert_eq!(std::fs::read(music.join("Y/2.flac")).unwrap(), b"two");
         for d in [music, inc] {
             std::fs::remove_dir_all(d).ok();
         }
@@ -2741,7 +2801,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_keep_stopped_on_its_first_copy_is_forgotten_and_nothing_stands_in_the_way_of_trying_again() {
+    async fn a_move_stopped_while_it_made_its_files_begins_again() {
         let (music, inc) = (folder("first-music"), folder("first-inc"));
         let svc = on_disk(&music, &inc).await;
         two_tracks(&inc);
@@ -2750,11 +2810,107 @@ mod tests {
         std::fs::write(cratarr_file_changes::moves::part_of(&music.join("Y/1.flac")), b"on").unwrap();
 
         svc.reconcile_in_turn(&cratarr_domain::serve::who::Acting::Cratarr).await;
-        assert!(svc.journal.get(id).unwrap().is_none(), "it never happened");
-        assert!(!music.join("Y").exists(), "plan_keep refuses a folder that is there");
-        assert_eq!(std::fs::read(inc.join("X/A/1.flac")).unwrap(), b"one");
+        assert!(svc.journal.get(id).unwrap().is_some_and(|e| e.applied), "the album's Undo stands");
+        assert_eq!(svc.journal.old_files().unwrap().len(), 2, "the old ones wait for whoever plays them");
+        svc.catch_up().await;
+        let lying: Vec<(String, Vec<u8>)> = super::testing::lying(&music).into_iter().map(|(f, (b, _))| (f, b)).collect();
+        assert_eq!(lying, [("Y/1.flac".into(), b"one".to_vec()), ("Y/2.flac".into(), b"two".to_vec())]);
+        assert!(!inc.join("X").exists());
         for d in [music, inc] {
             std::fs::remove_dir_all(d).ok();
+        }
+    }
+
+    /// A share not there yet at a start: the move is kept, and begins again once it is.
+    #[tokio::test]
+    async fn a_move_waits_for_a_folder_that_is_away() {
+        for away in [0, 1] {
+            let dirs = [folder(&format!("away{away}-music")), folder(&format!("away{away}-inc"))];
+            let svc = on_disk(&dirs[0], &dirs[1]).await;
+            two_tracks(&dirs[1]);
+            let id = svc.journal.write_blocking(|tx| svc.journal.intend(tx, 100, &keep_of_two(), None)).unwrap();
+            let aside = dirs[away].with_extension("aside");
+            std::fs::rename(&dirs[away], &aside).unwrap();
+            svc.catch_up().await;
+            assert!(svc.journal.get(id).unwrap().is_some_and(|e| !e.applied), "folder {away} away: it waits");
+            std::fs::rename(&aside, &dirs[away]).unwrap();
+            svc.catch_up().await;
+            assert!(svc.journal.get(id).unwrap().is_some_and(|e| e.applied) && dirs[0].join("Y/2.flac").is_file(), "folder {away} is back");
+            for d in dirs {
+                std::fs::remove_dir_all(d).ok();
+            }
+        }
+    }
+
+    /// A share not up yet where its empty folder is there: it reads empty and the catalogue has files in it, so the move waits. Emptied
+    /// for good, as somebody said of it, it ends.
+    #[tokio::test]
+    async fn a_move_waits_where_a_library_reads_empty() {
+        for (away, name) in [(0, "to"), (1, "from")] {
+            let dirs = [folder(&format!("empty-{name}-music")), folder(&format!("empty-{name}-inc"))];
+            let svc = on_disk(&dirs[0], &dirs[1]).await;
+            super::testing::put(&dirs[0], "Z/9.flac", b"nine");
+            two_tracks(&dirs[1]);
+            let cat = svc.lib.catalogue();
+            cat.walk_all();
+            let id = svc.journal.write_blocking(|tx| svc.journal.intend(tx, 100, &keep_of_two(), None)).unwrap();
+            let aside = dirs[away].with_extension("aside");
+            std::fs::rename(&dirs[away], &aside).unwrap();
+            std::fs::create_dir(&dirs[away]).unwrap();
+            svc.catch_up().await;
+            assert_eq!(svc.journal.intents().unwrap().len(), 1, "the library it goes {name} reads empty: it waits");
+            assert_eq!(std::fs::read_dir(&dirs[away]).unwrap().count(), 0, "{name}: nothing made there");
+            cat.walk_all();
+            svc.catch_up().await;
+            assert_eq!(svc.journal.intents().unwrap().len(), 1, "{name}: a scan later too");
+            if name == "from" {
+                let key = cratarr_domain::ids::FolderKey::of_row(1);
+                assert!(cat.file().write_blocking(|tx| cat.let_walk_through(tx, key)).unwrap());
+                cat.walk_all();
+                svc.catch_up().await;
+                assert!(svc.moves_given_up().unwrap().iter().any(|(e, why)| e.id == id && why.contains("is not there any more")), "gone, as somebody said");
+                std::fs::remove_dir_all(&aside).ok();
+            } else {
+                std::fs::remove_dir(&dirs[away]).unwrap();
+                std::fs::rename(&aside, &dirs[away]).unwrap();
+                svc.catch_up().await;
+                assert!(svc.journal.get(id).unwrap().is_some_and(|e| e.applied) && dirs[0].join("Y/2.flac").is_file(), "it is back");
+            }
+            for d in dirs {
+                std::fs::remove_dir_all(d).ok();
+            }
+        }
+    }
+
+    /// Table 7: a move that cannot begin again ends with its record where it was, and says why until somebody acts on the record.
+    #[tokio::test]
+    async fn a_move_that_cannot_begin_again_ends_and_says_why() {
+        for (case, why) in [("room", "5 MB more room is needed in"), ("gone", "X/A/2.flac is not there any more"), ("taken", "another file is at Y/2.flac by now")] {
+            let (music, inc) = (folder(&format!("ends-{case}-music")), folder(&format!("ends-{case}-inc")));
+            let mut svc = on_disk(&music, &inc).await;
+            two_tracks(&inc);
+            let id = svc.journal.write_blocking(|tx| svc.journal.intend(tx, 100, &keep_of_two(), None)).unwrap();
+            let steps = svc.steps(&keep_of_two()).unwrap();
+            match case {
+                "room" => svc = svc.with_files_for_tests(short(5_000_000, Default::default())),
+                "gone" => std::fs::remove_file(inc.join("X/A/2.flac")).unwrap(),
+                _ => {
+                    svc.files.stand(&cratarr_base::turn::Turn::for_tests(), &steps[..1]).unwrap();
+                    std::fs::write(music.join("Y/2.flac"), b"another").unwrap();
+                }
+            }
+            let before: Vec<String> = super::testing::lying(&inc).into_keys().collect();
+            svc.catch_up().await;
+            assert!(svc.journal.intents().unwrap().is_empty(), "{case}: off the list");
+            let said = svc.moves_given_up().unwrap();
+            assert!(matches!(&said[..], [(e, w)] if e.id == id && w.starts_with(why)), "{case}: {said:?}");
+            assert_eq!(super::testing::lying(&inc).into_keys().collect::<Vec<_>>(), before, "{case}: the record where it was");
+            assert_eq!(super::testing::lying(&music).into_keys().collect::<Vec<_>>(), if case == "taken" { vec!["Y/2.flac"] } else { vec![] }, "{case}: nothing of it left there");
+            drop(svc.intend(200, &keep_of_two(), None).unwrap());
+            assert!(svc.moves_given_up().unwrap().is_empty(), "{case}: somebody acts on it");
+            for d in [music, inc] {
+                std::fs::remove_dir_all(d).ok();
+            }
         }
     }
 
@@ -2768,12 +2924,39 @@ mod tests {
         std::fs::rename(inc.join("X/A/1.flac"), music.join("Y/1.flac")).unwrap();
         std::fs::write(cratarr_file_changes::moves::part_of(&music.join("Y/2.flac")), b"t").unwrap();
 
-        svc.reconcile_in_turn(&cratarr_domain::serve::who::Acting::Cratarr).await;
+        svc.catch_up().await;
         assert!(svc.journal.get(id).unwrap().is_some_and(|e| e.applied), "the album's Undo stands");
         assert_eq!(std::fs::read(music.join("Y/2.flac")).unwrap(), b"two");
         assert!(!inc.join("X").exists(), "the album is not split between two libraries");
         for d in [music, inc] {
             std::fs::remove_dir_all(d).ok();
+        }
+    }
+
+    /// CPY-8's table 7: a move stopped with one new file named, or both, is finished without its old files going: somebody may play
+    /// from them. They wait on the list, and go at the round, as nobody does.
+    #[tokio::test]
+    async fn a_move_stopped_with_both_standing_leaves_its_old_files_waiting() {
+        for named in [1, 2] {
+            let (music, inc) = (folder(&format!("standing{named}-music")), folder(&format!("standing{named}-inc")));
+            let svc = on_disk(&music, &inc).await;
+            two_tracks(&inc);
+            let event = keep_of_two();
+            let id = svc.journal.write_blocking(|tx| svc.journal.intend(tx, 100, &event, None)).unwrap();
+            let steps = svc.steps(&event).unwrap();
+            svc.files.stand(&cratarr_base::turn::Turn::for_tests(), &steps[..named]).unwrap();
+
+            svc.reconcile_in_turn(&cratarr_domain::serve::who::Acting::Cratarr).await;
+            assert!(svc.journal.get(id).unwrap().is_some_and(|e| e.applied), "{named}: finished");
+            assert!(steps.iter().all(|s| s.from.0.join(&s.from.1).is_file() && s.to.0.join(&s.to.1).is_file()), "{named}: both stand");
+            assert_eq!(svc.journal.old_files().unwrap().len(), 2, "{named}: the old ones wait");
+
+            svc.catch_up().await;
+            assert!(!inc.join("X").exists() && steps.iter().all(|s| s.to.0.join(&s.to.1).is_file()), "{named}: nobody plays them");
+            assert!(svc.journal.old_files().unwrap().is_empty());
+            for d in [music, inc] {
+                std::fs::remove_dir_all(d).ok();
+            }
         }
     }
 
@@ -3415,38 +3598,76 @@ mod tests {
         }
     }
 
-    /// Files as the disk has them, but a plan of moves stops after its first step with an error, that step done (the disk gone away
-    /// midway, RF9). Moved back as the disk does.
-    struct MovesHalf;
-
-    impl cratarr_base::ports::Files for MovesHalf {
-        fn trash(&self, turn: &cratarr_base::turn::Turn, folder: &std::path::Path, rel: &str, now_epoch: i64) -> anyhow::Result<String> {
-            cratarr_file_changes::trash::trash(turn, folder, rel, now_epoch)
-        }
-        fn restore(&self, turn: &cratarr_base::turn::Turn, folder: &std::path::Path, token: &str) -> anyhow::Result<String> {
-            cratarr_file_changes::trash::restore(turn, folder, token)
-        }
-        fn purge(&self, turn: &cratarr_base::turn::Turn, folder: &std::path::Path, now_epoch: i64, keep_days: u32) -> anyhow::Result<usize> {
-            cratarr_file_changes::trash::purge(turn, folder, now_epoch, keep_days)
-        }
-        fn can_write(&self, _folder: &std::path::Path) -> bool {
-            true
-        }
-        fn move_all(&self, turn: &cratarr_base::turn::Turn, plan: &[cratarr_base::moves::Step]) -> anyhow::Result<()> {
+    /// The disk, but a plan of moves stops after its first step with an error, that step done (the disk gone away midway, RF9).
+    fn moves_half() -> Arc<DiskWith> {
+        let move_all = Box::new(|turn: &cratarr_base::turn::Turn, plan: &[cratarr_base::moves::Step]| {
             cratarr_file_changes::moves::apply(turn, &plan[..plan.len().min(1)])?;
             anyhow::bail!("the disk went away")
+        });
+        Arc::new(DiskWith { move_all, ..Default::default() })
+    }
+
+    /// The disk, any plan this many bytes short of room; `moved` counts the plans of moves carried out.
+    fn short(by: u64, moved: Arc<std::sync::atomic::AtomicUsize>) -> Arc<DiskWith> {
+        let move_all = Box::new(move |turn: &cratarr_base::turn::Turn, plan: &[cratarr_base::moves::Step]| {
+            moved.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            cratarr_file_changes::moves::apply(turn, plan)
+        });
+        Arc::new(DiskWith { move_all, missing: Box::new(move |_| Some(by)), ..Default::default() })
+    }
+
+    /// The disk, `seen` told at each plan of moves whether the copies are held on their records then (`copies_are_moving`, RF15).
+    fn telling_held(cat: Arc<cratarr_store::catalogue::Catalogue>, seen: Arc<std::sync::Mutex<Vec<bool>>>) -> Arc<DiskWith> {
+        let move_all = Box::new(move |turn: &cratarr_base::turn::Turn, plan: &[cratarr_base::moves::Step]| {
+            seen.lock().unwrap().push(cat.copies_are_moving());
+            cratarr_file_changes::moves::apply(turn, plan)
+        });
+        Arc::new(DiskWith { move_all, ..Default::default() })
+    }
+
+    /// CPY-8's table 3: a move that does not fit is refused before anything is touched, and says how much room is missing.
+    #[tokio::test]
+    async fn a_move_that_does_not_fit_is_refused_with_nothing_touched() {
+        let (svc, music, inc, own) = with_own_music("cpy8-room").await;
+        let before = lying(&music);
+        let moved = Arc::<std::sync::atomic::AtomicUsize>::default();
+        let svc = IncomingService { files: short(1_234_000_000, moved.clone()), ..svc };
+        let acting = cratarr_domain::serve::who::Acting::Cratarr;
+        let at = svc.locate_listed("cratarr", copy_at("al-1", 0, &music.to_string_lossy(), "A/Album")).await.unwrap();
+        let said = svc.keep_now(MoveAsked::by_hand(&at, 2, None, &acting), &acting).await.map(|k| k.folder).unwrap_err().to_string();
+        assert!(said.contains("1.2 GB more room is needed") && said.contains(&*own.to_string_lossy()), "{said}");
+        assert_eq!(moved.load(std::sync::atomic::Ordering::SeqCst), 0, "no move begun");
+        assert_eq!(lying(&music), before);
+        assert!(lying(&own).is_empty() && !own.join("A").exists(), "nothing made, no folder either");
+        assert!(svc.journal.intents().unwrap().is_empty(), "nothing left to finish");
+        for d in [music, inc, own] {
+            std::fs::remove_dir_all(d).ok();
         }
-        fn move_back(&self, turn: &cratarr_base::turn::Turn, plan: &[cratarr_base::moves::Step]) -> anyhow::Result<()> {
-            cratarr_file_changes::moves::revert(turn, plan)
-        }
-        fn clear_parts(&self, turn: &cratarr_base::turn::Turn, plan: &[cratarr_base::moves::Step]) {
-            cratarr_file_changes::moves::clear_parts(turn, plan)
-        }
-        fn copy_all(&self, turn: &cratarr_base::turn::Turn, plan: &[cratarr_base::moves::Step]) -> anyhow::Result<Vec<bool>> {
-            cratarr_file_changes::moves::copy(turn, plan)
-        }
-        fn shares(&self, _from: &std::path::Path, _to: &std::path::Path) -> bool {
-            false
+    }
+
+    /// CPY-8's table 3 for the two that copy, Save to and Replace from someone's own copy: refused before anything is touched.
+    #[tokio::test]
+    async fn a_copy_that_does_not_fit_is_refused_with_nothing_touched() {
+        let acting = cratarr_domain::serve::who::Acting::Cratarr;
+        let refused = |done: Result<KeepResult, ToggleError>, into: &std::path::Path| {
+            let said = done.map(|k| k.folder).unwrap_err().to_string();
+            assert!(said.contains("1.2 GB more room is needed") && said.contains(&*into.to_string_lossy()), "{said}");
+        };
+        let (svc, music, inc, own) = with_own_music("cpy8-copy-room").await;
+        let svc = IncomingService { files: short(1_234_000_000, Default::default()), ..svc };
+        let at = svc.locate_listed("cratarr", copy_at("al-1", 0, &music.to_string_lossy(), "A/Album")).await.unwrap();
+        refused(svc.copying(&at, 2, None, None, &acting).await, &own);
+        assert!(lying(&own).is_empty() && !own.join("A").exists(), "nothing made, no folder either");
+        assert!(svc.journal.intents().unwrap().is_empty(), "nothing left to finish");
+        let (svc, music3, inc3, ann, bob) = with_three_own("cpy8-ry01-room", RY01_DIR, RY01_DIR, Some("2019"), 2, 2).await;
+        let (before, moved) = (lying(&music3), Arc::<std::sync::atomic::AtomicUsize>::default());
+        let svc = IncomingService { files: short(1_234_000_000, moved.clone()), ..svc };
+        let at = bobs_copy(&svc, &bob, RY01_DIR).await;
+        refused(svc.replacing_from_copy(&at, (0, RY01_DIR.into()), None, None, &acting).await, &music3);
+        assert_eq!((lying(&music3), moved.load(std::sync::atomic::Ordering::SeqCst)), (before, 0), "Music's copy never went to the trash");
+        assert!(svc.journal.intents().unwrap().is_empty(), "nothing left to finish");
+        for d in [music, inc, own, music3, inc3, ann, bob] {
+            std::fs::remove_dir_all(d).ok();
         }
     }
 
@@ -3464,7 +3685,7 @@ mod tests {
             let before = lying(&music);
             let at = svc.locate_listed("cratarr", copy_at("al-1", 0, &music.to_string_lossy(), "A/Album")).await.unwrap();
             let undo = svc.copying(&at, 2, None, None, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap().undo.unwrap();
-            let svc = if case == 3 { IncomingService { files: Arc::new(MovesHalf), ..svc } } else { svc };
+            let svc = if case == 3 { IncomingService { files: moves_half(), ..svc } } else { svc };
             let (id, stamp): (EventId, i64) = (undo.parse().unwrap(), 1_700_000_000);
             if case == 4 {
                 std::fs::write(own.join("A/Album/2.flac"), b"two, retagged").unwrap();
@@ -3526,7 +3747,7 @@ mod tests {
             let (key, new) = (done.undo.clone().unwrap(), music.join(&done.folder));
             let id: EventId = key.parse().unwrap();
             let copies = lying(&new);
-            let svc = if case == 3 { IncomingService { files: Arc::new(MovesHalf), ..svc } } else { svc };
+            let svc = if case == 3 { IncomingService { files: moves_half(), ..svc } } else { svc };
             let stamp = epoch_now() + 13 * 86_400;
             if case != 3 {
                 svc.journal.write_blocking(|tx| svc.journal.done(tx, id, UNCOPIED, stamp, &serde_json::json!({ "stamp": stamp, "tokens": [] }))).unwrap();
@@ -3573,41 +3794,6 @@ mod tests {
         }
     }
 
-    /// Files as the disk has them, noting at each plan of moves whether the copies are held on their records then
-    /// (`Catalogue::copies_are_moving`, RF15).
-    struct Held(Arc<cratarr_store::catalogue::Catalogue>, Arc<std::sync::Mutex<Vec<bool>>>);
-
-    impl cratarr_base::ports::Files for Held {
-        fn trash(&self, turn: &cratarr_base::turn::Turn, folder: &std::path::Path, rel: &str, now_epoch: i64) -> anyhow::Result<String> {
-            cratarr_file_changes::trash::trash(turn, folder, rel, now_epoch)
-        }
-        fn restore(&self, turn: &cratarr_base::turn::Turn, folder: &std::path::Path, token: &str) -> anyhow::Result<String> {
-            cratarr_file_changes::trash::restore(turn, folder, token)
-        }
-        fn purge(&self, turn: &cratarr_base::turn::Turn, folder: &std::path::Path, now_epoch: i64, keep_days: u32) -> anyhow::Result<usize> {
-            cratarr_file_changes::trash::purge(turn, folder, now_epoch, keep_days)
-        }
-        fn can_write(&self, _folder: &std::path::Path) -> bool {
-            true
-        }
-        fn move_all(&self, turn: &cratarr_base::turn::Turn, plan: &[cratarr_base::moves::Step]) -> anyhow::Result<()> {
-            self.1.lock().unwrap().push(self.0.copies_are_moving());
-            cratarr_file_changes::moves::apply(turn, plan)
-        }
-        fn move_back(&self, turn: &cratarr_base::turn::Turn, plan: &[cratarr_base::moves::Step]) -> anyhow::Result<()> {
-            cratarr_file_changes::moves::revert(turn, plan)
-        }
-        fn clear_parts(&self, turn: &cratarr_base::turn::Turn, plan: &[cratarr_base::moves::Step]) {
-            cratarr_file_changes::moves::clear_parts(turn, plan)
-        }
-        fn copy_all(&self, turn: &cratarr_base::turn::Turn, plan: &[cratarr_base::moves::Step]) -> anyhow::Result<Vec<bool>> {
-            cratarr_file_changes::moves::copy(turn, plan)
-        }
-        fn shares(&self, _from: &std::path::Path, _to: &std::path::Path) -> bool {
-            false
-        }
-    }
-
     /// RF15 (the review of runs 11 and 12, RA6): the Undo of a Copy to and the Undo of a Replace from Bob's copy hold the copies on
     /// their records while their files move (`Catalogue::copies_moving`, as Keep's and Replace's Undos do), so a pass meanwhile lets
     /// no copy half way leave its record: every plan of moves an Undo makes is made with the hold on.
@@ -3616,7 +3802,7 @@ mod tests {
         let seen: Arc<std::sync::Mutex<Vec<bool>>> = Arc::default();
         let (svc, music, inc, own) = with_own_music("rf15-held-copy").await;
         let cat = svc.lib.catalogue();
-        let svc = IncomingService { files: Arc::new(Held(cat, seen.clone())), ..svc };
+        let svc = IncomingService { files: telling_held(cat, seen.clone()), ..svc };
         let at = svc.locate_listed("cratarr", copy_at("al-1", 0, &music.to_string_lossy(), "A/Album")).await.unwrap();
         let undo = svc.copying(&at, 2, None, None, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap().undo.unwrap();
         seen.lock().unwrap().clear();
@@ -3630,7 +3816,7 @@ mod tests {
         let (svc, music, inc, ann, bob) = with_three_own("rf15-held-ry01", RY01_DIR, RY01_DIR, Some("2019"), 2, 2).await;
         let before = lying(&music.join(RY01_DIR));
         let cat = svc.lib.catalogue();
-        let svc = IncomingService { files: Arc::new(Held(cat, seen.clone())), ..svc };
+        let svc = IncomingService { files: telling_held(cat, seen.clone()), ..svc };
         let at = bobs_copy(&svc, &bob, RY01_DIR).await;
         let done = svc.replacing_from_copy(&at, (0, RY01_DIR.into()), None, None, &cratarr_domain::serve::who::Acting::Cratarr).await.unwrap();
         seen.lock().unwrap().clear();
@@ -3725,7 +3911,7 @@ mod tests {
     async fn a_copy_that_fails_while_copying_leaves_nothing_and_no_intent() {
         let (svc, music, inc, own) = with_own_music("t4-files").await;
         // A copy fails (T4.2): all or none, as `Files::copy_all` promises, nothing written.
-        let svc = IncomingService { files: cratarr_file_changes::ports::CopiedBy::on_disk(|_, _, _| anyhow::bail!("the second file could not be copied")), ..svc };
+        let svc = IncomingService { files: Arc::new(DiskWith { copy_all: Box::new(|_, _| anyhow::bail!("the second file could not be copied")), ..Default::default() }), ..svc };
         let at = svc.locate_listed("cratarr", copy_at("al-1", 0, &music.to_string_lossy(), "A/Album")).await.unwrap();
         assert!(svc.copying(&at, 2, None, None, &cratarr_domain::serve::who::Acting::Cratarr).await.is_err());
         assert!(lying(&own).is_empty(), "nothing under the target, no part");
@@ -3735,45 +3921,15 @@ mod tests {
         }
     }
 
-    /// Files as the disk has them, but the first write test answers no (SCENARIOS-WR WR25: a forced false no).
-    struct NoOnce(Arc<dyn cratarr_base::ports::Files>, std::sync::atomic::AtomicBool);
-
-    impl cratarr_base::ports::Files for NoOnce {
-        fn trash(&self, turn: &cratarr_base::turn::Turn, folder: &std::path::Path, rel: &str, now_epoch: i64) -> anyhow::Result<String> {
-            self.0.trash(turn, folder, rel, now_epoch)
-        }
-        fn restore(&self, turn: &cratarr_base::turn::Turn, folder: &std::path::Path, token: &str) -> anyhow::Result<String> {
-            self.0.restore(turn, folder, token)
-        }
-        fn purge(&self, turn: &cratarr_base::turn::Turn, folder: &std::path::Path, now_epoch: i64, keep_days: u32) -> anyhow::Result<usize> {
-            self.0.purge(turn, folder, now_epoch, keep_days)
-        }
-        fn can_write(&self, folder: &std::path::Path) -> bool {
-            !self.1.swap(false, std::sync::atomic::Ordering::SeqCst) && self.0.can_write(folder)
-        }
-        fn move_all(&self, turn: &cratarr_base::turn::Turn, plan: &[cratarr_base::moves::Step]) -> anyhow::Result<()> {
-            self.0.move_all(turn, plan)
-        }
-        fn move_back(&self, turn: &cratarr_base::turn::Turn, plan: &[cratarr_base::moves::Step]) -> anyhow::Result<()> {
-            self.0.move_back(turn, plan)
-        }
-        fn clear_parts(&self, turn: &cratarr_base::turn::Turn, plan: &[cratarr_base::moves::Step]) {
-            self.0.clear_parts(turn, plan)
-        }
-        fn copy_all(&self, turn: &cratarr_base::turn::Turn, plan: &[cratarr_base::moves::Step]) -> anyhow::Result<Vec<bool>> {
-            self.0.copy_all(turn, plan)
-        }
-        fn shares(&self, from: &std::path::Path, to: &std::path::Path) -> bool {
-            self.0.shares(from, to)
-        }
-    }
-
     /// SCENARIOS-WR WR8, WR15, WR25, N25: a no refuses naming the one library, never "both", and is never kept against the next
     /// action: tried again at once, the folder is tested afresh and the copy lands.
     #[tokio::test]
     async fn a_write_refused_names_its_library_and_the_next_try_tests_again() {
         let (svc, music, inc, own) = with_own_music("wr-again").await;
-        let svc = IncomingService { files: Arc::new(NoOnce(cratarr_file_changes::ports::disk(), std::sync::atomic::AtomicBool::new(true))), ..svc };
+        // The first write test answers no (WR25: a forced false no).
+        let no = std::sync::atomic::AtomicBool::new(true);
+        let can_write = Box::new(move |folder: &std::path::Path| !no.swap(false, std::sync::atomic::Ordering::SeqCst) && cratarr_file_changes::ports::Disk.can_write(folder));
+        let svc = IncomingService { files: Arc::new(DiskWith { can_write, ..Default::default() }), ..svc };
         let at = svc.locate_listed("cratarr", copy_at("al-1", 0, &music.to_string_lossy(), "A/Album")).await.unwrap();
         let refused = svc.copying(&at, 2, None, None, &cratarr_domain::serve::who::Acting::Cratarr).await.err();
         let words = match &refused {
@@ -4218,7 +4374,7 @@ mod tests {
     }
 
     /// The service of `on_disk` with Cratarr's own server in use: `music` its main library, `inc` its Incoming.
-    async fn on_server(music: &std::path::Path, inc: &std::path::Path) -> IncomingService {
+    pub(super) async fn on_server(music: &std::path::Path, inc: &std::path::Path) -> IncomingService {
         let svc = on_disk(music, inc).await;
         let (m, i) = (music.to_string_lossy().into_owned(), inc.to_string_lossy().into_owned());
         let placed = |p: &str| cratarr_store::placement::PlacedLibrary { id: p.into(), name: p.into(), folders: vec![p.into()], paths: Vec::new(), read_only: false };
@@ -4227,6 +4383,120 @@ mod tests {
         let placement = cratarr_store::placement::Placement { roots: Vec::new(), libraries: vec![placed(&m), placed(&i)] };
         svc.lib.switch_to(vec![Arc::new(Active { cfg, source: None, placement, error: None })]).await.unwrap();
         svc
+    }
+
+    /// A player as a test has it: `track` plays on it, or nothing, and it says what it was told.
+    struct Deck {
+        track: Arc<std::sync::Mutex<Option<String>>>,
+        told: Arc<std::sync::Mutex<Vec<cratarr_core::source::Transport>>>,
+    }
+
+    impl Source for Deck {
+        cratarr_core::says_nothing!(status, options, libraries, sample_paths, track, playlists_changed);
+        fn now_playing<'a>(&'a self, _acting: &'a cratarr_domain::serve::who::Acting) -> cratarr_core::source::Fut<'a, Option<cratarr_core::source::Playing>> {
+            let track = self.track.lock().unwrap().clone();
+            let track = track.map(|id| cratarr_core::source::Track { id, title: "One".into(), artist: None, album: None, album_id: None, path: None, library_id: None });
+            let playing = track.map(|track| cratarr_core::source::Playing { track, progress: None, player: Some("Kitchen".into()), started_at: None, favorite: None, upcoming: Vec::new() });
+            Box::pin(async { Ok(playing) })
+        }
+        fn transport<'a>(&'a self, command: cratarr_core::source::Transport, _acting: &'a cratarr_domain::serve::who::Acting) -> cratarr_core::source::Fut<'a, String> {
+            self.told.lock().unwrap().push(command);
+            Box::pin(async { Ok("Kitchen".to_string()) })
+        }
+    }
+
+    /// What a player of `source` is told while the record it plays is added to Music from Incoming, which lies at `inc`. The new files
+    /// stand and the library names them; the old one waits for the player.
+    async fn told_while_added(tag: &str, inc: PathBuf, source: &str) -> Vec<cratarr_core::source::Transport> {
+        let music = folder(&format!("{tag}-music"));
+        let svc = on_server(&music, &inc).await;
+        let c = svc.lib.catalogue();
+        let rel = ry01_file("A/Album", 1, "flac");
+        super::testing::put(&inc, &rel, b"one");
+        c.walk_all();
+        c.pretend_read_for_tests();
+        let tags = [("albumartist", "A"), ("artist", "A"), ("album", "Album"), ("title", "One"), ("tracknumber", "1"), ("totaltracks", "1"), ("date", "2019")];
+        c.tag_for_tests(FolderKey::of_row(1), &rel, &tags);
+        c.file().write_blocking(|cat_tx| c.identify(cat_tx)).unwrap();
+        c.file().write_blocking(|tx| c.record_links(tx, "jf", "incoming", &[("j-1".into(), 1, rel.clone())], 1)).unwrap();
+        let known = c.track_of(FolderKey::of_row(1), &rel);
+        let track = if source == "cratarr" { cratarr_rules::ids::song(known.unwrap()) } else { "j-1".into() };
+        let track = Arc::new(std::sync::Mutex::new(Some(track)));
+        let told = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (mut cfg, placement) = {
+            let live = svc.lib.live();
+            (live[0].cfg.clone(), live[0].placement.clone())
+        };
+        cfg.id = source.into();
+        let deck: Arc<dyn Source> = Arc::new(Deck { track: track.clone(), told: told.clone() });
+        svc.lib.switch_to(vec![Arc::new(Active { cfg, source: Some(deck), placement, error: None })]).await.unwrap();
+        let at = svc.locate_listed("cratarr", copy_at("al-1", 1, &inc.to_string_lossy(), "A/Album")).await.unwrap();
+        let acting = cratarr_domain::serve::who::Acting::Cratarr;
+        let kept = svc.keep_now(MoveAsked::by_hand(&at, 0, None, &acting), &acting).await.unwrap();
+        let told = told.lock().unwrap().clone();
+        assert_eq!(told, [], "the player is told nothing");
+        let waits = svc.journal.old_files().unwrap();
+        assert_eq!(waits.iter().map(|f| f.old.1.as_str()).collect::<Vec<_>>(), [rel.as_str()], "its file waits");
+        assert!(inc.join(&rel).is_file() && waits[0].new.1.starts_with(&kept.folder) && music.join(&waits[0].new.1).is_file(), "both stand");
+        assert_eq!(c.track_of(FolderKey::of_row(0), &waits[0].new.1), known, "the library names the new one");
+        *track.lock().unwrap() = None;
+        svc.catch_up().await;
+        assert!(!inc.join("A").exists() && music.join(&waits[0].new.1).is_file(), "nobody plays it");
+        for d in [music, inc] {
+            std::fs::remove_dir_all(d).ok();
+        }
+        told
+    }
+
+    /// CPY-8: a record added while Cratarr's own player plays it: the player is told nothing. Its track keeps its id, and what it asks
+    /// next comes from the new files.
+    #[tokio::test]
+    async fn adding_the_record_that_plays_never_stops_cratarrs_own_player() {
+        assert_eq!(told_while_added("cpy8-one", folder("cpy8-one-inc"), "cratarr").await, []);
+    }
+
+    /// CPY-8: another server's player goes on with the old items, whose files stay for as long.
+    #[tokio::test]
+    async fn adding_the_record_that_plays_never_stops_a_servers_player() {
+        assert_eq!(told_while_added("cpy8-other", folder("cpy8-other-inc"), "jf").await, []);
+    }
+
+    /// CPY-8, across file systems: the temporary folder and the shared memory beside it, where there is one.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_record_added_across_file_systems_never_stops_the_player() {
+        use std::os::unix::fs::MetadataExt;
+        let dev = |p: &std::path::Path| std::fs::metadata(p).map(|m| m.dev()).ok();
+        let shm = std::path::Path::new("/dev/shm");
+        if dev(shm).is_none() || dev(shm) == dev(&std::env::temp_dir()) {
+            return;
+        }
+        let inc = shm.join(format!("cratarr-incoming-cpy8-two-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&inc);
+        std::fs::create_dir_all(&inc).unwrap();
+        assert_eq!(told_while_added("cpy8-two", inc, "cratarr").await, []);
+    }
+
+    /// A move whose old files cannot be written down as waiting is taken back whole: else they would come up as an arrival.
+    #[tokio::test]
+    async fn a_move_whose_list_cannot_be_written_is_taken_back() {
+        let (svc, music, inc, own) = with_own_music("cpy8-unwritten").await;
+        let before = lying(&music);
+        let file = own.with_extension("journal");
+        let svc = IncomingService { journal: Arc::new(Journal::open(Some(&file)).unwrap()), ..svc };
+        rusqlite::Connection::open(&file).unwrap().execute_batch("DROP TABLE old_files").unwrap();
+        let acting = cratarr_domain::serve::who::Acting::Cratarr;
+        let at = svc.locate_listed("cratarr", copy_at("al-1", 0, &music.to_string_lossy(), "A/Album")).await.unwrap();
+        let done = svc.keep_now(MoveAsked::by_hand(&at, 2, None, &acting), &acting).await;
+        assert!(done.is_err(), "refused");
+        assert_eq!(lying(&music), before);
+        assert!(lying(&own).is_empty(), "nothing left there");
+        assert!(svc.journal.intents().unwrap().is_empty());
+        drop(svc);
+        std::fs::remove_file(&file).ok();
+        for d in [music, inc, own] {
+            std::fs::remove_dir_all(d).ok();
+        }
     }
 
     /// F33.1, F33.2: a Save to is told on Health's list of changes as "Saved to <library>: <album>", its kind still `copy`; Keep's

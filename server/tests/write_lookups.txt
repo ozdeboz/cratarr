@@ -146,6 +146,7 @@ POST /api/queue/jump | /api/queue/jump | 422 | - | writes only what is kept | {}
 POST /api/queue/playlist | /api/queue/playlist | 422 | - | writes only what is kept | {}
 POST /api/radio/next | /api/radio/next | 200 | - | writes only what is kept | {}
 POST /api/records/open | /api/records/open | 409 | - | writes only what is kept | {}
+POST /api/records/open | /api/records/open | 200 | - | a Discogs link nothing here holds: answered at once, Discogs' question a job | {"discogs_release":4711}
 POST /api/records/several | /api/records/several | 200 | - | RS15: several records' Library and Arrival actions, as each record's own read gives them: reads only what is kept | {"ids":["{had}"]}
 POST /api/repairs/apply | /api/repairs/apply | 422 | - | writes only what is kept | {}
 POST /api/repairs/relink | /api/repairs/relink | 422 | - | writes only what is kept | {}

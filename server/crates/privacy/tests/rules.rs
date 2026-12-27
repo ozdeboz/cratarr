@@ -246,7 +246,7 @@ fn a_finding_never_shows_the_name_it_found() {
 #[test]
 fn a_staged_change_is_checked_by_its_added_lines() {
     let (list, mailmap) = (list(), Mailmap::parse(MAILMAP));
-    let rules = cratarr_privacy::check::Rules { list: &list, mailmap: &mailmap, by_hand: &[] };
+    let rules = cratarr_privacy::check::Rules { list: &list, mailmap: &mailmap, by_hand: &[], outside: &[] };
     for c in part("staged") {
         let shown: Vec<String> = cratarr_privacy::check::staged_check(text(&c["patch"]), &rules).iter().map(Finding::to_string).collect();
         let want: Vec<String> = c["shown"].as_array().unwrap().iter().map(|s| text(s).to_string()).collect();

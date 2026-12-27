@@ -2,6 +2,7 @@
 // album orders, the crates that start as records, and what a record holds of its album.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import './harness/orderRules.ts';
 
 const { crateViewOf, holdsLine, orderRecords, ownOrderOf, ranksAlike, recordCell, recordOrderOf, recordOrders, recordsOf, tracksForRecords } = await import('../src/lib/crates/crateRecords.ts');
 
@@ -26,7 +27,7 @@ test('the album orders, equals in the crate order; the crate order turned round'
   assert.deepEqual(orderRecords(recs, 'own', true).map((r) => r.title), ['Loose One', 'Alpha', 'Blue']);
   assert.deepEqual(orderRecords(recs, 'bestMatch', false).map((r) => r.title), ['Blue', 'Alpha', 'Loose One'], 'Best match: as the server ordered the tracks');
   assert.deepEqual(orderRecords(recs, 'artist', false).map((r) => r.artist), ['Ann', 'Miles', 'Zed']);
-  assert.deepEqual(orderRecords(recs, 'year', false).map((r) => r.title), ['Loose One', 'Blue', 'Alpha'], 'no year first');
+  assert.deepEqual(orderRecords(recs, 'year', false).map((r) => r.title), ['Blue', 'Alpha', 'Loose One'], 'no year last');
   assert.deepEqual(orderRecords(recs, 'added', true).map((r) => r.title), ['Alpha', 'Blue', 'Loose One']);
 });
 

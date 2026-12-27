@@ -71,6 +71,28 @@ From: [decision 0110](../../decisions/0110-linked-by-id-is-named-by-it.md) (name
 
 Also: BR.3.
 
+### ART-5 An artist is linked by the records the house has
+
+An artist here by name alone is given the MusicBrainz and the Discogs id that the credits of a record in the house give that name:
+the record is tied to its release, and the release names its artists by id. Only where one artist here bears the name, the artist
+holds no id at that source, no one else holds the id, and all such records give the name one id. It's looked at when the artist's
+page is opened, before anything is asked, and once a day for every artist. Nothing outside is asked for it, so it works while
+MusicBrainz is busy; what follows (relations, members, pictures, lists) is read by the ids.
+
+Why: on 2026-12-26, New Order's page had no members: known by name alone since November, from a track on two compilations, though
+both compilations' releases name them by their ids, and MusicBrainz was too busy to say who the name is. On that library 211
+artists were named so by Discogs' credits and 67 by MusicBrainz'; no two records named one artist twice.
+
+- **Given:** an artist on one track of a compilation in the house, its MusicBrainz and Discogs releases crediting them by id;
+  MusicBrainz knowing nothing, or busy.
+- **When:** the artist's page is opened.
+- **Then:** the artist holds both ids, and is read by them.
+- **Never:** an id from a record not in the house, whose credit was read by the name in the first place, or from a release a search
+  guessed; an id where two artists here bear the name, or where the records name two; an id moved from another artist, or a second
+  one beside an artist's own; Various Artists linked.
+
+From: the owner, 2026-12-26 ("All now", to the fix as proposed). It is what ART-3 calls surer: "the record's credits give the id".
+
 ### ART-4 Various Artists is one artist, however a source spells it
 
 "Various Artists", "Various", "VA" and "Verschiedene Interpreten" are one artist, Various Artists, wherever Cratarr compares

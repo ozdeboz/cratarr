@@ -68,12 +68,14 @@ test('only found records are ticked; Fetch sends the ticked, each with its picke
 
 test("the fetchers' lists show where each is connected; Soulseek's to administrators", async () => {
   const { listsShown } = await import('../src/lib/requests/requestLists.ts');
-  // No Queue (SCENARIOS-DC2 SD3: no request waits for anyone's yes).
-  const ids = (admin: boolean, fetchers: string[]) => listsShown(admin, fetchers).map((l: { id: string }) => l.id);
+  // No Queue (SCENARIOS-DC2 SD3: a Want goes ahead with no one's yes); what waits for an answer has its own list while something does.
+  const ids = (admin: boolean, fetchers: string[], waiting: number | null = null) => listsShown(admin, fetchers, waiting).map((l: { id: string }) => l.id);
   assert.deepEqual(ids(true, ['lidarr', 'soulseek']), ['mine', 'lidarr', 'soulseek']);
   assert.deepEqual(ids(true, ['soulseek']), ['mine', 'soulseek'], 'Soulseek without Lidarr');
   assert.deepEqual(ids(false, ['lidarr', 'soulseek']), ['mine', 'lidarr']);
   assert.deepEqual(ids(true, []), ['mine']);
+  assert.deepEqual(ids(true, ['lidarr'], 2), ['mine', 'waiting', 'lidarr'], 'WNT-4: two wait for an answer, for one who answers');
+  assert.deepEqual(ids(true, [], 0), ['mine'], 'none waits: no such list');
 });
 
 test('a found record waiting for room or space says so; one picked by Cratarr reads as any picked one', () => {

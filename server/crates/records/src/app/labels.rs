@@ -858,13 +858,27 @@ impl Opened {
             .chain(self.discogs_master.map(|m| Ref::new("discogs", "master", &m.to_string())))
             .collect()
     }
+
+    /// The Discogs reference it is alone, no title with it: a link pasted in search (`open_link`).
+    pub fn by_link(&self) -> Option<Ref> {
+        self.refs().into_iter().find(|r| r.source == "discogs").filter(|_| self.title.trim().is_empty())
+    }
+}
+
+/// The record here that holds one of the references an open names, as merged now: a release's own first. Nothing made or changed.
+/// Blocking.
+pub fn held_by(cat: &Catalogue, o: &Opened) -> Result<Option<i64>> {
+    let refs = o.refs();
+    let asked: Vec<(Ref, &str, &str)> = refs.into_iter().map(|r| (r, "", "")).collect();
+    Ok(cat.by_reference(&asked, &[])?.records.into_iter().flatten().next())
 }
 
 /// The record a row opened is (C56, Q33: "kept at open"): the one that holds its reference, as merged now, else one made now with
 /// it (`Catalogue::keep_listing`: seen now, RT01's rules from then on), what a source's kept row says of it filling what the row
 /// does not (its type, its cover). Tied to the label it was opened from only where that label's own kept row lists it (Z8, U10): a
 /// real open from a label's page always has one, so an album found otherwise, or made up by any account (made now from ids no
-/// label listed), is not tied to a label by asking. Never by its names alone: a row with no reference, or no title, is none; a title
+/// label listed), is not tied to a label by asking. Never by its names alone: a row with no reference is none, and one with no title only
+/// the record that holds its reference already (a pasted link's: `open_link` asks for the names of one nothing holds); a title
 /// or an artist longer than `NAME_MOST` is refused. Blocking.
 pub fn open_record(cat: &Catalogue, o: &Opened) -> Result<Option<i64>> {
     // A record already kept, by its id: the one it is now (a merged one's end), or none where it is gone (RV3, RV4).
@@ -899,8 +913,11 @@ pub fn open_record(cat: &Catalogue, o: &Opened) -> Result<Option<i64>> {
         }
     }
     let title = said(&o.title, listed.as_ref().map(|(_, l)| &l.title).or(row.as_ref().map(|r| &r.title)));
-    if refs.is_empty() || title.is_empty() {
+    if refs.is_empty() {
         return Ok(None);
+    }
+    if title.is_empty() {
+        return held_by(cat, o);
     }
     let artist = said(&o.artist, listed.as_ref().map(|(_, l)| &l.artist));
     if title.chars().count() > NAME_MOST || artist.chars().count() > NAME_MOST {

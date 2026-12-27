@@ -206,8 +206,21 @@ pub fn check_requests(sk: &super::soulseek::Soulseek, library: Option<&std::sync
     waiting.truncate(ITEMS);
     let mut f = finding("requests", "requests:waiting", Level::Info, count, format!("{} waiting", n(count, "request", "requests")));
     f.open = Some(Open { page: "requests", switch: None, thing: None });
-    f.items = waiting.into_iter().map(|r| Item { title: r.album, line: Some(format!("{} · asked by {}", r.artist, r.user)), ..Item::default() }).collect();
+    f.items = waiting.into_iter().map(waiting_item).collect();
     Ok(std::iter::once(f).chain(down).collect())
+}
+
+/// A request that waits for an answer, as Health lists it: whose, and where an administrator's saving is the answer (WNT-4), its record
+/// to open and what to do there. Never whose music it is in: the record says that.
+fn waiting_item(r: cratarr_store::userdata::Request) -> Item {
+    let asked = format!("{} · asked by {}", r.artist, r.user);
+    let record = r.record.filter(|_| super::requests::waits_for_admin(&r));
+    Item {
+        line: Some(if record.is_some() { format!("{asked} · only in someone else's music: save it into a main library from here") } else { asked }),
+        album: record.map(|n| ("cratarr".to_string(), cratarr_domain::ids::served::record(n))),
+        title: r.album,
+        ..Item::default()
+    }
 }
 
 /// The disk floor (AL03; Q6, OQ-F5): the server short of space, one warning for the whole server, never one per user: its detail the

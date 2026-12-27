@@ -98,6 +98,7 @@ class PlayerCommands(
                 val items = mediaItems(tracks).map(service::located)
                 val after = (p.currentMediaItemIndex + 1).coerceAtMost(p.mediaItemCount)
                 p.replaceMediaItems(after, p.mediaItemCount, items)
+                Repeat.taken()
             }
             // The page's by place, through the session's player (its Start and stop seek), then its play; Cratarr's by
             // entry, forwards, at once, then Play On's play.
@@ -152,7 +153,7 @@ class PlayerCommands(
             }
             // Next as the app's own: fast-forward to the end where winding is on, else a skip (0.9.6, Start and stop:
             // the change shows once it is made, after a ramp out). Previous: a rewind to the start where it winds, else
-            // the restart or the track before; under repeat all, the first track's is the last one.
+            // the restart or the track before; under Repeat, the first track's is the queue's last own one.
             "next" -> shown.seekToNextMediaItem()
             "previous" -> shown.seekToPrevious()
             "repeat" -> Repeat.set(service, p, m.optString("mode"), service::located)
@@ -279,9 +280,8 @@ class PlayerCommands(
         NotStarted.begin()
         p.setMediaItems(items, m.optInt("index", 0).coerceIn(0, items.size - 1), m.optLong("position_ms", 0))
         p.prepare()
-        // A new play turns repeat one off; whether it comes shuffled counts for repeat all's next rounds; the radio
-        // stays on, its seed the new queue (unless these are its own tracks).
-        Repeat.newPlay(service, p)
+        // Repeat stays on, and the radio, its seed the new queue (unless these are its own tracks).
+        Repeat.taken()
         Autoplay.newPlay(service, m.optJSONArray("tracks"))
         prefs.shuffled = m.optBoolean("shuffle")
         // The queue as Cratarr names it (decision 0033, amended); a server from before names none: a new one.
@@ -304,7 +304,7 @@ class PlayerCommands(
     }
 
     /**
-     * A play the page started here (its `queue`): repeat one off, its shuffle, and in Cratarr's mode Autoplay's seed and
+     * A play the page started here (its `queue`): its shuffle, and in Cratarr's mode Autoplay's seed and
      * a new queue of its own named for the play (decision 0033, amended); only the tracks of the mode it plays; then
      * played as its play button would (Start and stop's wind-up), or loaded paused.
      */
@@ -320,7 +320,7 @@ class PlayerCommands(
             return
         }
         NotStarted.begin()
-        Repeat.newPlay(service, p)
+        Repeat.taken()
         prefs.shuffled = m.optBoolean("shuffle")
         if (mode == Prefs.MODE_CRATARR) {
             Autoplay.newPlay(service, m.optJSONArray("tracks"))

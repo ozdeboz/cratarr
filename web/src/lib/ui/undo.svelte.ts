@@ -3,6 +3,7 @@
 // again, with Undo. Offered only there, right after the action: there is no list of changes to undo later.
 import { undo } from '../core/api';
 import { refresh } from '../core/live.svelte';
+import { Said } from '../core/said';
 import { toast } from '../core/toast.svelte';
 
 /** Bumped after every undo and redo: views showing what may have changed (a playlist's rows) read it again. */
@@ -25,10 +26,14 @@ export function withUndo(text: string, tokens: (string | null | undefined)[], op
 async function step(tokens: string[], text: string, opts: Options, undoing: boolean) {
   let worked = false;
   try {
-    const { redo } = await undo(tokens);
+    const { redo, refused = [] } = await undo(tokens);
+    const done = tokens.length - new Set(refused.map((r) => r.token)).size;
+    if (!done) throw new Said(refused[0].error);
     worked = true;
-    if (undoing) toast.show({ text: opts.undone ?? 'Undone.', act: redo.length ? { label: 'Redo', run: () => step(redo, text, opts, false) } : undefined });
-    else withUndo(text, redo, opts);
+    const again = redo.length ? { label: undoing ? 'Redo' : 'Undo', run: () => step(redo, text, opts, !undoing) } : undefined;
+    // Of several, those that could not be: how many were, and why the others were not.
+    if (refused.length) toast.show({ text: `${done} of ${tokens.length} ${undoing ? 'undone' : 'done again'}. ${refused[0].error}`, tone: 'warn', act: again });
+    else toast.show({ text: undoing ? (opts.undone ?? 'Undone.') : text, act: again });
   } catch (e) {
     toast.fail(e, undoing ? 'Could not undo it.' : 'Could not redo it.');
   } finally {

@@ -25,8 +25,6 @@ object Plays {
     private const val PLAYED_HERE = "plays_device"
     /** The device music's plays kept here, the latest tracks. */
     private const val PLAYED_HERE_MOST = 200
-    /** A track counts as played this far through. */
-    const val PLAYED_AT = 0.9
     /** Plays not told after this long are given up. */
     private const val KEEP_MS = 30L * 24 * 3600 * 1000
 

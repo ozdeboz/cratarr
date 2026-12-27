@@ -2,7 +2,7 @@
 # domain, `<package> <file> behaviour|guard`. A behaviour test runs the code (its vectors, its scenarios); a guard reads
 # the repository's text or tools (a ratchet, a scan, the gate's own files) and never runs a mutant's code, so it only
 # costs a mutant its build and can "catch" one by reading the changed text. Each file is listed once (domain's gate.rs
-# holds it): a new test file is classified as it lands. The crates' own unit tests run too, but the request walk, a scan.
+# holds it): a new test file is classified as it lands. The crates' own unit tests run too.
 domain album_groups guard
 domain album_keys guard
 domain artist_ids guard

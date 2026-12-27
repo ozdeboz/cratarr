@@ -227,7 +227,7 @@ const NO_LIST: &str = "No list agrees yet";
 #[expect(clippy::too_many_lines, reason = "over the limit when it was set (decision 0117)")]
 async fn references_missing_by_agreement_with_its_two_lines() {
     use cratarr_store::{app::switches::DISCOGS, app::switches::LASTFM, app::switches::MUSICBRAINZ, app::switches::set_for_tests};
-    let _state = cratarr_records::app::references::TestState::set().await;
+    let state = cratarr_records::app::references::TestState::set().await;
     let fx = Fx::new("ri1").await;
     let r = |t: &str| fx.record(t);
     let al400 = r("Harbour Ledger");
@@ -286,7 +286,7 @@ async fn references_missing_by_agreement_with_its_two_lines() {
     let merged = r("Merged Shore");
     fx.salt_copy(merged, MUSIC, 2);
     fx.sql("UPDATE records SET merged_into = ?1 WHERE id = ?2", [al404, merged]);
-    set_for_tests(DISCOGS, false);
+    set_for_tests(state.held(), DISCOGS, false);
     fx.built();
     let al = ids::record;
     let want = |three: &str, seven: &str, nine: &str| -> Vec<(String, String)> {
@@ -310,10 +310,10 @@ async fn references_missing_by_agreement_with_its_two_lines() {
         async move { fx.health_report(&cratarr_domain::serve::who::Acting::Cratarr).await.findings.into_iter().find(|f| f.key == "library:references").map(|f| (f.level, f.count)) }
     };
     for on in [true, false] {
-        set_for_tests(MUSICBRAINZ, on);
+        set_for_tests(state.held(), MUSICBRAINZ, on);
         assert_eq!(fx.lines("library:references").await, want(NO_LIST, NO_REFERENCE, NO_REFERENCE), "MusicBrainz on: {on}");
     }
-    set_for_tests(MUSICBRAINZ, true);
+    set_for_tests(state.held(), MUSICBRAINZ, true);
     assert_eq!(level(&fx).await, Some((cratarr_domain::issues::Level::Warning, 10)), "a Warning, counting 10");
     // RS01's line: the record's own Health says exactly the row's word.
     for (rec, line) in [(al401, NO_LIST), (al404, NO_REFERENCE), (al407, NO_REFERENCE)] {
@@ -326,10 +326,10 @@ async fn references_missing_by_agreement_with_its_two_lines() {
     fx.words(al403, "lastfm", &[], false, 3);
     assert_eq!(fx.lines("library:references").await, want(NO_LIST, NO_REFERENCE, NO_REFERENCE), "(i)");
     // (ii) Last.fm switched off.
-    set_for_tests(LASTFM, false);
+    set_for_tests(state.held(), LASTFM, false);
     assert_eq!(fx.lines("library:references").await, want(NO_LIST, NO_REFERENCE, NO_REFERENCE), "(ii)");
     // (iii) Last.fm on, answering for al-403 with no words.
-    set_for_tests(LASTFM, true);
+    set_for_tests(state.held(), LASTFM, true);
     fx.words(al403, "lastfm", &[], true, 4);
     assert_eq!(fx.lines("library:references").await, want(NO_REFERENCE, NO_REFERENCE, NO_REFERENCE), "(iii)");
     // (iv) Last.fm answers for al-409 with "dub".
@@ -339,10 +339,10 @@ async fn references_missing_by_agreement_with_its_two_lines() {
     fx.keep(al407, "musicbrainz", "release", "R407", &(1..=10).map(|i| (format!("S{i}"), Some(ms(i) + if i == 4 { 5_000 } else if i == 7 { 9_000 } else { 0 }))).collect::<Vec<_>>());
     { let cat = fx.cat(); cat.file().write_blocking(|cat_tx| cat.list_read(cat_tx, al407)) }.unwrap();
     for on in [true, false] {
-        set_for_tests(MUSICBRAINZ, on);
+        set_for_tests(state.held(), MUSICBRAINZ, on);
         assert_eq!(fx.lines("library:references").await, want(NO_REFERENCE, NO_LIST, NO_LIST), "(v), MusicBrainz on: {on}");
     }
-    set_for_tests(MUSICBRAINZ, true);
+    set_for_tests(state.held(), MUSICBRAINZ, true);
     assert_eq!(level(&fx).await, Some((cratarr_domain::issues::Level::Warning, 10)), "still 10");
 }
 

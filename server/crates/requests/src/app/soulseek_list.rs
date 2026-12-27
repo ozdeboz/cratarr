@@ -55,6 +55,7 @@ impl SoulseekList {
         let mut g = self.list.lock().unwrap_or_else(|e| e.into_inner());
         let k = g.get_or_insert_with(|| self.read());
         let out = f(k);
+        k.items.iter_mut().for_each(super::soulseek::Item::let_go_named);
         if let Some(p) = &self.file
             && keep_in(p, k)
         {

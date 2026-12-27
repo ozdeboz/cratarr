@@ -91,6 +91,7 @@ const ownMusic = story({ state: 'done' }, { where: { library: 9, name: 'Own musi
 const takenBack = story({ state: 'cancelled' }, { status: 'cancelled' });
 const declined = story({ state: 'declined' }, { status: 'declined', reason: 'Not on vinyl' });
 const pending = story({ state: 'waiting_for_approval' }, { status: 'pending' });
+const forAdmin = story({ state: 'waiting_for_approval' }, { fetched: 'Waits for an administrator' });
 const noRecord = story(wanted(), { opens: null });
 
 // PB4 (the review of preview 1's fixes), with Lidarr connected: a Want that waits for its asker's room, for space or for its
@@ -124,6 +125,7 @@ const ALL: Record<string, RequestStory> = {
   takenBack,
   declined,
   pending,
+  forAdmin,
   noRecord,
   lidarrRoom,
   lidarrSpace,
@@ -381,6 +383,19 @@ test("an administrator's: a choice of the sources and Fetch where Found, Search 
   assert.deepEqual(root(offWaiting).actions, ['view', 'takeBack']);
   assert.ok(groupOf(root(offFound), 'Soulseek')!.rows.every(isItem), 'no choice while nothing moves');
   assert.deepEqual(items(root(offFound), 'Soulseek').slice(1, 3).map((x) => x.name), ['peer-a', 'peer-b']);
+});
+
+// The owner, 2026-12-26: "after the administrator has ruled on the user's request" on the request itself too.
+test('one that waits for an administrator is approved from its sheet, beside Take back, by an administrator alone', () => {
+  assert.equal(requestStory(forAdmin, true, NOW).head, 'Waits for an administrator');
+  assert.deepEqual(requestStory(forAdmin, true, NOW).actions, ['view', 'approve', 'takeBack']);
+  assert.deepEqual(requestStory(forAdmin, false, NOW).actions, ['view', 'takeBack'], "its asker's: nothing to approve");
+  for (const [name, s] of Object.entries(ALL)) if (s !== forAdmin) assert.ok(!requestStory(s, true, NOW).actions.includes('approve'), name);
+  assert.ok(!requestStory({ ...forAdmin, opens: null }, true, NOW).actions.includes('approve'), 'no record, nothing to save');
+  // The same act as the record's own Save to Music: its sheet, straight at that question; no call of the request's own.
+  assert.match(sheet, /a === 'approve'\}[\s\S]{0,200}label="Approve" onclick=\{\(\) => \(\(opened = null\), \(approving = /);
+  assert.match(panel, /<RecordMenu id=\{approving\.id\} from="requests" [^>]*start="save"/);
+  assert.doesNotMatch(api, /requests\/\{id\}\/(approve|decide)/);
 });
 
 test("Fetch sends the source picked by its place, its user and its folder's name (RQ01.8 (b))", () => {

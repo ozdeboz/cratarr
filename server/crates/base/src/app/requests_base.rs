@@ -128,6 +128,8 @@ pub enum Fetching {
     Fetching { done: f32 },
     /// Its grab failed or stalls (X1): Soulseek's turn.
     Stuck,
+    /// Asked how far it is, it didn't answer.
+    NotAnswering,
 }
 
 /// What the signed-in account may do: its permissions, an administrator's all (signed in as one, not through one of their keys:

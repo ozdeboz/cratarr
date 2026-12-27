@@ -31,7 +31,8 @@ pub fn device_open(index: Vec<u8>, sounds: Option<Vec<u8>>, own: Option<Vec<u8>>
     Some(Arc::new(RulesDevice(Mutex::new(Device::new(index, sounds.as_ref(), &marks)))))
 }
 
-/// Which lane a queue's track lies in: Play next's and Add to queue's each their own (SCENARIOS-PB).
+/// Which lane a queue's track lies in: Play next's and Add to queue's each their own (SCENARIOS-PB), repeat's round ahead its own
+/// (MORE-8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum QueueLane {
     Own,
@@ -39,6 +40,7 @@ pub enum QueueLane {
     Last,
     Radio,
     Autoplay,
+    Repeat,
 }
 
 impl From<QueueLane> for Lane {
@@ -49,16 +51,23 @@ impl From<QueueLane> for Lane {
             QueueLane::Last => Self::Last,
             QueueLane::Radio => Self::Radio,
             QueueLane::Autoplay => Self::Autoplay,
+            QueueLane::Repeat => Self::Repeat,
         }
     }
 }
 
-/// A track of a queue, as repeat all reads it.
+/// A track of a queue, as Repeat reads it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct QueueTrack {
     pub key: String,
     pub place: Option<u32>,
     pub lane: QueueLane,
+}
+
+impl From<QueueTrack> for Queued {
+    fn from(t: QueueTrack) -> Self {
+        Self { key: t.key, place: t.place, lane: t.lane.into() }
+    }
 }
 
 /// A track kept on the device.
@@ -124,11 +133,52 @@ pub fn play_replace(lanes: Vec<QueueLane>, current: i32, added: u32, start: u32,
     made.order.into_iter().map(|p| p.from as u32).collect()
 }
 
-/// The next round of repeat all, as places in `queue`; none while the track at `playing` is not the last.
+/// Shuffle, once (`rules::shuffle_order`): the tracks to come after the one at `playing`, as places in the queue; none with nothing to
+/// mix.
 #[uniffi::export]
-pub fn next_round(queue: Vec<QueueTrack>, playing: u32, shuffled: bool, draw: u64) -> Vec<u32> {
-    let queue: Vec<Queued> = queue.into_iter().map(|t| Queued { key: t.key, place: t.place, lane: t.lane.into() }).collect();
-    radio::next_round(&queue, playing as usize, shuffled, &mut Rng::seeded(draw)).into_iter().map(|i| i as u32).collect()
+pub fn shuffle_order(lanes: Vec<QueueLane>, playing: u32, draw: u64) -> Option<Vec<u32>> {
+    let lanes: Vec<Lane> = lanes.into_iter().map(Lane::from).collect();
+    let order = cratarr_rules::shuffle_order(&lanes, Some(playing as usize), &mut Rng::seeded(draw))?;
+    Some(order.into_iter().map(|i| i as u32).collect())
+}
+
+/// A track of the queue repeat makes: its place before (a second time: a copy, with an entry of its own), and whether it waits in the
+/// round ahead now.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RoundTrack {
+    pub from: u32,
+    pub waits: bool,
+}
+
+/// The queue repeat makes: its tracks, and the place of the one that plays.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct QueueRound {
+    pub order: Vec<RoundTrack>,
+    pub at: u32,
+}
+
+/// What repeat changes of the queue (`rules::repeat::repeat_round`, MORE-8): asked after a track began, after an edit (`changed`: one
+/// of the queue's own tracks moved, came or went) and when repeat goes on or off. None where nothing changes. A track that waited and
+/// waits no more is the queue's own now; every other keeps its lane.
+#[uniffi::export]
+pub fn repeat_round(queue: Vec<QueueTrack>, playing: u32, on: bool, changed: bool) -> Option<QueueRound> {
+    let queue: Vec<Queued> = queue.into_iter().map(Queued::from).collect();
+    let made = cratarr_rules::repeat::repeat_round(&queue, playing as usize, on, changed)?;
+    let order = made.order.into_iter().map(|p| RoundTrack { from: p.from as u32, waits: p.lane == Lane::Repeat }).collect();
+    Some(QueueRound { order, at: made.at as u32 })
+}
+
+/// Where Previous goes on the queue's first track under repeat (`rules::repeat::repeat_previous`); none for nowhere of its own.
+#[uniffi::export]
+pub fn repeat_previous(lanes: Vec<QueueLane>, playing: u32) -> Option<u32> {
+    let lanes: Vec<Lane> = lanes.into_iter().map(Into::into).collect();
+    cratarr_rules::repeat::repeat_previous(&lanes, playing as usize).map(|at| at as u32)
+}
+
+/// Whether a person is asked before the queue fills itself again (`rules::repeat::asks_before_filling`, MORE-9).
+#[uniffi::export]
+pub fn asks_before_filling(to_come: u32, fills: bool) -> bool {
+    cratarr_rules::repeat::asks_before_filling(to_come as usize, fills)
 }
 
 /// What comes next with no index on the device, as places in `kept`.
@@ -174,8 +224,20 @@ mod tests {
         let at_the_end = vec![QueueLane::Own, QueueLane::Next, QueueLane::Last];
         assert_eq!(play_replace(at_the_end, 0, 3, 0, true), [3, 1, 4, 5, 2], "the album's last track: X, then Y after the album");
         assert_eq!(play_replace(vec![QueueLane::Own, QueueLane::Next], -1, 3, 1, true), [3, 4], "nothing playing: the tracks alone");
-        let queue = vec![QueueTrack { key: "b".into(), place: Some(1), lane: QueueLane::Own }, QueueTrack { key: "a".into(), place: Some(0), lane: QueueLane::Own }];
-        assert_eq!(next_round(queue, 1, false, 1), [1, 0]);
+        // A shuffle leaves the playing track and those added by hand, and mixes the queue's own and repeat's round apart.
+        let lanes = [QueueLane::Own, QueueLane::Next, QueueLane::Own, QueueLane::Own, QueueLane::Own, QueueLane::Repeat, QueueLane::Repeat];
+        let mixed = shuffle_order(lanes.to_vec(), 0, 11).unwrap();
+        let sorted = |places: &[u32]| places.iter().copied().collect::<std::collections::BTreeSet<u32>>().into_iter().collect::<Vec<u32>>();
+        assert_eq!((mixed[0], sorted(&mixed[1..4]), sorted(&mixed[4..])), (1, vec![2, 3, 4], vec![5, 6]), "{mixed:?}");
+        assert_eq!(shuffle_order(vec![QueueLane::Own, QueueLane::Next, QueueLane::Own], 0, 1), None, "one of its own to come");
+        // Repeat's round ahead, made and begun (MORE-8), Previous on the first, and who is asked (MORE-9).
+        let track = |key: &str, lane| QueueTrack { key: key.into(), place: None, lane };
+        let made = repeat_round(vec![track("a", QueueLane::Own)], 0, true, false).unwrap();
+        assert_eq!((made.order, made.at), (vec![RoundTrack { from: 0, waits: false }, RoundTrack { from: 0, waits: true }], 0));
+        let begun = repeat_round(vec![track("a", QueueLane::Own), track("a", QueueLane::Repeat)], 1, true, false).unwrap();
+        assert_eq!((begun.order[0].clone(), begun.at), (RoundTrack { from: 1, waits: false }, 0));
+        assert_eq!(repeat_previous(vec![QueueLane::Own, QueueLane::Own], 0), Some(1));
+        assert!(asks_before_filling(0, true) && !asks_before_filling(1, true));
         let kept = vec![KeptPick { key: "a".into(), artist: Some("X".into()) }, KeptPick { key: "b".into(), artist: Some("Y".into()) }];
         assert_eq!(picks_from_kept(kept, vec!["a".into()], vec![], false, 5, 1), [1]);
     }

@@ -61,14 +61,14 @@ struct Fetching {
     w: Whole,
     album: String,
     root: String,
-    _state: cratarr_records::app::references::TestState,
+    state: cratarr_records::app::references::TestState,
     _stand_ins: StandIns,
     slskd_was: bool,
 }
 
 impl Drop for Fetching {
     fn drop(&mut self) {
-        cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::SLSKD, self.slskd_was);
+        cratarr_store::app::switches::set_for_tests(self.state.held(), cratarr_store::app::switches::SLSKD, self.slskd_was);
     }
 }
 
@@ -100,11 +100,11 @@ async fn fetching_offering(name: &str, answers: Vec<Value>) -> Fetching {
         .answers(answers)
         .writes_to(&folder, Some(&slack_water()));
     // Switched on as the shared switches are in tests (the switches' own store is the process's, not this server's).
-    let slskd_was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::SLSKD, true);
+    let slskd_was = cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::SLSKD, true);
     let root = w.session("me");
     let (status, set) = w.json(&root, Method::PUT, "/api/settings/slskd", json!({ "url": slskd.url(), "key": "a-key", "folder": folder.display().to_string() })).await;
     assert_eq!(status, StatusCode::OK, "slskd set up: {set}");
-    Fetching { w, album, root, _state: state, _stand_ins: stand_ins, slskd_was }
+    Fetching { w, album, root, state, _stand_ins: stand_ins, slskd_was }
 }
 
 /// Slack Water's clean file, as the gate's cases have it.

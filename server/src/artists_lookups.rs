@@ -257,6 +257,7 @@ fn mbids_of(w: &Whole, artist: i64) -> Vec<String> {
 #[tokio::test]
 async fn an_artist_open_asks_musicbrainz_in_a_job_not_its_handler() {
     use std::sync::Arc;
+    let state = cratarr_records::app::references::TestState::set().await;
     let w = Whole::open_own_with_data("lk-p1").await;
     let asks = cratarr_core::app::reach::stand_ins::StandIns::set(Arc::new(|q: &Asked| match (q.source, q.path.as_str()) {
         ("musicbrainz", "/ws/2/artist") => {
@@ -331,13 +332,13 @@ async fn an_artist_open_asks_musicbrainz_in_a_job_not_its_handler() {
     assert_eq!(mbids_of(&w, made), vec![LTC.to_string()], "(c) holding mb:ltc");
     assert_eq!(asks.asked().len(), asked, "(c) nothing asked for a held or a new opening");
     // (d)
-    let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::MUSICBRAINZ, false);
+    let was = cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::MUSICBRAINZ, false);
     let count = artists();
     let (status, v) = scoped(&w, root, Method::POST, "/api/artists/open", open(GP, "Glass Pier"), 6).await;
     assert_eq!((status, v["artist"].clone()), (StatusCode::OK, json!(format!("ar-{pier}"))), "(d) {v}");
     assert!(v["task"]["id"].is_u64(), "(d) the job's task: {v}");
     let ended = open_ended(GP).await;
-    cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::MUSICBRAINZ, was);
+    cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::MUSICBRAINZ, was);
     assert_eq!(ended.result.as_ref().map(|r| r["artist"].clone()), Some(json!(format!("ar-{pier}"))), "(d) as they are: {ended:?}");
     assert!(mbids_of(&w, pier).is_empty() && artists() == count, "(d) no id given, no namesake made");
     assert_eq!(asks.asked().len(), asked, "(d) MusicBrainz switched off is asked nothing");
@@ -368,8 +369,38 @@ async fn an_id_an_open_gives_reaches_the_served_artist() {
     assert_eq!(served(&w).as_deref(), Some(LH1), "the served artist holds the id the open gave, with no build between");
 }
 
+/// ART-5: an artist here by name alone, on a record had whose releases credit them by their ids. MusicBrainz knows no one by the name
+/// (as when it is busy); the artist's open links them first by that record, so they are read by the ids and never searched by the
+/// name, and the served artist holds the id with no build between. Red first: they stay a name, and MusicBrainz is asked who it is.
+#[tokio::test]
+async fn an_open_links_an_artist_by_their_own_record() {
+    use cratarr_records::app::records_catalogue::RecordsCatalogue;
+    use std::sync::Arc;
+    let w = Whole::open_own_with_data("art-5").await;
+    let asks = cratarr_core::app::reach::stand_ins::StandIns::set(Arc::new(|_: &Asked| Some((404, json!({ "error": "Not Found", "help": "For usage, please see: https://musicbrainz.org/development/mmd" }).to_string())))).await.with_musicbrainz_ws();
+    let root = w.session("me");
+    more(&w, &by_id("Low Harbour/Tide", "Tide", "Low Harbour", None, 2));
+    let cat = w.app.library.catalogue();
+    let low = cat.artist_of("Low Harbour").unwrap().expect("Low Harbour");
+    let record: i64 = cat.db_for_tests().query_row("SELECT id FROM records WHERE title = 'Tide'", [], |r| r.get(0)).unwrap();
+    for (source, id) in [("musicbrainz", LH1), ("discogs", "3909")] {
+        let said = cratarr_catalogue::catalogue::credits::CreditRow { person: Some(id.into()), name: "Low Harbour".into(), word: "artist".into(), ..Default::default() };
+        cat.file().write_blocking(|cat_tx| cat.keep_credits(cat_tx, record, source, "release:5390", Some(&[said]), false, 1)).unwrap();
+    }
+    assert_eq!(mbids_of(&w, low), Vec::<String>::new(), "by their name alone");
+    let (status, v) = scoped(&w, ("cookie", root.as_str()), Method::POST, "/api/artists/open", json!({ "artist": format!("ar-{low}") }), 1).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    reads_ended(low).await;
+    assert_eq!(mbids_of(&w, low), [LH1], "MusicBrainz' id, by the record");
+    let discogs: Vec<String> = cat.references_of(&format!("ar-{low}")).unwrap().into_iter().filter(|(r, _)| r.source == "discogs").map(|(r, _)| r.value).collect();
+    assert_eq!(discogs, ["3909"], "Discogs' id too");
+    assert_eq!(w.served.library.artist(&format!("ar-{low}")).unwrap().expect("served").music_brainz_id.as_deref(), Some(LH1), "with no build between");
+    let (_, asked) = asks_of(&asks.asked(), 1);
+    assert!(!asked.iter().any(|a| a.starts_with("musicbrainz /ws/2/artist?")), "never searched by the name: {asked:?}");
+}
+
 /// The task `id` as `account` sees it (its own, or one it follows), once ended.
-async fn ended_for(account: &str, id: u64) -> crate::runner::jobs::Task {
+pub(crate) async fn ended_for(account: &str, id: u64) -> crate::runner::jobs::Task {
     for _ in 0..1500 {
         if let Some(t) = crate::runner::runner().of(account).into_iter().find(|t| t.id == id && t.finished.is_some()) {
             return t;

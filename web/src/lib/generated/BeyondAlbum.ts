@@ -11,6 +11,10 @@ export type BeyondAlbum = { title: string, artist: string, year: number | null, 
  */
 release_group: string | null, discogs: number | null, discogs_url: string | null, 
 /**
+ * The track of it the words were found in, where its artist and title don't hold them (DSC-3).
+ */
+track?: string, 
+/**
  * Where it was found: `musicbrainz`, `discogs`, or both where a record ties them.
  */
 sources: Array<"musicbrainz" | "discogs">, 

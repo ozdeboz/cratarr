@@ -110,3 +110,14 @@ not, since their sample positions would be wrong after resampling.
   that library's quality limit are converted, to FLAC at the limit ([0096](0096-libraries-equal.md) point 4 and its
   amendment;
   [INC-3](../reference/spec/records-and-copies.md#inc-3-keep-moves-a-record-into-a-main-library-by-that-librarys-rules)).
+
+## Amendment (2026-12-26): a damaged track is mended before its record is added
+
+A Keep stopped at a file cut short, and nothing went on until someone fetched that track by hand. Asked by question whether to
+add the record without it, the owner chose "Look first, then add everything".
+
+- **The record waits in Incoming, whole**, while a good copy of that track is looked for; then all of it goes in at once.
+- **The queue of fetched tracks looks for it** ([0080](0080-single-track-intake.md)): the same search, the same check, the next
+  user where one fails, kept over a restart, searched again on its waits. Its one difference: the best copy found is taken with
+  no tick more, as the Keep was the yes to it. Put in the damaged file's place it is a run of its own, with its Undo.
+- **A Replace stops and says so**, as before: its record has a copy in a main library, which a better copy would go into.

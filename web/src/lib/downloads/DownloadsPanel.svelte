@@ -39,7 +39,7 @@ import { crateImageUrl } from '../crates/calls';
   import { shownPlaylists } from '../playing/output.svelte';
   import Group from '../ui/Group.svelte';
   import Item from '../ui/Item.svelte';
-  import { downloadedSize } from '../settings/editor.svelte';
+  import { sizeText } from '../core/amounts';
   import { reach } from '../core/reach.svelte';
   import { shelf, shelfCover } from './shelfStore.svelte';
 
@@ -72,7 +72,7 @@ import { crateImageUrl } from '../crates/calls';
     else parts.push(i.state === 'done' ? String(i.done) : `${i.done} of ${want}`);
     if (i.over_budget) parts.push(`${i.over_budget} over budget`);
     if (i.failed) parts.push(`${i.failed} failed`);
-    if (i.bytes) parts.push(downloadedSize(i.bytes));
+    if (i.bytes) parts.push(sizeText(i.bytes));
     return parts.join(' · ');
   }
   const keptFill = (i: KeptItem) => {
@@ -238,7 +238,7 @@ import { crateImageUrl } from '../crates/calls';
     <Group>
       <Item
         name={`${tracks.length.toLocaleString()} ${tracks.length === 1 ? 'track' : 'tracks'}`}
-        line={`${kept.budget ? `${downloadedSize(used)} of ${downloadedSize(kept.budget)}` : downloadedSize(used)} · ${quality}`}
+        line={`${kept.budget ? `${sizeText(used)} of ${sizeText(kept.budget)}` : sizeText(used)} · ${quality}`}
         progress={kept.budget ? Math.min(1, used / kept.budget) : null}
       />
       <!-- Where its room and quality are set: a row of its own, saying so (the owner, 2026-10-26: the bar's row did not

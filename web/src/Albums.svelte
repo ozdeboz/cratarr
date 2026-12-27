@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { clockText, sizeText } from './lib/core/amounts';
   import { ApiError, getAlbumDuplicates, type Album, type AlbumGroup } from './lib/core/api';
   import { errorWords } from './lib/core/said';
   import { shownLine } from './lib/core/pageLog';
@@ -12,10 +13,7 @@
       .catch((e) => (error = errorWords(e, "The duplicate albums couldn't be read.")));
   });
 
-  const mb = (b: number) => `${(b / 1048576).toFixed(0)} MB`;
-  const kb = (b: number | null) => (b === null ? 'none' : `${Math.round(b / 1024)} KB`);
   const lines = (a: Album) => a.playlist_lines.reduce((n, [, c]) => n + c, 0);
-  const time = (s: number | null) => (s === null ? '–' : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`);
   const wording = { same: 'Same album', similar: 'Same album, files differ', different: 'Different albums' };
 </script>
 
@@ -47,8 +45,8 @@
               {#if a.folder === g.suggestion.keep}<p class="badge">Suggested to keep</p>{/if}
               <dl>
                 <dt>Tracks</dt><dd>{a.tracks.length}</dd>
-                <dt>Size</dt><dd>{mb(a.total_bytes)}</dd>
-                <dt>Cover</dt><dd>{kb(a.cover_bytes)}</dd>
+                <dt>Size</dt><dd>{sizeText(a.total_bytes)}</dd>
+                <dt>Cover</dt><dd>{a.cover_bytes === null ? 'none' : sizeText(a.cover_bytes)}</dd>
                 <dt>Plays</dt><dd>{a.plays}</dd>
                 <dt>Favourites</dt><dd>{a.favourites}</dd>
                 <dt>In playlists</dt>
@@ -62,7 +60,7 @@
                       <tr>
                         <td class="num">{t.key ?? ''}</td>
                         <td class="file" title={t.file}>{t.file}</td>
-                        <td class="num">{time(t.seconds)}</td>
+                        <td class="num">{t.seconds === null ? '–' : clockText(t.seconds)}</td>
                         <td class="num">{t.kbps ?? '–'}</td>
                         <td class="num">{t.plays}</td>
                       </tr>

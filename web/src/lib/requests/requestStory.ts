@@ -6,7 +6,7 @@
 // shared rules' (W5's `standing`, the Soulseek list's `itemLine` and `folderLine`), never worked out again here; Lidarr's own
 // words are the administrators' (W6). In the sheet's own pieces (lib/requests/RequestsPanel: Group, Item, ChoiceList, MenuEntry). Pure.
 import type { RequestStory, StoryLidarr, StorySoulseek, StorySource } from '../core/api';
-import { handOverAgain, mayTakeBack, standing, standingTone, WAITS_FOR } from './requestState';
+import { handOverAgain, mayTakeBack, standing, standingTone, waitsForAdministrator, WAITS_FOR } from './requestState';
 import { folderLine, itemLine, searchable, tickable, underWay, type SoulseekFolder, type SoulseekItem } from './soulseekRules';
 import { when } from '../ui/when';
 
@@ -18,7 +18,7 @@ export type StoryRow = StoryItem | StoryChoice;
 /** Its groups, in this order, each only where it has something. */
 export type StoryGroup = { title: 'Lidarr' | 'Soulseek' | 'Set aside' | 'Asked'; rows: StoryRow[] };
 /** Its menu's entries (lib/ui/MenuEntry), in this order. */
-export type StoryAction = 'fetch' | 'searchNow' | 'askLidarr' | 'accept' | 'handOverAgain' | 'view' | 'takeBack';
+export type StoryAction = 'fetch' | 'searchNow' | 'askLidarr' | 'accept' | 'handOverAgain' | 'view' | 'approve' | 'takeBack';
 /** The sheet: its head (the row's own line, and its tone), its groups and its actions. */
 export type StorySheet = { head: string; tone: 'bad' | null; groups: StoryGroup[]; actions: StoryAction[] };
 
@@ -35,6 +35,7 @@ const LIDARR: Record<StoryLidarr['step'], string> = {
   waits_for_space: WAITS_FOR.space,
   waits_for_release: WAITS_FOR.release,
   stopped: 'Told to stop: it arrived',
+  not_answering: 'Not answering',
 };
 
 /** Lidarr's row: its step, how far while grabbed (with its fill), the release day it waits for, and for an administrator
@@ -107,14 +108,9 @@ const asked = (s: RequestStory, said: (t: number) => string): StoryItem[] => [
   ...(s.where ? [{ name: 'Where', value: s.where.name }] : []),
 ];
 
-/** A request's sheet from its story, for its asker or an administrator (`admin`) at `now` (seconds); `said` says when. */
-export function requestStory(s: RequestStory, admin: boolean, now: number, said: (t: number) => string = when): StorySheet {
+/** What its asker or an administrator (`admin`) can do about a request, in the sheet's order. */
+function actionsOf(s: RequestStory, admin: boolean): StoryAction[] {
   const p = s.soulseek ?? null;
-  const groups: StoryGroup[] = [];
-  if (s.lidarr) groups.push({ title: 'Lidarr', rows: [lidarrRow(s.lidarr, admin)] });
-  if (p) groups.push({ title: 'Soulseek', rows: soulseekRows(p, admin, now) });
-  if (p?.set_aside.length) groups.push({ title: 'Set aside', rows: setAside(p) });
-  groups.push({ title: 'Asked', rows: asked(s, said) });
   // An administrator's calls on Soulseek, none while slskd is switched off: Fetch where Found; Search now where it waits, is
   // stuck, or Found (searched afresh, as the server's search again takes it), never while it moves.
   const i = p && !p.off ? itemOf(p) : null;
@@ -127,9 +123,22 @@ export function requestStory(s: RequestStory, admin: boolean, now: number, said:
   if (s.accept) actions.push('accept');
   if (handOverAgain(s, admin)) actions.push('handOverAgain');
   if (s.opens) actions.push('view');
+  // Approve where it waits for an administrator (WNT-4): its record's own Save to Music, so only where there is a record.
+  if (admin && s.opens && waitsForAdministrator(s)) actions.push('approve');
   // Whoever reads a story is its asker or an administrator: Take back by the one rule (RF18).
   if (mayTakeBack(s, s.user, admin)) actions.push('takeBack');
-  return { head: standing(s, said), tone: standingTone(s), groups, actions };
+  return actions;
+}
+
+/** A request's sheet from its story, for its asker or an administrator (`admin`) at `now` (seconds); `said` says when. */
+export function requestStory(s: RequestStory, admin: boolean, now: number, said: (t: number) => string = when): StorySheet {
+  const p = s.soulseek ?? null;
+  const groups: StoryGroup[] = [];
+  if (s.lidarr) groups.push({ title: 'Lidarr', rows: [lidarrRow(s.lidarr, admin)] });
+  if (p) groups.push({ title: 'Soulseek', rows: soulseekRows(p, admin, now) });
+  if (p?.set_aside.length) groups.push({ title: 'Set aside', rows: setAside(p) });
+  groups.push({ title: 'Asked', rows: asked(s, said) });
+  return { head: standing(s, said), tone: standingTone(s), groups, actions: actionsOf(s, admin) };
 }
 
 /** How long until the sheet reads its story again (RQ01.8 (d)): every 3 s while Soulseek's part is under way by the list's own

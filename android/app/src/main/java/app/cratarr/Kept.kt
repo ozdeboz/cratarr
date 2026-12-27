@@ -295,7 +295,7 @@ object Kept {
     fun schedule(context: Context) {
         val prefs = Prefs(context)
         val constraints = Constraints.Builder()
-            .setRequiredNetworkType(if (prefs.downloadOverMobile) NetworkType.CONNECTED else NetworkType.UNMETERED)
+            .setRequiredNetworkType(if (MobileData.downloads(prefs.mobileData)) NetworkType.CONNECTED else NetworkType.UNMETERED)
             .setRequiresCharging(prefs.syncOnlyCharging)
             .build()
         val request = PeriodicWorkRequestBuilder<KeptWorker>(4, TimeUnit.HOURS).setConstraints(constraints).build()

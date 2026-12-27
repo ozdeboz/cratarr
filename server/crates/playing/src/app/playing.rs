@@ -254,6 +254,10 @@ pub struct AlbumMore {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(any(test, feature = "test-utils"), ts(as = "Option<bool>", optional))]
     pub not_had: bool,
+    /// Its rows are Discogs' of the record's very names, no reference of it giving a list (DSC-4): the page says so.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(any(test, feature = "test-utils"), ts(as = "Option<bool>", optional))]
+    pub list_by_name: bool,
     /// Its list is being read (C54): none kept yet, so its rows come when the page asks again.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(any(test, feature = "test-utils"), ts(as = "Option<bool>", optional))]
@@ -447,6 +451,10 @@ pub fn record_page(cat: &cratarr_store::catalogue::Catalogue, record: i64, at: i
     let kept = cat.reference_tracks(q.row.id)?;
     // The list and its source (F7: About marks it as giving the tracks).
     let list = shown_list(q.row.counting.as_deref(), &kept);
+    // No reference gives one: the one found by its names (DSC-4), said to be.
+    let names = cratarr_domain::facts::by_names(&q.row.artist, &q.row.title, q.row.year).filter(|_| list.is_none());
+    let named = names.map(|n| cat.list_by_name(q.row.id, &n)).transpose()?.flatten();
+    let list = list.or_else(|| named.as_ref().map(|(from, tracks)| (from.source.as_str(), tracks.as_slice())));
     // Its Bandcamp page, where it is shown (CN4, G1), and the row each of its tracks plays (0.19.9, the owner: the tracklist queues the
     // Bandcamp tracks whichever source lists them): a row the page has plays the page's track, as its album view's does.
     let page = cratarr_outside::bandcamp::shown(&cratarr_discography::discography_catalogue::bandcamp_pages::Pages(cat), q.bandcamp.clone());
@@ -507,6 +515,7 @@ pub fn record_page(cat: &cratarr_store::catalogue::Catalogue, record: i64, at: i
             record: Some(album),
             release_group: q.groups.into_iter().next(),
             not_had: true,
+            list_by_name: named.is_some(),
             looking,
             no_list,
             labels,
@@ -1663,8 +1672,8 @@ mod tests {
     /// the preview (Q34).
     #[test]
     fn a_record_not_had_is_a_page_not_playable() {
-        let _one = cratarr_store::app::switches::TEST_STATE.blocking_write();
-        let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BANDCAMP, true);
+        let one = cratarr_store::app::switches::TEST_STATE.blocking_write();
+        let was = cratarr_store::app::switches::set_for_tests(&one, cratarr_store::app::switches::BANDCAMP, true);
         let cat = Catalogue::open(None).unwrap();
         let record = cat.record_for_tests("Night Walks", 0);
         let group = "00000000-0000-4000-8000-000000000194";
@@ -1693,9 +1702,9 @@ mod tests {
         let v = page(&cat, bare);
         assert!(v.rows.is_empty() && v.more.looking);
         assert_eq!(v.more.cover, Some(cratarr_records::app::cover_cache::record_address(bare)), "F16.1 (changed by design): its own address, which tries its page's");
-        cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BANDCAMP, false);
+        cratarr_store::app::switches::set_for_tests(&one, cratarr_store::app::switches::BANDCAMP, false);
         let hidden = page(&cat, bare).more.bandcamp;
-        cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BANDCAMP, was);
+        cratarr_store::app::switches::set_for_tests(&one, cratarr_store::app::switches::BANDCAMP, was);
         assert_eq!((v.more.bandcamp.as_deref(), v.more.labels.len()), (Some(at), 0));
         assert_eq!(hidden, None, "G1: Bandcamp switched off, no preview offered");
     }
@@ -1706,8 +1715,8 @@ mod tests {
     #[test]
     #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
     fn a_record_not_had_plays_the_rows_its_bandcamp_page_has() {
-        let _one = cratarr_store::app::switches::TEST_STATE.blocking_write();
-        let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BANDCAMP, true);
+        let one = cratarr_store::app::switches::TEST_STATE.blocking_write();
+        let was = cratarr_store::app::switches::set_for_tests(&one, cratarr_store::app::switches::BANDCAMP, true);
         let cat = Catalogue::open(None).unwrap();
         let record = cat.record_for_tests("Vapour Lanes", 0);
         let at = "https://kitetheory.bandcamp.com/album/vapour-lanes";
@@ -1722,9 +1731,9 @@ mod tests {
             [(Some("Lamplight"), bc(2), Some("bandcamp"), false), (Some("Morning"), bc(1), Some("bandcamp"), false), (Some("Coda"), None, None, true)],
             "Discogs' list, its rows played from the page"
         );
-        cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BANDCAMP, false);
+        cratarr_store::app::switches::set_for_tests(&one, cratarr_store::app::switches::BANDCAMP, false);
         let off = page(&cat, record);
-        cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BANDCAMP, was);
+        cratarr_store::app::switches::set_for_tests(&one, cratarr_store::app::switches::BANDCAMP, was);
         assert!(off.rows.iter().all(|r| r.id.is_none() && r.missing && r.source.is_none()), "G1: Bandcamp off, none plays");
     }
 

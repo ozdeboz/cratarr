@@ -211,6 +211,7 @@ fn lanes_of(ptr: *const u8, len: usize) -> Vec<crate::Lane> {
             2 => Lane::Radio,
             3 => Lane::Autoplay,
             5 => Lane::Last,
+            6 => Lane::Repeat,
             _ => Lane::Other,
         })
         .collect()
@@ -253,6 +254,214 @@ pub unsafe extern "C" fn play_replace(ptr: *const u8, len: usize, current: i32, 
     answer_of(&crate::play_replace(&lanes, usize::try_from(current).ok(), added as usize, start as usize, keep != 0, most as usize))
 }
 
+/// What repeat changes of the queue ([`crate::repeat::repeat_round`]): `tracks` each track's number, little-endian u32s in room from
+/// `queue_alloc`, one track of the album or playlist having one number wherever it stands; `on` and `changed` 0 or 1. Its answer as
+/// `play_now`'s, a place named a second time a copy; null where nothing changes.
+///
+/// # Safety
+/// `ptr` and `len` room from `queue_alloc`, its bytes written (or `len` 0); `tracks` room for `len` u32s, written (or `len` 0).
+#[cfg(feature = "wasm-brake")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn repeat_round(ptr: *const u8, len: usize, tracks: *const u8, playing: u32, on: u32, changed: u32) -> *mut u8 {
+    let bytes = if tracks.is_null() || len == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(tracks, 4 * len) } };
+    let number = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    let queued = |(lane, b): (crate::Lane, &[u8])| crate::radio::Queued { key: String::new(), place: Some(number(b)), lane };
+    let queue: Vec<_> = lanes_of(ptr, len).into_iter().zip(bytes.chunks_exact(4)).map(queued).collect();
+    crate::repeat::repeat_round(&queue, playing as usize, on != 0, changed != 0).map_or(core::ptr::null_mut(), |made| answer_of(&made))
+}
+
+/// Where Previous goes on the queue's first track under repeat ([`crate::repeat::repeat_previous`]); below 0 for nowhere of its own.
+///
+/// # Safety
+/// `ptr` and `len` room from `queue_alloc`, its bytes written (or `len` 0).
+#[cfg(feature = "wasm-brake")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn repeat_previous(ptr: *const u8, len: usize, playing: u32) -> i32 {
+    crate::repeat::repeat_previous(&lanes_of(ptr, len), playing as usize).map_or(-1, |at| at as i32)
+}
+
+/// Whether a person is asked before the queue fills itself again ([`crate::repeat::asks_before_filling`]): 1 yes, 0 no.
+#[cfg(feature = "wasm-brake")]
+#[unsafe(no_mangle)]
+pub extern "C" fn asks_before_filling(to_come: u32, fills: u32) -> u32 {
+    u32::from(crate::repeat::asks_before_filling(to_come as usize, fills != 0))
+}
+
+/// The page's items in the one order ([`crate::lists::order_items`]): `by` 0 the artist, 1 the title, 2 the list's own value; `down` 1
+/// turned round. Each item in turn: its value (a byte: 0 none, 1 a number, 2 a text), its artist, its year, its title and its id (a
+/// byte: 0 none, 1 there), a text its length and UTF-8, a number its eight bytes, little-endian throughout. Its answer the items'
+/// places as u32s, as many as came, in room the page frees (`queue_free(ptr, 4 × count)`); null where it cannot be read.
+///
+/// # Safety
+/// `ptr` and `len` room from `queue_alloc`, its bytes written (or `len` 0).
+#[cfg(feature = "wasm-brake")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn order_items(ptr: *const u8, len: usize, by: u32, down: u32) -> *mut u8 {
+    let bytes = if ptr.is_null() || len == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(ptr, len) } };
+    let by = match by {
+        0 => crate::lists::By::Artist,
+        1 => crate::lists::By::Title,
+        _ => crate::lists::By::Value,
+    };
+    let Some(items) = items_of(bytes) else { return core::ptr::null_mut() };
+    let places: Vec<u8> = crate::lists::order_items(by, down != 0, &items).into_iter().flat_map(|p| (p as u32).to_le_bytes()).collect();
+    Box::into_raw(places.into_boxed_slice()) as *mut u8
+}
+
+/// The items `order_items` was handed; none where the bytes end within one.
+#[cfg(feature = "wasm-brake")]
+fn items_of(mut bytes: &[u8]) -> Option<Vec<crate::lists::Item>> {
+    fn taken<'a>(b: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+        let (head, rest) = b.split_at_checked(n)?;
+        *b = rest;
+        Some(head)
+    }
+    fn number(b: &mut &[u8]) -> Option<f64> {
+        Some(f64::from_le_bytes(taken(b, 8)?.try_into().ok()?))
+    }
+    fn text(b: &mut &[u8]) -> Option<String> {
+        let n = u32::from_le_bytes(taken(b, 4)?.try_into().ok()?) as usize;
+        Some(String::from_utf8_lossy(taken(b, n)?).into_owned())
+    }
+    /// A value where its byte says it is there.
+    fn where_said<T>(b: &mut &[u8], read: fn(&mut &[u8]) -> Option<T>) -> Option<Option<T>> {
+        if taken(b, 1)?[0] == 0 { Some(None) } else { read(b).map(Some) }
+    }
+    let mut out = Vec::new();
+    while !bytes.is_empty() {
+        let b = &mut bytes;
+        let (mut said, mut value) = (None, None);
+        match taken(b, 1)?[0] {
+            0 => {}
+            1 => value = Some(number(b)?),
+            _ => said = Some(text(b)?),
+        }
+        out.push(crate::lists::Item { text: said, number: value, artist: where_said(b, text)?, year: where_said(b, number)?, title: where_said(b, text)?, id: where_said(b, text)? });
+    }
+    Some(out)
+}
+
+/// Repeat and the one order as the page asks them, through these exports and in room of its own: each answers as the rule does, null
+/// and below 0 where it has nothing to say.
+#[cfg(all(test, feature = "wasm-brake"))]
+mod queue_and_order_exports {
+    use crate::Lane;
+    use crate::radio::Queued;
+
+    /// `ask`ed with `bytes` in room of the page's, the room freed after.
+    fn with_room<T>(bytes: &[u8], ask: impl FnOnce(*const u8, usize) -> T) -> T {
+        let room = super::queue_alloc(bytes.len());
+        // SAFETY: the room is as long as `bytes`, and freed once with that length.
+        unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), room, bytes.len()) };
+        let said = ask(room, bytes.len());
+        unsafe { super::queue_free(room, bytes.len()) };
+        said
+    }
+
+    /// The `count` words of an answer, its room freed.
+    fn words(answer: *mut u8, count: usize) -> Vec<u32> {
+        // SAFETY: an answer of `count` u32s, freed once.
+        let bytes = unsafe { core::slice::from_raw_parts(answer, 4 * count) }.to_vec();
+        unsafe { super::queue_free(answer, 4 * count) };
+        bytes.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect()
+    }
+
+    /// How many words a queue's answer holds: its count and place, then two a track.
+    fn long(answer: *mut u8) -> usize {
+        // SAFETY: an answer's first word is its count.
+        2 + 2 * unsafe { answer.cast::<u32>().read_unaligned() } as usize
+    }
+
+    /// Queues in the page's bytes: 0 the queue's own, 1 added by hand, 6 the round ahead; each with its track's number.
+    const QUEUES: [&[(u8, u32)]; 4] = [
+        &[(0, 1), (0, 2), (1, 9), (0, 3)],
+        &[(0, 1), (0, 2), (6, 1), (6, 2)],
+        &[(0, 2), (0, 1), (6, 1), (6, 2)],
+        &[(0, 1), (6, 1)],
+    ];
+
+    #[test]
+    fn the_page_repeats_as_the_rule_does() {
+        let lane = |b: u8| [Lane::Own, Lane::Next, Lane::Radio, Lane::Autoplay, Lane::Other, Lane::Last, Lane::Repeat][usize::from(b)];
+        let (mut made, mut nothing) = (0, 0);
+        for queue in QUEUES {
+            let lanes: Vec<u8> = queue.iter().map(|q| q.0).collect();
+            let numbers: Vec<u8> = queue.iter().flat_map(|q| q.1.to_le_bytes()).collect();
+            let of: Vec<Queued> = queue.iter().map(|&(b, n)| Queued { key: String::new(), place: Some(n), lane: lane(b) }).collect();
+            for (playing, on, changed) in (0..queue.len()).flat_map(|p| [(p, 0, 0), (p, 1, 0), (p, 1, 1), (p, 0, 1)]) {
+                let said = with_room(&lanes, |l, len| with_room(&numbers, |n, _| unsafe { super::repeat_round(l, len, n, playing as u32, on, changed) }));
+                let rule = crate::repeat::repeat_round(&of, playing, on != 0, changed != 0);
+                assert_eq!(said.is_null(), rule.is_none(), "{queue:?} at {playing}, on {on}, changed {changed}");
+                let Some(rule) = rule else {
+                    nothing += 1;
+                    continue;
+                };
+                let answer = words(said, long(said));
+                assert_eq!((answer[0] as usize, answer[1] as usize), (rule.order.len(), rule.at));
+                let placed: Vec<(usize, Lane)> = answer[2..].chunks_exact(2).map(|w| (w[0] as usize, lane(w[1] as u8))).collect();
+                assert_eq!(placed, rule.order.iter().map(|p| (p.from, p.lane)).collect::<Vec<_>>());
+                made += 1;
+            }
+        }
+        assert!(made > 5 && nothing > 5, "both answers met: {made} made, {nothing} nothing");
+        // No numbers handed over, or no queue: nothing to repeat, and nothing read.
+        assert!(with_room(&[0, 0], |l, len| unsafe { super::repeat_round(l, len, core::ptr::null(), 0, 1, 0) }).is_null());
+        assert!(unsafe { super::repeat_round(core::ptr::null(), 0, core::ptr::null(), 0, 1, 0) }.is_null());
+    }
+
+    #[test]
+    fn the_page_goes_back_and_is_asked_as_the_rule_says() {
+        let back = |lanes: &[u8], playing| with_room(lanes, |l, len| unsafe { super::repeat_previous(l, len, playing) });
+        assert_eq!([back(&[0, 0, 0, 5, 6], 0), back(&[0, 0, 0, 5, 6], 1), back(&[0, 6], 0)], [2, -1, -1]);
+        assert_eq!([(0, 1), (0, 0), (1, 1)].map(|(to_come, fills)| super::asks_before_filling(to_come, fills)), [1, 0, 0]);
+    }
+
+    /// An item as the page writes it (web/src/lib/wasm/order.ts): its value, then its artist, year, title and id, each where it is there.
+    fn written(item: &serde_json::Value, value: &serde_json::Value) -> Vec<u8> {
+        let text = |t: &str| [&(t.len() as u32).to_le_bytes(), t.as_bytes()].concat();
+        let field = |v: &serde_json::Value| match v {
+            serde_json::Value::String(t) => [vec![1], text(t)].concat(),
+            serde_json::Value::Number(n) => [vec![1], n.as_f64().unwrap().to_le_bytes().to_vec()].concat(),
+            _ => vec![0],
+        };
+        let first = match value {
+            serde_json::Value::String(t) => [vec![2], text(t)].concat(),
+            other => field(other),
+        };
+        [first, field(&item["artist"]), field(&item["year"]), field(&item["title"]), field(&item["id"])].concat()
+    }
+
+    /// The shared vectors (shared/order-vectors.json), each order asked in the page's bytes; bytes that end within an item are not read.
+    #[test]
+    fn the_page_orders_what_the_vectors_order() {
+        let vectors: serde_json::Value = serde_json::from_str(include_str!("../../../shared/order-vectors.json")).unwrap();
+        let ordered = |bytes: &[u8], count: usize, by: u32, down: u32| {
+            let answer = with_room(bytes, |p, len| unsafe { super::order_items(p, len, by, down) });
+            (!answer.is_null()).then(|| words(answer, count))
+        };
+        for case in vectors["cases"].as_array().unwrap() {
+            let items = case["items"].as_array().unwrap();
+            for asked in case["orders"].as_array().unwrap() {
+                let field = asked["field"].as_str().unwrap();
+                let by = ["artist", "title"].iter().position(|f| *f == field).unwrap_or(2) as u32;
+                let bytes: Vec<u8> = items.iter().flat_map(|i| written(i, if by == 2 { &i[field] } else { &serde_json::Value::Null })).collect();
+                let at = ordered(&bytes, items.len(), by, u32::from(asked["down"].as_bool().unwrap())).unwrap();
+                let ids: Vec<&serde_json::Value> = at.iter().map(|i| &items[*i as usize]["id"]).collect();
+                assert_eq!(ids, asked["ids"].as_array().unwrap().iter().collect::<Vec<_>>(), "{} {field}", case["name"]);
+            }
+        }
+        // A text of the list's own is read as one, beside an item without any.
+        let own = |id: &str, value: serde_json::Value| written(&serde_json::json!({ "id": id }), &value);
+        let three = [own("a", serde_json::Value::Null), own("b", "Zeal".into()), own("c", "Ebb".into())].concat();
+        assert_eq!(ordered(&three, 3, 2, 0), Some(vec![2, 1, 0]));
+        let whole = own("b", "Zeal".into());
+        assert_eq!((1..whole.len()).filter(|&n| ordered(&whole[..n], 1, 2, 0).is_some()).count(), 0, "cut short");
+        // Nothing handed over: nothing in order, and nothing read.
+        assert_eq!(ordered(&[], 0, 1, 0), Some(vec![]));
+        assert!(words(unsafe { super::order_items(core::ptr::null(), 7, 0, 0) }, 0).is_empty());
+    }
+}
+
 /// How many tracks added by hand a Play's sheet asks about ([`crate::added_waiting`]): `current` below 0 when none plays.
 ///
 /// # Safety
@@ -274,6 +483,7 @@ fn answer_of(made: &crate::PlayNow) -> *mut u8 {
         Lane::Autoplay => 3,
         Lane::Other => 4,
         Lane::Last => 5,
+        Lane::Repeat => 6,
     };
     let words = [made.order.len() as u32, made.at as u32].into_iter().chain(made.order.iter().flat_map(|p| [p.from as u32, byte(p.lane)]));
     let bytes: Vec<u8> = words.flat_map(u32::to_le_bytes).collect();

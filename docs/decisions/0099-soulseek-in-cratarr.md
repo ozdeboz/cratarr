@@ -149,3 +149,19 @@ and waiting for a tick.
   and Search now takes it up again" no longer holds: the track holds at its step under its tick until its source can be
   asked again, then takes up the same candidate
   ([AID-1](../reference/spec/outside-sources.md#aid-1-a-fetched-file-is-named-by-its-sound)).
+
+## Amendment (2026-12-26): a length up to ten seconds off is heard
+
+The owner: "If the 10s is silence we know what to do best". "a length more than 2 s off the recording's" is a fault
+only where the sound says so: up to ten seconds shorter, a file passes where it ends by itself; up to ten longer,
+where what it has more is silence ([0080](0080-single-track-intake.md), amended the same day).
+
+The search drops such a file before it is ever heard, by its listed length. Asked by question, the owner: "Yes, last and
+with a tick".
+
+- **A folder with a track listed two to ten seconds off is offered too**, where no folder holds every track by title and
+  length: after those that hold more files than the list, before those found by titles alone. It says how far off beside
+  its tick ("Track 4 is 7 s shorter").
+- **It is never certain**, so nothing fetches it without a tick; a tick on another folder never goes on to it.
+- **Once fetched it is judged by its sound**, as above. For a record's missing tracks alone it is the same.
+- "within 2 s" stays the rule for what fits: for which edition a copy is, for a twin, and for what starts by itself.

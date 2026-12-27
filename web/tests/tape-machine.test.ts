@@ -57,14 +57,11 @@ test('Start and stop off: a pause stands at once; Next without its wind is a cut
   m.free();
 });
 
-test('repeat all goes round the queue; repeat one plays the track again', () => {
+test('repeat goes round the queue', () => {
   const last: Here = { ...MID, track: 2 };
   const all = playing({ ...ON, repeat: 'all' }, last);
   assert.deepEqual(all.run({ kind: 'track-ended' }), [{ do: 'go-to', track: 0, at: { at: 'start' } }, { do: 'play', way: 'forwards' }]);
   all.m.free();
-  const one = playing({ ...ON, repeat: 'one' }, MID);
-  assert.deepEqual(one.run({ kind: 'track-ended' }), [{ do: 'go-to', track: 1, at: { at: 'start' } }, { do: 'play', way: 'forwards' }]);
-  one.m.free();
 });
 
 // The owner, 2026-11-04: Next with Autoplay's picks on their way winds to the end like any Next; straight on into the

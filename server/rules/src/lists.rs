@@ -762,7 +762,9 @@ fn by(a: &Key, b: &Key, down: bool) -> Ordering {
         (Key::Number(Some(x)), Key::Number(Some(y))) => x.total_cmp(y),
         (Key::Text(x), Key::Text(y)) => return x.is_none().cmp(&y.is_none()),
         (Key::Number(x), Key::Number(y)) => return x.is_none().cmp(&y.is_none()),
-        (Key::Text(_), Key::Number(_)) | (Key::Number(_), Key::Text(_)) => Ordering::Equal,
+        // A text beside an item that has none of it (its number, not known): the known one first.
+        (Key::Text(x), Key::Number(_)) => return x.is_none().cmp(&true),
+        (Key::Number(_), Key::Text(y)) => return true.cmp(&y.is_none()),
     };
     if down { known.reverse() } else { known }
 }
@@ -812,10 +814,45 @@ fn keys(field: &str, read: fn(&Facts) -> Key, f: &Facts) -> Vec<Key> {
 /// artist, then title, then id, turned round with the rest. None: a field no list orders by.
 pub fn order(field: &str, down: bool, items: &[Facts]) -> Option<Vec<usize>> {
     let read = field_of(field)?;
-    let keyed: Vec<Vec<Key>> = items.iter().map(|f| keys(field, read, f)).collect();
-    let mut at: Vec<usize> = (0..items.len()).collect();
+    Some(places(items.iter().map(|f| keys(field, read, f)).collect(), down))
+}
+
+/// The places of items in the order of their keys, up or `down`; equals as they came.
+fn places(keyed: Vec<Vec<Key>>, down: bool) -> Vec<usize> {
+    let mut at: Vec<usize> = (0..keyed.len()).collect();
     at.sort_by(|&a, &b| keyed[a].iter().zip(&keyed[b]).map(|(x, y)| by(x, y, down)).find(|o| o.is_ne()).unwrap_or(Ordering::Equal));
-    Some(at)
+    at
+}
+
+/// What the page orders a list by: the artist, the title (a playlist's or a crate's name), or a value of the list's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum By {
+    Artist,
+    Title,
+    Value,
+}
+
+/// An item as the page hands it to the one order: its own value where the list goes by one, and what ties are broken by, each where
+/// it has it (none of them: equals stay as they came, as a crate's records do).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Item {
+    pub text: Option<String>,
+    pub number: Option<f64>,
+    pub artist: Option<String>,
+    pub year: Option<f64>,
+    pub title: Option<String>,
+    pub id: Option<String>,
+}
+
+/// [`order`] of the page's items: the same collation, unknowns and ties.
+pub fn order_items(by: By, down: bool, items: &[Item]) -> Vec<usize> {
+    let of = |s: &Option<String>| text(s.as_deref());
+    let keys = |i: &Item| match by {
+        By::Artist => vec![of(&i.artist), Key::Number(i.year), of(&i.title), of(&i.id)],
+        By::Title => vec![of(&i.title), of(&i.artist), of(&i.id)],
+        By::Value => vec![if i.text.is_some() { of(&i.text) } else { Key::Number(i.number) }, of(&i.artist), of(&i.title), of(&i.id)],
+    };
+    places(items.iter().map(keys).collect(), down)
 }
 
 // ---- "A record is on" (LC9) ----

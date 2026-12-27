@@ -35,20 +35,20 @@ export type Asked = {
 /** Whether a request is still open: by its state; one just made, by its status (it has no state yet). */
 export const requestOpen = (r: Asked | null | undefined): boolean => !!r && (r.state ? isOpen(r.state) : r.status === 'pending' || r.status === 'approved');
 
-/** How far a fetch has come, 0 to 1: Lidarr's or Soulseek's, the further; none while nothing fetches. */
+/** How far a fetch has come, 0 to 1: Lidarr's or Soulseek's, the further (whole while its files are checked); none while nothing
+ *  fetches. */
 export function fillOf(s: RequestState | null | undefined): number | null {
   if (s?.state !== 'wanted') return null;
   const lidarr = s.lidarr?.state === 'fetching' ? s.lidarr.done : null;
-  const soulseek = s.soulseek?.state === 'fetching' ? s.soulseek.percent / 100 : null;
+  const soulseek = s.soulseek?.state === 'fetching' ? s.soulseek.percent / 100 : s.soulseek?.state === 'checking' ? 1 : null;
   return lidarr === null && soulseek === null ? null : Math.max(lidarr ?? 0, soulseek ?? 0);
 }
 
 /** What a Want that waits says, wherever it shows (RQ01.9: its row, and a story's Lidarr line, PB4): for its asker's room, for
- *  space, for its album's release. */
-export const WAITS_FOR = { room: 'Waits for room', space: 'Waits: the server is short of space', release: 'Waits for its release' } as const;
+ *  space, for its album's release; or for an administrator, where its record is whole only in someone else's own music (WNT-4). */
+export const WAITS_FOR = { room: 'Waits for room', space: 'Waits: the server is short of space', release: 'Waits for its release', administrator: 'Waits for an administrator' } as const;
 
-/** A Want under way with nothing more to say: the server's words for it (shared/request-states.json `on_its_way`; SD3: never an
- *  approval word). */
+/** A Want under way with nothing more to say (SD3: never an approval word). */
 export const ON_ITS_WAY = 'On its way';
 
 /** Its state in words, as the Requests page says it: the server's state, never worked out again here. `said` says when. */
@@ -57,20 +57,16 @@ export function standing(r: Asked, said: (t: number) => string): string {
   if (!s) return r.status === 'pending' ? `Waiting · ${said(r.at)}` : (r.line || ON_ITS_WAY);
   switch (s.state) {
     case 'waiting_for_approval':
-      return `Waiting · ${said(r.at)}`;
-    case 'waiting_for_room': {
-      // Its room's numbers where the server read them (none: both 0, and only that it waits is said).
-      const line = s.used || s.room ? roomLine(s.used, s.room / GB) : null;
-      return line ? `${WAITS_FOR.room} · ${line}` : WAITS_FOR.room;
-    }
+    case 'waiting_for_room':
     case 'waiting_for_space':
-      return WAITS_FOR.space;
+      return waitingWords(r, s, said);
     case 'delivered':
       return `Delivered · ${said(r.decided_at ?? r.at)}`;
     case 'declined':
       return r.reason ? `Declined: ${r.reason}` : 'Declined';
     case 'cancelled':
-      return `Taken back · ${said(r.at)}`;
+      // Cancelled by itself, with why; else its asker's, or an administrator's, doing.
+      return r.reason ? `Cancelled · ${r.reason}` : `Taken back · ${said(r.at)}`;
     case 'rejected':
       return 'Rejected';
     case 'done':
@@ -85,23 +81,37 @@ export function standing(r: Asked, said: (t: number) => string): string {
   }
 }
 
-/** A Want under way in words: how far its fetch has come, who looks for it, Soulseek's word, else the server's line. */
+/** What a request that waits is waiting for: an administrator (WNT-4), an answer, its asker's room, or the server's space. */
+function waitingWords(r: Asked, s: Extract<RequestState, { state: 'waiting_for_approval' | 'waiting_for_room' | 'waiting_for_space' }>, said: (t: number) => string): string {
+  if (s.state === 'waiting_for_space') return WAITS_FOR.space;
+  if (s.state === 'waiting_for_approval') return waitsForAdministrator(r) ? WAITS_FOR.administrator : `Waiting · ${said(r.at)}`;
+  // Its room's numbers where the server read them (none: both 0, and only that it waits is said).
+  const line = s.used || s.room ? roomLine(s.used, s.room / GB) : null;
+  return line ? `${WAITS_FOR.room} · ${line}` : WAITS_FOR.room;
+}
+
+/** A Want under way in words: how far its fetch has come, who looks for it, a fetcher that doesn't answer, Soulseek's word, a stuck
+ *  Lidarr, else the server's line. */
 function wantedWords(r: Asked, s: Extract<RequestState, { state: 'wanted' }>): string {
+  if (s.soulseek?.state === 'checking') return 'Checking its files';
   const done = fillOf(s);
   if (done !== null) return `Being fetched · ${Math.round(done * 100)}%`;
   if (s.lidarr?.state === 'looking') return 'Lidarr is looking for it';
   const w = s.soulseek;
   if (w?.state === 'searching') return 'Soulseek is looking for it';
   if (w?.state === 'found') return 'Found on Soulseek';
+  if (s.lidarr?.state === 'not_answering') return "Lidarr isn't answering";
   if (w?.state === 'waiting') return w.why || 'Not found yet';
   if (w?.state === 'stuck') return w.why || 'Stuck';
+  if (s.lidarr?.state === 'stuck') return "Lidarr can't fetch it";
   return r.line || ON_ITS_WAY;
 }
 
 /** Its row's tone: declined, rejected, stuck, or wanted with nothing fetching it (the server's `hand_over_again`), said so. */
 export function standingTone(r: Asked): 'bad' | null {
   const s = r.state?.state;
-  const stuck = r.state?.state === 'wanted' && r.state.soulseek?.state === 'stuck';
+  const wanted = r.state?.state === 'wanted' ? r.state : null;
+  const stuck = wanted?.soulseek ? wanted.soulseek.state === 'stuck' : wanted?.lidarr?.state === 'stuck';
   return s === 'declined' || s === 'rejected' || stuck || !!r.hand_over_again ? 'bad' : null;
 }
 
@@ -128,6 +138,10 @@ export function markOfState(r: Asked | null | undefined): RequestMark | null {
  *  so one waiting for room or for space is approved, and its asker's to take back. */
 export const mayTakeBack = (r: { status: string; user: string }, me: string | null | undefined, answers: boolean): boolean =>
   (r.status === 'pending' || r.status === 'approved') && (r.user === me || answers);
+
+/** Whether a request waits for an administrator (WNT-4): its record is whole only in someone else's own music, and saving that copy
+ *  into a main library answers it. One still pending waits for no such thing. */
+export const waitsForAdministrator = (r: Asked): boolean => r.state?.state === 'waiting_for_approval' && r.status === 'approved';
 
 /** Hand over again (W5, G2): for those who answer requests, where the server says no fetcher has spoken of one wanted. */
 export const handOverAgain = (r: Asked, answers: boolean) => answers && r.hand_over_again === true;

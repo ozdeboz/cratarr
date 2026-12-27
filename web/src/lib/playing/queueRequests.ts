@@ -27,7 +27,7 @@ export function withRequests<T extends Lane>(upcoming: readonly T[], asked: read
  *  Autoplay's begin (decisions 0033, 0036). */
 export function laneEnd(before: string | null | undefined, now: string | null | undefined): boolean {
   const group = (l: string | null | undefined) => (l === 'next' || l === 'last' ? 'hand' : (l ?? 'own'));
-  return group(before) !== group(now) && (group(before) === 'hand' || now === 'radio' || now === 'autoplay');
+  return group(before) !== group(now) && (group(before) === 'hand' || now === 'radio' || now === 'autoplay' || now === 'repeat');
 }
 
 /** Whether the requests show: as this device's user last chose, else on while they let others follow them. */

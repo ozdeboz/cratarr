@@ -18,6 +18,7 @@ bandcampPreview.ts
 beats.ts
 calls.ts
 didNotStart.ts
+fillAsk.svelte.ts
 following.svelte.ts
 hearts.svelte.ts
 level.svelte.ts

@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 
-use super::{EventId, IncomingService, KeepResult, Located, MoveAsked, PlayData, files_under, queue};
+use super::{EventId, IncomingService, KeepResult, Located, MoveAsked, PlayData, PutBy, files_under, queue};
 use cratarr_base::turn::Turn;
 use cratarr_core::app::error::ToggleError;
 use cratarr_core::app::library::epoch_now;
@@ -579,6 +579,9 @@ impl IncomingService {
         self.writes_in(&music).await?;
         let c = self.lib.catalogue();
         let Event::AlbumReplacedFromCopy { copies, replaced, to_dir, .. } = &event else { unreachable!() };
+        // The copies' steps come after the old files', which go to their own library's trash by renames.
+        let steps = self.steps(&event).ok_or_else(|| ToggleError::Refused("the folders are not in use any more".into()))?;
+        self.fits(&steps[replaced.len()..], PutBy::Copies, &music).await?;
         let play = self.play_data_of_copy(to_dir.0, replaced, copies).await;
         let underway = self.intend(now, &event, acting.account())?;
         let id = underway.id();
@@ -757,6 +760,8 @@ impl IncomingService {
         self.journal.write_blocking(|tx| self.journal.done(tx, id, super::COPIED, epoch_now(), &serde_json::json!(made))).map_err(after)?;
         let (c, written) = (self.lib.catalogue(), event.clone());
         cratarr_core::run::spawn_blocking(move || rows_of_copy(&c, &written, &shared)).await.map_err(|e| after(anyhow::anyhow!("{e}")))?.map_err(after)?;
+        let trashed: Vec<_> = replaced.iter().map(|r| (r.from.clone(), r.to.clone())).collect();
+        self.old_files_follow(&trashed).await;
         super::tell_moved(&self.lib, title, &moved_pairs(event, false), if hold_gone { super::Told::Came } else { super::Told::Both }).await;
         Ok(())
     }
@@ -890,6 +895,8 @@ impl IncomingService {
         let tokens: Vec<&String> = taken.iter().map(|(_, token)| token).collect();
         self.journal.write_blocking(|tx| self.journal.done(tx, entry.id, super::UNCOPIED, now, &serde_json::json!({ "stamp": stamp, "tokens": tokens })))?;
         self.journal.write_blocking(|tx| self.journal.mark_undone(tx, entry.id, now, acting.account()))?;
+        let back: Vec<_> = replaced.iter().map(|r| (r.to.clone(), r.from.clone())).collect();
+        self.old_files_follow(&back).await;
         super::tell_moved(&self.lib, title, &moved_pairs(&entry.event, true), super::Told::Both).await;
         *self.owned.lock().await = None;
         catalogue.poke();
@@ -928,6 +935,14 @@ impl IncomingService {
         let music = planned.root.clone();
         self.writes_in(&at.root).await?;
         self.writes_in(&music).await?;
+        let quality = self.quality_at(source_id, FolderKey::of_row(planned.main));
+        let convert = self.to_convert(&at, quality).await;
+        // No room (CPY-8): said before the old cover is kept. What is converted first is asked after, by its new sizes.
+        if convert.is_empty() {
+            let step = |(rel, to): &(String, String)| cratarr_base::moves::Step { from: (at.root.clone(), format!("{}/{rel}", at.dir.dir)), to: (music.clone(), to.clone()) };
+            let steps: Vec<_> = planned.plan.moves.iter().map(step).collect();
+            self.fits(&steps, PutBy::Moves, &music).await?;
+        }
         // The old copy's cover kept (0.9.5, the owner's choice in the ask; COU.12 (b)): the record's chosen cover in Cratarr's store
         // where no hand picked one, before the old files go to the trash; nothing written into the new copy.
         if keep && let Some(record) = cratarr_domain::ids::served::record_number(album_id) {
@@ -938,8 +953,6 @@ impl IncomingService {
                 Ok(Ok(_)) => {}
             }
         }
-        let quality = self.quality_at(source_id, FolderKey::of_row(planned.main));
-        let convert = self.to_convert(&at, quality).await;
         if let (false, Some(limit)) = (convert.is_empty(), quality.limit()) {
             return Ok(self.enqueue(source_id, at, queue::Action::Replace, year, convert, limit, planned.plan.folder, planned.main, acting));
         }
@@ -1065,6 +1078,8 @@ impl IncomingService {
             release_group: at.dir.release_group.clone(),
             converted,
         };
+        let steps = self.steps(&event).ok_or_else(|| ToggleError::Refused("the folders are not in use any more".into()))?;
+        self.fits(&steps, PutBy::Moves, &music).await?;
         let underway = self.intend(now, &event, by)?;
         let id = underway.id();
         if let Some(job) = job {
@@ -1085,9 +1100,8 @@ impl IncomingService {
         if let Some(p) = playing.as_mut() {
             self.hold(p, acting).await;
         }
-        let steps = self.steps(&event).ok_or_else(|| ToggleError::Refused("the folders are not in use any more".into()))?;
         // The new copy told to the catalogue as its record's before its files appear (COU.17 (d), COU.7, T-COU-16).
-        self.place(at, main, &plan.folder).await;
+        self.place(&at.album.id, (at.dir.folder, at.dir.dir.clone()), main, &plan.folder).await;
         let (files, held, t) = (self.files.clone(), underway.clone(), turn.clone());
         let moved = cratarr_core::run::spawn_blocking(move || {
             let _held = held;
@@ -1127,6 +1141,7 @@ impl IncomingService {
         for m in replaced.iter().chain(moves) {
             changes.push(if back { (m.to.clone(), m.from.clone()) } else { (m.from.clone(), m.to.clone()) });
         }
+        self.old_files_follow(&changes).await;
         super::tell_moved(&self.lib, title, &changes, if hold_gone { super::Told::Came } else { super::Told::Both }).await;
     }
 
@@ -1224,40 +1239,25 @@ mod tests {
         }
     }
 
-    /// Files as the disk has them, but the own copy's files vanish after the first `n` are copied (RY01.5: Bob deletes his copy
-    /// mid-copy): those copied as `moves::copy` copies them, then "not there".
-    struct VanishesAfter(usize);
-
-    impl cratarr_base::ports::Files for VanishesAfter {
-        fn trash(&self, turn: &cratarr_base::turn::Turn, folder: &std::path::Path, rel: &str, now_epoch: i64) -> anyhow::Result<String> {
-            cratarr_file_changes::trash::trash(turn, folder, rel, now_epoch)
-        }
-        fn restore(&self, turn: &cratarr_base::turn::Turn, folder: &std::path::Path, token: &str) -> anyhow::Result<String> {
-            cratarr_file_changes::trash::restore(turn, folder, token)
-        }
-        fn purge(&self, turn: &cratarr_base::turn::Turn, folder: &std::path::Path, now_epoch: i64, keep_days: u32) -> anyhow::Result<usize> {
-            cratarr_file_changes::trash::purge(turn, folder, now_epoch, keep_days)
-        }
-        fn can_write(&self, _folder: &std::path::Path) -> bool {
-            true
-        }
-        fn move_all(&self, turn: &cratarr_base::turn::Turn, plan: &[Step]) -> anyhow::Result<()> {
-            cratarr_file_changes::moves::apply(turn, plan)
-        }
-        fn move_back(&self, turn: &cratarr_base::turn::Turn, plan: &[Step]) -> anyhow::Result<()> {
-            cratarr_file_changes::moves::revert(turn, plan)
-        }
-        fn clear_parts(&self, turn: &cratarr_base::turn::Turn, plan: &[Step]) {
-            cratarr_file_changes::moves::clear_parts(turn, plan)
-        }
-        fn copy_all(&self, turn: &cratarr_base::turn::Turn, plan: &[Step]) -> anyhow::Result<Vec<bool>> {
-            for s in plan.iter().take(self.0) {
-                cratarr_file_changes::moves::clone_file(turn, &s.from.0.join(&s.from.1), &s.to.0.join(&s.to.1))?;
-            }
-            anyhow::bail!("{} is not there", plan[self.0].from.1)
-        }
-        fn shares(&self, _from: &std::path::Path, _to: &std::path::Path) -> bool {
-            false
+    /// CPY-8's table 6: an old file waits for the copy that this Replace puts in the trash, and for it again after its Undo.
+    #[tokio::test]
+    async fn an_old_file_waits_on_through_a_replace_from_a_copy() {
+        use cratarr_store::old_files::OldFile;
+        let (svc, music, inc, ann, bob) = with_three_own("ry01-waits", RY01_DIR, RY01_DIR, Some("2019"), 2, 2).await;
+        let at = bobs_copy(&svc, &bob, RY01_DIR).await;
+        let new = (FolderKey::of_row(0), ry01_file(RY01_DIR, 1, "mp3"));
+        let waits = OldFile { old: (FolderKey::of_row(1), "W/1.mp3".into()), new: new.clone(), size: 1, modified: 1, copied: true, event: 7, at: 1 };
+        svc.journal.write_blocking(|tx| svc.journal.old_files_wait(tx, &[waits])).unwrap();
+        svc.old_files.read_again(&svc.journal);
+        let acting = cratarr_domain::serve::who::Acting::Cratarr;
+        let waits_for = || svc.journal.old_files().unwrap().remove(0).new;
+        let done = svc.replacing_from_copy(&at, (0, RY01_DIR.into()), None, None, &acting).await.unwrap();
+        let trashed = waits_for();
+        assert!(trashed.1.starts_with(".cratarr-trash/") && music.join(&trashed.1).is_file(), "{trashed:?}");
+        svc.undo(&done.undo.unwrap(), &acting).await.unwrap();
+        assert_eq!(waits_for(), new);
+        for d in [music, inc, ann, bob] {
+            std::fs::remove_dir_all(d).ok();
         }
     }
 
@@ -1267,7 +1267,12 @@ mod tests {
     #[tokio::test]
     async fn a_copy_cut_short_puts_musics_files_back_and_leaves_nothing() {
         let (svc, music, inc, ann, bob) = with_three_own("ry01-vanish", RY01_DIR, RY01_DIR, Some("2019"), 2, 2).await;
-        let svc = IncomingService { files: std::sync::Arc::new(VanishesAfter(1)), ..svc };
+        // Bob deletes his copy once its first file is copied.
+        let copy_all = Box::new(|turn: &cratarr_base::turn::Turn, plan: &[Step]| {
+            cratarr_file_changes::moves::clone_file(turn, &plan[0].from.0.join(&plan[0].from.1), &plan[0].to.0.join(&plan[0].to.1))?;
+            anyhow::bail!("{} is not there", plan[1].from.1)
+        });
+        let svc = IncomingService { files: std::sync::Arc::new(cratarr_file_changes::ports::DiskWith { copy_all, ..Default::default() }), ..svc };
         let (before, theirs) = (lying(&music), lying(&bob));
         let c = svc.lib.catalogue();
         let olds: Vec<Option<i64>> = (1..=2).map(|n| c.track_of(cratarr_domain::ids::FolderKey::of_row(0), &ry01_file(RY01_DIR, n, "mp3"))).collect();

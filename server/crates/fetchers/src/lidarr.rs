@@ -112,6 +112,8 @@ pub enum Progress {
     /// Its grab failed, or stalls (its queue row says a warning or an error, or failed): the next fetcher's turn (X1). What Lidarr
     /// says of it, and why where it gives it: its own words, which name paths and its address (W6: administrators' alone).
     Stuck { said: Option<String> },
+    /// Not known: Lidarr was asked and didn't answer. Never `statuses`' own word: its asker's, where the asking failed.
+    Away,
 }
 
 /// Lidarr's words when it takes a record (DW20): the closed set `fetch` answers with, which the requests' one reader of a request's

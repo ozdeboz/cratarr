@@ -281,12 +281,22 @@ pub fn limit_said(p: &Policy, status: StatusCode, headers: &HeaderMap, now: i64)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
     Limit(Option<Duration>),
+    /// Declined for everyone's load, not for ours: asked again after this.
+    Shed(Duration),
     Unreachable,
     Answered,
 }
 
+/// Whom MusicBrainz says a refusal is for (`X-RateLimit-Who`) where it is for everyone: its servers, or its search's, over what they
+/// carry. Anyone else named (an address, an application) is us.
+const EVERYONE: [&str; 2] = ["global", "search-shed"];
+/// The longest a question declined for everyone's load is waited out as one (`Answer::Shed`); told a longer wait, it is a limit's.
+const SHED_MOST: Duration = Duration::from_secs(10);
+
 pub fn answer_of(p: &Policy, status: StatusCode, headers: &HeaderMap, now: i64) -> Answer {
+    let everyone = || p.name == MUSICBRAINZ.name && headers.get("x-ratelimit-who").and_then(|w| w.to_str().ok()).is_some_and(|w| EVERYONE.contains(&w.trim()));
     match limit_said(p, status, headers, now) {
+        Some(said) if said.unwrap_or_default() <= SHED_MOST && everyone() => Answer::Shed(said.unwrap_or(Duration::from_secs(1))),
         Some(said) => Answer::Limit(said),
         None if status.is_server_error() => Answer::Unreachable,
         None => Answer::Answered,
@@ -582,10 +592,24 @@ impl Turn {
         self.paused()
     }
 
+    /// Its question declined for everyone's load heard (`Heard::Shed`): the turn held for what it said, no longer. The pause.
+    fn declined(&self, said: Duration) -> Paused {
+        if let Some(hold) = self.hear(Heard::Shed { said: said.as_secs().max(1) }) {
+            self.hold_as(Duration::from_secs(hold.wait), false);
+        }
+        self.paused()
+    }
+
+    /// Whether an answer declines its question for everyone's load, not for ours (`Answer::Shed`).
+    pub fn declines(&self, status: StatusCode, headers: &HeaderMap) -> bool {
+        matches!(answer_of(&self.policy, status, headers, self.now()), Answer::Shed(_))
+    }
+
     /// An answer's status and headers heard (`limit_said`, `heard`): its limit answer the pause, to tell whoever asked.
     pub fn heard_answer(&self, status: StatusCode, headers: &HeaderMap) -> Result<(), Paused> {
         match answer_of(&self.policy, status, headers, self.now()) {
             Answer::Limit(said) => Err(self.limited(said)),
+            Answer::Shed(said) => Err(self.declined(said)),
             Answer::Unreachable => self.heard_unreachable().map_or(Ok(()), Err),
             Answer::Answered => {
                 self.heard_quota(headers);
@@ -729,10 +753,7 @@ impl Turn {
         if own && self.policy.name == BANDCAMP.name {
             return "Bandcamp asked for a browser check".into();
         }
-        if unreachable {
-            return format!("{} could not be reached", cratarr_core::app::reach::label(self.policy.name));
-        }
-        Paused { source: self.policy.name, until: 0 }.to_string()
+        Paused { source: self.policy.name, until: 0, unreachable }.to_string()
     }
 
     /// Its source's connection name.
@@ -752,8 +773,9 @@ impl Turn {
 
     /// The pause it holds for, as the error an asker is told: its source, and until when.
     pub fn paused(&self) -> Paused {
-        let until = self.held.lock().unwrap_or_else(|p| p.into_inner()).map_or_else(|| self.now(), |h| h.until);
-        Paused { source: self.policy.name, until }
+        let held = self.held.lock().unwrap_or_else(|p| p.into_inner()).map(|h| (h.until, h.unreachable));
+        let (until, unreachable) = held.unwrap_or_else(|| (self.now(), false));
+        Paused { source: self.policy.name, until, unreachable }
     }
 }
 
@@ -767,11 +789,14 @@ pub struct Held(pub Option<Hold>);
 pub struct Paused {
     pub source: &'static str,
     pub until: i64,
+    /// It could not be reached (RN2.4): it asked no one to wait.
+    pub unreachable: bool,
 }
 
 impl std::fmt::Display for Paused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} asked Cratarr to wait", cratarr_core::app::reach::label(self.source))
+        let why = if self.unreachable { "could not be reached" } else { "asked Cratarr to wait" };
+        write!(f, "{} {why}", cratarr_core::app::reach::label(self.source))
     }
 }
 
@@ -928,6 +953,13 @@ pub mod fakes {
         at
     }
 
+    /// The same 503 saying it is for us, over what our own address may ask (MB-4): its `X-RateLimit-Who` an address.
+    pub fn musicbrainz_ours(retry_after: Option<Option<&str>>) -> axum::response::Response {
+        let mut r = musicbrainz_busy(retry_after);
+        r.headers_mut().insert("x-ratelimit-who", axum::http::HeaderValue::from_static("192.0.2.4"));
+        r
+    }
+
     /// MusicBrainz's global limiter's 503 as captured on 2026-11-17 (its body and headers, `tests/fixtures/listings`), its
     /// Retry-After as it was (1), as `retry_after` says, or none.
     pub fn musicbrainz_busy(retry_after: Option<Option<&str>>) -> axum::response::Response {
@@ -973,7 +1005,7 @@ pub mod fakes {
 
     /// A print as the tests' AcoustID lookups take it.
     pub fn print() -> crate::acoustid::Print {
-        crate::acoustid::Print { fingerprint: "AQAAT0mUaEkSRZEGAA".into(), duration_secs: 241.0, damaged: 0, flaws: Default::default() }
+        crate::acoustid::Print { fingerprint: "AQAAT0mUaEkSRZEGAA".into(), duration_secs: 241.0, damaged: 0, flaws: Default::default(), levels: Vec::new() }
     }
 }
 
@@ -1271,7 +1303,7 @@ mod tests {
         let limited = crate::acoustid::lookup_in(&acoustid, |form| fake.answer(form), "key", &print, &crate::app::outside::By::for_tests()).await;
         assert_eq!(class(&limited.unwrap_err()), Failure::Paused { until: t0 + 600 });
         let rate = discogs.heard_answer(StatusCode::TOO_MANY_REQUESTS, &headers(&[("retry-after", "300".into())]));
-        assert_eq!(rate, Err(Paused { source: "discogs", until: t0 + 300 }));
+        assert_eq!(rate, Err(Paused { source: "discogs", until: t0 + 300, unreachable: false }));
         bandcamp.hold_until(t0 + 86_400, None);
         assert_eq!([kept("acoustid"), kept("discogs"), kept("bandcamp")], [Some(t0 + 600), Some(t0 + 300), Some(t0 + 86_400)], "kept as each is set");
         assert!(journal.pause("bandcamp").unwrap().is_some_and(|p| p.own), "Bandcamp's its own deadline, in its row");
@@ -1297,7 +1329,7 @@ mod tests {
         assert_eq!(sent.len(), 2);
         assert!(sent[1] - start >= Duration::from_secs(600), "AcoustID asked at {:?}", sent[1] - start);
         assert!(discogs_at - start >= Duration::from_secs(300), "Discogs asked at {:?}", discogs_at - start);
-        assert_eq!(bandcamp.take_within(false, Duration::from_secs(10)).await, Err(Paused { source: "bandcamp", until: t0 + 86_400 }));
+        assert_eq!(bandcamp.take_within(false, Duration::from_secs(10)).await, Err(Paused { source: "bandcamp", until: t0 + 86_400, unreachable: false }));
         assert!(fake.violations.lock().unwrap().is_empty(), "{:?}", fake.violations.lock().unwrap());
 
         // Kept beyond its cap (the clock ran ahead): cut to it as it is taken up, in the user data too.
@@ -1347,19 +1379,20 @@ mod tests {
 
         // The third, a refused connection, 30 s on: held 5 s, every asker, kept with its why; its trouble since the first.
         to(30).await;
-        assert_eq!(musicbrainz.heard_unreachable(), Some(Paused { source: "musicbrainz", until: t0 + 35 }), "the third holds");
+        assert_eq!(musicbrainz.heard_unreachable(), Some(Paused { source: "musicbrainz", until: t0 + 35, unreachable: true }), "the third holds");
         assert_eq!(musicbrainz.paused_until(), Some(t0 + 35));
         let row = journal.pause("musicbrainz").unwrap().unwrap();
         assert_eq!((row.until, row.why.as_deref(), row.own), (t0 + 35, Some("MusicBrainz could not be reached"), false), "kept in its row");
         assert_eq!(musicbrainz.out(), Some(Out { since: t0, until: t0 + 35, unreachable: true }));
-        assert_eq!(musicbrainz.take_within(false, Duration::from_secs(1)).await, Err(Paused { source: "musicbrainz", until: t0 + 35 }), "every asker waits");
+        assert_eq!(musicbrainz.paused().to_string(), "MusicBrainz could not be reached", "an asker is told the same: it asked no one to wait");
+        assert_eq!(musicbrainz.take_within(false, Duration::from_secs(1)).await, Err(Paused { source: "musicbrainz", until: t0 + 35, unreachable: true }), "every asker waits");
         assert_eq!((discogs.paused_until(), discogs.out()), (None, None), "Discogs never waits for MusicBrainz");
 
         // Each probe that fails doubles the hold to its cap: 10, 20, 40, then a minute each time.
         let mut at = 35;
         for wait in [10, 20, 40, 60, 60] {
             to(at).await;
-            assert_eq!(musicbrainz.heard_unreachable(), Some(Paused { source: "musicbrainz", until: t0 + at + wait }), "a probe failed at +{at}");
+            assert_eq!(musicbrainz.heard_unreachable(), Some(Paused { source: "musicbrainz", until: t0 + at + wait, unreachable: true }), "a probe failed at +{at}");
             at += wait;
         }
         assert_eq!(journal.pause("musicbrainz").unwrap().map(|p| p.until), Some(t0 + at), "each kept as it grows");
@@ -1422,7 +1455,7 @@ mod tests {
         let mb = Turn::with_clock(MUSICBRAINZ, clock);
         assert_eq!(mb.heard_answer(status(500), &none), Ok(()));
         assert_eq!(mb.heard_answer(status(500), &none), Ok(()));
-        assert_eq!(mb.heard_answer(status(503), &none), Err(Paused { source: "musicbrainz", until: t0 + 5 }), "its limit answer");
+        assert_eq!(mb.heard_answer(status(503), &none), Err(Paused { source: "musicbrainz", until: t0 + 5, unreachable: false }), "its limit answer");
         assert_eq!(mb.out().map(|o| o.unreachable), Some(false), "held for its limit, not for unreachability");
         tokio::time::advance(Duration::from_secs(6)).await;
         assert_eq!(mb.heard_answer(status(500), &none), Ok(()), "the limit answer ended the unreachable run: one 500 is one");
@@ -1432,14 +1465,14 @@ mod tests {
         let now = clock.now_secs();
         let limited = Turn::with_clock(MUSICBRAINZ, clock);
         for wait in [5, 10, 20] {
-            assert_eq!(limited.heard_answer(status(503), &none), Err(Paused { source: "musicbrainz", until: now + wait }));
+            assert_eq!(limited.heard_answer(status(503), &none), Err(Paused { source: "musicbrainz", until: now + wait, unreachable: false }));
             assert!(limited.out().is_some_and(|o| !o.unreachable), "a limit hold after {wait} s");
         }
 
         // Three unreachable answers: unreachability; the limit's run untouched, so a 503 after holds its first.
         let out = Turn::with_clock(MUSICBRAINZ, clock);
         let _ = (out.heard_unreachable(), out.heard_answer(status(502), &none));
-        assert_eq!(out.heard_answer(status(500), &none), Err(Paused { source: "musicbrainz", until: now + 5 }), "the third unreachable holds");
+        assert_eq!(out.heard_answer(status(500), &none), Err(Paused { source: "musicbrainz", until: now + 5, unreachable: true }), "the third unreachable holds");
         assert!(out.out().is_some_and(|o| o.unreachable));
         let after = out.heard_answer(status(503), &none).map_err(|p| p.until);
         assert_eq!(after, Err(now + 5), "after unreachability, a limit answer holds its first, not a doubled wait");

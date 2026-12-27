@@ -169,7 +169,7 @@ export const MENUS: Record<MenuKind, Kind> = {
     ],
   },
   // A genre's crate is a crate (SCENARIOS-DC1b CT1): no kind of its own, its entries as its entity sends them.
-  // A queue's Shuffle and Repeat are at its header's end, not large actions.
+  // A queue's Shuffle is at its header's end, not a large action.
   queue: {
     actions: [],
     cards: [

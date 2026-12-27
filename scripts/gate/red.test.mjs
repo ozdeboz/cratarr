@@ -15,6 +15,8 @@ const { kindOf, planOf, packageOf, selectionOf, buildsOf, casesOf, verdictOf } =
 test('each kind of test by its own runner', () => {
   assert.deepEqual(kindOf('scripts/gate/reach.test.mjs'), { kind: 'gate', args: '' });
   assert.deepEqual(kindOf('web/tests/shows.test.ts'), { kind: 'page', args: '' });
+  // A browser test, in a real browser (web/e2e): a fix of the page that shows nowhere else is proven red too.
+  assert.deepEqual(kindOf('web/e2e/search-label.e2e.mjs'), { kind: 'browser', args: '' });
   assert.deepEqual(kindOf('desktop/page.test.js'), { kind: 'desktop', args: '' });
   assert.deepEqual(kindOf('tools/code-shape/test_judge.py'), { kind: 'python', args: '' });
   // The mover's tests, which older commits name, in its own workspace: by their test binary.
@@ -30,8 +32,15 @@ test('each kind of test by its own runner', () => {
   assert.deepEqual(kindOf('words::one_splitter'), { kind: 'cargo', args: '--workspace words::one_splitter' });
 });
 
+test('every kind a file is taken for has its runner in the gate', () => {
+  const gate = readFileSync(fileURLToPath(new URL('../gate.sh', import.meta.url)), 'utf8').replace(/\r\n/g, '\n');
+  const runners = gate.slice(gate.indexOf('\nred_run() {'), gate.indexOf('no runner for'));
+  const files = ['scripts/gate/reach.test.mjs', 'web/tests/shows.test.ts', 'web/e2e/search-label.e2e.mjs', 'desktop/page.test.js', 'tools/code-shape/test_judge.py', 'android/app/src/test/java/app/cratarr/DeckTest.kt'];
+  for (const file of files) assert.match(runners, new RegExp(`^    ${kindOf(file)?.kind}\\)`, 'm'), file);
+});
+
 test('a value no runner takes has no kind', () => {
-  for (const test of ['server/crates/domain/src/lib.rs', 'web/src/lib/x.ts', 'desktop/main.js', 'android/app/src/main/java/A.kt', 'tools/code-shape/mover/src/main.rs', 'tools/code-shape/mover/src/lib.rs', 'tools/code-shape/mover/src/a b.rs', 'lib.rs', 'a b', '']) {
+  for (const test of ['server/crates/domain/src/lib.rs', 'web/src/lib/x.ts', 'web/e2e/browser.mjs', 'web/e2e/contract.check.mjs', 'desktop/main.js', 'android/app/src/main/java/A.kt', 'tools/code-shape/mover/src/main.rs', 'tools/code-shape/mover/src/lib.rs', 'tools/code-shape/mover/src/a b.rs', 'lib.rs', 'a b', '']) {
     assert.equal(kindOf(test), null, test);
   }
 });

@@ -54,6 +54,7 @@ pub mod holding;
 pub mod hygiene;
 pub mod ids;
 pub mod index;
+pub mod length;
 pub mod level;
 pub mod lines;
 pub mod lists;
@@ -62,6 +63,7 @@ pub mod plays;
 pub mod matcher;
 pub mod names;
 pub mod radio;
+pub mod repeat;
 pub mod scrobble;
 pub mod similarity;
 // The page's exports, and their own tests on the host: the page's asks through the exports with the device's module turned on,
@@ -209,8 +211,8 @@ pub fn spread<K: Eq + std::hash::Hash>(records: &[K], gap: usize) -> Vec<usize> 
 }
 
 /// The lane a queue track is in, as players hold it (decisions 0033 and 0036, amended): added by hand (Play next's, Add to
-/// queue's: each its own, SCENARIOS-PB), Radio's inserts, Autoplay's tail. The queue's own tracks have none. One closed
-/// set, so no player holds another.
+/// queue's: each its own, SCENARIOS-PB), Radio's inserts, Autoplay's tail, repeat's round ahead. The queue's own tracks have
+/// none. One closed set, so no player holds another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -219,10 +221,11 @@ pub enum QueueLane {
     Last,
     Radio,
     Autoplay,
+    Repeat,
 }
 
 impl QueueLane {
-    pub const ALL: &'static [QueueLane] = &[QueueLane::Next, QueueLane::Last, QueueLane::Radio, QueueLane::Autoplay];
+    pub const ALL: &'static [QueueLane] = &[QueueLane::Next, QueueLane::Last, QueueLane::Radio, QueueLane::Autoplay, QueueLane::Repeat];
 }
 
 impl From<QueueLane> for Lane {
@@ -232,6 +235,7 @@ impl From<QueueLane> for Lane {
             QueueLane::Last => Lane::Last,
             QueueLane::Radio => Lane::Radio,
             QueueLane::Autoplay => Lane::Autoplay,
+            QueueLane::Repeat => Lane::Repeat,
         }
     }
 }
@@ -246,6 +250,7 @@ pub enum Lane {
     Last,
     Radio,
     Autoplay,
+    Repeat,
     Other,
 }
 
@@ -258,6 +263,7 @@ impl Lane {
             Lane::Last => Some("last"),
             Lane::Radio => Some("radio"),
             Lane::Autoplay => Some("autoplay"),
+            Lane::Repeat => Some("repeat"),
         }
     }
 }
@@ -298,8 +304,8 @@ impl ByHand {
 }
 
 /// The place in the queue tracks added by hand go (decision 0033, amended): Play next (`next`) right after the playing
-/// one, so the newest come first; Add to queue (`last`) after everything to come but Autoplay's tail (the run of its
-/// tracks at the end): after the queue's own, Radio's inserts, those added before and any lane not known here. With
+/// one, so the newest come first; Add to queue (`last`) after everything to come but Autoplay's tail or repeat's round ahead (the run of
+/// its tracks at the end): after the queue's own, Radio's inserts, those added before and any lane not known here. With
 /// nothing playing, at the end.
 pub fn add_place(lanes: &[Lane], current: Option<usize>, by: ByHand) -> usize {
     let len = lanes.len();
@@ -309,7 +315,7 @@ pub fn add_place(lanes: &[Lane], current: Option<usize>, by: ByHand) -> usize {
             let next = (c + 1).min(len);
             match by {
                 ByHand::Next => next,
-                ByHand::Last => len - lanes[next..].iter().rev().take_while(|&&l| l == Lane::Autoplay).count(),
+                ByHand::Last => len - lanes[next..].iter().rev().take_while(|&&l| matches!(l, Lane::Autoplay | Lane::Repeat)).count(),
             }
         }
     }
@@ -377,9 +383,11 @@ pub fn play_queued(lanes: &[Lane], current: Option<usize>, matches: &[usize], mo
     let c = current?;
     let placed = |i: usize| Placed { from: i, lane: lanes[i] };
     if let Some(t) = matches.iter().copied().filter(|&m| m > c && m < len).min() {
-        let tail = (len - lanes.iter().rev().take_while(|&&l| l == Lane::Autoplay).count()).max(t + 1);
+        let tail = (len - lanes.iter().rev().take_while(|&&l| matches!(l, Lane::Autoplay | Lane::Repeat)).count()).max(t + 1);
         let by_hand = |lane: Lane| (c + 1..t).filter(move |&i| lanes[i] == lane);
-        let order = (0..=c).chain([t]).chain(by_hand(Lane::Next)).chain(t + 1..tail).chain(by_hand(Lane::Last)).chain(tail..len);
+        // One of repeat's round ahead: the round from it on, those passed at its end.
+        let passed = (c + 1..t).filter(|&i| lanes[i] == Lane::Repeat && lanes[t] == Lane::Repeat);
+        let order = (0..=c).chain([t]).chain(by_hand(Lane::Next)).chain(t + 1..tail).chain(by_hand(Lane::Last)).chain(tail..len).chain(passed);
         return Some(PlayNow { order: order.map(placed).collect(), at: c + 1 });
     }
     if c < len && matches.contains(&c) {
@@ -421,22 +429,23 @@ pub fn added_waiting(lanes: &[Lane], current: Option<usize>) -> usize {
 /// Shuffle, once (the owner, 2026-10-23: a queue always has an order; shuffle is an action, not a state): the new order
 /// of the tracks after the playing one, as places in the queue. The playing track stays; what was added by hand stays
 /// right after it, Radio's inserts for it right after those, Autoplay's tail last, each in its order; only the queue's
-/// own tracks are mixed (and tracks of another lane further on keep their order, after them). None when nothing plays
-/// or fewer than two own tracks are to come: nothing to mix.
+/// own tracks are mixed (and tracks of another lane further on keep their order, after them), and repeat's round ahead by itself,
+/// last. None when nothing plays or neither has two tracks to come: nothing to mix.
 pub fn shuffle_order(lanes: &[Lane], current: Option<usize>, rng: &mut Rng) -> Option<Vec<usize>> {
     let c = current.filter(|&c| c < lanes.len())?;
     let from = c + 1;
     let ahead = from + run(lanes, from, Lane::Next);
     let inserts = ahead + run(lanes, ahead, Lane::Radio);
     let rest = inserts..lanes.len();
-    let mut own: Vec<usize> = rest.clone().filter(|&i| lanes[i] == Lane::Own).collect();
-    if own.len() < 2 {
+    let of = |lane: Lane| rest.clone().filter(move |&i| lanes[i] == lane).collect::<Vec<usize>>();
+    let (mut own, mut round) = (of(Lane::Own), of(Lane::Repeat));
+    if own.len() < 2 && round.len() < 2 {
         return None;
     }
     rng.shuffle(&mut own);
-    let others = rest.clone().filter(|&i| !matches!(lanes[i], Lane::Own | Lane::Autoplay));
-    let tail = rest.filter(|&i| lanes[i] == Lane::Autoplay);
-    Some((from..inserts).chain(own).chain(others).chain(tail).collect())
+    rng.shuffle(&mut round);
+    let others = rest.clone().filter(|&i| !matches!(lanes[i], Lane::Own | Lane::Autoplay | Lane::Repeat));
+    Some((from..inserts).chain(own).chain(others).chain(of(Lane::Autoplay)).chain(round).collect())
 }
 
 /// Undo of a shuffle or a clear: which of the tracks that were to come (`before`, by their entries' keys) come back, as
@@ -456,14 +465,17 @@ pub fn take<T: Clone>(items: &[T], places: &[usize]) -> Vec<T> {
 mod tests {
     use super::*;
 
-    /// A queue track's lane is one of four, written as players hold them (Add to queue's its own since SCENARIOS-PB); any
-    /// other word is no lane.
+    /// A queue track's lane is one of five, written as players hold them (repeat's round ahead since MORE-8); any other word is no
+    /// lane.
     #[test]
-    fn a_queue_lane_is_one_of_four() {
+    fn a_queue_lane_is_one_of_five() {
         let written: Vec<_> = QueueLane::ALL.iter().map(|l| serde_json::to_value(l).unwrap()).collect();
-        assert_eq!(written, ["next", "last", "radio", "autoplay"].map(serde_json::Value::from));
-        assert!(serde_json::from_str::<QueueLane>("\"elsewhere\"").is_err(), "no fifth lane");
-        assert_eq!(QueueLane::ALL.iter().map(|&l| Lane::from(l)).collect::<Vec<_>>(), [Lane::Next, Lane::Last, Lane::Radio, Lane::Autoplay]);
+        assert_eq!(written, ["next", "last", "radio", "autoplay", "repeat"].map(serde_json::Value::from));
+        assert!(serde_json::from_str::<QueueLane>("\"elsewhere\"").is_err(), "no sixth lane");
+        assert_eq!(QueueLane::ALL.iter().map(|&l| Lane::from(l)).collect::<Vec<_>>(), [Lane::Next, Lane::Last, Lane::Radio, Lane::Autoplay, Lane::Repeat]);
+        let named: Vec<_> = QueueLane::ALL.iter().map(|&l| Lane::from(l).name().map(serde_json::Value::from)).collect();
+        assert_eq!(named, written.into_iter().map(Some).collect::<Vec<_>>(), "a lane's name is the word it is written as");
+        assert_eq!([Lane::Own.name(), Lane::Other.name()], [None, None]);
     }
 
     fn distinct(v: &[usize]) -> bool {

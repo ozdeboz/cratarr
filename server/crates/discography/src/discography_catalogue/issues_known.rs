@@ -54,11 +54,14 @@ pub fn copies_in(db: &Connection, record: i64, sure: &dyn Fn(i64) -> bool) -> Re
 pub(super) fn known_in(db: &Connection, only: Option<i64>, sure: &dyn Fn(i64) -> bool) -> Result<Vec<RecordKept>> {
     // SE2: the records' tables read here, made as the records.
     let _records = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Records>();
+    // One record's rows found by their key; asked as `?1 IS NULL OR …`, one record's cost a walk through every table.
+    let of = |column: &str| if only.is_some() { format!("{column} = ?1") } else { "?1 IS NULL".to_string() };
     let mut out: Vec<RecordKept> = db
-        .prepare_cached(
+        .prepare_cached(&format!(
             "SELECT id, COALESCE(title, ''), COALESCE(artist, ''), year, checked_by_hand FROM records
-              WHERE retired_at IS NULL AND merged_into IS NULL AND (?1 IS NULL OR id = ?1) ORDER BY id",
-        )?
+              WHERE retired_at IS NULL AND merged_into IS NULL AND {} ORDER BY id",
+            of("id")
+        ))?
         .query_map([only], |r| {
             let mut k = RecordKept { record: r.get(0)?, title: r.get(1)?, artist: r.get(2)?, made: r.get::<_, Option<i64>>(3)?.map(|y| y as i32), ..RecordKept::default() };
             k.references.checked_by_hand = r.get(4)?;
@@ -67,8 +70,9 @@ pub(super) fn known_in(db: &Connection, only: Option<i64>, sure: &dyn Fn(i64) ->
         .collect::<rusqlite::Result<_>>()?;
     let had: HashSet<i64> = db
         .prepare_cached(&format!(
-            "SELECT DISTINCT t.record FROM files f JOIN tracks t ON t.id = f.track WHERE t.record IS NOT NULL AND t.retired_at IS NULL AND {} AND (?1 IS NULL OR t.record = ?1)",
-            cratarr_store::catalogue::PRESENT_F
+            "SELECT DISTINCT t.record FROM files f JOIN tracks t ON t.id = f.track WHERE t.record IS NOT NULL AND t.retired_at IS NULL AND {} AND {}",
+            cratarr_store::catalogue::PRESENT_F,
+            of("t.record")
         ))?
         .query_map([only], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
@@ -77,7 +81,7 @@ pub(super) fn known_in(db: &Connection, only: Option<i64>, sure: &dyn Fn(i64) ->
     let mut counted: HashMap<i64, usize> = HashMap::new();
     let mut named: HashSet<i64> = HashSet::new();
     let subject = only.map(ids::record);
-    let mut st = db.prepare_cached("SELECT subject, source, kind, value, how, confirmed FROM \"references\" WHERE ?1 IS NULL OR subject = ?1")?;
+    let mut st = db.prepare_cached(&format!("SELECT subject, source, kind, value, how, confirmed FROM \"references\" WHERE {}", of("subject")))?;
     let rows = st.query_map([&subject], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, bool>(5)?)))?;
     for row in rows {
         let (subject, source, kind, value, how, confirmed) = row?;
@@ -91,21 +95,21 @@ pub(super) fn known_in(db: &Connection, only: Option<i64>, sure: &dyn Fn(i64) ->
             *counted.entry(record).or_default() += 1;
         }
     }
-    let listed: HashSet<i64> = db.prepare_cached("SELECT DISTINCT record FROM reference_tracks")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    let listed: HashSet<i64> = db.prepare_cached(&format!("SELECT DISTINCT record FROM reference_tracks WHERE {}", of("record")))?.query_map([only], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
     let mut years: HashMap<i64, Vec<(String, String, Option<String>)>> = HashMap::new();
-    let mut st = db.prepare_cached("SELECT record, source, ref, value FROM facts WHERE fact = 'year' AND (?1 IS NULL OR record = ?1) ORDER BY record, source, ref")?;
+    let mut st = db.prepare_cached(&format!("SELECT record, source, ref, value FROM facts WHERE fact = 'year' AND {} ORDER BY record, source, ref", of("record")))?;
     for row in st.query_map([only], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?)))? {
         let (record, source, of, value) = row?;
         years.entry(record).or_default().push((source, of, value));
     }
     let mut credited: HashMap<i64, Vec<String>> = HashMap::new();
-    let mut st = db.prepare_cached("SELECT r.record, a.name FROM record_artists r JOIN artists a ON a.id = r.artist WHERE ?1 IS NULL OR r.record = ?1 ORDER BY r.record, r.position, a.id")?;
+    let mut st = db.prepare_cached(&format!("SELECT r.record, a.name FROM record_artists r JOIN artists a ON a.id = r.artist WHERE {} ORDER BY r.record, r.position, a.id", of("r.record")))?;
     for row in st.query_map([only], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
         let (record, name) = row?;
         credited.entry(record).or_default().push(name);
     }
     let mut covers: HashMap<i64, (String, String)> = HashMap::new();
-    let mut st = db.prepare_cached("SELECT record, how, COALESCE(source, '') FROM record_covers WHERE ?1 IS NULL OR record = ?1")?;
+    let mut st = db.prepare_cached(&format!("SELECT record, how, COALESCE(source, '') FROM record_covers WHERE {}", of("record")))?;
     for row in st.query_map([only], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))? {
         let (record, how, source) = row?;
         covers.insert(record, (how, source));

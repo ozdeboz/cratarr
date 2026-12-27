@@ -3,20 +3,23 @@
 import type { IconName } from '../ui/Icon.svelte';
 import type { SoulseekState } from '../generated/SoulseekState';
 
-export type RequestsList = 'mine' | 'lidarr' | 'soulseek';
+export type RequestsList = 'mine' | 'waiting' | 'lidarr' | 'soulseek';
 /** `label`: the row on the Requests page; `name`: short, the panel's breadcrumb (the owner, 2026-10-26: Requests ›
  *  Queue, not Requests › Waiting for an answer; as Health's). */
 export const REQUESTS_LISTS: { id: RequestsList; label: string; name: string; icon: IconName }[] = [
   { id: 'mine', label: 'Your requests', name: 'Yours', icon: 'user' },
+  // Everyone's that wait for an answer (WNT-4; the owner, 2026-12-26), for those who answer requests, while one does.
+  { id: 'waiting', label: 'Waiting for an answer', name: 'Waiting', icon: 'clock' },
   // The fetchers, siblings (decision 0099's amendment; the owner, 2026-11-03: "they are still siblings from our point of
   // view"): each its own list where it is connected, the same shape: what it fetches now, what it has not found yet.
   // Lidarr's was "Monitor". Soulseek's ticks what is fetched: administrators' only.
   { id: 'lidarr', label: 'Lidarr', name: 'Lidarr', icon: 'download' },
   { id: 'soulseek', label: 'Soulseek', name: 'Soulseek', icon: 'download' },
 ];
-/** The lists one sees: one's own; each fetcher's where it is connected, Soulseek's only for administrators. */
-export const listsShown = (admin: boolean, fetchers: readonly string[]) =>
-  REQUESTS_LISTS.filter((l) => (l.id !== 'lidarr' || fetchers.includes('lidarr')) && (l.id !== 'soulseek' || (admin && fetchers.includes('soulseek'))));
+/** The lists one sees: one's own; what waits for an answer (`waiting`, the server's count, none for one who answers none) while
+ *  something does; each fetcher's where it is connected, Soulseek's only for administrators. */
+export const listsShown = (admin: boolean, fetchers: readonly string[], waiting: number | null | undefined) =>
+  REQUESTS_LISTS.filter((l) => (l.id !== 'waiting' || !!waiting) && (l.id !== 'lidarr' || fetchers.includes('lidarr')) && (l.id !== 'soulseek' || (admin && fetchers.includes('soulseek'))));
 
 const count = (n: number, one: string, many: string) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 

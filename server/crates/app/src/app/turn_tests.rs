@@ -74,7 +74,7 @@ mod turn {
             app::switches::BACKGROUND, app::switches::MUSICBRAINZ as MUSICBRAINZ_ON, app::switches::set_for_tests,
             app::switches::TEST_STATE,
         };
-        let _one = TEST_STATE.write().await;
+        let one = TEST_STATE.write().await;
         let pinned = Pinned::now();
         let t0 = pinned.0;
         let null = serde_json::Value::Null;
@@ -96,11 +96,12 @@ mod turn {
         cases.push(("slskd not listening", slskd_says(&cratarr_fetchers::slskd::Slskd::new(&format!("http://{gone}"), "key").unwrap()).await, away.clone()));
         // slskd's 429 is no limit answer: its lane asks again until slskd takes it (0.17's round 1.3), so it is no one's failure.
 
-        // MusicBrainz, its 503s the captured one (`fakes::musicbrainz_busy`).
+        // MusicBrainz, its 503s the captured one naming us (`fakes::musicbrainz_ours`): one for everyone's load is asked again, told as
+        // the same pause only once it is given up (MB-4, `a_question_declined_for_everyones_load_is_asked_again`).
         let mb = axum::Router::new()
-            .route("/ws/2/release/busy", axum::routing::get(|| async { fakes::musicbrainz_busy(Some(None)) }))
-            .route("/ws/2/release/busy7", axum::routing::get(|| async { fakes::musicbrainz_busy(Some(Some("7"))) }))
-            .route("/ws/2/release/global", axum::routing::get(|| async { fakes::musicbrainz_busy(None) }))
+            .route("/ws/2/release/busy", axum::routing::get(|| async { fakes::musicbrainz_ours(Some(None)) }))
+            .route("/ws/2/release/busy7", axum::routing::get(|| async { fakes::musicbrainz_ours(Some(Some("7"))) }))
+            .route("/ws/2/release/global", axum::routing::get(|| async { fakes::musicbrainz_ours(None) }))
             .route("/ws/2/release/limit", axum::routing::get(|| async { axum::http::StatusCode::TOO_MANY_REQUESTS }))
             .route("/ws/2/release/gone", axum::routing::get(|| async { axum::http::StatusCode::NOT_FOUND }))
             .route("/ws/2/release/refused", axum::routing::get(|| async { axum::http::StatusCode::BAD_REQUEST }))
@@ -117,18 +118,18 @@ mod turn {
         let mb = |path: &str| format!("{at}/ws/2/release/{path}");
         cases.push(("MusicBrainz 503", musicbrainz_says(&http, mb("busy")).await, paused(5)));
         cases.push(("MusicBrainz 503 Retry-After 7", musicbrainz_says(&http, mb("busy7")).await, paused(7)));
-        cases.push(("MusicBrainz's global limiter as captured", musicbrainz_says(&http, mb("global")).await, paused(1)));
+        cases.push(("MusicBrainz's limiter as captured", musicbrainz_says(&http, mb("global")).await, paused(1)));
         cases.push(("MusicBrainz 429", musicbrainz_says(&http, mb("limit")).await, paused(5)));
         cases.push(("MusicBrainz 404", musicbrainz_says(&http, mb("gone")).await, Failure::NotFound));
         cases.push(("MusicBrainz 400", musicbrainz_says(&http, mb("refused")).await, Failure::NotFound));
         cases.push(("MusicBrainz 500", musicbrainz_says(&http, mb("broken")).await, away.clone()));
         cases.push(("MusicBrainz too slow", musicbrainz_says(&http, mb("slow")).await, away.clone()));
-        let was = set_for_tests(MUSICBRAINZ_ON, false);
+        let was = set_for_tests(&one, MUSICBRAINZ_ON, false);
         cases.push(("MusicBrainz switched off", musicbrainz_says(&http, mb("gone")).await, away.clone()));
-        set_for_tests(MUSICBRAINZ_ON, was);
-        let was = set_for_tests(BACKGROUND, false);
+        set_for_tests(&one, MUSICBRAINZ_ON, was);
+        let was = set_for_tests(&one, BACKGROUND, false);
         cases.push(("background reading paused", musicbrainz_says_by(&http, mb("gone"), cratarr_outside::app::outside::By::background_for_tests()).await, away.clone()));
-        set_for_tests(BACKGROUND, was);
+        set_for_tests(&one, BACKGROUND, was);
 
         // AcoustID, its error bodies stand-ins until a real one is seen.
         let error = |code: u32, message: &str| format!(r#"{{"status":"error","error":{{"code":{code},"message":"{message}"}}}}"#);
@@ -185,6 +186,7 @@ mod turn {
             duration_secs: secs,
             damaged,
             flaws: cratarr_media::analysis::flaws::Findings { pop_at_end: pop, ..Default::default() },
+            levels: Vec::new(),
         };
         use cratarr_requests::app::track_fetch::{known_as, refused_for};
         cases.push(("frames that would not decode", refused_for(&p(240.0, 3, false), Some(240_000)).unwrap_err(), Failure::File));
@@ -234,12 +236,12 @@ mod turn {
         };
         use cratarr_core::app::switches::PAUSED;
         use cratarr_catalogue::catalogue::identity::Ref;
-        let _one = TEST_STATE.write().await;
+        let one = TEST_STATE.write().await;
         let t0 = Pinned::now();
         let t0 = t0.0;
         let discogs = Turn::new(DISCOGS);
         let rate = discogs.heard_answer(StatusCode::TOO_MANY_REQUESTS, &headers(&[("retry-after", "300".into())]));
-        assert_eq!(rate, Err(Paused { source: "discogs", until: t0 + 300 }));
+        assert_eq!(rate, Err(Paused { source: "discogs", until: t0 + 300, unreachable: false }));
         let no_pause = |e: &anyhow::Error| matches!(class(e), Failure::Away(_));
 
         // Background reading paused: the background's question refused, away with no deadline; a page's goes (V6).
@@ -247,10 +249,10 @@ mod turn {
         let http = reqwest::Client::builder().user_agent(cratarr_core::app::reach::USER_AGENT).build().unwrap();
         let musicbrainz = Turn::new(MUSICBRAINZ);
         let ask = |by| cratarr_outside::app::musicbrainz::asked_in(&musicbrainz, http.get(format!("{at}/ws/2/release/r1")), by);
-        let was = set_for_tests(BACKGROUND, false);
+        let was = set_for_tests(&one, BACKGROUND, false);
         let pass = ask(cratarr_outside::app::outside::By::background_for_tests()).await;
         let page = ask(cratarr_outside::app::outside::By::for_tests()).await;
-        set_for_tests(BACKGROUND, was);
+        set_for_tests(&one, BACKGROUND, was);
         assert!(pass.is_err_and(|e| e.to_string() == PAUSED && no_pause(&e)), "the background's: away, no deadline");
         assert!(page.is_ok_and(|r| r.status().is_success()), "a page's goes");
         assert_eq!((musicbrainz.paused_until(), discogs.paused_until()), (None, Some(t0 + 300)));
@@ -266,10 +268,10 @@ mod turn {
             let slack = slack.clone();
             async move { if r.source == "musicbrainz" { cratarr_records::app::references::read_reference(cratarr_records::app::discogs::Discogs::anonymous(), r, cratarr_outside::app::outside::By::for_tests()).await } else { Ok(Some((slack, None, Default::default()))) } }
         };
-        let was = set_for_tests(MUSICBRAINZ_ON, false);
+        let was = set_for_tests(&one, MUSICBRAINZ_ON, false);
         let off = ask(cratarr_outside::app::outside::By::for_tests()).await;
         let judged = cratarr_records::app::references::tracklist(&cat, record, cratarr_records::app::references::ReadingContext::new(read, crate::app::app_serve::testing::learns())).await;
-        set_for_tests(MUSICBRAINZ_ON, was);
+        set_for_tests(&one, MUSICBRAINZ_ON, was);
         assert!(off.is_err_and(|e| e.is::<cratarr_outside::app::references_turn::SwitchedOff>() && no_pause(&e)), "switched off: away, no deadline");
         assert_eq!(judged.unwrap().unwrap().timed.map(|(s, _)| s).as_deref(), Some("discogs"), "judged by its next list");
         assert_eq!((musicbrainz.paused_until(), discogs.paused_until()), (None, Some(t0 + 300)));
@@ -278,14 +280,14 @@ mod turn {
         let ud = cratarr_store::journal::Journal::open(None).unwrap();
         let was_held = cratarr_outside::app::outside::Outside::for_tests().turn(cratarr_outside::app::outside::Source::Bandcamp).as_held();
         cratarr_outside::bandcamp::hold_in(&cratarr_outside::app::outside::Outside::for_tests(), Some(&ud));
-        let was = set_for_tests(BANDCAMP_ON, false);
+        let was = set_for_tests(&one, BANDCAMP_ON, false);
         cratarr_outside::bandcamp::switched(&cratarr_outside::app::outside::Outside::for_tests(), Some(&ud), false);
         let off = cratarr_outside::bandcamp::Bandcamp::get().account_albums("https://glassharbour.bandcamp.com", cratarr_outside::app::outside::By::for_tests()).await;
         let held_off = cratarr_outside::bandcamp::held_until(&cratarr_outside::app::outside::Outside::for_tests(), t0);
-        set_for_tests(BANDCAMP_ON, true);
+        set_for_tests(&one, BANDCAMP_ON, true);
         cratarr_outside::bandcamp::switched(&cratarr_outside::app::outside::Outside::for_tests(), Some(&ud), true);
         let lifted = (cratarr_outside::bandcamp::held_until(&cratarr_outside::app::outside::Outside::for_tests(), t0), cratarr_outside::app::outside::Outside::for_tests().turn(cratarr_outside::app::outside::Source::Bandcamp).paused_until(), ud.pause("bandcamp").unwrap());
-        set_for_tests(BANDCAMP_ON, was);
+        set_for_tests(&one, BANDCAMP_ON, was);
         cratarr_outside::app::outside::Outside::for_tests().turn(cratarr_outside::app::outside::Source::Bandcamp).put_back(was_held);
         assert!(off.is_err_and(|e| e.to_string() == "Bandcamp is switched off" && no_pause(&e)), "switched off: away, no deadline");
         assert_eq!(held_off, Some(t0 + 86_400), "switched off, its hold stays");
@@ -293,11 +295,11 @@ mod turn {
         assert_eq!(discogs.paused_until(), Some(t0 + 300), "another source's pause kept");
 
         // slskd switched off and on again: Discogs' pause as it was, nothing asked of it before t0+300.
-        let was = set_for_tests(SLSKD_ON, false);
+        let was = set_for_tests(&one, SLSKD_ON, false);
         let off = discogs.paused_until();
-        set_for_tests(SLSKD_ON, true);
+        set_for_tests(&one, SLSKD_ON, true);
         let early = discogs.take_within(false, Duration::from_secs(1)).await;
-        set_for_tests(SLSKD_ON, was);
-        assert_eq!((off, early), (Some(t0 + 300), Err(Paused { source: "discogs", until: t0 + 300 })), "a switch is no pause, and clears none");
+        set_for_tests(&one, SLSKD_ON, was);
+        assert_eq!((off, early), (Some(t0 + 300), Err(Paused { source: "discogs", until: t0 + 300, unreachable: false })), "a switch is no pause, and clears none");
     }
 }

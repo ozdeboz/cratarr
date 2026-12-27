@@ -12,8 +12,8 @@ use cratarr_store::app::switches::{BACKGROUND, MUSICBRAINZ, TEST_STATE, set_for_
 /// time: told the pause after the gate's five refusals, the last no less than `pause` before it ends.
 #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
 pub async fn waits_only_the_gates_refusals<T>(ws: bool, pause: Duration, read: impl Future<Output = anyhow::Result<T>>) {
-    let _one = TEST_STATE.write().await;
-    let (reading, on) = (set_for_tests(BACKGROUND, true), set_for_tests(MUSICBRAINZ, true));
+    let one = TEST_STATE.write().await;
+    let (reading, on) = (set_for_tests(&one, BACKGROUND, true), set_for_tests(&one, MUSICBRAINZ, true));
     let last = std::sync::Arc::new(std::sync::Mutex::new(None::<tokio::time::Instant>));
     let seen = last.clone();
     let stand = StandIns::set(std::sync::Arc::new(move |_: &Asked| {
@@ -27,8 +27,8 @@ pub async fn waits_only_the_gates_refusals<T>(ws: bool, pause: Duration, read: i
     let read = read.await;
     let done = tokio::time::Instant::now();
     Outside::for_tests().turn(Source::MusicBrainz).lift(None);
-    set_for_tests(BACKGROUND, reading);
-    set_for_tests(MUSICBRAINZ, on);
+    set_for_tests(&one, BACKGROUND, reading);
+    set_for_tests(&one, MUSICBRAINZ, on);
     assert!(read.is_err_and(|e| e.is::<cratarr_outside::app::turn::Paused>()), "told the pause");
     assert_eq!(stand.count(Source::MusicBrainz.name()), 5, "the gate's five refusals, no more");
     let last = last.lock().unwrap().expect("asked");

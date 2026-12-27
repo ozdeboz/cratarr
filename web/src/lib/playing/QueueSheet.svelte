@@ -35,7 +35,8 @@ import { albumCoverUrl } from '../listening/calls';
   import { Reorder } from '../ui/reorder.svelte';
   const TrackMenu = slot('TrackMenu');
   const RowHeart = slot('RowHeart');
-  import { clearUpcoming, local, moveUpcoming, removeUpcoming, restoreUpcoming, tapQueue } from './localPlayer.svelte';
+  import { clearQueue, takeOut } from './fillAsk.svelte';
+  import { local, moveUpcoming, tapQueue } from './localPlayer.svelte';
   import MoreMusicSheet, { moreMusicLine, moreMusicParts } from './MoreMusicSheet.svelte';
   import { canPreview, endPreview, preview, startPreview } from './preview.svelte';
   import { hold } from './hold';
@@ -45,7 +46,8 @@ import { albumCoverUrl } from '../listening/calls';
   import { player } from '../core/live.svelte';
   import { decelerate, reducedMotion, SHEET_IN, SHEET_OUT } from '../ui/motion';
   import { shownPlaylists } from './output.svelte';
-  import { clockText, coverSrc, duration, favorite, paused, pending, playUpcoming, playing, position, send, toggleFavorite, playPause, rampInert, shownPaused } from './remote.svelte';
+  import { clockText } from '../core/amounts';
+  import { coverSrc, duration, favorite, paused, pending, playUpcoming, playing, position, send, toggleFavorite, playPause, rampInert, shownPaused } from './remote.svelte';
   import { toast } from '../core/toast.svelte';
   import { accept, askedOf, askerName, decline, follow, followingNow, loadAsked, playerShown, requestsOffered, waiting } from './following.svelte';
   import { mine } from '../core/mySettings.svelte';
@@ -75,11 +77,14 @@ import { albumCoverUrl } from '../listening/calls';
   const from = $derived(held?.from ?? null);
   const count = $derived.by(() => {
     if (!np) return '';
-    const n = held ? held.tracks.length : np.upcoming.length + 1;
+    // Repeat's round ahead is no part of the queue's length (MORE-8), and a queue that goes round has no end on the clock.
+    const ahead = np.upcoming.filter((u) => u.lane !== 'repeat');
     const i = held ? held.index + 1 : 1;
-    const lengths = np.upcoming.map((u) => u.duration_secs);
+    const n = i + ahead.length;
+    const lengths = ahead.map((u) => u.duration_secs);
     const left = dur && lengths.every((l) => l !== null) ? dur - pos + lengths.reduce((a: number, l) => a + (l ?? 0), 0) : null;
     if (left === null) return `${i} of ${n}`;
+    if (local.repeat === 'all') return `${i} of ${n} · ${clockText(left)}`;
     const ends = new Date(Date.now() + left * 1000).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
     return `${i} of ${n} · ${clockText(left)} · until ${ends}`;
   });
@@ -134,8 +139,7 @@ import { albumCoverUrl } from '../listening/calls';
   let queueMenu = $state(false);
   function clear() {
     heavy();
-    const removed = clearUpcoming();
-    if (removed.length) toast.show({ text: 'Queue cleared.', tone: 'done', act: { label: 'Undo', run: () => restoreUpcoming(removed) } });
+    clearQueue();
   }
 
   let list = $state<HTMLElement>();
@@ -224,7 +228,7 @@ import { albumCoverUrl } from '../listening/calls';
   // Queue sheet, the owner).
   let heartMenu = $state(false);
   const removeSwiped = (i: number) => {
-    setTimeout(() => removeUpcoming(i), reducedMotion() ? 0 : 200);
+    setTimeout(() => takeOut(i), reducedMotion() ? 0 : 200);
     return 'away' as const;
   };
   /** A long press on the play button: Start and stop's controls (lib/playing/StartStopSheet; the owner, 2026-10-26). */
@@ -443,7 +447,7 @@ import { albumCoverUrl } from '../listening/calls';
                 use:swipe={{ enabled: editable && !drag, left: () => removeSwiped(i) }}
               >
                 {@render heldCover({ source: np.source, id: t.id, album_id: t.album_id, duration_secs: t.duration_secs })}
-                <div><strong>{t.name}</strong><span>{#if t.lane === 'radio'}<i class="radio" title="Radio"><Icon name="radio" size={14} /></i>{:else if t.lane === 'autoplay'}<i class="radio" title="Autoplay"><Icon name="infinity" size={14} /></i>{/if}{@render byline(t)}</span>{#if t.asked_by}<span class="who">Asked by {t.asked_by}</span>{/if}</div>
+                <div><strong>{t.name}</strong><span>{#if t.lane === 'radio'}<i class="radio" title="Radio"><Icon name="radio" size={14} /></i>{:else if t.lane === 'autoplay'}<i class="radio" title="Autoplay"><Icon name="infinity" size={14} /></i>{:else if t.lane === 'repeat'}<i class="radio" title="Repeat"><Icon name="repeat" size={14} /></i>{/if}{@render byline(t)}</span>{#if t.asked_by}<span class="who">Asked by {t.asked_by}</span>{/if}</div>
                 {#if t.duration_secs}<span class="d">{clockText(t.duration_secs)}</span>{/if}
               </button>
               {@render rowHeart(asTrack(t, np.source))}
@@ -504,7 +508,7 @@ import { albumCoverUrl } from '../listening/calls';
     </div>
     {#if here}
       <!-- More music (Radio and Autoplay), floating where the queue ends: what is on, a tap its sheet. -->
-      <button class="more-music" class:lit={local.radio || local.autoplay !== null} aria-haspopup="dialog" aria-label="More music: {moreMusicLine()}" onclick={() => (moreOpen = true)}>
+      <button class="more-music" class:lit={local.radio || local.autoplay !== null || local.repeat === 'all'} aria-haspopup="dialog" aria-label="More music: {moreMusicLine()}" onclick={() => (moreOpen = true)}>
         {#each moreMusicParts() as p, i (p.icon)}{#if i}<span class="sep" aria-hidden="true">·</span>{/if}<Icon name={p.icon} size={20} /><span>{p.text}</span>{:else}<Icon
             name="radio"
             size={20}

@@ -55,6 +55,16 @@ fn range_stands(headers: &HeaderMap, etag: &str) -> bool {
     headers.get(header::IF_RANGE).is_none_or(|asked| asked.to_str().is_ok_and(|a| a.trim() == etag))
 }
 
+/// "Try again in a second" for a track whose row names a place with no file while copies move (`moving`, the catalogue's
+/// `copies_are_moving`): between a file's rename and its row's (CPY-8). None where the file is there; nor where nothing moves, as it
+/// is gone then. Without words, so a player takes it for a moment out of reach and not for the track's own fault.
+pub async fn being_moved(path: &Path, moving: bool) -> Option<Response> {
+    if !moving || tokio::fs::try_exists(path).await.unwrap_or(true) {
+        return None;
+    }
+    Some((StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, HeaderValue::from_static("1"))]).into_response())
+}
+
 pub async fn serve_file(path: &Path, headers: &HeaderMap, download: bool) -> Response {
     let Ok(meta) = tokio::fs::metadata(path).await else { return StatusCode::NOT_FOUND.into_response() };
     let len = meta.len();
@@ -161,6 +171,23 @@ mod tests {
         assert_eq!(axum::body::to_bytes(moved.into_body(), 1000).await.unwrap().to_vec(), [2u8; 100]);
         seek.insert(header::IF_RANGE, HeaderValue::from_static("Wed, 21 Oct 2015 07:28:00 GMT"));
         assert_eq!(serve_file(&one, &seek, false).await.status(), StatusCode::OK, "a date cannot say which file");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// CPY-8: a file not at its place while copies move is on its way: asked again in a second. There, or gone while nothing moves,
+    /// it is answered as ever.
+    #[tokio::test]
+    async fn a_file_being_moved_is_asked_again_and_a_missing_one_is_gone() {
+        let dir = std::env::temp_dir().join(format!("cratarr-files-moving-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (there, away) = (dir.join("there.mp3"), dir.join("away.mp3"));
+        std::fs::write(&there, [1u8; 100]).unwrap();
+        let again = being_moved(&away, true).await.expect("on its way");
+        assert_eq!(again.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(again.headers()[header::RETRY_AFTER], "1");
+        assert!(axum::body::to_bytes(again.into_body(), 1000).await.unwrap().is_empty(), "no words: the page then takes it for a moment out of reach");
+        assert!(being_moved(&away, false).await.is_none(), "nothing moves: gone");
+        assert!(being_moved(&there, true).await.is_none(), "there");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

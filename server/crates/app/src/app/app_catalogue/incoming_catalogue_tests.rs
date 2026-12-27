@@ -655,7 +655,7 @@ mod soulseek_tests {
             }
             assert_eq!(read, [(Holding::None, true)], "{case}: its last copy went from Incoming");
             assert_eq!(k.items.iter().map(|i| (i.record.request, i.record.record, i.state)).collect::<Vec<_>>(), [(1, placed, State::Waiting)], "{case}: let go, and looked for again");
-            let words = words_in(&k.items, &[(1, None)]);
+            let words = words_in(&k.items, &[(1, None)], cratarr_core::app::moment::now_secs());
             let state = request_state(&rs[0], Holding::None, None, words.get(&1));
             assert!(matches!(state, RequestState::Wanted { soulseek: Some(Word::Waiting { .. }), .. }), "{case}: not fetching 100%: {state:?}");
             let theirs = [cratarr_store::userdata::parts::requests::Request { record: Some(other), ..asked(2, None) }];
@@ -679,7 +679,7 @@ mod soulseek_tests {
         let read = round(&cat, &mut k, &rs);
         assert_eq!(read, [(Holding::None, true)], "its last copy went from Incoming");
         assert_eq!(k.items.iter().map(|i| (i.record.request, i.record.record, i.state)).collect::<Vec<_>>(), [(1, placed, State::Waiting)], "let go, and looked for again");
-        let words = words_in(&k.items, &[(1, None)]);
+        let words = words_in(&k.items, &[(1, None)], cratarr_core::app::moment::now_secs());
         let state = request_state(&rs[0], Holding::None, None, words.get(&1));
         assert!(matches!(state, RequestState::Wanted { soulseek: Some(Word::Waiting { .. }), .. }), "not fetching 100%: {state:?}");
         let theirs = [cratarr_store::userdata::parts::requests::Request { record: Some(other), ..asked(2, None) }];

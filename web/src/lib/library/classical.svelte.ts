@@ -7,7 +7,7 @@ import { getClassicalComposer, getClassicalComposers } from './calls';
 import { hereWith, wordHere } from '../core/addresses';
 import { CLASSICAL } from '../core/recordTypeRules';
 import { classicalListed, typeNow } from './recordTypes.svelte';
-import { byComposer, type Composer } from './composers';
+import type { Composer } from './composers';
 import { errorWords } from '../core/said';
 
 export const classical = $state({
@@ -28,7 +28,7 @@ export function loadComposers(fresh = false) {
   if (asked === key && !fresh) return;
   asked = key;
   getClassicalComposers(without).then(
-    (l) => ((classical.composers = [...(l ?? [])].sort(byComposer)), (classical.error = null)),
+    (l) => ((classical.composers = l ?? []), (classical.error = null)),
     (e) => (classical.error = errorWords(e, "The composers couldn't be read.")),
   );
 }

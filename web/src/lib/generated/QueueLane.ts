@@ -2,7 +2,7 @@
 
 /**
  * The lane a queue track is in, as players hold it (decisions 0033 and 0036, amended): added by hand (Play next's, Add to
- * queue's: each its own, SCENARIOS-PB), Radio's inserts, Autoplay's tail. The queue's own tracks have none. One closed
- * set, so no player holds another.
+ * queue's: each its own, SCENARIOS-PB), Radio's inserts, Autoplay's tail, repeat's round ahead. The queue's own tracks have
+ * none. One closed set, so no player holds another.
  */
-export type QueueLane = "next" | "last" | "radio" | "autoplay";
+export type QueueLane = "next" | "last" | "radio" | "autoplay" | "repeat";

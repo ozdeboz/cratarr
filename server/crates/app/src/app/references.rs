@@ -109,15 +109,15 @@ mod tests {
     #[tokio::test]
     #[allow(clippy::await_holding_invalid_type, reason = "the tests share the switches' state: one test at a time (TEST_STATE), until G4 removes it")]
     async fn with_bandcamp_off_a_record_is_judged_by_its_next_list() {
-        let _one = cratarr_store::app::switches::TEST_STATE.write().await;
+        let one = cratarr_store::app::switches::TEST_STATE.write().await;
         let cat = Arc::new(Catalogue::open(None).unwrap());
         let record = wanted(&cat, "Further", &[("bandcamp", "album", "https://grouch.bandcamp.com/album/further"), ("discogs", "release", "2000011")]);
         // VR10: a count is a hand's pick alone (the fixture's worked-out count, changed by design).
         cat.file().write_blocking(|cat_tx| cat.set_counting(cat_tx, record, Some("bandcamp"), true)).unwrap();
         let read = |r: Ref| async move { if r.source == "bandcamp" { read_reference(cratarr_records::app::discogs::Discogs::anonymous(), r, cratarr_outside::app::outside::By::for_tests()).await } else { Ok(Some((list(&[("Lamplight", Some(200_000))]), None, Default::default()))) } };
-        let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BANDCAMP, false);
+        let was = cratarr_store::app::switches::set_for_tests(&one, cratarr_store::app::switches::BANDCAMP, false);
         let judged = tracklist(&cat, record, ReadingContext::new(read, crate::app::app_serve::testing::learns())).await;
-        cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::BANDCAMP, was);
+        cratarr_store::app::switches::set_for_tests(&one, cratarr_store::app::switches::BANDCAMP, was);
         assert_eq!(judged.unwrap().unwrap().timed.map(|(s, _)| s).as_deref(), Some("discogs"));
         assert_eq!(cat.record(record).unwrap().unwrap().counting.as_deref(), Some("bandcamp"), "its count kept");
     }

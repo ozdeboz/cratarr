@@ -8,6 +8,7 @@
   // First the profile as it is built (the owner, 2026-10-25: "one place to adjust it"): what it is built from, each
   // switched as Insights' Profile switches them (the same choice), how much of it AudioMuse has heard, and the profile
   // itself. Discover's own exclusions sit with the others (`thing` `discover`: lib/listening/DiscoveryList's).
+  import { arranged } from '../wasm/order';
   import { type FitSummary, type TasteProfile } from '../core/api';
 import { getDiscoverExcluded, getTasteProfile } from '../listening/calls';
 import { getCrateFits } from './calls';
@@ -117,7 +118,7 @@ import { traitLabel } from '../crates/calls';
   <DiscoveryList kind="excluded" />
 {:else if thing === ARTISTS}
   <Group>
-    {#each [...(excludedArtists.everywhere ?? [])].sort((a, b) => a.name.localeCompare(b.name)) as a (a.key)}
+    {#each arranged(excludedArtists.everywhere ?? [], 'title', false, (a) => ({ title: a.name, id: a.key })) as a (a.key)}
       <Item name={a.name} line={a.at ? `Since ${when(a.at)}` : null}><button onclick={() => setExcludedEverywhere(a.name, false)}>Take back</button></Item>
     {/each}
   </Group>

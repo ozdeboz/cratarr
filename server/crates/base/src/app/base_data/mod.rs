@@ -49,8 +49,8 @@ pub trait BaseData {
     /// The subjects a source's words are kept for (whatever its last ask's `ok`): a record's Last.fm reference (OQ-HS01-5 (a)).
     fn subjects_with_words(&self, source: &str) -> Result<std::collections::HashSet<String>>;
 
-    /// Each subject's asks as kept: (source, answered), by subject, sources in order.
-    fn asked_all(&self) -> Result<std::collections::HashMap<String, Vec<(String, bool)>>>;
+    /// Each subject's asks as kept, or those of `only`: (source, answered), by subject, sources in order.
+    fn asked_all(&self, only: Option<&str>) -> Result<std::collections::HashMap<String, Vec<(String, bool)>>>;
 
     /// Every word kept: (subject, source, word, kind, weight).
     #[expect(clippy::type_complexity, reason = "over the limit when it was set (decision 0117)")]
@@ -170,13 +170,16 @@ impl BaseData for UserData {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    fn asked_all(&self) -> Result<std::collections::HashMap<String, Vec<(String, bool)>>> {
+    fn asked_all(&self, only: Option<&str>) -> Result<std::collections::HashMap<String, Vec<(String, bool)>>> {
         // SE2: the base's tables read here, made as the base.
         let _base = cratarr_core::db::owned::acting::<cratarr_core::db::marks::Base>();
         let db = self.reader()?;
-        let mut st = db.prepare_cached("SELECT subject, source, ok FROM words_asked ORDER BY subject, source")?;
+        let mut st = db.prepare_cached(match only {
+            Some(_) => "SELECT subject, source, ok FROM words_asked WHERE subject = ?1 ORDER BY source",
+            None => "SELECT subject, source, ok FROM words_asked ORDER BY subject, source",
+        })?;
         let mut out: std::collections::HashMap<String, Vec<(String, bool)>> = std::collections::HashMap::new();
-        for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, bool>(2)?)))? {
+        for row in st.query_map(rusqlite::params_from_iter(only), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, bool>(2)?)))? {
             let (subject, source, ok) = row?;
             out.entry(subject).or_default().push((source, ok));
         }

@@ -173,7 +173,7 @@ mod tests {
         const A9: &str = "00000000-0000-4000-8000-000000000c11";
         let serve = serve_with_catalogue();
         let stale = Related { id: Some("ar-999999".into()), ..related("Paper Lantern", "00000000-0000-4000-8000-000000000c12") };
-        let found = Found { at: cratarr_core::app::moment::now_secs(), artists: vec![related("Tape Club", A9), stale] };
+        let found = Found { at: cratarr_core::app::moment::now_secs(), artists: vec![related("Tape Club", A9), stale], unasked: false };
         serve.userdata.file().write_blocking(|ud_tx| serve.userdata.set_related_artists(ud_tx, SEED, found.at, &serde_json::to_string(&found).unwrap())).unwrap();
         let club = library_artist(&serve, "Tape Club", Some(A9));
         let lists: Arc<dyn Lists> = Arc::new(Fake { asked: Default::default(), similar: || Ok(Vec::new()) });
@@ -182,6 +182,32 @@ mod tests {
         assert_eq!(ids, [Some(cratarr_domain::ids::served::artist(club)), None], "marked as the library is now");
         let discover = kept_or_look(&serve.catalogue, &serve.userdata, "Seed", SEED, cratarr_outside::app::outside::By::for_tests()).await.unwrap();
         assert_eq!(discover.artists[0].id, Some(cratarr_domain::ids::served::artist(club)), "Discover's look too");
+    }
+
+    /// BC-1: read with nobody there (Discover's look by night), a new artist's album on Bandcamp is not asked for, and what is kept is
+    /// due at once for someone, whose read asks for it. The night leaves it its month.
+    #[tokio::test]
+    async fn related_artists_read_by_night_wait_for_someone_for_bandcamp() {
+        use cratarr_core::run::job::Job;
+        use cratarr_outside::app::outside::{By, Outside};
+        use cratarr_records::app::related::{kept, looked};
+        const SEED: &str = "00000000-0000-4000-8000-000000000c20";
+        let _state = cratarr_records::app::references::TestState::set().await;
+        let serve = serve_with_catalogue();
+        let nothing = cratarr_outside::app::fake::Fake::new(Arc::new(|_| Some((404, String::new()))));
+        let outside = Outside::faked(nothing.clone());
+        let lists = fake(|| Ok(vec![("00000000-0000-4000-8000-000000000c21".into(), "Paper Lantern".into(), 9.0)]));
+        let look = async |by: By| {
+            lists.asked.lock().unwrap().clear();
+            looked(&serve.catalogue, &serve.userdata, "Seed", SEED, lists.as_ref(), by).await.unwrap();
+            lists.asked.lock().unwrap().contains(&"bandcamp")
+        };
+        let due = || kept(&serve.userdata, &outside, SEED, cratarr_core::app::moment::now_secs()).unwrap().1;
+        let night = By::background(&outside, &Job::for_tests());
+        assert_eq!((look(night.clone()).await, due()), (false, true), "by night: Bandcamp not asked, due for someone");
+        let found = kept_or_look(&serve.catalogue, &serve.userdata, "Seed", SEED, night).await.unwrap();
+        assert_eq!((found.artists.len(), nothing.asked().len()), (2, 0), "the next night reads what is kept");
+        assert_eq!((look(By::job(&outside, &Job::for_tests())).await, due()), (true, false), "for someone: asked, and not due again");
     }
 
     // ---- F8 (preview 1's fix batch): the recommendations say what they read, and what they could not
@@ -215,8 +241,8 @@ mod tests {
     #[tokio::test]
     async fn the_recommendations_say_what_they_read_and_what_is_off() {
         use cratarr_store::{app::switches::MUSICBRAINZ, app::switches::set_for_tests};
-        let _state = cratarr_records::app::references::TestState::set().await;
-        set_for_tests(MUSICBRAINZ, false);
+        let state = cratarr_records::app::references::TestState::set().await;
+        set_for_tests(state.held(), MUSICBRAINZ, false);
         let serve = crate::app::app_serve::testing::with_empty_catalogue();
         let (mbid, t) = ("00000000-0000-4000-8000-000000000810", cratarr_core::app::moment::now_secs());
         let lists = fake(|| Ok(vec![("00000000-0000-4000-8000-000000000811".into(), "Glass Harbour".into(), 0.9)]));
@@ -230,7 +256,7 @@ mod tests {
         assert_eq!(*lists.asked.lock().unwrap(), ["listenbrainz"], "MusicBrainz asked nothing, nor Bandcamp through its links");
         assert!(!answer(&serve, &serve.outside, "Kite Theory", mbid, t + 60, lists.clone()).await.unwrap().read.looking, "not looked again while it stays off");
         // Switched on again: a look at once, MusicBrainz asked.
-        set_for_tests(MUSICBRAINZ, true);
+        set_for_tests(state.held(), MUSICBRAINZ, true);
         assert!(answer(&serve, &serve.outside, "Kite Theory", mbid, t + 60, lists.clone()).await.unwrap().read.looking, "read at once");
         let on = ended(&serve, "Kite Theory", mbid, t + 60, &lists).await;
         assert_eq!(on.read.no_list, None, "every source answered");
@@ -239,7 +265,7 @@ mod tests {
         assert_eq!(names, ["Glass Harbour", "Salt Meridian"]);
         assert_eq!(*lists.asked.lock().unwrap(), ["listenbrainz", "listenbrainz", "musicbrainz", "bandcamp", "bandcamp"]);
         // A look that heard no source: nothing kept, both named; asked again only after the retry time.
-        set_for_tests(MUSICBRAINZ, false);
+        set_for_tests(state.held(), MUSICBRAINZ, false);
         let unheard = "00000000-0000-4000-8000-000000000813";
         let reset = fake(|| Err(anyhow::anyhow!("error sending request: Connection reset by peer (os error 104)")));
         assert!(answer(&serve, &serve.outside, "Paper Lantern", unheard, t, reset.clone()).await.unwrap().read.looking);

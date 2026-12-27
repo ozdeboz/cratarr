@@ -30,7 +30,7 @@ fn checked(rel: &str) -> Result<PathBuf> {
     Ok(p.to_path_buf())
 }
 
-fn full((root, rel): &(PathBuf, String)) -> Result<PathBuf> {
+pub(crate) fn full((root, rel): &(PathBuf, String)) -> Result<PathBuf> {
     Ok(root.join(checked(rel)?))
 }
 
@@ -113,7 +113,7 @@ pub fn clear_parts(_: &Turn, plan: &[Step]) {
 }
 
 /// Whether two files hold the same bytes, read a piece at a time: a track can be larger than the server's memory allows.
-fn same_bytes(a: &Path, b: &Path) -> Result<bool> {
+pub(crate) fn same_bytes(a: &Path, b: &Path) -> Result<bool> {
     use std::io::Read;
     if std::fs::metadata(a)?.len() != std::fs::metadata(b)?.len() {
         return Ok(false);
@@ -234,7 +234,7 @@ fn link_into(from: &Path, to: &Path) -> std::io::Result<()> {
 /// The folder `path` is in, made sure of on disk once a name is placed in it (T13.4, run 10's review: a power cut after the
 /// rename could lose a copy the journal calls applied). Best effort: a file system that cannot sync a folder leaves the copy as
 /// it is. Blocking.
-fn sync_folder_of(path: &Path) {
+pub(crate) fn sync_folder_of(path: &Path) {
     #[cfg(unix)]
     {
         if let Some(dir) = path.parent() {
@@ -334,18 +334,24 @@ pub fn clone_file(_: &Turn, from: &Path, to: &Path) -> Result<bool> {
     clone_bytes(from, to)
 }
 
+/// A file's bytes under the hidden name `part`, its modification time the original's, made sure of on disk. Blocking.
+pub(crate) fn copy_to_part(from: &Path, part: &Path) -> Result<()> {
+    std::fs::copy(from, part).with_context(|| format!("copying {} to {}", from.display(), part.display()))?;
+    let at = std::fs::metadata(from)?.modified()?;
+    // To read alone where that sets its time (its owner may, on any handle): a part of mode 0444 refuses an open to write.
+    let file = std::fs::OpenOptions::new().read(true).write(cfg!(not(unix))).open(part)?;
+    file.set_modified(at)?;
+    file.sync_all()?;
+    Ok(())
+}
+
 /// `clone_file`'s copy itself. The share probe (`shares`) copies its own file by it alone, outside the turn: it writes only its
 /// own hidden folder, never a library's file, under its own lock.
 fn clone_bytes(from: &Path, to: &Path) -> Result<bool> {
     create_dirs_like_parent(to.parent().context("target has no folder")?)?;
     let part = part_of(to);
     let placed = (|| -> Result<()> {
-        std::fs::copy(from, &part).with_context(|| format!("copying {} to {}", from.display(), to.display()))?;
-        let at = std::fs::metadata(from)?.modified()?;
-        // To read alone where that sets its time (its owner may, on any handle): a part of mode 0444 refuses an open to write.
-        let file = std::fs::OpenOptions::new().read(true).write(cfg!(not(unix))).open(&part)?;
-        file.set_modified(at)?;
-        file.sync_all()?;
+        copy_to_part(from, &part)?;
         rename_new(&part, to)?;
         sync_folder_of(to);
         Ok(())
@@ -436,7 +442,7 @@ mod fiemap {
     }
 }
 
-/// The hidden folder the share probe works in, inside each of the two folders it tries (T13.2): out of every walk's sight, and
+/// The hidden folder a probe works in, inside each of the two folders it tries (T13.2): out of every walk's sight, and
 /// taken away whole after each probe and before it, so what a probe a stop cut short left goes at the next.
 const PROBE_DIR: &str = ".cratarr-probe";
 
@@ -446,18 +452,32 @@ thread_local! {
     static MID_PROBE: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
 }
 
+/// What a probe between two folders answered, kept for the server's life.
+type Answers = std::sync::Mutex<std::collections::HashMap<(PathBuf, PathBuf), bool>>;
+
 /// Whether a copy from folder `from` into folder `to` shares its blocks (C38), tried once with a small file of its own each way
-/// and kept for the server's life, as the one owner's probe tries a write: a copy made between two libraries on one btrfs shares, and
-/// costs no room (CP5). It works in a hidden folder of its own in each (`PROBE_DIR`) and leaves nothing behind. A folder not there
-/// is never made for it (T13.2): false, tried again once it is there. False where it cannot be tried. Blocking.
+/// (`probed`): a copy made between two libraries on one btrfs shares, and costs no room (CP5). Blocking.
 pub fn shares(from: &Path, to: &Path) -> bool {
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
-    static KEPT: OnceLock<Mutex<HashMap<(PathBuf, PathBuf), bool>>> = OnceLock::new();
+    static KEPT: std::sync::OnceLock<Answers> = std::sync::OnceLock::new();
+    probed(KEPT.get_or_init(Default::default), from, to, |probe, there| clone_bytes(probe, there).unwrap_or(false))
+}
+
+/// Whether a file goes from folder `from` into folder `to` by a rename (CPY-8), tried once with a small file of its own (`probed`)
+/// as a move tries it (`rename_new`): what a mount says of itself does not tell, as two mounts of one file system refuse it, and
+/// so do two parts of a btrfs under one mount. An album moved so has each file at its old place or its new one. Blocking.
+pub fn renames(from: &Path, to: &Path) -> bool {
+    static KEPT: std::sync::OnceLock<Answers> = std::sync::OnceLock::new();
+    from == to || probed(KEPT.get_or_init(Default::default), from, to, |probe, there| rename_new(probe, there).is_ok())
+}
+
+/// `tried` with a file in `from` and a name for it in `to`, once, its answer kept in `kept` for the server's life, as the one
+/// owner's probe tries a write. It works in a hidden folder of its own in each (`PROBE_DIR`) and leaves nothing behind. A folder not
+/// there is never made for it (T13.2): false, tried again once it is there. False where it cannot be tried. Blocking.
+fn probed(kept: &Answers, from: &Path, to: &Path, tried: impl Fn(&Path, &Path) -> bool) -> bool {
     // One probe at a time: each clears what an earlier one left in the folders it tries, which another pair may share.
-    static PROBING: Mutex<()> = Mutex::new(());
+    static PROBING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let key = (from.to_path_buf(), to.to_path_buf());
-    if let Some(known) = KEPT.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner()).get(&key) {
+    if let Some(known) = kept.lock().unwrap_or_else(|p| p.into_inner()).get(&key) {
         return *known;
     }
     if !from.is_dir() || !to.is_dir() {
@@ -474,10 +494,10 @@ pub fn shares(from: &Path, to: &Path) -> bool {
     let name = format!("probe-{}", std::process::id());
     // Each hidden folder made in its folder alone, never a folder above it. A few blocks' worth: a file of a few bytes may live
     // inside the file system's own records, never in a block of its own.
-    let tried = std::fs::create_dir(&source).is_ok()
+    let answer = std::fs::create_dir(&source).is_ok()
         && std::fs::create_dir(&copy).is_ok()
         && std::fs::write(source.join(&name), vec![7u8; 64 << 10]).is_ok()
-        && clone_bytes(&source.join(&name), &copy.join(&name)).unwrap_or(false);
+        && tried(&source.join(&name), &copy.join(&name));
     #[cfg(any(test, feature = "test-utils"))]
     MID_PROBE.with(|h| {
         if let Some(f) = h.take() {
@@ -485,8 +505,8 @@ pub fn shares(from: &Path, to: &Path) -> bool {
         }
     });
     clear();
-    KEPT.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner()).insert(key, tried);
-    tried
+    kept.lock().unwrap_or_else(|p| p.into_inner()).insert(key, answer);
+    answer
 }
 
 /// Every file under `dir` (recursively), relative to it, leaving out hidden files and folders: an album's files as its
@@ -514,7 +534,7 @@ pub fn files_under(dir: &Path) -> Vec<String> {
 }
 
 /// Remove the folders of `rel` that are now empty, deepest first, never `root` itself.
-fn prune_empty(root: &Path, rel: &str) {
+pub(crate) fn prune_empty(root: &Path, rel: &str) {
     let mut dir = root.join(rel).parent().map(Path::to_path_buf);
     while let Some(d) = dir {
         if d == root || !d.starts_with(root) || std::fs::remove_dir(&d).is_err() {
@@ -713,6 +733,39 @@ mod tests {
         assert_eq!(*seen.borrow(), [vec![PROBE_DIR.to_string(), "A".into()], vec![probe.clone()], vec![PROBE_DIR.to_string()], vec![probe]], "in its hidden folders alone, what a stop left gone");
         assert_eq!((all_in(&music), all_in(&own)), (vec!["A".to_string()], Vec::<String>::new()), "nothing left");
         for d in [music, own] {
+            std::fs::remove_dir_all(d).ok();
+        }
+    }
+
+    /// CPY-8: whether an album moves by renames, tried as the share probe tries: yes within one file system, a folder and itself
+    /// too; no into a folder not there, which is not made; nothing left behind.
+    #[test]
+    fn the_rename_probe_says_whether_a_file_goes_by_a_rename() {
+        let (music, inc) = (tmp(), tmp());
+        let missing = inc.join("ann");
+        assert!(!renames(&music, &missing), "a target not there: nothing tried");
+        assert!(!missing.exists(), "nor made");
+        assert!(renames(&inc, &music), "one file system");
+        assert!(renames(&music, &music), "a folder and itself");
+        assert_eq!((all_in(&music), all_in(&inc)), (Vec::<String>::new(), Vec::<String>::new()), "nothing left");
+        for d in [music, inc] {
+            std::fs::remove_dir_all(d).ok();
+        }
+    }
+
+    /// CPY-8, on two real file systems: the shared memory beside the temporary folder, where there is one.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_rename_probe_says_no_across_file_systems() {
+        use std::os::unix::fs::MetadataExt;
+        let music = tmp();
+        let inc = Path::new("/dev/shm").join(format!("cratarr-renames-{}", std::process::id()));
+        if std::fs::create_dir_all(&inc).is_err() || std::fs::metadata(&inc).unwrap().dev() == std::fs::metadata(&music).unwrap().dev() {
+            return;
+        }
+        assert!(!renames(&inc, &music));
+        assert_eq!((all_in(&music), all_in(&inc)), (Vec::<String>::new(), Vec::<String>::new()), "nothing left");
+        for d in [inc, music] {
             std::fs::remove_dir_all(d).ok();
         }
     }

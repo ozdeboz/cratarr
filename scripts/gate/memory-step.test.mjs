@@ -127,14 +127,16 @@ test('a record holds whose run it was, where and when', () => {
 });
 
 test('the lines the loads wait for are the ones the server logs', () => {
-  const wanted = [...read('tools/image-memory/figures.py').matchAll(/^(FACTS|COMPARED|BEGINS|ENDS|ROOM|GOES) = '([^']+)'$/gm)].map((m) => [m[1], m[2]]);
-  assert.deepEqual(wanted.map(([name]) => name), ['FACTS', 'COMPARED', 'BEGINS', 'ENDS', 'ROOM', 'GOES']);
+  const wanted = [...read('tools/image-memory/figures.py').matchAll(/^(FACTS|COMPARED|BEGINS|ENDS|ROOM|AGAIN|GOES|TOLD) = '([^']+)'$/gm)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(wanted.map(([name]) => name), ['FACTS', 'COMPARED', 'BEGINS', 'ENDS', 'ROOM', 'AGAIN', 'GOES', 'TOLD']);
   const passes = 'server/crates/catalogue/src/catalogue_ext/folders.rs';
+  const waits = 'server/crates/core/src/memwatch.rs';
   const said = {
     FACTS: 'server/crates/app/src/app/app_catalogue/mod.rs', COMPARED: 'server/crates/discography/src/serve/served_library.rs', BEGINS: passes, ENDS: passes,
-    ROOM: 'server/crates/core/src/memwatch.rs', GOES: 'server/crates/core/src/memwatch.rs',
+    ROOM: waits, AGAIN: waits, GOES: waits, TOLD: waits,
   };
-  for (const [name, text] of wanted) assert.match(read(said[name]), new RegExp(`tracing::info!\\(target: "[a-z]+", .*"${text}`), `${name}: ${text}`);
+  // Written there, or handed to the one that writes a wait's lines (`Waiting::say`).
+  for (const [name, text] of wanted) assert.match(read(said[name]), new RegExp(`(?:tracing::info!\\(target: "[a-z]+"|self\\.say\\(m), .*"${text}`), `${name}: ${text}`);
 });
 
 test("the step's own list: the loads it asks of the measuring tool, the anchor with its date", () => {

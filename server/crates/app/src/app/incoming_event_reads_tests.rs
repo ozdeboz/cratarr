@@ -19,8 +19,8 @@ const DAY: i64 = 86_400;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_arrival_reads_its_own_release_at_once() {
     use cratarr_core::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
-    let _state = cratarr_records::app::references::TestState::set().await;
-    let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, false);
+    let state = cratarr_records::app::references::TestState::set().await;
+    let was = cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::DISCOGS, false);
     let r = release_id(1);
     let answer = {
         let r = r.clone();
@@ -48,7 +48,7 @@ async fn an_arrival_reads_its_own_release_at_once() {
     cratarr_incoming::app::arrival_job::arrivals_found(&crate::app::app_served::record_reader(&served)).await;
     assert_eq!(reads_job(nightfall).map(|t| t.id), id, "the next arrival pass begins nothing: read within its freshness");
     assert_eq!(stand_ins.asked().iter().filter(|a| a.source == "musicbrainz").count(), 1, "nothing asked twice");
-    cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, was);
+    cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::DISCOGS, was);
 }
 
 /// RN2.2 (red first; kind 8, M3): Lidarr's "rename all" brings arrivals in one pass, several files each. The arrivals begin one job a
@@ -57,8 +57,8 @@ async fn an_arrival_reads_its_own_release_at_once() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_burst_of_arrivals_is_one_job_a_record_at_the_turns_pace() {
     use cratarr_core::{app::reach::stand_ins::Asked, app::reach::stand_ins::StandIns};
-    let _state = cratarr_records::app::references::TestState::set().await;
-    let was = cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, false);
+    let state = cratarr_records::app::references::TestState::set().await;
+    let was = cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::DISCOGS, false);
     let times: Arc<Mutex<Vec<Instant>>> = Arc::default();
     let answer = {
         let times = times.clone();
@@ -101,5 +101,5 @@ async fn a_burst_of_arrivals_is_one_job_a_record_at_the_turns_pace() {
     for w in at.windows(2) {
         assert!(w[1] - w[0] + Duration::from_millis(20) >= apart, "two asks {:?} apart, closer than the turn's {apart:?}", w[1] - w[0]);
     }
-    cratarr_store::app::switches::set_for_tests(cratarr_store::app::switches::DISCOGS, was);
+    cratarr_store::app::switches::set_for_tests(state.held(), cratarr_store::app::switches::DISCOGS, was);
 }

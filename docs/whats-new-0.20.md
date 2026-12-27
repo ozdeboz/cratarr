@@ -68,3 +68,85 @@ same way. That is what 0.20 is, and you should notice nothing of it. What you ca
 - **Large pictures are read one at a time, and one with enormous dimensions is refused.** Either could take much of the
   server's memory.
 - **The visuals' dice, held, only roll everything,** and the visuals' help says what is there now.
+
+## 0.20.2 (2026-12-27)
+
+### Repeat and the queue
+
+- **Repeat is one of Autoplay's choices now,** in More music, beside Stop and Similar. The next round waits, marked, at
+  the end of the queue, and the round played makes way. Repeat one is gone: to hear a track again, play it next.
+- **A queue that would fill itself again asks first,** when you clear it or take out its last track: stop after this
+  track, or keep going.
+- **Adding or moving a record leaves it playing,** on every player; it stopped for up to a few minutes. Only where files
+  are converted on the way in does the player still stop, and it goes on by itself.
+- **A FLAC plays to its very end,** so a record that plays through has no gap where a file had something behind its
+  sound.
+- **A browser and a Kodi keep their queue** when their music is moved elsewhere, and a Kodi that comes back later stops
+  instead of playing on beside the other player.
+
+### Discover
+
+- **Discover looks for music by itself, every night,** so it is up to date when you open it, and it reads far more of
+  your artists than a look did.
+- **Each of its pages has its own room.** Fresh shows every new record by your artists of the last 90 days; Gaps no
+  longer takes its place.
+- **It keeps what it knows when ListenBrainz or MusicBrainz doesn't answer,** and asks for the rest later.
+- **More albums can be heard:** from the artist's own Bandcamp page, where the artist is linked to one and it has that
+  album. A record you don't have plays from it too, once its tracks are the same.
+
+### Finding a record
+
+- **The search finds a record at Discogs and MusicBrainz by its artist and title,** however far down their lists it
+  stands, and at Discogs by a track on it.
+- **A Discogs link pasted in the search opens its record,** unofficial ones too.
+- **It says when MusicBrainz or Discogs didn't answer,** with Try again. While one is busy, the other's records already
+  show.
+- **A record that isn't here shows its tracks from Discogs, also without a link,** when Discogs has exactly one of that
+  artist, title and year. The page says that they were found by name.
+- **A link you paste on a record shows its own tracklist,** no longer another release's.
+- **More artists show their members, relations and pictures,** also while MusicBrainz is busy.
+- **A label you find with the search opens its page.**
+
+### Requests and Soulseek
+
+- **A track a few seconds shorter or longer than listed is no longer refused when the difference is silence.** Up to ten
+  seconds, its sound decides. A folder with such a track is offered too: last, and only with your tick.
+- **A request says what holds it up,** such as files being checked, Lidarr not answering, or nobody on Soulseek
+  answering.
+- **Requests lists what waits for an administrator, with Approve on each.** A record that only someone else has in their
+  own music waits there too, where no copy can go into yours.
+- **A request without a tracklist can be searched by the one Discogs has under its names.** It says so, and nothing is
+  fetched without your tick.
+- **A record is placed as soon as you take its last track.** It could wait up to a week.
+
+### Damaged files, and moving records
+
+- **A record with a damaged track waits while a good copy of that track is looked for on Soulseek.** Then everything is
+  added at once. Its row says which track it is; Cancel conversion takes it back.
+- **A FLAC with sound missing counts as damaged,** and an empty download is called empty.
+- **A record waiting in Incoming is heard again when you open it,** so a damaged file shows before you add the record.
+- **A move cut off by a restart begins again by itself,** and a record that doesn't fit on the disk is refused before
+  anything is touched.
+
+### In the Android app
+
+- **Mobile data does what it says:** All downloads over mobile data too, None leaves Cratarr alone there. The choice was
+  shown and changed nothing, so set it once more.
+- **A shuffle leaves the tracks you added in front,** also from the lock screen and in a car.
+- **A track counts as played after half its length or four minutes,** as on the page.
+- **Turned away by a proxy, the app no longer asks you to sign in.**
+
+### Everywhere
+
+- **Every list is ordered the same way:** a leading "The" is left aside, 2 comes before 10, and what isn't known comes
+  last.
+- **A length and a size read the same everywhere.**
+- **A record's problems show at once,** also while the library is being built again.
+- **Undoing several things at once says how many were undone,** and why the others were not.
+- **A service that can't be reached is named.**
+
+### For who runs Cratarr
+
+- **Going back to 0.20.1** is its image on the same data folder. A player whose queue is on Repeat starts with an empty
+  queue there.
+- **The MCP server's `search` can also show what is beyond your library,** when asked to (`beyond`).

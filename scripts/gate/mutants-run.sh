@@ -6,9 +6,8 @@
 #
 # A mutant is built as an edit is (the edits step's settings): incremental, no compile cache, no debug info. The image's
 # sccache and no incremental compiling built each mutant's crate from scratch (the timing sample, 2026-12-12: 19 s a build).
-# And it is run against its package's behaviour tests alone (server/tests/mutants-tests.txt) and its unit tests, the
-# request walk (a scan) left out: the guards read the repository's text, never run a mutant's code, and were 78% of the
-# sample's test time.
+# And it is run against its package's behaviour tests alone (server/tests/mutants-tests.txt) and its unit tests: the guards
+# read the repository's text, never run a mutant's code, and were 78% of the sample's test time.
 #
 #   MUTANTS_SHARDS="3/12 4/12 5/12" sh scripts/gate/mutants-run.sh /app /report
 #
@@ -58,7 +57,6 @@ for shard in $MUTANTS_SHARDS; do
       # shellcheck disable=SC2046 # the test arguments, one word each
       cargo mutants --in-place --package "cratarr-$package" --test-tool nextest --no-shuffle \
         --jobserver-tasks "$per" --shard "$shard" $(tests_of "$package") $(features_of "$package") \
-        --cargo-test-arg=-E "--cargo-test-arg=not test(=request::tests::the_request_walk_holds_everywhere)" \
         ${MUTANTS_ARGS:-} --output "$out" >"$out/mutants.log" 2>&1
       echo $? >"$out/status"
     done

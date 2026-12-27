@@ -27,7 +27,7 @@ async fn a_refused_matching_waits_its_backoff() {
             anyhow::Ok(None)
         })
     }
-    let _one = TEST_STATE.write().await;
+    let one = TEST_STATE.write().await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     *AT.lock().unwrap() = format!("http://{}/ws/2/release", listener.local_addr().unwrap());
     let refuse = axum::routing::get(|| async { (axum::http::StatusCode::FORBIDDEN, "") });
@@ -35,7 +35,7 @@ async fn a_refused_matching_waits_its_backoff() {
     let serve = served(84_000);
     const ACCOUNT: &str = "matching-refused";
     let who = cratarr_domain::serve::who::Who { user: ACCOUNT.into(), admin: true, scope: cratarr_domain::serve::who::Scope::Full, home: true };
-    let (musicbrainz, background) = (set_for_tests(MUSICBRAINZ, true), set_for_tests(BACKGROUND, false));
+    let (musicbrainz, background) = (set_for_tests(&one, MUSICBRAINZ, true), set_for_tests(&one, BACKGROUND, false));
     let album = "al-84001".to_string();
     for round in 0..3 {
         cratarr_records::app::matching::kept_or_find_for_tests(&crate::app::app_served::record_reader(&serve), vec![album.clone()], refused, &cratarr_domain::serve::who::Acting::of(&who)).await.unwrap();
@@ -48,8 +48,8 @@ async fn a_refused_matching_waits_its_backoff() {
         assert_eq!(WENT.load(std::sync::atomic::Ordering::SeqCst), 1, "round {round}: one matching asked, none again within its backoff");
     }
     let kept = serve.userdata.refusal(&cratarr_records::app::matching::refusal_key(&album)).unwrap();
-    set_for_tests(BACKGROUND, background);
-    set_for_tests(MUSICBRAINZ, musicbrainz);
+    set_for_tests(&one, BACKGROUND, background);
+    set_for_tests(&one, MUSICBRAINZ, musicbrainz);
     assert_eq!(kept.map(|(_, times)| times), Some(1), "its refusal kept, once");
 }
 
@@ -72,11 +72,11 @@ async fn a_switched_off_source_keeps_no_refusal() {
             anyhow::Ok(None)
         })
     }
-    let _one = TEST_STATE.write().await;
+    let one = TEST_STATE.write().await;
     let serve = served(86_000);
     const ACCOUNT: &str = "matching-switched-off";
     let who = cratarr_domain::serve::who::Who { user: ACCOUNT.into(), admin: true, scope: cratarr_domain::serve::who::Scope::Full, home: true };
-    let (musicbrainz, background) = (set_for_tests(MUSICBRAINZ, false), set_for_tests(BACKGROUND, false));
+    let (musicbrainz, background) = (set_for_tests(&one, MUSICBRAINZ, false), set_for_tests(&one, BACKGROUND, false));
     let album = "al-86001".to_string();
     let acting = cratarr_domain::serve::who::Acting::of(&who);
     let reader = crate::app::app_served::record_reader(&serve);
@@ -95,12 +95,12 @@ async fn a_switched_off_source_keeps_no_refusal() {
     }
     let kept = serve.userdata.refusal(&cratarr_records::app::matching::refusal_key(&album)).unwrap();
     let off_asked = WENT.load(std::sync::atomic::Ordering::SeqCst);
-    set_for_tests(MUSICBRAINZ, true);
+    set_for_tests(&one, MUSICBRAINZ, true);
     ask().await.unwrap();
     settle().await;
     let on_asked = WENT.load(std::sync::atomic::Ordering::SeqCst);
-    set_for_tests(BACKGROUND, background);
-    set_for_tests(MUSICBRAINZ, musicbrainz);
+    set_for_tests(&one, BACKGROUND, background);
+    set_for_tests(&one, MUSICBRAINZ, musicbrainz);
     assert_eq!(kept, None, "switched off: no refusal kept");
     assert_eq!(off_asked, 0, "switched off: nothing asked");
     assert_eq!(on_asked, 1, "switched on: asked at once");

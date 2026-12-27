@@ -133,3 +133,23 @@ a time, every step by hand, does not reach a library with hundreds missing. Aske
   and no cover put inside; its record and place are told to the catalogue.
 - **The library's limit** ([0096](0096-libraries-equal.md), amended 2026-11-02). Not "hi-res is made CD format first":
   lossless above its library's quality limit is made FLAC at that limit, as a move into that library is.
+
+## Amendment (2026-12-26): a length is judged by its sound
+
+The owner, on tracks refused for being 7 to 10 s shorter than a double LP's printed times: "If the 10s is silence we
+know what to do best". "within two seconds of the recording's length" no longer refuses by itself.
+
+- **Up to ten seconds off, the sound decides**, as far as [MusicBrainz trusts a track
+  time](https://wiki.musicbrainz.org/whatDefinesAUniqueRelease). A shorter file passes where it ends by itself, a
+  longer one where what it has more is silence. Further off is refused as before, in the same words.
+- **Ending by itself** is falling into silence, or stopping with the recording's own quiet behind it. Sound that
+  breaks off is refused, with zeros put behind the break or not.
+- **Silence** is at or below -55 dBFS, as the clicks' rule has it, and 40 dB below the file's own loudness, so a quiet
+  recording that breaks off never counts as ending. In front of the sound only digital silence is surplus: a quiet
+  start is the recording's own.
+- **Measured** on 60 library tracks and the two refused copies, their levels alone: 48 of the 60 and both copies end by
+  themselves. Of the 12, 6 still play at level where they end and 6 end quietly, but above silence: a short copy of
+  one of those is still refused. Cut off at 100 places each, 4 of 6,200 cuts passed, 19 with zeros put behind them.
+- **Every other check stays**: damage, the encoder's wall, clicks and clipping here, AcoustID. The rule is `length` in
+  the rules crate; the levels, one per 100 ms over every channel, are heard in the decode the gate makes anyway.
+- **The search for one track** still leaves out a file listed more than two seconds off.

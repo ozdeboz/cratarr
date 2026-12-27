@@ -42,9 +42,9 @@ test('the end of the track: a track that ended by itself, or the last quarter se
   // Next's fast-forward (Start and stop's winds): the tape winds to the end, then the next track comes by hand.
   assert.equal(endOfTrack(at(0, 0, 3, true), at(0, 0, 0.1, true)), false, "Next's fast-forward nearing the end");
   assert.equal(endOfTrack(at(0, 0, 0.1, true), at(1, 0, -0.2)), false, 'its landing on the next track');
-  // Ends: the stream went on by itself, repeat one began its track again, the queue's last ended, its last quarter second.
+  // Ends: the stream went on by itself, a queue of one track went round, the queue's last ended, its last quarter second.
   assert.equal(endOfTrack(at(0, 0, 0.4), at(1, 1, 239.8)), true, 'the next track, by itself');
-  assert.equal(endOfTrack(at(0, 0, 0.3), at(0, 1, 240)), true, 'repeat one');
+  assert.equal(endOfTrack(at(0, 0, 0.3), at(0, 1, 240)), true, 'a queue of one track, round');
   assert.equal(endOfTrack(at(4, 0, 0.3), at(4, 1, 0)), true, "the queue's last");
   assert.equal(endOfTrack(at(0, 0, 1), at(0, 0, 0.2)), true, 'its last quarter second');
   assert.equal(endOfTrack(at(0, 0, null), at(0, 0, null)), false, 'a track of no known length, playing');
@@ -76,18 +76,15 @@ test("the queue's last track ending is an end of it", async () => {
   assert.equal(ends(), before + 1);
 });
 
-test('repeat one beginning its track again is an end of it, there and on the queue\'s last', async () => {
-  await plays(track('a', 45), track('b', 30));
-  setRepeat('one');
+test('a queue that goes round counts each end, a queue of one track too', async () => {
+  await plays(track('a', 45));
+  setRepeat('all');
   const before = ends()!;
   await runFor(50);
   assert.equal(shown(), 'a', 'a again');
-  assert.equal(ends(), before + 1, 'its end counted, another track after it');
-  await by(next);
-  assert.equal(shown(), 'b');
-  await runFor(31);
-  assert.equal(shown(), 'b', 'b again');
-  assert.equal(ends(), before + 2, "its end counted, the queue's last");
+  assert.equal(ends(), before + 1, 'its end counted');
+  await runFor(45);
+  assert.equal(ends(), before + 2, 'and the next');
 });
 
 test("the timer pauses by the rule on the player's count, never by a change of the playing track", () => {

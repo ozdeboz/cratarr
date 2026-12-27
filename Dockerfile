@@ -121,23 +121,42 @@ RUN cat /report/steps && test "$(cat /report/status)" = 0
 FROM proof AS pure
 RUN --mount=type=cache,id=cratarr-cargo-registry,target=/usr/local/cargo/registry     --mount=type=cache,id=cratarr-target,target=/app/server/target     --mount=type=cache,id=cratarr-sccache,target=/sccache     sh -c "$FRESH" && sh /app/scripts/server-tests.sh pure
 
-# The privacy check (0.20, server/crates/privacy/README.md), the gate's fast tier: the range since the shape baseline through
-# cratarr-privacy and through gitleaks (its release's binary, pinned and digest-checked as nextest's). The history is the
-# gate's `repo` build context (the repository's git directory, bind-mounted, never copied); the list, the mailmap and the
-# emails of commits made by hand are BuildKit secrets, never a layer's file. Built by the gate alone (scripts/gate.sh
-# privacy): without the repo context it does not build, and without the secrets it fails (no check made). A secret is no
-# part of BuildKit's cache key, so PRIVACY_NONCE, new each run, keeps a changed list from passing on a cached answer.
-FROM proof AS privacy
+# What a range of commits brings, read three ways, each a step of the gate (the owner, 2026-12-26): secrets, the commits' form, and
+# what is private. The history is the gate's `repo` build context (the repository's git directory, bind-mounted, never copied);
+# HISTORY_RANGE the commits, HISTORY_NONCE, new each run, so a changed history or list never passes on a cached answer. Built by the
+# gate alone: without the repo context none builds.
+#
+# Secrets (scripts/secrets-gate.sh), by gitleaks: its release's binary, pinned and digest-checked as nextest's. Nothing is compiled.
+FROM rust:1.100.1-alpine@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915 AS secrets
+RUN apk add --no-cache git
 ADD --checksum=sha256:551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz /tmp/gitleaks.tar.gz
-RUN tar -xzf /tmp/gitleaks.tar.gz -C /usr/local/bin gitleaks && rm /tmp/gitleaks.tar.gz
-# Beside its baseline, the shape findings it keeps on commits that landed before their rule (scripts/privacy-known).
+RUN tar -xzf /tmp/gitleaks.tar.gz -C /usr/local/bin gitleaks && rm /tmp/gitleaks.tar.gz && git config --global --add safe.directory '*'
+COPY scripts/secrets-gate.sh /app/scripts/
+# What it looks for, and its known false positives by fingerprint (invented test values).
+COPY .gitleaks.toml .gitleaksignore /app/
+ARG HISTORY_RANGE
+ARG HISTORY_NONCE
+RUN --mount=type=bind,from=repo,target=/repo.git echo "secrets $HISTORY_NONCE" && GIT_DIR=/repo.git GIT_WORK_TREE=/app sh /app/scripts/secrets-gate.sh "$HISTORY_RANGE"
+
+# The commit rules (cratarr-privacy --commits, server/crates/privacy/README.md): a message's form, the test that comes with a change, a
+# release note. COMMITS_OURS=--ours where the machine is the project's, which asks for the note too.
+FROM proof AS commits
+# The rules' starts, the findings kept on commits that landed before their rule (scripts/privacy-known), and how git heads a Rust
+# hunk, by its function (.gitattributes): what the rules know the test a Red changed by.
+COPY scripts/privacy-baseline scripts/privacy-known /app/scripts/
+COPY .gitattributes /app/
+ARG HISTORY_RANGE
+ARG HISTORY_NONCE
+ARG COMMITS_OURS=
+RUN --mount=type=cache,id=cratarr-cargo-registry,target=/usr/local/cargo/registry     --mount=type=cache,id=cratarr-target,target=/app/server/target     --mount=type=cache,id=cratarr-sccache,target=/sccache     --mount=type=bind,from=repo,target=/repo.git     sh -c "$FRESH" && cargo build --locked -p cratarr-privacy && echo "commits $HISTORY_NONCE" && git config --global --add safe.directory '*' && GIT_DIR=/repo.git GIT_WORK_TREE=/app /app/server/target/debug/cratarr-privacy --commits $COMMITS_OURS "$HISTORY_RANGE"
+
+# What is private (scripts/privacy-gate.sh): names, identities, attribution. The list, the mailmap and the authors' emails are
+# BuildKit secrets, never a layer's file; without them it fails (no check made): the gate builds it only where they are.
+FROM proof AS privacy
 COPY scripts/privacy-baseline scripts/privacy-known scripts/privacy-gate.sh /app/scripts/
-# Its known false positives (.gitleaksignore: invented test values, by fingerprint), and how git heads a Rust hunk, by its function
-# (.gitattributes): what the check knows the test a Red changed by.
-COPY .gitleaksignore .gitattributes /app/
-ARG PRIVACY_RANGE
-ARG PRIVACY_NONCE
-RUN --mount=type=cache,id=cratarr-cargo-registry,target=/usr/local/cargo/registry     --mount=type=cache,id=cratarr-target,target=/app/server/target     --mount=type=cache,id=cratarr-sccache,target=/sccache     --mount=type=bind,from=repo,target=/repo.git     --mount=type=secret,id=privacy-list     --mount=type=secret,id=privacy-mailmap     --mount=type=secret,id=privacy-by-hand     sh -c "$FRESH" && cargo build --locked -p cratarr-privacy && echo "check $PRIVACY_NONCE" && GIT_DIR=/repo.git GIT_WORK_TREE=/app sh /app/scripts/privacy-gate.sh "$PRIVACY_RANGE" /app/server/target/debug/cratarr-privacy
+ARG HISTORY_RANGE
+ARG HISTORY_NONCE
+RUN --mount=type=cache,id=cratarr-cargo-registry,target=/usr/local/cargo/registry     --mount=type=cache,id=cratarr-target,target=/app/server/target     --mount=type=cache,id=cratarr-sccache,target=/sccache     --mount=type=bind,from=repo,target=/repo.git     --mount=type=secret,id=privacy-list     --mount=type=secret,id=privacy-mailmap     --mount=type=secret,id=privacy-by-hand     --mount=type=secret,id=privacy-outside     sh -c "$FRESH" && cargo build --locked -p cratarr-privacy && echo "check $HISTORY_NONCE" && GIT_DIR=/repo.git GIT_WORK_TREE=/app sh /app/scripts/privacy-gate.sh "$HISTORY_RANGE" /app/server/target/debug/cratarr-privacy
 
 # A tree's red run (scripts/gate.sh's red step, decision 0114): the tests every Red-Test value of the range needs from that
 # tree, as nextest's arguments (RED_ARGS: its packages and filters, scripts/gate/red.mjs), ignored tests too; its output,
